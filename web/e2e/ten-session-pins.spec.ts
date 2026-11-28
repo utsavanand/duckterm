@@ -47,6 +47,7 @@ test("thirty pins persist across sidebar, floating shortcuts and Focus without d
     await last.scrollIntoViewIfNeeded();
     await expect(last).toBeInViewport();
     await last.hover();
+    await expect(rail).toHaveCSS("width", "260px");
     for (const colorScheme of ["dark", "light"] as const) {
       await page.emulateMedia({ colorScheme });
       await page.screenshot({ path: `/tmp/thirty-pins-${colorScheme}.png` });
