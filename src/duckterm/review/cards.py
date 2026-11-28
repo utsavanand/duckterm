@@ -1013,10 +1013,16 @@ def base_moved(target: Target, paths: list[str]) -> dict[str, Any] | None:
     of this PR's files it changed meanwhile (the likely rebase work)."""
     try:
         count = int(
-            git.run(target.repo, "rev-list", "--count", f"{target.base_sha}..{target.base_ref}")
+            git.run(
+                target.repo,
+                "rev-list",
+                "--count",
+                "--end-of-options",
+                f"{target.base_sha}..{target.base_ref}",
+            )
         )
         changed = git.run(
-            target.repo, "diff", "--name-only", target.base_sha, target.base_ref
+            target.repo, "diff", "--name-only", "--end-of-options", target.base_sha, target.base_ref
         ).splitlines()
     except (git.ReviewGitError, ValueError):
         return None
@@ -1061,7 +1067,12 @@ async def generate_card(card: str, ctx: dict[str, Any], ready: dict[str, Any]) -
         value = _parse_reply(reply)
         if value is None or not _valid(card, value):
             raise APIError(502, "The model did not return a card matching the schema")
-    return finish(card, ctx, value)
+    try:
+        return finish(card, ctx, value)
+    except (TypeError, KeyError, AttributeError) as exc:
+        # The schema check covers only the top-level keys; a wrong type deeper
+        # down fails here, and the card shows as omitted instead of crashing.
+        raise APIError(502, "The model returned a card in the wrong shape") from exc
 
 
 def load(target: Target) -> dict[str, Any]:

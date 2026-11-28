@@ -559,6 +559,22 @@ def test_release_card_says_how_far_the_base_moved_and_which_files_it_touched(
     assert [c["subject"] for c in release["commits"]] == ["Add table a and bump route"]
 
 
+def test_a_design_reply_in_the_wrong_shape_omits_the_card_instead_of_crashing(
+    target: workspace.Target, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Top-level keys are present, so the schema check passes; the types below are wrong.
+    monkeypatch.setitem(
+        REPLIES,
+        "design",
+        {**REPLIES["design"], "boxes": {"id": "x"}, "changes": [{"solution": "s", "files": 5}]},
+    )
+    serve(monkeypatch, fake_generate([]))
+    result = asyncio.run(cards.generate_all(target, payload_for(target), None))
+    design = {c["id"]: c for c in result["cards"]}["design"]
+    assert design["status"] == "omitted"
+    assert design["reason"] == "The model returned a card in the wrong shape"
+
+
 def test_design_card_is_not_written_without_the_review_v2_boards(
     target: workspace.Target, monkeypatch: pytest.MonkeyPatch
 ) -> None:
