@@ -238,6 +238,13 @@ def test_watching_another_issue_repository_starts_over_from_what_is_there(
     [
         ({"/repos/o/r": {"permissions": {"push": False}}}, "can't push to o/r"),
         ({"/repos/o/r": {"permissions": {"push": True}}}, "can't reach o/reports"),
+        (
+            {
+                "/repos/o/r": {"permissions": {"push": True}},
+                "/repos/o/reports": {"permissions": {}},
+            },
+            "can't push to o/reports",
+        ),
         ({}, "can't reach o/r"),
     ],
 )
@@ -254,7 +261,7 @@ def test_a_setup_the_token_cannot_carry_out_is_refused(
     assert store.load() == []
     gh.repos = {
         "/repos/o/r": {"permissions": {"push": True}},
-        "/repos/o/reports": {"full_name": "o/reports"},
+        "/repos/o/reports": {"permissions": {"push": True}},
     }
     entry = api.create(_body(issue_repo="o/reports"))
     gh.repos = repos
@@ -304,3 +311,58 @@ def test_a_test_command_is_kept_and_one_that_cannot_be_split_is_refused(home: Pa
     assert entry["test_command"] == "pytest -q tests/unit"
     with pytest.raises(ValueError, match="unclosed quote"):
         store.create(_body(test_command="pytest -k 'broken"))
+
+
+def test_moving_to_another_issue_repository_and_back_starts_nothing_again(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from duckterm.autopilot import api
+
+    gh = FakeGitHub()
+    gh.repos["/repos/o/reports"] = {"permissions": {"push": True}}
+
+    def get(path: str) -> Any:  # o/reports has no issues of its own
+        return [] if path.startswith("/repos/o/reports/issues?") else gh(path)
+
+    monkeypatch.setattr(api, "_github", lambda: get)
+    entry = api.create(_body(triggers={"github-issue": {"labels": ["autopilot"]}}))
+    seen = api._seen(entry["id"])
+    github_watch.poll(get, "o/r", ["autopilot"], seen, 5)
+    gh.add(1, ["autopilot"])
+    assert [i["number"] for i in github_watch.poll(get, "o/r", ["autopilot"], seen, 5)] == [1]
+    api.update(entry["id"], {"issue_repo": "o/reports"})
+    gh.add(2, ["autopilot"])
+    # back, choosing to run open issues that match: #2 has not run, #1 has
+    assert api.backlog(entry["id"], {"issue_repo": "o/r"}) == {"issues": [2]}
+    api.update(entry["id"], {"issue_repo": "o/r", "backlog": "run"})
+    assert [i["number"] for i in github_watch.poll(get, "o/r", ["autopilot"], seen, 5)] == [2]
+
+
+def test_a_record_from_before_per_repository_records_is_kept(tmp_path: Path) -> None:
+    gh = FakeGitHub()
+    gh.add(1, ["autopilot"])
+    gh.add(2, ["autopilot"])
+    seen = tmp_path / "seen.json"
+    seen.write_text(json.dumps({"repo": "o/r", "labels": ["autopilot"], "started": [1]}))
+    assert _poll(gh, tmp_path, ["autopilot"]) == [2]
+    seen.write_text(json.dumps({"labels": ["autopilot"], "started": [1, 2]}))  # older still
+    assert _poll(gh, tmp_path, ["autopilot"]) == []
+
+
+def test_a_labeller_needs_write_access_to_the_code_repository_too(tmp_path: Path) -> None:
+    # write access to a reports repository alone must not push code elsewhere
+    gh = FakeGitHub()
+    seen = tmp_path / "seen.json"
+    asked: list[str] = []
+
+    def get(path: str) -> Any:
+        if "/collaborators/" in path:
+            asked.append(path.split("/")[2] + "/" + path.split("/")[3])
+            if path.startswith("/repos/o/code/"):
+                return {"permission": "read"}
+        return gh(path)
+
+    github_watch.poll(get, "o/r", ["autopilot"], seen, 5, "o/code")
+    gh.add(5, ["autopilot"])
+    assert github_watch.poll(get, "o/r", ["autopilot"], seen, 5, "o/code") == []
+    assert "o/code" in asked

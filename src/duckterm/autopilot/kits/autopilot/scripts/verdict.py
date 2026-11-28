@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """Flow exec step: combine the reviewers' verdicts into one routing choice.
 Reads the step's inputs as JSON on stdin (one verdict per reviewer, named as
 the flow names them), prints one JSON line. No model.

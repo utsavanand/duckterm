@@ -6,6 +6,7 @@ runner's own receipt is `repo/.duckterm/runs/<runner-id>/run.json`. The list
 reads those files; there is no table (spec §7.3).
 """
 
+import hashlib
 import json
 import os
 import stat
@@ -55,14 +56,34 @@ def subscription_token() -> str | None:
     return proc.stdout.strip() or None if proc.returncode == 0 else None
 
 
+AUTH_CAP = 64_000
+
+
 def chatgpt_login() -> tuple[str, str] | None:
     """Codex's ChatGPT sign-in on this Mac (access token, account id), which
     the gateway uses for Codex steps. Codex refreshes it whenever it runs
     here; None when Codex is not signed in with ChatGPT."""
     path = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "auth.json"
+    # only the owner's own regular file: not a link to something else, not one
+    # another user could have written
     try:
-        tokens = json.loads(path.read_text()).get("tokens") or {}
-    except (OSError, ValueError, AttributeError):
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as f:
+        info = os.fstat(f.fileno())
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+        ):
+            return None
+        raw = f.read(AUTH_CAP + 1)
+    if len(raw) > AUTH_CAP:
+        return None
+    try:
+        tokens = json.loads(raw).get("tokens") or {}
+    except (ValueError, AttributeError):
         return None
     token, account = tokens.get("access_token"), tokens.get("account_id")
     return (str(token), str(account)) if token and account else None
@@ -173,6 +194,8 @@ def answer(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(
                 f"The run waits at {gate['step']} for one of: {', '.join(gate['choices'])}"
             )
+        if gate["shown"] and body.get("shown_sha256") != gate["shown_sha256"]:
+            raise ValueError("What this gate shows changed since you read it; read it again")
         # Only the owner reaches this API today; `by` is where a person's
         # name goes once runs are shared (people-and-projects spec).
         meta.setdefault("answers", []).append(
@@ -821,6 +844,9 @@ def pending_gate(root: Path, receipt: dict[str, Any] | None = None) -> dict[str,
         "question": g.get("question") or "",
         "choices": g["choices"],
         "shown": shown,
+        # an answer echoes this, so one given to an earlier spec cannot
+        # approve a rewritten one
+        "shown_sha256": hashlib.sha256(shown.encode()).hexdigest(),
         "why": str(policy[-1].get("reason") or "") if policy else "",
         "asked_at": int(g.get("asked_at") or 0) * 1000,
     }
