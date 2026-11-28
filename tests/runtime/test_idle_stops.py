@@ -12,7 +12,7 @@ from tests.runtime.test_session_api import dispatch
 
 from duckterm.core.orchestrator import SessionSupervisor
 from duckterm.core.session_api import APIError
-from duckterm.idle_stops import IDLE_SECONDS, IdleStops, Preferences, simple_process_tree
+from duckterm.idle_stops import IDLE_SECONDS, IdleStops, Notices, Preferences, simple_process_tree
 from duckterm.runtimes.codex import CodexRuntime
 
 __all__ = ["rig"]
@@ -31,6 +31,14 @@ def idle_rig(rig, monkeypatch, tmp_path):
     sup.cwd = server.history.session("a")["cwd"]
     sup.claim_idle_stop = lambda stamp: SessionSupervisor.claim_idle_stop(sup, stamp)
     server.idle_stops.preferences = Preferences(tmp_path / "idle.json")
+    server.idle_stops.notices = Notices(tmp_path / "notices.json")
+
+    async def stop(key):
+        calls.append(("stop", key))
+        sup.running = False
+        return True
+
+    monkeypatch.setattr(server.orchestrator, "stop", stop)
     monkeypatch.setattr("duckterm.idle_stops.process_tree_clear", AsyncMock(return_value=True))
     return server, sup, calls
 
@@ -344,3 +352,118 @@ def test_native_version_executable_requires_exact_path():
     assert not simple_process_tree(
         "10 1 /other/2.1.8", 10, "claude-code", "/local/claude/versions/2.1.8"
     )
+
+
+def test_idle_stop_pulse_survives_reload_and_manual_stop_invalidates_action(idle_rig):
+    server, _, _ = idle_rig
+
+    async def run():
+        await hook(server)
+        server.idle_stops.configure("a", {"enabled": True})
+        await server.idle_stops.check("a", now=0)
+        assert await server.idle_stops.check("a", now=IDLE_SECONDS)
+        records = server.idle_stops.notices.records
+        assert len(records) == 1
+        server.idle_stops.notices = Notices(server.idle_stops.notices.path)
+        pulse = server.idle_stops.pulse(records[0]["at"])
+        assert len(pulse) == 1 and pulse[0]["kind"] == "idle_stop"
+        assert pulse[0]["can_resume"] and pulse[0]["notice_id"] == records[0]["id"]
+        server.idle_stops.validate_resume("a", records[0]["id"])
+        server._set_lifecycle("a", "stopped")
+        assert not server.idle_stops.pulse(records[0]["at"])[0]["can_resume"]
+        with pytest.raises(APIError, match="no longer current"):
+            server.idle_stops.validate_resume("a", records[0]["id"])
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("reported_success", [False, True])
+def test_failed_stop_creates_no_pulse(idle_rig, monkeypatch, reported_success):
+    server, _, _ = idle_rig
+    monkeypatch.setattr(server.orchestrator, "stop", AsyncMock(return_value=reported_success))
+
+    async def run():
+        await hook(server)
+        server.idle_stops.configure("a", {"enabled": True})
+        await server.idle_stops.check("a", now=0)
+        assert not await server.idle_stops.check("a", now=IDLE_SECONDS)
+        assert not server.idle_stops.notices.records
+
+    asyncio.run(run())
+
+
+def test_pulse_resume_checks_notice_and_native_identity_under_lock(idle_rig, monkeypatch):
+    from tests.runtime.test_session_api import Writer
+
+    server, _, _ = idle_rig
+    resume = AsyncMock(return_value=(200, {"resumed": True}))
+    monkeypatch.setattr(server, "_resume_session_locked", resume)
+
+    async def run():
+        await hook(server)
+        server.idle_stops.configure("a", {"enabled": True})
+        await server.idle_stops.check("a", now=0)
+        await server.idle_stops.check("a", now=IDLE_SECONDS)
+        notice = server.idle_stops.notices.records[0]
+        writer = Writer()
+        await server._resume_idle_stop(
+            writer, "a", json.dumps({"notice_id": notice["id"]}).encode()
+        )
+        assert b"200 OK" in writer.data
+        resume.assert_awaited_once_with("a", exact=True)
+        resume.reset_mock()
+        monkeypatch.setattr(server.history, "session_id_for", lambda key: "another-conversation")
+        writer = Writer()
+        await server._resume_idle_stop(
+            writer, "a", json.dumps({"notice_id": notice["id"]}).encode()
+        )
+        assert b"409" in writer.data and not resume.called
+
+    asyncio.run(run())
+
+
+def test_pulse_events_merge_into_cached_feed_without_git_refresh(idle_rig, monkeypatch):
+    import time
+
+    from tests.runtime.test_session_api import Writer
+
+    server, _, _ = idle_rig
+
+    async def run():
+        await hook(server)
+        server.idle_stops.configure("a", {"enabled": True})
+        await server.idle_stops.check("a", now=0)
+        await server.idle_stops.check("a", now=IDLE_SECONDS)
+        now = int(time.time() * 1000)
+        server._pulse_cache = (now, [{"kind": "release", "at": now - 1000, "title": "v1"}])
+        writer = Writer()
+        await server._fleet_pulse(writer)
+        body = json.loads(writer.data.split(b"\r\n\r\n", 1)[1])
+        assert [e["kind"] for e in body["events"]] == ["idle_stop", "release"]
+        assert body["events"][0]["can_resume"] is True
+        server.history.set_state("a", "busy", now=now + 1)
+        writer = Writer()
+        await server._fleet_pulse(writer)
+        body = json.loads(writer.data.split(b"\r\n\r\n", 1)[1])
+        assert body["events"][0]["can_resume"] is False
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("raw", ["{broken", "{}", "[{}]", "[]" * (128 * 1024 + 1)])
+def test_invalid_notice_index_prevents_automatic_stop(idle_rig, raw):
+    server, _, calls = idle_rig
+    path = server.idle_stops.notices.path
+    path.write_text(raw)
+    server.idle_stops.notices = Notices(path)
+    assert server.idle_stops.notices.error
+
+    async def run():
+        await hook(server)
+        server.idle_stops.configure("a", {"enabled": True})
+        assert not await server.idle_stops.check("a", now=0)
+        assert not await server.idle_stops.check("a", now=IDLE_SECONDS)
+        assert not calls
+        assert path.read_text() == raw
+
+    asyncio.run(run())

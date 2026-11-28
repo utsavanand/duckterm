@@ -18,9 +18,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from duckterm.agents import tmux
-from duckterm.core import events
+from duckterm.core import events, fleet_pulse
 from duckterm.core.session_api import APIError
 from duckterm.helpers import paths
+from duckterm.helpers.private_files import private_write
 
 if TYPE_CHECKING:
     from duckterm.server import Server
@@ -84,6 +85,52 @@ class Preferences:
         finally:
             if os.path.exists(name):
                 os.unlink(name)
+
+
+class Notices:
+    """A bounded index of server-created events, avoiding a global event scan."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.records: list[dict[str, Any]] = []
+        self.error = False
+        try:
+            with path.open("rb") as stream:
+                raw = stream.read(MAX_FILE_BYTES + 1)
+            if len(raw) > MAX_FILE_BYTES:
+                raise ValueError("Notices too large")
+            value = json.loads(raw)
+            if not isinstance(value, list) or len(value) > fleet_pulse.LIMIT:
+                raise ValueError("Invalid notices")
+            for row in value:
+                if (
+                    not isinstance(row, dict)
+                    or set(row) != {"id", "key", "at", "native_id"}
+                    or type(row["at"]) is not int
+                    or any(
+                        not isinstance(row[k], str) or not 1 <= len(row[k]) <= 200
+                        for k in ("id", "key", "native_id")
+                    )
+                ):
+                    raise ValueError("Invalid notice")
+            self.records = value
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError):
+            self.error = True
+
+    async def add(self, event: dict[str, Any], native_id: str) -> None:
+        record = {
+            "id": event["_id"],
+            "at": event["_ts"],
+            "key": event["session_key"],
+            "native_id": native_id,
+        }
+        cutoff = record["at"] - fleet_pulse.WINDOW_MS
+        records = [r for r in self.records if r["at"] >= cutoff]
+        records = [*records, record][-fleet_pulse.LIMIT :]
+        await asyncio.to_thread(private_write, self.path, json.dumps(records))
+        self.records = records
 
 
 @dataclass
@@ -168,6 +215,7 @@ class IdleStops:
     def __init__(self, server: Server) -> None:
         self.server = server
         self.preferences = Preferences(paths.home() / "idle-stopping.json")
+        self.notices = Notices(paths.home() / "idle-stop-notices.json")
         self.clocks: dict[str, Clock] = {}
         self.reasons: dict[str, str] = {}
         self._cursor = 0
@@ -213,6 +261,55 @@ class IdleStops:
         self.clocks.pop(key, None)
         return self.describe(key)
 
+    def _notice_current(self, record: dict[str, Any]) -> dict[str, Any] | None:
+        conn = self.server.history._conn
+        row = conn.execute(
+            "SELECT state, name FROM sessions WHERE session_key=?", (record["key"],)
+        ).fetchone()
+        if row is None:
+            return None
+        latest = None
+        if row["state"] == "stopped":
+            latest = conn.execute(
+                "SELECT id FROM events WHERE session_key=? AND ts>=? AND event_type='Notification' "
+                "AND json_extract(payload_json, '$.lifecycle') IS NOT NULL "
+                "ORDER BY ts DESC, rowid DESC LIMIT 1",
+                (record["key"], record["at"]),
+            ).fetchone()
+        return {
+            "name": row["name"] or record["key"],
+            "can_resume": bool(row["state"] == "stopped" and latest and latest[0] == record["id"]),
+        }
+
+    def pulse(self, now: int) -> list[dict[str, Any]]:
+        result = []
+        for record in self.notices.records:
+            if record["at"] < now - fleet_pulse.WINDOW_MS:
+                continue
+            current = self._notice_current(record)
+            if current is not None:
+                result.append(
+                    {
+                        "kind": "idle_stop",
+                        "at": record["at"],
+                        "title": "Stopped after 30 minutes idle",
+                        "session_key": record["key"],
+                        "notice_id": record["id"],
+                        **current,
+                    }
+                )
+        return result
+
+    def validate_resume(self, key: str, notice_id: Any) -> None:
+        record = next(
+            (r for r in self.notices.records if r["key"] == key and r["id"] == notice_id), None
+        )
+        current = self._notice_current(record) if record else None
+        if not record or not current or not current["can_resume"]:
+            raise APIError(409, "This idle-stop update is no longer current. Check the session.")
+        if self.server.history.session_id_for(key) != record["native_id"]:
+            raise APIError(409, "The conversation changed. Check the session before resuming.")
+
     @staticmethod
     def stamp(sup: Any) -> tuple[float, int]:
         return (sup._last_input, sup.last_owner_input_ms)
@@ -229,6 +326,8 @@ class IdleStops:
             return "Harness cannot be verified"
         if sup._preparing or sup._byte_subs or sup._idle_stopping:
             return "Terminal is open or changing"
+        if self.notices.error:
+            return "Idle-stop updates could not be read; kept running"
         if not full:
             return None
         # Existing lifecycle helpers decode restart metadata. Keep this optional
@@ -330,8 +429,18 @@ class IdleStops:
                 stopped = await s._stop_supervised(key)
             finally:
                 sup._idle_stopping = False
-            if not stopped:
+            if not stopped or await asyncio.to_thread(getattr, sup, "running"):
                 return False
+            event = s.bus.publish(
+                {
+                    "event_type": events.NOTIFICATION,
+                    "session_key": key,
+                    "lifecycle": "stopped",
+                    "notification_type": "idle_stop",
+                },
+                require_persistence=True,
+            )
+            await self.notices.add(event, identity["native_id"])
             self.reasons[key] = "Stopped after 30 minutes idle; use Resume to continue"
             return True
 

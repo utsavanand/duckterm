@@ -380,6 +380,8 @@ _ROUTES: list[Route] = [
           **_mid("/sessions/", "/idle-stop")),
     Route("POST", "", lambda s, r, w, h, b, seg: s._idle_stop_settings(w, seg, b),
           **_mid("/sessions/", "/idle-stop")),
+    Route("POST", "", lambda s, r, w, h, b, seg: s._resume_idle_stop(w, seg, b),
+          **_mid("/sessions/", "/idle-stop/resume")),
     # ── control ──
     Route("GET", "/runtimes/discovery", lambda s, r, w, h, b, seg: s._runtime_discovery(w)),
     Route("GET", "/runtimes/opencode/launch-options",
@@ -3659,6 +3661,21 @@ class Server:
             return
         await _write_json(writer, 200, result)
 
+    async def _resume_idle_stop(self, writer: asyncio.StreamWriter, key: str, body: bytes) -> None:
+        try:
+            request = json.loads(body or b"{}")
+            if not isinstance(request, dict) or set(request) != {"notice_id"}:
+                raise APIError(400, "An idle-stop update is required")
+            async with self._lifecycle_locks.setdefault(key, asyncio.Lock()):
+                self.idle_stops.validate_resume(key, request["notice_id"])
+                if self.archives.pending(key) or self.restarts.pending(key):
+                    raise APIError(409, "Another session operation is pending")
+                status, result = await self._resume_session_locked(key, exact=True)
+        except APIError as exc:
+            await _write_json(writer, exc.status, {"error": str(exc)})
+            return
+        await _write_json(writer, status, result)
+
     def _set_lifecycle(self, session_key: str, lifecycle: str) -> None:
         """Publish a lifecycle event (stopped/archived) for a session. The bus
         sink persists it via history.record (derive_state honors the marker) and
@@ -5838,7 +5855,11 @@ class Server:
                 )
             # A dropped poll must not cancel the refresh other polls share.
             cached = self._pulse_cache = (now, await asyncio.shield(refresh))
-        await _write_json(writer, 200, {"events": cached[1]})
+        # Idle-stop updates are local and fresh even while the repository feed
+        # is cached. They never trigger more Git work or invalidate its refresh.
+        pulse = [*cached[1], *self.idle_stops.pulse(now)]
+        pulse.sort(key=lambda event: event["at"], reverse=True)
+        await _write_json(writer, 200, {"events": pulse[: fleet_pulse.LIMIT]})
 
     _FLEET_MAIL_MS = 10 * 60_000
 

@@ -10,6 +10,11 @@ nonblocking write-lock claim prevents a worker-thread write from crossing the
 stop decision. Checking only before an await would leave the race open. Tests
 exercise new input, lifecycle changes and disable/re-enable during those awaits.
 
+A durable Pulse entry is also an old command surface. Its Resume action must
+match the latest stopped lifecycle event and recorded native conversation under
+the same lock, so an old entry cannot resume a different conversation. Keep the
+notice index bounded and merge it into the cached feed without repeating Git work.
+
 ## 2026-11-27 — Refusing a repository's network config left a race; don't read it at all
 
 Review fetched with the owner's credentials from the session's own

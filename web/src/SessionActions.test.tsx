@@ -1,6 +1,6 @@
 import { requestCheckpoint } from "./checkpointRequests";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { SessionActions } from "./SessionActions";
 import { CODE, edition, FULL, LITE } from "./test/editions";
@@ -9,12 +9,13 @@ import { beginRecoveryUndo, finishRecoveryUndo, setRecoveryResumeAllowed, useRec
 import { destinationRequest } from "./desktop";
 const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
 vi.mock("./checkpointSelection", () => ({ chooseCheckpoint: (key: string) => requestCheckpoint(key) }));
-vi.mock("./api", () => ({ api: { checkpointAttempt: vi.fn(), checkpoint: vi.fn() } }));
+vi.mock("./api", () => ({ api: { idleStop: vi.fn().mockResolvedValue({ enabled: false, minutes: 30 }), setIdleStop: vi.fn(), checkpointAttempt: vi.fn(), checkpoint: vi.fn() } }));
 vi.mock("./ui", () => ({ useToast: () => toast }));
 vi.mock("./useResumeSession", () => ({ useResumeSession: (key: string) => ({ resuming: false, recoveryBlocked: useRecoveryResumeBlocked(key), resumeSession: vi.fn() }) }));
 vi.mock("./desktop", () => ({ desktop: () => ({ currentTarget: "local" }), destinationRequest: vi.fn() }));
 vi.mock("./RestartControls", () => ({ RestartControls: () => null }));
 vi.mock("./ForkMergeDialog", () => ({ ForkMergeDialog: () => null }));
+beforeEach(() => { vi.mocked(api.idleStop).mockResolvedValue({ enabled: false, minutes: 30 }); });
 afterEach(() => { cleanup(); vi.resetAllMocks(); vi.restoreAllMocks(); });
 it("checkpoint closes the menu immediately and reports an uncertain transport result honestly", async () => {
   const close = vi.fn();
