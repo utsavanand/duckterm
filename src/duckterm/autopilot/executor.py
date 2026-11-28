@@ -16,9 +16,11 @@ keep a step from reaching past its workspace:
   links are never copied in either direction.
 """
 
+import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -96,7 +98,12 @@ def hide_install(dirs: RunDirs) -> list[str]:
     """Keep what installing the kit wrote out of the run's commits and diffs:
     new files go into .git/info/exclude, changed tracked files are marked
     skip-worktree. Returns the paths hidden. Call right after the install,
-    before any step runs."""
+    before any step runs.
+
+    Hidden files are still in the writable project, so a step could rewrite a
+    later step's skill (the security review's, say) unseen. Their digests go
+    to a file outside every mount, and each step first checks them
+    (`install_changed`)."""
     out = _git("-C", str(dirs.project), "status", "--porcelain", "-z", "--untracked-files=all")
     new: list[str] = []
     changed: list[str] = []
@@ -108,7 +115,39 @@ def hide_install(dirs: RunDirs) -> list[str]:
             f.write("".join(f"/{p}\n" for p in new))
     if changed:
         _git("-C", str(dirs.project), "update-index", "--skip-worktree", "--", *changed)
+    digests = {p: _digest(dirs.project / p) for p in new + changed}
+    (dirs.root / INSTALLED).write_text(json.dumps(digests, indent=2) + "\n")
     return new + changed
+
+
+INSTALLED = "installed.json"
+INSTALLED_CAP = 4_000_000
+
+
+def install_changed(dirs: RunDirs) -> str | None:
+    """The first installed kit file a step changed, removed or replaced with
+    a link, or None."""
+    try:
+        digests = json.loads((dirs.root / INSTALLED).read_text())
+    except FileNotFoundError:
+        return None  # a run from before digests were kept
+    for path, digest in digests.items():
+        if _digest(dirs.project / path) != digest:
+            return str(path)
+    return None
+
+
+def _digest(path: Path) -> str | None:
+    """sha256 of a regular file, None for anything else; a link is not
+    followed and a FIFO does not block."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            return None
+        return hashlib.sha256(f.read(INSTALLED_CAP)).hexdigest()
 
 
 class AutopilotExecutor(runner.Executor):
@@ -129,6 +168,9 @@ class AutopilotExecutor(runner.Executor):
         stdin: str | None,
         timeout: float,
     ) -> ProcessResult:
+        changed = install_changed(self.dirs)
+        if changed:
+            return ProcessResult(1, "", f"a step changed the installed kit file {changed}")
         _copy(self.dirs.project / RUNS, self.dirs.scratch, skip={"run.json", "run.lock"})
         # `timeout` inside the sandbox kills the step itself; killing only
         # the docker CLI here would leave it running.

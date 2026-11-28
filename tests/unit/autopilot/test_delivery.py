@@ -180,3 +180,103 @@ def test_a_merge_asks_unless_auto_merge_is_on_and_nothing_needs_a_person(
             "abc",
             "Merge pull request #5?",
         )
+
+
+OK_RUN = {"status": "completed", "conclusion": "success"}
+NOT_ROUTINE = "the spec or the review did not classify it as routine"
+
+
+@pytest.mark.parametrize(
+    ("runs", "total", "statuses", "state", "want"),
+    [
+        ([OK_RUN], 1, [], "pending", True),
+        ([OK_RUN], 1, [{"state": "success"}], "success", True),
+        ([], 0, [], "pending", False),  # no CI at all
+        ([OK_RUN, {**OK_RUN, "conclusion": "neutral"}], 2, [], "pending", False),
+        ([OK_RUN, {**OK_RUN, "conclusion": "skipped"}], 2, [], "pending", False),
+        ([OK_RUN, {**OK_RUN, "conclusion": "stale"}], 2, [], "pending", False),
+        ([OK_RUN] * 100, 130, [], "pending", False),  # more than one page went unread
+        ([OK_RUN], 1, [{"state": "pending"}], "pending", False),
+    ],
+)
+def test_low_risk_ci_means_every_check_succeeded(
+    monkeypatch: pytest.MonkeyPatch,
+    runs: list[dict[str, Any]],
+    total: int,
+    statuses: list[dict[str, Any]],
+    state: str,
+    want: bool,
+) -> None:
+    _github(
+        monkeypatch,
+        {
+            "/repos/o/r/commits/abc/check-runs": {"check_runs": runs, "total_count": total},
+            "/repos/o/r/commits/abc/status": {"statuses": statuses, "state": state},
+        },
+    )
+    assert github_push.all_success("o/r", "abc", "tok") is want
+
+
+def _file(path: str, added: int = 3, removed: int = 1) -> dict[str, Any]:
+    return {"path": path, "added": added, "removed": removed, "binary": False}
+
+
+def _not_low(**over: Any) -> list[str]:
+    args: dict[str, Any] = {
+        "files": [_file("web/src/Inbox.tsx")],
+        "ci": "pass",
+        "ci_all_success": True,
+        "ci_fixes": 0,
+        "spec_class": ROUTINE,
+        "diff_class": ROUTINE,
+        **over,
+    }
+    return delivery.not_low_risk(**args)
+
+
+@pytest.mark.parametrize(
+    ("over", "reason"),
+    [
+        (
+            {"files": [_file("src/app/auth_session.py")]},
+            "changes security: src/app/auth_session.py",
+        ),
+        ({"files": [_file("src/auth/login.py")]}, "changes security: src/auth/login.py"),
+        ({"files": [_file("db/migrations/0042.py")]}, "changes schema: db/migrations/0042.py"),
+        ({"files": [_file("src/updater.swift")]}, "changes release: src/updater.swift"),
+        (
+            {"files": [_file("web/package-lock.json")]},
+            "changes dependencies: web/package-lock.json",
+        ),
+        ({"files": [_file("pyproject.toml")]}, "changes dependencies: pyproject.toml"),
+        (
+            {"files": [_file(".github/workflows/ci.yml")]},
+            "changes CI or test config: .github/workflows/ci.yml",
+        ),
+        ({"files": [_file("tests/conftest.py")]}, "changes CI or test config: tests/conftest.py"),
+        ({"files": [_file("Makefile")]}, "changes CI or test config: Makefile"),
+        (
+            {"files": [_file(f"web/src/f{i}.ts") for i in range(6)]},
+            "larger than 5 files and 200 lines (6 files, 24 lines)",
+        ),
+        (
+            {"files": [_file("web/src/a.ts", 150, 60)]},
+            "larger than 5 files and 200 lines (1 files, 210 lines)",
+        ),
+        ({"ci": "none", "ci_all_success": False}, "CI did not run"),
+        ({"ci_all_success": False}, "not every CI check succeeded"),
+        ({"ci_fixes": 1}, "a CI fix changed the code after the review"),
+        ({"spec_class": None}, NOT_ROUTINE),
+        ({"diff_class": {**ROUTINE, "user_visible": True}}, NOT_ROUTINE),
+        ({"diff_class": {**ROUTINE, "regression": {"level": "contained"}}}, NOT_ROUTINE),
+        ({"spec_class": {**ROUTINE, "size": "unknown"}}, NOT_ROUTINE),
+    ],
+)
+def test_each_thing_that_is_not_low_risk_keeps_the_merge_with_you(
+    over: dict[str, Any], reason: str
+) -> None:
+    assert _not_low(**over) == [reason]
+
+
+def test_a_small_routine_change_with_green_ci_is_low_risk() -> None:
+    assert _not_low() == []

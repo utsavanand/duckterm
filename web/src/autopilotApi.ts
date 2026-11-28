@@ -79,7 +79,7 @@ export interface AutopilotRun {
   // asks about (the spec), as text written by the model; `why` is the policy
   // step's reason for asking.
   gate?: {
-    step: string; question: string; choices: string[]; shown: string; why: string; asked_at: number;
+    step: string; question: string; choices: string[]; shown: string; shown_sha256?: string; why: string; asked_at: number;
     // merge gates: the commit to merge, and whether only shadow mode asks
     head?: string; shadow?: boolean; shadow_run?: number | null;
   } | null;
@@ -227,6 +227,12 @@ export const autopilotApi = {
     call<{ payload: string }>("POST", `/api/autopilot/runs/${encodeURIComponent(runId)}/merge/challenge`, {}),
   mergeApprove: (runId: string, payload: string, signature: string) =>
     call<{ ok: boolean }>("POST", `/api/autopilot/runs/${encodeURIComponent(runId)}/merge/approve`, { payload, signature }),
-  answer: (runId: string, step: string, answer: string, note?: string) =>
-    call<{ ok: boolean }>("POST", `/api/autopilot/runs/${encodeURIComponent(runId)}/gate`, { step, answer, note }),
+  // Turning auto-merge on: the Mac app signs a challenge bound to this autopilot's setup.
+  autoMergeChallenge: (id: string) =>
+    call<{ payload: string }>("POST", `/api/autopilot/autopilots/${encodeURIComponent(id)}/auto-merge/challenge`, {}),
+  autoMergeApprove: (id: string, payload: string, signature: string) =>
+    call<AutopilotEntry>("POST", `/api/autopilot/autopilots/${encodeURIComponent(id)}/auto-merge/approve`, { payload, signature }),
+  // shown_sha256: the gate's, as read, so an answer cannot apply to a spec rewritten since
+  answer: (runId: string, step: string, answer: string, note?: string, shown_sha256?: string) =>
+    call<{ ok: boolean }>("POST", `/api/autopilot/runs/${encodeURIComponent(runId)}/gate`, { step, answer, note, shown_sha256 }),
 };
