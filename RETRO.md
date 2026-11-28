@@ -1,3 +1,15 @@
+## 2026-11-28 — An idle deadline needs a final input and lifecycle check
+
+An old idle timestamp is not permission to stop an agent: it may own a background
+job, hold unsent text, or receive input while a slow terminal probe runs. The
+opt-in idle-stop worker starts a fresh monotonic deadline after startup or
+activity, requires a confirmed completed turn and exact conversation resume,
+and keeps unknown child processes running. Final validation shares the lifecycle
+lock with Stop/Resume. Input invalidates probes before waiting on that lock; a
+nonblocking write-lock claim prevents a worker-thread write from crossing the
+stop decision. Checking only before an await would leave the race open. Tests
+exercise new input, lifecycle changes and disable/re-enable during those awaits.
+
 ## 2026-11-27 — Refusing a repository's network config left a race; don't read it at all
 
 Review fetched with the owner's credentials from the session's own

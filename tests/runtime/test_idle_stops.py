@@ -1,0 +1,346 @@
+"""Opt-in stopping never substitutes age or low CPU for a safe completed turn."""
+
+import asyncio
+import json
+import threading
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from tests.runtime.test_restarts import hook, rig
+from tests.runtime.test_session_api import dispatch
+
+from duckterm.core.orchestrator import SessionSupervisor
+from duckterm.core.session_api import APIError
+from duckterm.idle_stops import IDLE_SECONDS, IdleStops, Preferences, simple_process_tree
+from duckterm.runtimes.codex import CodexRuntime
+
+__all__ = ["rig"]
+
+
+@pytest.fixture
+def idle_rig(rig, monkeypatch, tmp_path):
+    server, sup, screen, calls = rig
+    sup._last_input = 0.0
+    sup._idle_stopping = False
+    sup._preparing = False
+    sup._byte_subs = set()
+    sup._write_lock = threading.RLock()
+    sup._input_queue = None
+    sup.runtime = CodexRuntime()
+    sup.cwd = server.history.session("a")["cwd"]
+    sup.claim_idle_stop = lambda stamp: SessionSupervisor.claim_idle_stop(sup, stamp)
+    server.idle_stops.preferences = Preferences(tmp_path / "idle.json")
+    monkeypatch.setattr("duckterm.idle_stops.process_tree_clear", AsyncMock(return_value=True))
+    return server, sup, calls
+
+
+def test_preferences_default_off_atomic_and_corrupt_fail_closed(tmp_path):
+    path = tmp_path / "prefs.json"
+    prefs = Preferences(path)
+    assert prefs.values == {}
+    prefs.save("a", True)
+    prefs.save("b", True)
+    prefs.save("a", False)
+    assert Preferences(path).values == {"a": False, "b": True}
+    path.write_text("{broken")
+    bad = Preferences(path)
+    assert bad.values == {} and bad.error
+    with pytest.raises(APIError):
+        bad.save("a", True)
+    assert path.read_text() == "{broken"
+
+
+def test_opt_in_deadline_exact_lifecycle_and_server_restart_grace(idle_rig):
+    server, sup, calls = idle_rig
+
+    async def run():
+        await hook(server)
+        assert not await server.idle_stops.check("a", now=0)
+        server.idle_stops.configure("a", {"enabled": True})
+        assert not await server.idle_stops.check("a", now=0)
+        assert not await server.idle_stops.check("a", now=IDLE_SECONDS - 1)
+        restarted = IdleStops(server)
+        restarted.preferences = server.idle_stops.preferences
+        assert not await restarted.check("a", now=IDLE_SECONDS + 10)
+        assert await server.idle_stops.check("a", now=IDLE_SECONDS)
+        assert calls == [("stop", "a")]
+        assert server.history.session("a")["state"] == "stopped"
+        assert server.history.session_id_for("a")
+        assert not sup._idle_stopping
+        assert not await server.idle_stops.check("a", now=IDLE_SECONDS * 2)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["input", "busy", "viewer", "disable", "approval", "background", "identity", "child", "draft"],
+)
+def test_activity_and_unverified_work_keep_running(idle_rig, monkeypatch, change):
+    server, sup, calls = idle_rig
+
+    async def run():
+        await hook(server)
+        server.idle_stops.configure("a", {"enabled": True})
+        await server.idle_stops.check("a", now=0)
+        if change == "input":
+            sup._last_input = 10
+        elif change == "busy":
+            server.history.set_state("a", "busy", now=3)
+        elif change == "viewer":
+            sup._byte_subs.add(object())
+        elif change == "disable":
+            server.idle_stops.configure("a", {"enabled": False})
+        elif change == "approval":
+            monkeypatch.setattr(
+                server.approvals, "pending", lambda: [SimpleNamespace(session_key="a")]
+            )
+        elif change == "background":
+            monkeypatch.setattr(
+                server.history, "background_tasks", lambda key: [{"status": "running"}]
+            )
+        elif change == "identity":
+            monkeypatch.setattr(
+                server.history,
+                "native_identity",
+                lambda key: {"status": "contested", "native_id": None},
+            )
+        elif change == "child":
+            monkeypatch.setattr(
+                "duckterm.idle_stops.process_tree_clear", AsyncMock(return_value=False)
+            )
+        else:
+            monkeypatch.setattr(server.restarts, "draft_free", AsyncMock(return_value=False))
+        assert not await server.idle_stops.check("a", now=IDLE_SECONDS)
+        assert calls == []
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("race", ["event", "input", "disable_reenable", "replacement"])
+def test_probes_cannot_stop_a_changed_session(idle_rig, monkeypatch, race):
+    server, sup, calls = idle_rig
+
+    async def probe(_):
+        if race == "event":
+            server.idle_stops.observe({"session_key": "a", "event_type": "PreToolUse"})
+        elif race == "input":
+            sup._last_input += 1
+        elif race == "disable_reenable":
+            server.idle_stops.configure("a", {"enabled": False})
+            server.idle_stops.configure("a", {"enabled": True})
+        else:
+            monkeypatch.setattr(server.orchestrator, "get", lambda key: object())
+        return True
+
+    monkeypatch.setattr("duckterm.idle_stops.process_tree_clear", probe)
+
+    async def run():
+        await hook(server)
+        server.idle_stops.configure("a", {"enabled": True})
+        await server.idle_stops.check("a", now=0)
+        assert not await server.idle_stops.check("a", now=IDLE_SECONDS)
+        assert calls == []
+
+    asyncio.run(run())
+
+
+def test_process_tree_unknown_children_or_cycles_fail_closed():
+    assert simple_process_tree("10 1 /bin/sh\n11 10 /bin/codex", 10, "codex")
+    assert not simple_process_tree("10 1 /bin/codex\n11 10 /bin/node", 10, "codex")
+    assert not simple_process_tree("10 11 /bin/sh\n11 10 /bin/codex", 10, "codex")
+    assert not simple_process_tree("10 1 /bin/bash", 10, "codex")
+    assert not simple_process_tree("malformed", 10, "codex")
+
+
+def test_claim_loses_to_input_queue_and_rejects_later_input(idle_rig):
+    _, sup, _ = idle_rig
+    sup._input_queue = asyncio.Queue()
+    sup._input_queue.put_nowait((b"x", None))
+    assert not sup.claim_idle_stop((0, 0))
+    sup._input_queue.get_nowait()
+    assert sup.claim_idle_stop((0, 0))
+    assert not SessionSupervisor._write_input(sup, "new task")
+    assert not SessionSupervisor._write_bytes(sup, b"x")
+    assert not sup.claim_idle_stop((0, 0))
+
+
+def test_api_is_owner_only_and_validates_values(idle_rig):
+    server, _, _ = idle_rig
+    headers = {"x-duckterm-token": server.token}
+
+    def request(method, body=None, auth=True):
+        return dispatch(
+            server,
+            method,
+            "/sessions/a/idle-stop",
+            headers if auth else {},
+            json.dumps(body).encode() if body is not None else b"",
+        )
+
+    assert request("POST", {"enabled": True}, auth=False)[0] == 401
+    assert request("POST", {"enabled": "yes"})[0] == 400
+    status, body = request("POST", {"enabled": True})
+    assert status == 200 and body["enabled"] is True and body["minutes"] == 30
+    assert request("GET")[1]["enabled"] is True
+
+
+def test_missing_transcript_never_stops(idle_rig, monkeypatch):
+    server, sup, calls = idle_rig
+    monkeypatch.setattr(sup.runtime, "can_resume_unambiguously", lambda **kw: False)
+
+    async def run():
+        await hook(server)
+        server.idle_stops.configure("a", {"enabled": True})
+        await server.idle_stops.check("a", now=0)
+        assert not await server.idle_stops.check("a", now=IDLE_SECONDS)
+        assert not calls
+
+    asyncio.run(run())
+
+
+def test_disable_still_requires_exact_resume(idle_rig, monkeypatch):
+    server, _, _ = idle_rig
+    server.idle_stops.configure("a", {"enabled": True})
+    server.idle_stops.configure("a", {"enabled": False})
+    resume = AsyncMock(return_value=(200, {}))
+    monkeypatch.setattr(server, "_resume_session_locked", resume)
+    asyncio.run(server._resume_session("a"))
+    resume.assert_awaited_once_with("a", exact=True)
+
+
+def test_http_input_arriving_during_probe_invalidates_stop(idle_rig, monkeypatch):
+    from tests.runtime.test_session_api import Writer
+
+    server, _, calls = idle_rig
+    queued = []
+    monkeypatch.setattr(server, "_input_locked", AsyncMock())
+
+    async def probe(_):
+        queued.append(asyncio.create_task(server._input(Writer(), "a", b'{"text":"hello"}')))
+        await asyncio.sleep(0)
+        return True
+
+    monkeypatch.setattr("duckterm.idle_stops.process_tree_clear", probe)
+
+    async def run():
+        await hook(server)
+        server.idle_stops.configure("a", {"enabled": True})
+        await server.idle_stops.check("a", now=0)
+        assert not await server.idle_stops.check("a", now=IDLE_SECONDS)
+        await asyncio.gather(*queued)
+        assert not calls
+
+    asyncio.run(run())
+
+
+def test_claim_does_not_block_event_loop_on_worker_write(idle_rig):
+    _, sup, _ = idle_rig
+    acquired, release = threading.Event(), threading.Event()
+
+    def hold():
+        with sup._write_lock:
+            acquired.set()
+            release.wait(5)
+
+    worker = threading.Thread(target=hold)
+    worker.start()
+    try:
+        assert acquired.wait(1)
+        assert not sup.claim_idle_stop((0, 0))
+    finally:
+        release.set()
+        worker.join(2)
+
+
+def test_idle_native_status_does_not_reset_deadline(idle_rig):
+    server, _, _ = idle_rig
+
+    async def run():
+        await hook(server)
+        server.idle_stops.configure("a", {"enabled": True})
+        await server.idle_stops.check("a", now=0)
+        server.idle_stops.observe(
+            {"event_type": "NativeStatus", "native_state": "idle", "session_key": "a"}
+        )
+        assert await server.idle_stops.check("a", now=IDLE_SECONDS)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("pending", ["subagent", "inbox", "restart", "archive", "checkpoint"])
+def test_other_pending_work_prevents_stop(idle_rig, monkeypatch, pending):
+    server, _, calls = idle_rig
+
+    async def run():
+        await hook(server)
+        server.idle_stops.configure("a", {"enabled": True})
+        await server.idle_stops.check("a", now=0)
+        if pending == "subagent":
+            server.history._conn.execute(
+                "INSERT INTO subagents (agent_id, session_key, state, started_at) "
+                "VALUES ('child', 'a', 'running', 1)"
+            )
+        elif pending == "inbox":
+            server.history._conn.execute(
+                "INSERT INTO session_questions (id, sender, recipient, sender_name, root, "
+                "question, status, created_at, expires_at, idempotency_key, content_hash) "
+                "VALUES ('q', 'b', 'a', 'b', 'test', 'question', 'accepted', 1, 0, 'key', 'hash')"
+            )
+        elif pending == "restart":
+            monkeypatch.setattr(server.restarts, "pending", lambda key: True)
+        elif pending == "archive":
+            monkeypatch.setattr(server.archives, "pending", lambda key: True)
+        else:
+            server.auto_checkpoints.running["a"] = asyncio.current_task()
+        assert not await server.idle_stops.check("a", now=IDLE_SECONDS)
+        assert not calls
+        server.auto_checkpoints.running.clear()
+
+    asyncio.run(run())
+
+
+def test_empty_opt_in_worker_cancels_cleanly(idle_rig, monkeypatch):
+    server, _, calls = idle_rig
+
+    async def run():
+        worker = asyncio.create_task(server.idle_stops.loop())
+        await asyncio.sleep(0)
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await worker
+        assert not calls
+
+    asyncio.run(run())
+
+
+def test_large_metadata_is_not_parsed_by_idle_worker(idle_rig, monkeypatch):
+    server, _, calls = idle_rig
+
+    async def run():
+        await hook(server)
+        server.idle_stops.configure("a", {"enabled": True})
+        await server.idle_stops.check("a", now=0)
+        server.history._conn.execute(
+            "UPDATE sessions SET restart_json=? WHERE session_key=?",
+            (json.dumps({"notes": "x" * (1024 * 1024 + 1)}), "a"),
+        )
+
+        def must_not_parse(_):
+            raise AssertionError("Oversized metadata should be refused before parsing")
+
+        monkeypatch.setattr(server.restarts, "pending", must_not_parse)
+        assert not await server.idle_stops.check("a", now=IDLE_SECONDS)
+        assert not calls
+
+    asyncio.run(run())
+
+
+def test_native_version_executable_requires_exact_path():
+    assert simple_process_tree(
+        "10 1 /local/claude/versions/2.1.8", 10, "claude-code", "/local/claude/versions/2.1.8"
+    )
+    assert not simple_process_tree(
+        "10 1 /other/2.1.8", 10, "claude-code", "/local/claude/versions/2.1.8"
+    )
