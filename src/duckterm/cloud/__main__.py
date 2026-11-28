@@ -3,7 +3,9 @@
 Configuration comes from the environment so the VM's unit file holds it:
 DUCKY_CLOUD_DB, DUCKY_CLOUD_URL (public https origin), GITHUB_CLIENT_ID,
 GITHUB_CLIENT_SECRET, DUCKY_CLOUD_CERT and DUCKY_CLOUD_KEY, and optionally
-DUCKY_CLOUD_PORT. DUCKY_CLOUD_PLAINTEXT=1 runs without TLS, for local tests only.
+DUCKY_CLOUD_PORT. Push notifications need APNS_KEY_FILE (the .p8 key), APNS_KEY_ID,
+APNS_TEAM_ID and APNS_TOPIC (the app's bundle id); without them a Mac's notify
+request gets 503. DUCKY_CLOUD_PLAINTEXT=1 runs without TLS, for local tests only.
 """
 
 import asyncio
@@ -12,6 +14,7 @@ import ssl
 from collections.abc import Mapping
 from pathlib import Path
 
+from duckterm.cloud.apns import APNs
 from duckterm.cloud.github import GitHub
 from duckterm.cloud.service import AccountService, serve
 from duckterm.cloud.store import Store
@@ -35,7 +38,17 @@ async def main() -> None:
     context = tls_context(os.environ)
     store = Store(Path(os.environ["DUCKY_CLOUD_DB"]))
     github = GitHub(os.environ["GITHUB_CLIENT_ID"], os.environ["GITHUB_CLIENT_SECRET"])
-    service = AccountService(store, github, os.environ["DUCKY_CLOUD_URL"])
+    apns = (
+        APNs(
+            Path(os.environ["APNS_KEY_FILE"]),
+            os.environ["APNS_KEY_ID"],
+            os.environ["APNS_TEAM_ID"],
+            os.environ["APNS_TOPIC"],
+        )
+        if os.environ.get("APNS_KEY_FILE")
+        else None
+    )
+    service = AccountService(store, github, os.environ["DUCKY_CLOUD_URL"], apns)
     port = int(os.environ.get("DUCKY_CLOUD_PORT", "8443"))
     listener = await serve(service, "0.0.0.0", port, context)  # noqa: S104 - public service
     async with listener:

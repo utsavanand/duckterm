@@ -189,3 +189,16 @@ def verify_ticket(directory: Path, ticket: str, host_id: str) -> dict[str, Any]:
     if account is None or "ticket_secret" not in account or account.get("host_id") != host_id:
         raise AccountError("This Mac isn't signed in to a DuckTerm account")
     return tickets.verify(base64.urlsafe_b64decode(account["ticket_secret"]), ticket, host_id)
+
+
+def notify(directory: Path, phones: list[str], kind: str, *, call: Fetch = fetch) -> None:
+    """Ask the service to push `kind` to these phones; nothing about the agent leaves the Mac."""
+    account = load(directory)
+    if account is None:
+        return
+    call(
+        "POST",
+        account["cloud_url"] + "/v1/notify",
+        {"phones": phones, "kind": kind},
+        {"Authorization": "Bearer " + account["session_token"]},
+    )

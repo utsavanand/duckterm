@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from duckterm.cloud import tickets
+from duckterm.cloud.apns import TEXT, APNs
 from duckterm.cloud.github import GitHub, GitHubError
 from duckterm.cloud.relay import Relay
 from duckterm.cloud.store import Store, TooManyDevices
@@ -31,6 +32,10 @@ REQUESTS_PER_MINUTE = 120
 SIGN_INS_PER_MINUTE = 10
 HEX32 = re.compile(r"[0-9a-f]{32}")
 HEX64 = re.compile(r"[0-9a-f]{64}")
+PUSH_TOKEN = re.compile(r"[0-9a-f]{64,200}")
+# Pushes are coalesced on the Mac; this only stops a runaway one.
+NOTIFIES_PER_MINUTE = 10
+NOTIFY_PHONES = 8
 BASE64URL = re.compile(r"[A-Za-z0-9_-]{43,128}")
 VERIFIER = re.compile(r"[A-Za-z0-9._~-]{43,128}")  # RFC 7636 section 4.1
 # The VM terminates TLS itself, so the socket's peer address is the client.
@@ -72,9 +77,12 @@ def _json(body: bytes, fields: set[str]) -> dict[str, Any]:
 
 
 class AccountService:
-    def __init__(self, store: Store, github: GitHub, public_url: str) -> None:
+    def __init__(
+        self, store: Store, github: GitHub, public_url: str, apns: APNs | None = None
+    ) -> None:
         self.store = store
         self.github = github
+        self.apns = apns
         self.public_url = public_url.rstrip("/")
         self.recent: defaultdict[tuple[str, str], deque[float]] = defaultdict(deque)
         self.open: Counter[str] = Counter()
@@ -128,6 +136,8 @@ class AccountService:
                 finally:
                     await asyncio.to_thread(self.github.revoke, token)
                 return self.signed_in(self.store.account(user.id, user.login), "mac", name)
+            if (method, path) == ("POST", "/v1/notify"):
+                return await self.notify(headers, body)
             return self.authenticated(method, path, headers, body)
         except Refused as exc:
             return exc.status, {"error": exc.reason}, {}
@@ -177,7 +187,7 @@ class AccountService:
             {},
         )
 
-    def authenticated(self, method: str, path: str, headers: dict[str, str], body: bytes) -> Reply:
+    def device(self, headers: dict[str, str]) -> dict[str, Any]:
         authorization = headers.get("authorization", "")
         device = (
             self.store.authenticate(authorization.removeprefix("Bearer "))
@@ -186,6 +196,41 @@ class AccountService:
         )
         if device is None:
             raise Refused(401, "signed_out")
+        return device
+
+    async def notify(self, headers: dict[str, str], body: bytes) -> Reply:
+        """A Mac asks for a push to the phones it has allowed; only the kind travels."""
+        device = self.device(headers)
+        if device["kind"] != "mac":
+            raise Refused(403, "mac_only")
+        request = _json(body, {"phones", "kind"})
+        phones, kind = request["phones"], request["kind"]
+        if (
+            kind not in TEXT
+            or not isinstance(phones, list)
+            or not 0 < len(phones) <= NOTIFY_PHONES
+            or not all(isinstance(phone, str) and HEX32.fullmatch(phone) for phone in phones)
+        ):
+            raise Refused(400, "invalid_request")
+        if self.apns is None:
+            raise Refused(503, "push_unavailable")
+        if self.limited(device["id"], "notify", NOTIFIES_PER_MINUTE):
+            raise Refused(429, "rate_limited")
+        rows = self.store.push_tokens(device["account_id"], phones)
+        # Side by side, so a few phones still fit well inside REQUEST_SECONDS.
+        outcomes = await asyncio.gather(
+            *(
+                asyncio.to_thread(self.apns.send, row["token"], row["environment"], kind)
+                for row in rows
+            )
+        )
+        for row, outcome in zip(rows, outcomes, strict=True):
+            if outcome == "gone":
+                self.store.forget_push_token(row["device_id"], row["token"])
+        return 200, {"sent": outcomes.count("sent")}, {}
+
+    def authenticated(self, method: str, path: str, headers: dict[str, str], body: bytes) -> Reply:
+        device = self.device(headers)
         account = device["account_id"]
         if (method, path) == ("GET", "/v1/me"):
             return (
@@ -219,6 +264,17 @@ class AccountService:
             )
             secret = self.store.register_mac(device["id"], request)
             return 200, {"ticket_secret": base64.urlsafe_b64encode(secret).decode()}, {}
+        if (method, path) == ("PUT", "/v1/push"):
+            if device["kind"] != "phone":
+                raise Refused(403, "phone_only")
+            request = _json(body, {"token", "environment"})
+            if not PUSH_TOKEN.fullmatch(str(request["token"])) or request["environment"] not in {
+                "development",
+                "production",
+            }:
+                raise Refused(400, "invalid_push_token")
+            self.store.set_push_token(device["id"], request["token"], request["environment"])
+            return 200, {"registered": True}, {}
         if (method, path) == ("GET", "/v1/macs"):
             return 200, {"macs": self.store.macs(account)}, {}
         if (method, path) == ("POST", "/v1/tickets"):
