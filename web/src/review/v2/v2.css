@@ -276,3 +276,33 @@
   .rv2-rrow .bd { grid-column: 1 / -1; }
   .rv2-tree { width: 220px; }
 }
+
+/* Opening a pull request: steps with times, then strips for cards still being
+   written and for new commits that arrived while a copy was on screen. */
+.rv2-loader { padding: 36px 22px; display: grid; gap: 18px; max-width: 640px; align-content: start; }
+.rv2-loader h3 { margin: 0; font: 500 15px var(--m-ui); }
+.rv2-loader h3 span { color: var(--m-muted); font-weight: 400; }
+.rv2-steps { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--m-soft); }
+.rv2-step { display: grid; grid-template-columns: 18px 1fr auto; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--m-soft); align-items: baseline; }
+.rv2-step-what { min-width: 0; }
+.rv2-step-detail { display: block; color: var(--m-muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.rv2-step-time { font: 400 11.5px var(--m-mono); color: var(--m-faint); white-space: nowrap; }
+.rv2-step.is-wait .rv2-step-name, .rv2-step.is-wait .rv2-step-detail { color: var(--m-faint); }
+.rv2-step.is-fail .rv2-step-detail { color: var(--m-bad); }
+.rv2-glyph { width: 10px; height: 10px; display: inline-block; position: relative; flex: none; }
+.rv2-glyph.is-wait { border: 1px solid var(--m-line); }
+.rv2-glyph.is-run { border: 1px solid var(--m-muted); animation: rv2-pulse 1s ease-in-out infinite; }
+.rv2-glyph.is-ok::before { content: ""; position: absolute; left: 2px; top: -1px; width: 4px; height: 8px; border: solid var(--m-ok); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.rv2-glyph.is-fail::before, .rv2-glyph.is-fail::after { content: ""; position: absolute; left: 4px; top: -1px; width: 1.5px; height: 11px; background: var(--m-bad); transform: rotate(45deg); }
+.rv2-glyph.is-fail::after { transform: rotate(-45deg); }
+@keyframes rv2-pulse { 50% { border-color: var(--m-fg); background: var(--m-soft); } }
+@media (prefers-reduced-motion: reduce) { .rv2-glyph.is-run { animation: none; background: var(--m-soft); } }
+.rv2-fresh { display: inline-flex; gap: 6px; align-items: center; font: 400 11px var(--m-mono); color: var(--m-faint); white-space: nowrap; margin-right: 4px; }
+.rv2-fresh.is-live { color: var(--m-muted); }
+.rv2-tabs button:disabled { opacity: 1; color: var(--m-faint); }
+.rv2-strip { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 7px 22px; border-bottom: 1px solid var(--m-line); background: var(--m-panel); font-size: 12.5px; color: var(--m-body); flex: none; }
+.rv2-strip.is-news { color: var(--m-fg); justify-content: space-between; }
+.rv2-bar { width: 120px; height: 2px; background: var(--m-soft); position: relative; }
+.rv2-bar i { position: absolute; inset: 0 auto 0 0; background: var(--m-muted); }
+@container (max-width: 640px) { .rv2-loader { padding: 24px 16px; } .rv2-strip { padding: 7px 16px; } }
+.rv2-loader .rv2-fixactions { justify-content: flex-start; }

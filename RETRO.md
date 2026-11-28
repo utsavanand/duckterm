@@ -1,3 +1,11 @@
+## 2026-11-28 — A spinner hides which wait is slow
+
+The review page showed "Loading 3…" and "Loading…" until every request had
+answered, so the owner saw a blank page for up to 10 s with no way to tell
+GitHub from git from the model. The page now lists its real requests as steps
+with their times, opens Files once the diff is in, and keeps every pull request
+it has shown, so going back to one is instant and refreshes behind the page.
+
 ## 2026-11-28 — A schema check on keys isn't a type check
 
 Review cards check model replies only for their top-level keys, so a design

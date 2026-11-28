@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, type DiffFile, type ReviewCard, type ReviewDiff, type ReviewHeader } from "../../api";
 import { StaticEdition } from "../../edition";
 import { ReviewWorkspace } from "../ReviewWorkspace";
+import { forgetOpenedReviews } from "./ReviewV2";
 
 vi.mock("../../api", () => ({ api: {
   reviewHeader: vi.fn(), reviewDiff: vi.fn(), markViewed: vi.fn(), reviewCards: vi.fn(), reviewChat: vi.fn(), reviewAsk: vi.fn(),
@@ -38,7 +39,7 @@ beforeEach(() => {
   vi.mocked(api.releases).mockResolvedValue({ releases: [], maps: {}, touched: [], shipped: null });
   localStorage.clear();
 });
-afterEach(() => { cleanup(); vi.resetAllMocks(); });
+afterEach(() => { cleanup(); vi.resetAllMocks(); forgetOpenedReviews(); });
 
 function open() {
   render(<StaticEdition features={["pr_review", "review_v2"]}><ReviewWorkspace repo={header.repo} target="9" onBack={vi.fn()} /></StaticEdition>);
@@ -191,4 +192,75 @@ it("collects line notes in the chat's My notes view", async () => {
   fireEvent.click(within(rail).getByRole("button", { name: "Remove" }));
   expect(within(rail).queryByText("cap the key length")).toBeNull();
   expect(screen.getByRole("button", { name: "My notes" })).toBeInTheDocument();
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void, reject!: (cause: Error) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+it("opens a pull request with named steps, then lands on Files while cards are written", async () => {
+  const head = deferred<ReviewHeader>(), changes = deferred<ReviewDiff>();
+  vi.mocked(api.reviewHeader).mockReturnValue(head.promise);
+  vi.mocked(api.reviewDiff).mockReturnValue(changes.promise);
+  vi.mocked(api.reviewCards).mockResolvedValue({ head_sha: "9fc926e2222", stale: false, running: true, cards: [release, { ...release, id: "intent", status: "pending" }] });
+  open();
+  const loader = screen.getByRole("status", { name: "Opening #9" });
+  const step = (name: string) => within(loader).getByText(name).closest("li")!;
+  expect(step("Pull request from GitHub")).toHaveClass("is-run");
+  expect(step("Diff against the base branch")).toHaveClass("is-wait");
+  expect(screen.getByRole("tab", { name: /Files/ })).toBeDisabled();
+  head.resolve(header);
+  expect(await within(loader).findByText("Diff against main")).toBeInTheDocument();
+  expect(step("Pull request from GitHub")).toHaveClass("is-ok");
+  expect(step("Diff against main")).toHaveClass("is-run");
+  changes.resolve(diff);
+  expect(await screen.findByRole("tab", { name: /Files/ })).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByRole("status", { name: "Opening #9" })).toBeNull();
+  expect(screen.getByText("Review cards 1 of 2")).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: /Map/ })).toHaveTextContent("1/2");
+});
+
+it("shows a pull request opened before at once, and says when it is up to date", async () => {
+  open();
+  expect(await screen.findByText(/Up to date/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: /Files/ }));
+  cleanup();
+  const head = deferred<ReviewHeader>();
+  vi.mocked(api.reviewHeader).mockReturnValue(head.promise);
+  open();
+  // No loader: the copy from the first visit is on screen while it refreshes.
+  expect(screen.queryByRole("status", { name: "Opening #9" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "#9 Verified AI connections" })).toBeInTheDocument();
+  expect(screen.getByText("Updating…")).toBeInTheDocument();
+  // It reopens on the tab that was open when the owner left.
+  expect(screen.getByRole("tab", { name: /Files/ })).toHaveAttribute("aria-selected", "true");
+  head.resolve(header);
+  expect(await screen.findByText(/Up to date/)).toBeInTheDocument();
+});
+
+it("names the step that failed and retries it", async () => {
+  vi.mocked(api.reviewHeader).mockRejectedValueOnce(new Error("GitHub did not answer: gh is signed out"));
+  open();
+  const loader = await screen.findByRole("status", { name: "Opening #9" });
+  const failed = (await within(loader).findByText("GitHub did not answer: gh is signed out")).closest("li")!;
+  expect(failed).toHaveClass("is-fail");
+  fireEvent.click(within(loader).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("tab", { name: /Map/ })).toBeEnabled();
+  expect(api.reviewHeader).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the copy on screen when the branch moved, until asked to show the new commits", async () => {
+  open();
+  expect(await screen.findByText(/Up to date/)).toBeInTheDocument();
+  cleanup();
+  const moved = { ...header, head_sha: "aaaa1111bbbb", commits: 2 };
+  vi.mocked(api.reviewHeader).mockResolvedValue(moved);
+  open();
+  const strip = await screen.findByText("New commits on this branch since you opened it");
+  expect(screen.getByText("head 9fc926e")).toBeInTheDocument();
+  fireEvent.click(within(strip.parentElement!).getByRole("button", { name: "Show them" }));
+  expect(await screen.findByText("head aaaa111")).toBeInTheDocument();
+  expect(screen.queryByText("New commits on this branch since you opened it")).toBeNull();
 });
