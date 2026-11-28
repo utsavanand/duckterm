@@ -4,6 +4,8 @@ import { authHeaders } from "./api";
 // `autopilot` development flag.
 
 export type TriggerType = "github-issue" | "github-pr" | "github-ci" | "jira-issue" | "slack-message" | "schedule";
+// github-issue: labels to watch (none means every issue); github-ci: the branch.
+export type TriggerSettings = { labels?: string[]; branch?: string };
 
 export interface AutopilotFlow {
   id: string;
@@ -23,7 +25,7 @@ export interface AutopilotEntry {
   workspace: string;
   repo: string;
   issue_repo?: string;
-  triggers: Partial<Record<TriggerType, { labels: string[] }>>;
+  triggers: Partial<Record<TriggerType, TriggerSettings>>;
   approvals: { spec_on_visible: boolean; keep_merge_approval: boolean };
   budget_m: number;
   max_runs: number;
@@ -44,7 +46,9 @@ export interface AutopilotRun {
   flow: string;
   repo: string;
   trigger: TriggerType;
-  item: { number?: number; title?: string; url?: string; started_by?: string | null };
+  item: { number?: number | null; title?: string; url?: string; started_by?: string | null; sha?: string };
+  // a CI fix's branch: where it starts and its pull request goes; "" for the default branch
+  base?: string;
   branch: string;
   state: "starting" | "running" | "waiting_gate" | "succeeded" | "merged" | "ended" | "rejected" | "needs_info" | "declined" | "failed" | "cancelled" | "interrupted";
   // After the pull request opens: waiting for CI, fixing it, at the merge gate, merging.
@@ -140,6 +144,8 @@ export interface AutopilotRunDetail extends AutopilotRun {
   gates: AutopilotGate[];
   loops: Record<string, number>;
   issue_body: string;
+  // a CI fix: the failed checks' log that started it
+  ci_log?: string;
   spec: string | null;
   changes: AutopilotChanges | null;
   sandbox?: string;
@@ -169,7 +175,7 @@ export interface AutopilotDraft {
   repo: string;
   // "" when issues come from repo itself
   issue_repo: string;
-  triggers: Partial<Record<TriggerType, { labels: string[] }>>;
+  triggers: Partial<Record<TriggerType, TriggerSettings>>;
   approvals: { spec_on_visible: boolean; keep_merge_approval: boolean };
   budget_m: number;
   max_runs: number;
@@ -214,7 +220,8 @@ export const autopilotApi = {
     call<{ issues: number[] }>("POST", `/api/autopilot/autopilots/${encodeURIComponent(id)}/backlog`, patch),
   remove: (id: string) => call<{ ok: boolean }>("DELETE", `/api/autopilot/autopilots/${encodeURIComponent(id)}`),
   run: (id: string) => call<AutopilotRunDetail>("GET", `/api/autopilot/runs/${encodeURIComponent(id)}`),
-  runOnce: (id: string, issue: number) =>
+  // issue is left out for a CI autopilot: it fixes its branch's newest failed commit
+  runOnce: (id: string, issue?: number) =>
     call<{ run_id: string }>("POST", `/api/autopilot/autopilots/${encodeURIComponent(id)}/run`, { issue }),
   cancel: (runId: string) => call<{ ok: boolean }>("POST", `/api/autopilot/runs/${encodeURIComponent(runId)}/cancel`, {}),
   // Run an ended run again from one of its steps; steps before it keep their outputs.

@@ -105,7 +105,10 @@ def start(autopilot: dict[str, Any], trigger: str, item: dict[str, Any]) -> str:
         "approvals": autopilot.get("approvals") or {},
         "test_command": autopilot.get("test_command") or "",
         "trigger": trigger,
-        "item": {k: item.get(k) for k in ("number", "title", "url", "started_by")},
+        "item": {k: item.get(k) for k in ("number", "title", "url", "started_by", "sha")},
+        # the branch the run starts from and its pull request goes into; the
+        # repository's default branch when empty
+        "base": str(item.get("branch") or "") if trigger == "github-ci" else "",
         "branch": f"autopilot/{run_id}",
         "state": "starting",
         "started_at": int(time.time() * 1000),
@@ -125,7 +128,7 @@ def _execute(meta: dict[str, Any], item: dict[str, Any]) -> None:
         if problems:
             raise RuntimeError("; ".join(problems))
         flow = catalog.find(meta["flow"])
-        dirs = prepare_github(meta["repo"], "", meta["branch"], root)
+        dirs = prepare_github(meta["repo"], meta.get("base") or "", meta["branch"], root)
         _update(root, base_sha=_git_out(dirs.project, "rev-parse", "HEAD"))
         kit = kit_manifest.load(flow.kit_path)
         # Codex reviews what Claude Code builds, so the kit goes in for both.
@@ -299,16 +302,27 @@ def _in_sandbox(
             box.destroy()
 
 
+# What triage chose when it ended the run: an issue's needs_info or decline,
+# a CI failure's flaky or outside (not a fault a change can fix).
+TRIAGE_ENDS = {
+    "needs_info": "needs_info",
+    "decline": "declined",
+    "flaky": "declined",
+    "outside": "declined",
+}
+
+
 def _triage(state: dict[str, Any]) -> tuple[str, str] | None:
-    """("needs_info" | "declined", why) when a finished run stopped at
-    triage, else None."""
+    """(state, why) when a finished run stopped at triage, else None."""
     if state.get("state") != "succeeded":
         return None
     triage = [a for a in state.get("attempts") or [] if a.get("step") == "triage"]
     choice = triage[-1].get("choice") if triage else None
-    if choice in ("needs_info", "decline"):
-        named = "needs_info" if choice == "needs_info" else "declined"
-        return named, str(triage[-1].get("reason") or "")
+    if choice in TRIAGE_ENDS:
+        reason = str(triage[-1].get("reason") or "")
+        if choice in ("flaky", "outside"):
+            reason = f"{'Flaky' if choice == 'flaky' else 'Not in the code'}: {reason}"
+        return TRIAGE_ENDS[choice], reason
     return None
 
 
@@ -371,6 +385,7 @@ def _publish(
             pr_title(meta, meta["item"]),
             pr_body(meta, meta["item"], project, state),
             token,
+            base=meta.get("base") or None,
         )
         _update(root, pr=pr)
         _announce(root, "pr")
@@ -592,19 +607,18 @@ def _deliver(root: Path) -> None:
     except KeyError:
         entry = {}
     hits = delivery.path_hits(files, entry.get("rules") or {})
-    reasons = delivery.merge_policy(
-        classification(project, receipt, step="spec"),
-        classification(project, receipt, step="security"),
-        hits,
-        any(g.get("step") == "spec-gate" for g in receipt.get("gates") or []),
-    )
-    gate = delivery.merge_gate(
-        reasons,
-        str(entry.get("auto_merge") or "shadow"),
-        int(entry.get("shadow_done") or 0),
-        head,
-        pr,
-    )
+    if meta["trigger"] == "github-ci":
+        # a CI fix has no spec to weigh it by: the owner merges every one
+        reasons, mode = ["you merge every CI fix"], "off"
+    else:
+        reasons = delivery.merge_policy(
+            classification(project, receipt, step="spec"),
+            classification(project, receipt, step="security"),
+            hits,
+            any(g.get("step") == "spec-gate" for g in receipt.get("gates") or []),
+        )
+        mode = str(entry.get("auto_merge") or "shadow")
+    gate = delivery.merge_gate(reasons, mode, int(entry.get("shadow_done") or 0), head, pr)
     _update(root, path_hits=hits, merge_reasons=reasons)
     if gate:
         _update(root, state="waiting_gate", stage="merge-gate", merge_gate=gate)
@@ -746,6 +760,8 @@ def issue_ref(meta: dict[str, Any], item: dict[str, Any]) -> str:
 
 
 def pr_title(meta: dict[str, Any], item: dict[str, Any]) -> str:
+    if meta.get("trigger") == "github-ci":
+        return f"Fix CI on {meta.get('base') or 'the default branch'} ({str(item.get('sha'))[:7]})"
     number, title = item.get("number"), str(item.get("title") or "").strip()
     head = f"Fix {issue_ref(meta, item)}: " if number else ""
     return (head + title)[:120] or "Autopilot change"
@@ -754,22 +770,29 @@ def pr_title(meta: dict[str, Any], item: dict[str, Any]) -> str:
 def pr_body(
     meta: dict[str, Any], item: dict[str, Any], project: Path, state: dict[str, Any]
 ) -> str:
-    """The spec the run wrote, a closing reference to the issue, and where it
-    came from."""
+    """The spec the run wrote (a CI fix's diagnosis), a closing reference to
+    the issue or the failed commit, and where it came from."""
     spec = spec_text(project, state)
     parts = [spec[:20000].strip()] if spec else []
     if item.get("number"):
         parts.append(f"Closes {issue_ref(meta, item)}.")
-    parts.append(
-        f"Opened by DuckTerm autopilot ({meta['flow']}, run {meta['id']}). It merges "
-        "after CI passes, and only with the owner's approval unless auto-merge is on."
-    )
+    if meta.get("trigger") == "github-ci":
+        parts.append(f"CI failed on {meta.get('base')} at {item.get('url')}.")
+        merges = "It merges after CI passes, with the owner's approval."
+    else:
+        merges = (
+            "It merges after CI passes, and only with the owner's approval unless "
+            "auto-merge is on."
+        )
+    parts.append(f"Opened by DuckTerm autopilot ({meta['flow']}, run {meta['id']}). {merges}")
     return "\n\n".join(parts)
 
 
 def spec_text(project: Path, state: dict[str, Any]) -> str | None:
-    """The newest spec the run wrote."""
+    """The newest spec the run wrote; for a CI fix, triage's diagnosis."""
     data = _newest_output(project, state, "spec", SPEC_CAP)
+    if data is None:
+        data = _newest_output(project, state, "cause", SPEC_CAP)
     return None if data is None else data.decode(errors="replace")
 
 
@@ -989,7 +1012,9 @@ def detail(run_id: str) -> dict[str, Any]:
         issue = json.loads(next(iter((receipt.get("inputs") or {}).values()), "") or "{}")
     except (TypeError, ValueError):
         issue = {}
-    meta["issue_body"] = str(issue.get("body") or "") if isinstance(issue, dict) else ""
+    issue = issue if isinstance(issue, dict) else {}
+    meta["issue_body"] = str(issue.get("body") or "")
+    meta["ci_log"] = str(issue.get("log") or "")
     meta["spec"] = spec_text(project, receipt) if receipt else None
     base = meta.get("base_sha") or _merge_base(project)
     meta["changes"] = changes(project, base) if base else None

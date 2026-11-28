@@ -118,11 +118,14 @@ def push(project: Path, repo: str, branch: str, token: str, base: str) -> None:
         raise RuntimeError(f"push to {repo} failed: {proc.stderr.strip()[-300:]}")
 
 
-def open_pull_request(repo: str, branch: str, title: str, body: str, token: str) -> dict[str, Any]:
-    """Open a pull request from the run branch into the default branch, or
-    return the one already open for it. It is not a draft: it merges only
-    after the run's merge policy, and a person's approval where that asks."""
-    base = _api(token, "GET", f"/repos/{repo}")["default_branch"]
+def open_pull_request(
+    repo: str, branch: str, title: str, body: str, token: str, base: str | None = None
+) -> dict[str, Any]:
+    """Open a pull request from the run branch into `base` (the default branch
+    when None), or return the one already open for it. It is not a draft: it
+    merges only after the run's merge policy, and a person's approval where
+    that asks."""
+    base = base or _api(token, "GET", f"/repos/{repo}")["default_branch"]
     try:
         made = _api(
             token,

@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from duckterm.autopilot import catalog, github_watch, store
+from duckterm.autopilot import catalog, github_ci, github_watch, store
 
 FLOW = "autopilot/issue-to-merge"
 
@@ -19,6 +19,7 @@ def test_built_in_flow_lists_the_triggers_it_declares() -> None:
         "jira-issue": "issue",
         "slack-message": "issue",
     }
+    assert catalog.find("autopilot/fix-failing-ci").triggers == {"github-ci": "failure"}
 
 
 def _kit(tmp_path: Path, flow: dict[str, Any]) -> Path:
@@ -304,3 +305,109 @@ def test_a_test_command_is_kept_and_one_that_cannot_be_split_is_refused(home: Pa
     assert entry["test_command"] == "pytest -q tests/unit"
     with pytest.raises(ValueError, match="unclosed quote"):
         store.create(_body(test_command="pytest -k 'broken"))
+
+
+CI_FLOW = "autopilot/fix-failing-ci"
+
+
+class FakeBranch:
+    """A branch's newest commit and CI's result on each commit."""
+
+    def __init__(self) -> None:
+        self.sha = "a" * 40
+        self.ci: dict[str, str] = {}
+        self.looked: list[str] = []
+
+    def __call__(self, path: str) -> Any:
+        if path == "/repos/o/r/branches/main":
+            return {"commit": {"sha": self.sha, "commit": {"message": "Bump kaho\n\nbody"}}}
+        return None
+
+    def checks(self, sha: str) -> tuple[str, str]:
+        self.looked.append(sha)
+        result = self.ci.get(sha, "pending")
+        return result, "## tests: failure" if result == "fail" else ""
+
+
+def _ci_poll(gh: FakeBranch, seen: Path) -> dict[str, Any] | None:
+    return github_ci.poll(gh, gh.checks, "o/r", "main", seen)
+
+
+def test_a_ci_autopilot_keeps_its_branch_and_refuses_a_bad_one(home: Path) -> None:
+    entry = store.create(_body(flow=CI_FLOW, triggers={"github-ci": {"branch": " main "}}))
+    assert entry["triggers"] == {"github-ci": {"branch": "main"}}
+    for bad in ("", "-main", "a..b", "main branch"):
+        with pytest.raises(ValueError, match="branch"):
+            store.create(_body(flow=CI_FLOW, triggers={"github-ci": {"branch": bad}}))
+    with pytest.raises(ValueError, match="cannot be started by github-issue"):
+        store.create(_body(flow=CI_FLOW))
+
+
+def test_turning_on_never_fixes_a_failure_already_on_the_branch(tmp_path: Path) -> None:
+    gh, seen = FakeBranch(), tmp_path / "seen.json"
+    gh.ci[gh.sha] = "fail"
+    assert _ci_poll(gh, seen) is None
+    assert _ci_poll(gh, seen) is None
+    assert gh.looked == []  # the recorded commit is never looked at again
+
+
+def test_a_new_commit_that_fails_starts_one_run_once_its_ci_has_finished(tmp_path: Path) -> None:
+    gh, seen = FakeBranch(), tmp_path / "seen.json"
+    _ci_poll(gh, seen)
+    gh.sha = "b" * 40
+    assert _ci_poll(gh, seen) is None  # still running: look again next time
+    gh.ci[gh.sha] = "fail"
+    failure = _ci_poll(gh, seen)
+    assert failure is not None
+    assert {k: failure[k] for k in ("title", "branch", "sha", "log", "url")} == {
+        "title": "CI failed on main: Bump kaho",
+        "branch": "main",
+        "sha": "b" * 40,
+        "log": "## tests: failure",
+        "url": f"https://github.com/o/r/commit/{'b' * 40}",
+    }
+    assert _ci_poll(gh, seen) is None
+    gh.sha = "c" * 40
+    gh.ci[gh.sha] = "pass"
+    assert _ci_poll(gh, seen) is None
+    assert gh.looked == ["b" * 40, "b" * 40, "c" * 40]
+
+
+def test_run_once_fixes_the_branch_only_when_its_newest_commit_failed(tmp_path: Path) -> None:
+    gh, seen = FakeBranch(), tmp_path / "seen.json"
+    _ci_poll(gh, seen)
+    gh.ci[gh.sha] = "pass"
+    with pytest.raises(ValueError, match="CI on main passed at aaaaaaa"):
+        github_ci.current(gh, gh.checks, "o/r", "main", seen)
+    gh.sha = "b" * 40
+    gh.ci[gh.sha] = "fail"
+    assert github_ci.current(gh, gh.checks, "o/r", "main", seen)["sha"] == "b" * 40
+    assert _ci_poll(gh, seen) is None  # the poll does not fix it a second time
+    with pytest.raises(ValueError, match="no branch dev"):
+        github_ci.current(gh, gh.checks, "o/r", "dev", seen)
+
+
+def test_the_ci_trigger_waits_while_a_fix_is_open(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from duckterm import github_projects
+    from duckterm.autopilot import api, runs
+
+    gh = FakeBranch()
+    entry = store.create(_body(flow=CI_FLOW, triggers={"github-ci": {"branch": "main"}}))
+    started: list[dict[str, Any]] = []
+    monkeypatch.setattr(github_projects, "local_token", lambda: ("t", {}))
+    monkeypatch.setattr(github_watch, "api", lambda token: gh)
+    monkeypatch.setattr(api, "_checks", lambda repo, token: gh.checks)
+    monkeypatch.setattr(runs, "start", lambda e, trigger, item: started.append(item) or "r")
+    api.tick()
+    gh.sha = "b" * 40
+    gh.ci[gh.sha] = "fail"
+    meta = {"id": "r0", "autopilot": entry["id"], "state": "waiting_gate", "started_at": 1}
+    runs._write_meta(runs.runs_root() / "r0", meta)
+    api.tick()
+    assert started == [] and gh.looked == []
+    runs._write_meta(runs.runs_root() / "r0", {**meta, "state": "ended"})
+    api.tick()
+    assert [f["sha"] for f in started] == ["b" * 40]
+    assert api._watch[entry["id"]] == {"checked_at": api._watch[entry["id"]]["checked_at"]}

@@ -90,6 +90,33 @@ def test_a_pull_request_for_an_issue_in_another_repository_names_that_repository
     assert runs.pr_title(same, item) == "Fix #7: Card is blank"
 
 
+def test_a_ci_fix_goes_into_the_branch_that_failed_and_names_the_failed_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "cause.md").write_text("# Cause\nkaho.py says 2.4.7.")
+    sha = "b" * 40
+    meta = {"id": "r1", "flow": "autopilot/fix-failing-ci", "trigger": "github-ci", "base": "dev"}
+    item = {"number": None, "sha": sha, "url": f"https://github.com/o/r/commit/{sha}"}
+    state = {"attempts": [{"step": "triage", "outputs": {"cause": {"path": "cause.md"}}}]}
+    body = runs.pr_body(meta, item, tmp_path, state)
+    assert body.startswith("# Cause\nkaho.py says 2.4.7.")
+    assert f"CI failed on dev at https://github.com/o/r/commit/{sha}." in body
+    assert "Closes" not in body and "auto-merge" not in body
+    assert runs.pr_title(meta, item) == "Fix CI on dev (bbbbbbb)"
+    posted: list[Any] = []
+
+    def api(token: str, method: str, path: str, body: Any = None) -> Any:
+        assert path != "/repos/o/r", "asked for the default branch"
+        posted.append(body)
+        return {"number": 9, "html_url": "u"}
+
+    monkeypatch.setattr(github_push, "_api", api)
+    assert (
+        github_push.open_pull_request("o/r", BRANCH, "t", "b", "tok", base="dev")["base"] == "dev"
+    )
+    assert posted[0]["base"] == "dev"
+
+
 def test_a_run_that_changed_nothing_opens_no_pull_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

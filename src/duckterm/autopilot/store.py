@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from duckterm.autopilot import catalog
+from duckterm.autopilot import catalog, github_ci
 from duckterm.github_projects import repository_name
 from duckterm.helpers import instance
 
@@ -127,6 +127,12 @@ def validated(body: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
         if kind not in catalog.BUILT:
             raise ValueError(f"The {kind} trigger is not available yet")
         settings = settings if isinstance(settings, dict) else {}
+        if kind == "github-ci":
+            branch = str(settings.get("branch") or "").strip()
+            if not github_ci.BRANCH.fullmatch(branch):
+                raise ValueError("Name the branch whose CI failures to fix")
+            triggers[kind] = {"branch": branch}
+            continue
         labels = settings.get("labels") or []
         if not isinstance(labels, list) or len(labels) > MAX_LABELS:
             raise ValueError(f"Use at most {MAX_LABELS} labels")

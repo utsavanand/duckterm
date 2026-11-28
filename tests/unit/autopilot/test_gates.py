@@ -64,8 +64,9 @@ class _Steps(runner.Executor):
         self.prompts.append(" ".join(argv))
         out = Path(cwd) / env["SKILL_KIT_OUTPUT_DIR"]
         structured: dict[str, Any] = {"status": "done"}
-        if step == "triage":
+        if step == "triage":  # an issue's triage, or a CI failure's
             (out / "questions.md").write_text("Ready: the row and its toggle are named.\n")
+            (out / "cause.md").write_text("The version check reads kaho.py.\n")
             structured["verdict"] = self.triage
         if step == "spec":
             (out / "spec.md").write_text(
@@ -594,3 +595,66 @@ def test_a_steps_transcript_lists_what_it_ran(published: list[str]) -> None:
     assert seen["events"] == [{"kind": "tool", "name": "Bash", "text": "run spec", "error": False}]
     with pytest.raises(ValueError):
         runs.transcript(run_id, {"step": "../x", "attempt": 1})
+
+
+FAILURE = {
+    "number": None,
+    "title": "CI failed on main: Bump kaho",
+    "url": "https://github.com/o/r/commit/" + "b" * 40,
+    "started_by": None,
+    "branch": "main",
+    "sha": "b" * 40,
+    "log": "## tests: failure\nversion mismatch: kaho.py says 2.4.7",
+}
+
+
+def _ci_autopilot() -> dict[str, Any]:
+    return store.create(
+        {
+            "flow": "autopilot/fix-failing-ci",
+            "repo": "o/r",
+            "triggers": {"github-ci": {"branch": "main"}},
+        }
+    )
+
+
+def test_a_ci_failure_is_fixed_reviewed_and_always_waits_for_the_owner_to_merge(
+    merging: _GitHub,
+) -> None:
+    _Steps.triage = "fix"
+    entry = _ci_autopilot()
+    # even an autopilot allowed to merge alone asks for a CI fix
+    store.set_shadow(entry["id"], 10)
+    store.update(entry["id"], {"auto_merge": "on"})
+    run = runs.get(runs.start(entry, "github-ci", FAILURE))
+    assert run["state"] == "waiting_gate"
+    assert run["base"] == "main" and run["item"]["sha"] == "b" * 40
+    assert _Steps.calls[:2] == ["triage", "build"]
+    assert sorted(_Steps.calls[2:]) == ["qa", "security"]
+    build = _Steps.prompts[1]
+    assert "kaho.py says 2.4.7" in build and "cause.md" in build
+    gate = run["gate"]
+    assert (gate["step"], gate["why"], gate["shadow"]) == (
+        "merge-gate",
+        "you merge every CI fix",
+        False,
+    )
+    assert runs.detail(run["id"])["ci_log"] == FAILURE["log"]
+    assert runs.detail(run["id"])["spec"] == "The version check reads kaho.py.\n"
+    assert _comments == []  # there is no issue to post on
+    _approve(run["id"])
+    assert runs.get(run["id"])["state"] == "merged"
+    assert store.get(entry["id"])["shadow_done"] == 10  # CI fixes never count
+
+
+@pytest.mark.parametrize(
+    ("choice", "said"), [("flaky", "Flaky: "), ("outside", "Not in the code: ")]
+)
+def test_a_failure_the_code_did_not_cause_ends_without_a_fix(
+    published: list[str], choice: str, said: str
+) -> None:
+    _Steps.triage = choice
+    run = runs.get(runs.start(_ci_autopilot(), "github-ci", FAILURE))
+    assert run["state"] == "declined" and run["outcome"].startswith(said)
+    assert _Steps.calls == ["triage"]
+    assert published == []

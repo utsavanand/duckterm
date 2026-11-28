@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from duckterm import github_projects
-from duckterm.autopilot import catalog, github_watch, runs, store
+from duckterm.autopilot import catalog, github_ci, github_push, github_watch, runs, store
 
 POLL_SECONDS = 120
 # Per autopilot: when the GitHub watcher last looked, and what went wrong.
@@ -87,8 +87,9 @@ def _watched(entry: dict[str, Any]) -> tuple[str, list[str]] | None:
     return None if trigger is None else (store.issue_repo(entry), trigger["labels"])
 
 
-def _seen(autopilot_id: str) -> Path:
-    return store.root() / "seen" / f"{autopilot_id}.json"
+def _seen(autopilot_id: str, trigger: str = "github-issue") -> Path:
+    name = autopilot_id if trigger == "github-issue" else f"{autopilot_id}-{trigger}"
+    return store.root() / "seen" / f"{name}.json"
 
 
 def _github() -> github_watch.Get:
@@ -111,8 +112,21 @@ def delete(autopilot_id: str) -> None:
 
 
 def run_once(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
-    """Start a run for one issue now, whatever its labels."""
+    """Start a run for one issue now, whatever its labels; or, for a CI
+    autopilot, for the failure on its branch's newest commit."""
     entry = store.get(autopilot_id)
+    if "github-ci" in entry["triggers"]:
+        if _fixing(entry["id"]):
+            raise ValueError("A run is already fixing CI for this autopilot")
+        token, _ = github_projects.local_token()
+        failure = github_ci.current(
+            _github(),
+            _checks(entry["repo"], token),
+            entry["repo"],
+            entry["triggers"]["github-ci"]["branch"],
+            _seen(entry["id"], "github-ci"),
+        )
+        return {"run_id": runs.start(entry, "github-ci", failure)}
     try:
         number = int(body.get("issue") or 0)
     except (TypeError, ValueError):
@@ -161,8 +175,8 @@ def summary() -> dict[str, Any]:
 
 
 def tick() -> None:
-    """One pass of the GitHub issues trigger over every autopilot that is on."""
-    entries = [e for e in store.load() if e["on"] and "github-issue" in e["triggers"]]
+    """One pass of the GitHub triggers over every autopilot that is on."""
+    entries = [e for e in store.load() if e["on"] and catalog.BUILT & set(e["triggers"])]
     if not entries:
         return
     try:
@@ -173,24 +187,54 @@ def tick() -> None:
         return
     get = github_watch.api(token)
     for entry in entries:
-        room = entry["max_runs"] - runs.active(entry["id"])
         try:
-            ready = github_watch.poll(
-                get,
-                store.issue_repo(entry),
-                entry["triggers"]["github-issue"]["labels"],
-                _seen(entry["id"]),
-                max(0, room),
-            )
-            for item in ready:
-                runs.start(entry, "github-issue", item)
-            labels = entry["triggers"]["github-issue"]["labels"]
-            if labels:
-                still = github_watch.labelled(get, store.issue_repo(entry), labels)
-                runs.cancel_unlabelled(entry["id"], still)
+            if "github-issue" in entry["triggers"]:
+                _tick_issues(get, entry)
+            if "github-ci" in entry["triggers"]:
+                _tick_ci(get, token, entry)
             _watch[entry["id"]] = {"checked_at": _now()}
         except Exception as exc:  # noqa: BLE001 — one repository's failure must not stop the rest
             _watch[entry["id"]] = {"checked_at": _now(), "error": str(exc)[:300]}
+
+
+def _tick_issues(get: github_watch.Get, entry: dict[str, Any]) -> None:
+    room = entry["max_runs"] - runs.active(entry["id"])
+    labels = entry["triggers"]["github-issue"]["labels"]
+    ready = github_watch.poll(
+        get, store.issue_repo(entry), labels, _seen(entry["id"]), max(0, room)
+    )
+    for item in ready:
+        runs.start(entry, "github-issue", item)
+    if labels:
+        still = github_watch.labelled(get, store.issue_repo(entry), labels)
+        runs.cancel_unlabelled(entry["id"], still)
+
+
+def _tick_ci(get: github_watch.Get, token: str, entry: dict[str, Any]) -> None:
+    # One fix at a time: a new commit that still fails while a fix is open
+    # would start a second fix for the same cause.
+    if _fixing(entry["id"]):
+        return
+    failure = github_ci.poll(
+        get,
+        _checks(entry["repo"], token),
+        entry["repo"],
+        entry["triggers"]["github-ci"]["branch"],
+        _seen(entry["id"], "github-ci"),
+    )
+    if failure:
+        runs.start(entry, "github-ci", failure)
+
+
+def _fixing(autopilot_id: str) -> bool:
+    return any(
+        r["autopilot"] == autopilot_id and r["state"] in (*runs.ACTIVE, "waiting_gate")
+        for r in runs.list_runs()
+    )
+
+
+def _checks(repo: str, token: str) -> github_ci.Checks:
+    return lambda sha: github_push.checks(repo, sha, token)
 
 
 def repositories() -> list[str]:
