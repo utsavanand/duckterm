@@ -1,3 +1,7 @@
+## 2026-11-28 — Verify Focus toolbar controls at narrow widths
+
+Adding navigation and search made the fixed-width Focus toolbar overflow at 390px, hiding Search and the return action. Laptop-only checks missed it. Wrap the toolbar below 600px, remove its spacer, and let an open search use a full row. Browser regressions must require the complete search and return buttons, input, and results panel to stay in the viewport in both themes, then exercise returning to Sessions.
+
 ## 2026-11-28 — Session shortcuts need visible state and reversible navigation
 
 Tiny status dots and a ten-pin cap made a larger fleet hard to follow. Increase both server and picker limits together, use the existing effective activity state for animated working/waiting indicators, and honor reduced motion. Focus search must find folders and unpinned sessions without changing pin membership or rebuilding the saved layout. Back records explicit visits rather than automatic selection updates and skips removed entries. Verify the thirty-pin race boundary, retained terminal drafts, search dismissal and host-qualified history with real browser workflows.

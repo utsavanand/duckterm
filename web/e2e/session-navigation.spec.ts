@@ -77,3 +77,36 @@ test("session Back and Forward preserve drafts; Focus search reveals an unpinned
     for (const key of keys) await apiDelete(`/sessions/${key}`);
   }
 });
+
+for (const theme of ["dark", "light"] as const) test(`Focus controls stay reachable at phone width in ${theme}`, async ({ page }) => {
+  const keys: string[] = [];
+  try {
+    for (let i = 0; i < 3; i++) {
+      const key = `narrow-focus-${theme}-${Date.now()}-${i}`; keys.push(key);
+      await seedSession(key, { name: `Narrow Focus ${i}`, group: "Narrow workspace" });
+      expect((await api(`/sessions/${key}/focus-pin`, { method: "PUT", body: JSON.stringify({ pinned: true }) })).ok).toBe(true);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(value => localStorage.setItem("rd-theme", value), theme);
+    await page.goto(base());
+    await page.getByRole("button", { name: "Focus · 3", exact: true }).click();
+    const search = page.getByRole("button", { name: "Search Focus sessions" });
+    const exit = page.getByRole("button", { name: "← Sessions (esc)", exact: true });
+    await expect(search).toBeInViewport({ ratio: 1 });
+    await expect(exit).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: `/tmp/focus-narrow-${theme}-closed.png` });
+    await search.click();
+    const input = page.getByRole("searchbox", { name: "Search sessions and folders" });
+    await input.fill("Narrow workspace");
+    await expect(input).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".rd-focus-search-results")).toBeInViewport({ ratio: 1 });
+    await expect(exit).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: `/tmp/focus-narrow-${theme}-search.png` });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.keyboard.press("Escape");
+    await exit.click();
+    await expect(page.locator(".rd-grid")).toHaveCount(0);
+  } finally {
+    for (const key of keys) await apiDelete(`/sessions/${key}`);
+  }
+});

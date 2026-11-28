@@ -27,3 +27,12 @@
 .rd-grid-bar:has(.rd-focus-search) .rd-grid-hint { display:none; }
 .rd-grid-tile-head .rd-activity-badge { width:30px; height:30px; }
 @media(max-width:900px) { .rd-grid-bar:has(.rd-focus-search.open) .rd-grid-cols { display:none; } .rd-focus-search.open { margin-left:auto; } .rd-focus-search input { width:170px; } .rd-session-back { max-width:130px; } }
+
+@media(max-width:600px) {
+  .rd-grid-bar:has(.rd-focus-search) { flex-wrap:wrap; gap:8px; }
+  .rd-grid-bar:has(.rd-focus-search) .rd-grid-title { white-space:nowrap; }
+  .rd-grid-bar:has(.rd-focus-search) .rd-spacer { display:none; }
+  .rd-focus-search.open { flex-basis:100%; }
+  .rd-focus-search.open input { flex:1; min-width:0; max-width:none; }
+  .rd-focus-search-results { left:0; right:auto; }
+}
