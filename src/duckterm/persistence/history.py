@@ -31,7 +31,7 @@ from duckterm.runtimes.base import AT_REST_STATES, SessionState
 
 Event = dict[str, Any]
 
-SESSION_PIN_LIMIT = 10
+SESSION_PIN_LIMIT = 30
 
 # Bump when the schema shape changes (a new column, a table rebuild). Stamped
 # into the DB's PRAGMA user_version after migrating. A server refuses to open a
