@@ -222,7 +222,7 @@ function waitingRun() {
   overview.runs.unshift({ id: "r3", autopilot: "ap-1", autopilot_name: "duckterm issues", workspace: "Team", flow: "autopilot/issue-to-merge",
     repo: "o/duckterm", trigger: "github-issue", item: { number: 43, title: "Row stuck" }, branch: "autopilot/r3", state: "waiting_gate",
     started_at: Date.now(), classification: { surfaces: ["server"], security: { level: "touches", areas: ["auth"] }, ai: "deterministic", data: "none" },
-    gate: { step: "spec-gate", question: "Approve the fix spec?", choices: ["approve", "revise", "reject"], shown: "# Fix",
+    gate: { step: "spec-gate", question: "Approve the fix spec?", choices: ["approve", "revise", "reject"], shown: "# Fix", shown_sha256: "5eb1",
       why: "security touches auth", asked_at: Date.now() - 12 * 60_000 } });
 }
 
@@ -235,7 +235,7 @@ it("a spec waiting for approval says why the policy asked, and approving answers
   expect(within(card).getByText("security")).toHaveClass("ap-risk-sec");
   expect(within(card).getByText("waiting 12 min")).toBeInTheDocument();
   await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Approve" })); });
-  expect(sent.find(r => r.method === "POST")).toEqual({ method: "POST", path: "/api/autopilot/runs/r3/gate", body: { step: "spec-gate", answer: "approve" } });
+  expect(sent.find(r => r.method === "POST")).toEqual({ method: "POST", path: "/api/autopilot/runs/r3/gate", body: { step: "spec-gate", answer: "approve", shown_sha256: "5eb1" } });
 });
 
 it("rejecting a spec sends it back with the note, or ends the run", async () => {
@@ -247,7 +247,7 @@ it("rejecting a spec sends it back with the note, or ends the run", async () => 
   expect(send).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Note for the spec step"), { target: { value: "Keep the cap." } });
   await act(async () => { fireEvent.click(send); });
-  expect(sent.filter(r => r.method === "POST").map(r => r.body)).toEqual([{ step: "spec-gate", answer: "revise", note: "Keep the cap." }]);
+  expect(sent.filter(r => r.method === "POST").map(r => r.body)).toEqual([{ step: "spec-gate", answer: "revise", note: "Keep the cap.", shown_sha256: "5eb1" }]);
 });
 
 it("Read spec opens the run on its Spec tab", async () => {

@@ -244,7 +244,7 @@ function GateActions({ run, onAnswered, onRead }: {
     setBusy(true);
     setError("");
     try {
-      await autopilotApi.answer(run.id, gate.step, choice, note);
+      await autopilotApi.answer(run.id, gate.step, choice, note, gate.shown_sha256);
       setRejecting(false);
       await onAnswered();
     } catch (e) {

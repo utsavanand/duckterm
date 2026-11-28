@@ -6,6 +6,7 @@ runner's own receipt is `repo/.duckterm/runs/<runner-id>/run.json`. The list
 reads those files; there is no table (spec §7.3).
 """
 
+import hashlib
 import json
 import os
 import stat
@@ -154,6 +155,8 @@ def answer(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(
                 f"The run waits at {gate['step']} for one of: {', '.join(gate['choices'])}"
             )
+        if gate["shown"] and body.get("shown_sha256") != gate["shown_sha256"]:
+            raise ValueError("What this gate shows changed since you read it; read it again")
         # Only the owner reaches this API today; `by` is where a person's
         # name goes once runs are shared (people-and-projects spec).
         meta.setdefault("answers", []).append(
@@ -557,6 +560,9 @@ def pending_gate(root: Path, receipt: dict[str, Any] | None = None) -> dict[str,
         "question": g.get("question") or "",
         "choices": g["choices"],
         "shown": shown,
+        # an answer echoes this, so one given to an earlier spec cannot
+        # approve a rewritten one
+        "shown_sha256": hashlib.sha256(shown.encode()).hexdigest(),
         "why": str(policy[-1].get("reason") or "") if policy else "",
         "asked_at": int(g.get("asked_at") or 0) * 1000,
     }
