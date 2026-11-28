@@ -56,14 +56,34 @@ def subscription_token() -> str | None:
     return proc.stdout.strip() or None if proc.returncode == 0 else None
 
 
+AUTH_CAP = 64_000
+
+
 def chatgpt_login() -> tuple[str, str] | None:
     """Codex's ChatGPT sign-in on this Mac (access token, account id), which
     the gateway uses for Codex steps. Codex refreshes it whenever it runs
     here; None when Codex is not signed in with ChatGPT."""
     path = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "auth.json"
+    # only the owner's own regular file: not a link to something else, not one
+    # another user could have written
     try:
-        tokens = json.loads(path.read_text()).get("tokens") or {}
-    except (OSError, ValueError, AttributeError):
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as f:
+        info = os.fstat(f.fileno())
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+        ):
+            return None
+        raw = f.read(AUTH_CAP + 1)
+    if len(raw) > AUTH_CAP:
+        return None
+    try:
+        tokens = json.loads(raw).get("tokens") or {}
+    except (ValueError, AttributeError):
         return None
     token, account = tokens.get("access_token"), tokens.get("account_id")
     return (str(token), str(account)) if token and account else None
