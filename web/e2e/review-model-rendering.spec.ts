@@ -47,12 +47,15 @@ for(const modern of [false,true]) test(`model rendering ${modern ? "v2" : "legac
     await page.route('https://qa-render.invalid/**',async route=>{remote.push(route.request().url());await route.abort();});
     await page.route('**/edition',async route=>{const r=await route.fetch(),d=await r.json();d.features=d.features.filter((f:string)=>f!=='review_v2');if(modern)d.features.push('review_v2');await route.fulfill({response:r,json:d});});
     const prose=(where:string)=>`**Bold proof** and \`code proof\` with [link proof](https://example.invalid/docs).\n\n- first item\n- second item\n\n![ordinary image](https://qa-render.invalid/${where}/markdown)\n\n<img src="https://qa-render.invalid/${where}/html"><input type="image" src="https://qa-render.invalid/${where}/input"><p style="background:url(https://qa-render.invalid/${where}/style)">kept text</p><form action="https://qa-render.invalid/${where}/form"><button formaction="https://qa-render.invalid/${where}/button">b</button></form><math><mglyph src="https://qa-render.invalid/${where}/mglyph"></mglyph></math>\n\n\`\`\`mermaid\n%%{init: {"themeCSS": ".node rect{fill:url(https://qa-render.invalid/${where}/mermaid)}"}}%%\ngraph LR\n  A --> B\n\`\`\``;
+    // Security on #509: mermaid fetches label images and node images while it
+    // renders, before the SVG can be checked, so these must never reach it.
+    const hostileDiagram=`graph LR\n  A["<img srcset='https://qa-render.invalid/intent/srcset 1x'><img src='https://qa-render.invalid/intent/label'>"] --> B@{ img: "https://qa-render.invalid/intent/node", h: 60 }\n  C["#lt;img src='https://qa-render.invalid/intent/entity'#gt;"] --> A`;
     const exchange=(where:string)=>({q:'Synthetic question',a:prose(where),citations:[],hunk:null,files:[],at:1});
     await page.route(`**${reviewPath}/chat`,route=>route.fulfill({json:{messages:[exchange('chat')],suggestions:[]}}));
     await page.route(`**${reviewPath}/ask`,route=>route.fulfill({json:exchange('line')}));
     await page.route(`**${reviewPath}/cards`,route=>route.fulfill({json:{head_sha:'synthetic',stale:false,running:false,cards:[
-      {id:'intent',number:1,title:'Intent',status:'ready',data:{summary:prose('intent'),claims:[],unclaimed:[],diagram:`%%{init: {"themeCSS": ".node rect{fill:url(https://qa-render.invalid/intent/diagram)}"}}%%\ngraph LR\n  A --> B`,verdict:'QA'}},
-      {id:'blast',number:8,title:'Blast',status:'ready',data:{symbols:[],diagram:'',index:{base_files:1,head_files:1},limits:'',consequence:prose('blast'),risks:[],model_status:'ready',verdict:'QA'}},
+      {id:'intent',number:1,title:'Intent',status:'ready',data:{summary:prose('intent'),claims:[],unclaimed:[],diagram:hostileDiagram,verdict:'QA'}},
+      {id:'blast',number:8,title:'Blast',status:'ready',data:{symbols:[],diagram:'graph LR\n  A["readinessRows"] --> B["Boards.tsx"]',index:{base_files:1,head_files:1},limits:'',consequence:prose('blast'),risks:[],model_status:'ready',verdict:'QA'}},
       {id:'author',number:10,title:'Author',status:'ready',data:{trajectory:prose('trajectory'),verification:prose('verification'),events:[],turns:1,commits:1,pushes:0,verification_runs:[],abandoned_commands:[],owner_decisions:[],session:{key,name:'Synthetic',runtime:'generic'},model_status:'ready',verdict:'QA'}}
     ]}}));
     await page.goto(base());await expandFolder(page,folder);await page.locator('.rd-row-name',{hasText:'pr-list-agent'}).click();await page.getByRole('button',{name:'PRs',exact:true}).click();
@@ -66,6 +69,8 @@ for(const modern of [false,true]) test(`model rendering ${modern ? "v2" : "legac
     }else{
       await workspace.getByRole('tab',{name:'Review',exact:true}).click();
       for(const title of ['Intent','Blast','Author']){await workspace.getByRole('tab',{name:new RegExp(title)}).click();const boxes=workspace.locator('.rd-card-prose');for(let i=0;i<await boxes.count();i++)await formatting(boxes.nth(i));}
+      // An ordinary diagram still renders, so the SVG allowlist accepts real mermaid output.
+      await workspace.getByRole('tab',{name:/Blast/}).click();await expect(workspace.locator('.rd-mermaid-svg svg')).toBeVisible();
     }
     await page.waitForTimeout(150);
     expect(remote,'Model text must cause no remote resource requests').toEqual([]);

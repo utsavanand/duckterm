@@ -3,24 +3,43 @@ import { useEffect, type RefObject } from "react";
 let sequence = 0;
 
 // Review diagrams are written by a model reading a diff, or built from symbol
-// names in it, so a prompt injection can reach them. Mermaid copies init
-// directives (themeCSS), frontmatter config and classDef/style values into the
-// SVG's <style>, and its CSS sanitizer keeps url() (security on #509). Such
-// diagrams stay as readable source; nothing a diagram needs is lost.
-const STYLING = /%%\{|^\s*---|^\s*(classDef|style|linkStyle)\s/im;
+// names in it, so a prompt injection can reach them. mermaid.render() puts the
+// diagram into the live page to measure it, so anything that fetches has
+// fetched before the SVG can be checked (security on #509). The decision is
+// made on the source: no styling (init directives, frontmatter, classDef,
+// style, linkStyle copy CSS with url() into the SVG), no HTML in labels (<, or
+// mermaid's #name; and &name; entity codes for it), no node images or icons
+// (@{ … }) and no click links. A refused diagram stays as readable source.
+const UNSAFE_SOURCE = /%%\{|^\s*---|^\s*(classDef|style|linkStyle|click)\s|<|@\{|[#&]#?\w+;/im;
 export function diagramSourceSafe(source: string): boolean {
-  return !STYLING.test(source);
+  return !UNSAFE_SOURCE.test(source);
 }
 
-// After rendering, anything that could still fetch: url() other than the
-// SVG's own #marker references, @import, image-set, CSS escapes in a <style>
-// block or style attribute (which could spell url), and href/src pointing
-// outside the SVG.
-const CSS_TEXT = /<style[^>]*>([\s\S]*?)<\/style>|\sstyle\s*=\s*"([^"]*)"|\sstyle\s*=\s*'([^']*)'/gi;
-const FETCHING = /url\(\s*['"]?\s*(?!#)|@import|image-set\(|\s(?:xlink:)?(?:href|src)\s*=\s*['"]?\s*(?!#)/i;
+// The rendered SVG is checked again before it goes into the review: only
+// drawing elements (no foreignObject, so no HTML, and no image), no event
+// handlers, hrefs only to the SVG's own #ids, url() only to #ids in any
+// attribute or <style>, and no @import, image-set or CSS escapes.
+const SVG_ELEMENTS = new Set([
+  "svg", "g", "defs", "style", "title", "desc", "marker", "symbol", "use", "clipPath", "mask",
+  "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan", "textPath",
+  "linearGradient", "radialGradient", "stop", "filter", "feDropShadow", "feGaussianBlur", "feOffset",
+  "feFlood", "feComposite", "feMerge", "feMergeNode", "feBlend", "feColorMatrix",
+]);
+const URL_REF = /url\(\s*(['"]?)\s*([^'")\s]*)/gi;
+function cssSafe(css: string): boolean {
+  if (/@import|image-set|\\/i.test(css)) return false;
+  return [...css.matchAll(URL_REF)].every(match => match[2].startsWith("#"));
+}
 export function diagramSvgSafe(svg: string): boolean {
-  if (FETCHING.test(svg)) return false;
-  return ![...svg.matchAll(CSS_TEXT)].some(match => (match[1] ?? match[2] ?? match[3]).includes("\\"));
+  const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+  if (doc.getElementsByTagName("parsererror").length || doc.documentElement.localName !== "svg") return false;
+  return [doc.documentElement, ...doc.documentElement.querySelectorAll("*")].every(el =>
+    SVG_ELEMENTS.has(el.localName)
+    && (el.localName !== "style" || cssSafe(el.textContent ?? ""))
+    && [...el.attributes].every(a =>
+      !a.localName.toLowerCase().startsWith("on")
+      && (a.localName.toLowerCase() !== "href" || a.value.trim().startsWith("#"))
+      && cssSafe(a.value)));
 }
 
 // Render `pre.rd-mermaid` blocks inside a container into SVG. The mermaid
@@ -33,8 +52,9 @@ export function useMermaid(container: RefObject<HTMLElement | null>, dependency:
     import("mermaid").then(async ({ default: mermaid }) => {
       if (!live) return;
       const dark = document.documentElement.getAttribute("data-theme") !== "light";
-      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default",
-        secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "themeCSS", "themeVariables", "fontFamily"] });
+      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default", htmlLabels: false,
+        flowchart: { htmlLabels: false }, class: { htmlLabels: false },
+        secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "themeCSS", "themeVariables", "fontFamily", "htmlLabels", "flowchart", "class"] });
       for (const el of [...blocks]) {
         el.setAttribute("data-rendered", "1");
         const source = el.textContent ?? "";

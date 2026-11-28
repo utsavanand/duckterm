@@ -13,6 +13,14 @@ describe("review diagrams load nothing remote (security on #509)", () => {
     ["a classDef", "graph LR\n  A --> B\n  classDef x background-image:url(https://evil.example/b)"],
     ["a style line", "graph LR\n  A --> B\n  style A background-image:url(https://evil.example/c)"],
     ["a linkStyle", "graph LR\n  A --> B\n  linkStyle 0 stroke:red"],
+    // mermaid fetches these while rendering, before the SVG can be checked.
+    ["an <img srcset> label", "graph LR\n  A[\"<img srcset='https://evil.example/k 1x'>\"] --> B"],
+    ["an <img src> label", "graph LR\n  A[\"<img src='https://evil.example/l'>\"] --> B"],
+    ["an entity-coded label", "graph LR\n  A[\"#lt;img src='https://evil.example/m'#gt;\"] --> B"],
+    ["an HTML-entity label", "graph LR\n  A[\"&lt;img src='https://evil.example/n'&gt;\"] --> B"],
+    ["a node image", 'graph LR\n  A@{ img: "https://evil.example/o", h: 60 } --> B'],
+    ["a click link", 'graph LR\n  A --> B\n  click A "https://evil.example/p"'],
+    ["a class diagram HTML label", "classDiagram\n  class A[\"<img srcset='https://evil.example/q 1x'>\"]"],
   ])("keeps a diagram with %s as source", (_, source) => {
     expect(diagramSourceSafe(source)).toBe(false);
   });
@@ -32,6 +40,15 @@ describe("review diagrams load nothing remote (security on #509)", () => {
     ["a CSS escape in a style attribute", real.replace('style="fill:none;"', 'style="background:u\\72l(//evil.example/h)"')],
     ["an outside href", real.replace("</svg>", '<image href="https://evil.example/i"/></svg>')],
     ["an outside xlink:href", real.replace("</svg>", '<use xlink:href="//evil.example/j#x"/></svg>')],
+    ["an uppercase URL()", real.replace('style="fill:none;"', 'style="fill:URL(https://evil.example/r)"')],
+    ["an entity-coded url(", real.replace('style="fill:none;"', 'style="fill:url&#40;https://evil.example/s)"')],
+    ["a url() in a presentation attribute", real.replace('style="fill:none;"', 'fill="url(https://evil.example/t)"')],
+    ["an HTML label with <img srcset>", real.replace("</svg>", '<foreignObject><div xmlns="http://www.w3.org/1999/xhtml"><img srcset="https://evil.example/u 1x"/></div></foreignObject></svg>')],
+    ["a <video poster>", real.replace("</svg>", '<foreignObject><video xmlns="http://www.w3.org/1999/xhtml" poster="https://evil.example/v"/></foreignObject></svg>')],
+    ["a <table background>", real.replace("</svg>", '<foreignObject><table xmlns="http://www.w3.org/1999/xhtml" background="https://evil.example/w"/></foreignObject></svg>')],
+    ["an <image>", real.replace("</svg>", '<image width="1" height="1"/></svg>')],
+    ["an event handler", real.replace('style="fill:none;"', 'onload="fetch(1)"')],
+    ["markup that does not parse", "<svg><g></svg>"],
   ])("refuses an SVG with %s", (_, svg) => {
     expect(diagramSvgSafe(svg)).toBe(false);
   });

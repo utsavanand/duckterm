@@ -1,3 +1,13 @@
+## 2026-11-28 — A check after the fetch is too late
+
+Review diagrams were checked after mermaid.render(), but mermaid puts the
+diagram into the live page to measure it, so a label <img srcset> or a node
+image had already fetched when the SVG was refused. The SVG check was also a
+regex that knew only href and src, so srcset, poster and background got
+through (security MEDIUM on #509). Decide on the input before anything renders
+it: diagrams with HTML, entity codes, node images or click links stay as
+source, and the rendered SVG passes an element allowlist parsed as XML.
+
 ## 2026-11-28 — Newer isn't yours
 
 The readiness fix let a passing gate log stand in for CI. The log at
