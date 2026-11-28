@@ -7410,7 +7410,20 @@ class Server:
     async def _input(self, writer: asyncio.StreamWriter, session_key: str, body: bytes) -> None:
         # Invalidate a pending idle probe BEFORE waiting on its lifecycle lock.
         self.idle_stops.observe({"session_key": session_key, "event_type": events.ATTENDED})
+        supervisor = self.orchestrator.get(session_key)
+        if getattr(supervisor, "_idle_stopping", False):
+            await _write_json(
+                writer,
+                409,
+                {"error": "Session is stopping after inactivity. Resume before sending."},
+            )
+            return
         async with self._lifecycle_locks.setdefault(session_key, asyncio.Lock()):
+            if supervisor is not None and self.orchestrator.get(session_key) is not supervisor:
+                await _write_json(
+                    writer, 409, {"error": "Session changed. Check it before sending again."}
+                )
+                return
             await self._input_locked(writer, session_key, body)
 
     async def _input_locked(

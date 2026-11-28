@@ -94,7 +94,7 @@ export function SessionActions({ session: s, anchor, onClose, onFork, onDelete, 
         })}
       </>}
       {(s.launched || archived || ended || !live) && <hr role="separator" />}
-      {s.launched && !archived && splitSessionRef(s.key).host === "local" && ["codex", "claude-code"].includes(s.runtime ?? "") && <IdleStopToggle sessionKey={s.key} disabled={disabled} />}
+      {has("idle_stopping") && s.launched && !archived && splitSessionRef(s.key).host === "local" && ["codex", "claude-code"].includes(s.runtime ?? "") && <IdleStopToggle sessionKey={s.key} disabled={disabled} />}
       {live && s.launched && item(busy === "Stopped" ? "Stopping…" : "Stop", () => void act("Stopped", () => api.stop(s.key)), true)}
       {!archived && s.launched && item("Archive", () => void act("Archived — Undo is available", () => requestArchive(s.key)))}
       {(archived || ended) && item("Delete permanently", () => setDialog("delete"), true)}

@@ -122,6 +122,7 @@ class SessionSupervisor:
         self._input_task: asyncio.Task[None] | None = None
         self._write_lock = threading.RLock()
         self._last_input = 0.0
+        self._last_output = 0.0
         self._idle_stopping = False
         # Wall-clock ms of the owner's last keystroke, for Oracle: no nudge is
         # pasted while someone may be typing into this terminal.
@@ -562,6 +563,8 @@ class SessionSupervisor:
             self._output_subs.discard(queue)
 
     def _record_bytes(self, chunk: bytes) -> None:
+        if chunk:
+            self._last_output = time.monotonic()
         self._byte_tail.append(chunk)
         for queue in list(self._byte_subs):
             try:
@@ -659,7 +662,7 @@ class SessionSupervisor:
             return True
         return False
 
-    def claim_idle_stop(self, stamp: tuple[float, int]) -> bool:
+    def claim_idle_stop(self, stamp: tuple[float, int, float]) -> bool:
         """Commit a verified idle stop without racing a worker-thread write.
 
         Never wait for the write lock on the event loop. A winning stop rejects
@@ -672,7 +675,7 @@ class SessionSupervisor:
                 self._idle_stopping
                 or self._preparing
                 or self._byte_subs
-                or stamp != (self._last_input, self.last_owner_input_ms)
+                or stamp != (self._last_input, self.last_owner_input_ms, self._last_output)
                 or (self._input_queue is not None and not self._input_queue.empty())
             ):
                 return False

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import threading
+from collections import deque
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -10,9 +11,17 @@ import pytest
 from tests.runtime.test_restarts import hook, rig
 from tests.runtime.test_session_api import dispatch
 
+from duckterm import editions
 from duckterm.core.orchestrator import SessionSupervisor
 from duckterm.core.session_api import APIError
-from duckterm.idle_stops import IDLE_SECONDS, IdleStops, Notices, Preferences, simple_process_tree
+from duckterm.idle_stops import (
+    IDLE_SECONDS,
+    IdleStops,
+    Notices,
+    Preferences,
+    scheduled_work_clear,
+    simple_process_tree,
+)
 from duckterm.runtimes.codex import CodexRuntime
 
 __all__ = ["rig"]
@@ -21,6 +30,8 @@ __all__ = ["rig"]
 @pytest.fixture
 def idle_rig(rig, monkeypatch, tmp_path):
     server, sup, screen, calls = rig
+    server.edition = editions.EditionConfig("full", server.edition.features | {"idle_stopping"})
+    sup._last_output = 0.0
     sup._last_input = 0.0
     sup._idle_stopping = False
     sup._preparing = False
@@ -83,7 +94,18 @@ def test_opt_in_deadline_exact_lifecycle_and_server_restart_grace(idle_rig):
 
 @pytest.mark.parametrize(
     "change",
-    ["input", "busy", "viewer", "disable", "approval", "background", "identity", "child", "draft"],
+    [
+        "input",
+        "output",
+        "busy",
+        "viewer",
+        "disable",
+        "approval",
+        "background",
+        "identity",
+        "child",
+        "draft",
+    ],
 )
 def test_activity_and_unverified_work_keep_running(idle_rig, monkeypatch, change):
     server, sup, calls = idle_rig
@@ -94,6 +116,8 @@ def test_activity_and_unverified_work_keep_running(idle_rig, monkeypatch, change
         await server.idle_stops.check("a", now=0)
         if change == "input":
             sup._last_input = 10
+        elif change == "output":
+            sup._last_output = 10
         elif change == "busy":
             server.history.set_state("a", "busy", now=3)
         elif change == "viewer":
@@ -126,7 +150,9 @@ def test_activity_and_unverified_work_keep_running(idle_rig, monkeypatch, change
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("race", ["event", "input", "disable_reenable", "replacement"])
+@pytest.mark.parametrize(
+    "race", ["event", "input", "output", "schedule", "disable_reenable", "replacement"]
+)
 def test_probes_cannot_stop_a_changed_session(idle_rig, monkeypatch, race):
     server, sup, calls = idle_rig
 
@@ -135,6 +161,11 @@ def test_probes_cannot_stop_a_changed_session(idle_rig, monkeypatch, race):
             server.idle_stops.observe({"session_key": "a", "event_type": "PreToolUse"})
         elif race == "input":
             sup._last_input += 1
+        elif race == "output":
+            sup._last_output += 1
+        elif race == "schedule":
+            await hook(server, event_type="PreToolUse", tool_name="CronCreate")
+            await hook(server, background_tasks=[])
         elif race == "disable_reenable":
             server.idle_stops.configure("a", {"enabled": False})
             server.idle_stops.configure("a", {"enabled": True})
@@ -166,12 +197,12 @@ def test_claim_loses_to_input_queue_and_rejects_later_input(idle_rig):
     _, sup, _ = idle_rig
     sup._input_queue = asyncio.Queue()
     sup._input_queue.put_nowait((b"x", None))
-    assert not sup.claim_idle_stop((0, 0))
+    assert not sup.claim_idle_stop((0, 0, 0))
     sup._input_queue.get_nowait()
-    assert sup.claim_idle_stop((0, 0))
+    assert sup.claim_idle_stop((0, 0, 0))
     assert not SessionSupervisor._write_input(sup, "new task")
     assert not SessionSupervisor._write_bytes(sup, b"x")
-    assert not sup.claim_idle_stop((0, 0))
+    assert not sup.claim_idle_stop((0, 0, 0))
 
 
 def test_api_is_owner_only_and_validates_values(idle_rig):
@@ -256,7 +287,7 @@ def test_claim_does_not_block_event_loop_on_worker_write(idle_rig):
     worker.start()
     try:
         assert acquired.wait(1)
-        assert not sup.claim_idle_stop((0, 0))
+        assert not sup.claim_idle_stop((0, 0, 0))
     finally:
         release.set()
         worker.join(2)
@@ -467,3 +498,117 @@ def test_invalid_notice_index_prevents_automatic_stop(idle_rig, raw):
         assert path.read_text() == raw
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("tool", ["ScheduleWakeup", "CronCreate"])
+def test_native_schedules_survive_stop_hooks_and_server_restart(idle_rig, tool):
+    server, _, calls = idle_rig
+
+    async def run():
+        await hook(server, event_type="PreToolUse", tool_name=tool)
+        await hook(server, background_tasks=[])
+        server.idle_stops.configure("a", {"enabled": True})
+        restarted = IdleStops(server)
+        restarted.preferences = server.idle_stops.preferences
+        await restarted.check("a", now=0)
+        assert not await restarted.check("a", now=IDLE_SECONDS)
+        assert "Scheduled work" in restarted.reasons["a"]
+        assert not calls
+
+    asyncio.run(run())
+
+
+def test_loop_and_unknown_schedule_history_keep_running(idle_rig):
+    server, _, _ = idle_rig
+    assert scheduled_work_clear(server.history.path, "a")
+    asyncio.run(hook(server, event_type="UserPromptSubmit", prompt="/loop 45m check the build"))
+    assert not scheduled_work_clear(server.history.path, "a")
+    # A cancellation request is not an authoritative empty scheduler snapshot.
+    asyncio.run(hook(server, event_type="PostToolUse", tool_name="CronDelete"))
+    assert not scheduled_work_clear(server.history.path, "a")
+
+
+@pytest.mark.parametrize("unknown", ["old", "large", "missing", "many"])
+def test_schedule_verification_is_bounded_and_fails_closed(idle_rig, unknown):
+    server, _, _ = idle_rig
+    conn = server.history._conn
+    if unknown == "missing":
+        assert not scheduled_work_clear(server.history.path, "missing")
+        return
+    if unknown == "old":
+        conn.execute("UPDATE sessions SET started_at=1 WHERE session_key='a'")
+    elif unknown == "large":
+        conn.execute(
+            "INSERT INTO events VALUES ('oversized','a','PreToolUse',1,?)",
+            (json.dumps({"tool_name": "Read", "tool_input": "x" * 65536}),),
+        )
+    else:
+        conn.executemany(
+            "INSERT INTO events VALUES (?,'a','PreToolUse',1,?)",
+            [(f"event-{n}", '{"tool_name":"Read"}') for n in range(4097)],
+        )
+    conn.commit()
+    assert not scheduled_work_clear(server.history.path, "a")
+
+
+def test_default_off_flag_blocks_routes_and_saved_opt_in(idle_rig):
+    server, _, calls = idle_rig
+    server.idle_stops.configure("a", {"enabled": True})
+    server.edition = editions.FULL
+    for method, suffix in [("GET", ""), ("POST", ""), ("POST", "/resume")]:
+        status, body = dispatch(
+            server,
+            method,
+            "/sessions/a/idle-stop" + suffix,
+            {"x-duckterm-token": server.token},
+            b'{"enabled":true}',
+        )
+        assert status == 403 and body["code"] == "feature_unavailable"
+    with pytest.raises(APIError):
+        server.idle_stops.configure("a", {"enabled": True})
+
+    async def run():
+        await hook(server)
+        assert not await server.idle_stops.check("a", now=0)
+        assert not await server.idle_stops.check("a", now=IDLE_SECONDS)
+        assert not calls
+        assert server.idle_stops.pulse(0) == []
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("native", ["claude", "codex"])
+def test_wrappers_are_allowed_only_before_native_process(native):
+    runtime = "claude-code" if native == "claude" else "codex"
+    assert simple_process_tree(f"10 1 /bin/sh\n11 10 /bin/{native}", 10, runtime)
+    assert not simple_process_tree(
+        f"10 1 /bin/{native}\n11 10 /bin/zsh\n12 11 /bin/{native}", 10, runtime
+    )
+
+
+def test_input_after_idle_stop_claim_returns_conflict_without_waiting(idle_rig, monkeypatch):
+    from tests.runtime.test_session_api import Writer
+
+    server, sup, _ = idle_rig
+    assert sup.claim_idle_stop((0, 0, 0))
+    handler = AsyncMock()
+    monkeypatch.setattr(server, "_input_locked", handler)
+
+    async def run():
+        lock = server._lifecycle_locks.setdefault("a", asyncio.Lock())
+        async with lock:
+            writer = Writer()
+            await asyncio.wait_for(server._input(writer, "a", b'{"text":"hello"}'), 1)
+            assert b"409" in writer.data and b"Resume before sending" in writer.data
+        handler.assert_not_awaited()
+
+    asyncio.run(run())
+
+
+def test_raw_terminal_output_invalidates_the_stop_claim(idle_rig):
+    _, sup, _ = idle_rig
+    stamp = IdleStops.stamp(sup)
+    sup._byte_tail = deque()
+    SessionSupervisor._record_bytes(sup, b"shell command finished\r\n")
+    assert not sup.claim_idle_stop(stamp)
+    assert sup._last_output > 0

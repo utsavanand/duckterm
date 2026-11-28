@@ -1,3 +1,15 @@
+## 2026-11-28 — A completed turn does not prove there are no future timers
+
+Claude's Stop background snapshot omits scheduled wakeups and cron work. Stopping
+that process can discard a future task even though the current turn is idle.
+Keep sessions with scheduling evidence running until an authoritative timer-state
+contract exists; cancellations are not proof while only tool requests are stored.
+Bound history verification off the event loop and fail closed on old or oversized
+history. A native harness with descendants is also unverified: only launch wrappers
+before the harness are transparent. Count terminal bytes as activity, including
+shell output that emits no agent hook. Gate the worker and controls together behind
+a default-off development flag; per-session opt-in alone is not a release flag.
+
 ## 2026-11-28 — An automatic action needs a visible update on the same computer
 
 Session menus can control remote agents, but Pulse currently reads its server's

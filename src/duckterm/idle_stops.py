@@ -7,10 +7,12 @@ polls read only a small session row; expensive probes run after the deadline.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
 import shutil
+import sqlite3
 import tempfile
 import time
 from dataclasses import dataclass
@@ -136,7 +138,7 @@ class Notices:
 @dataclass
 class Clock:
     supervisor: Any
-    stamp: tuple[float, int]
+    stamp: tuple[float, int, float]
     since: float
 
 
@@ -165,9 +167,9 @@ def simple_process_tree(
         name = Path(command).name
         native_process = name == native or command == executable
         children = [pid for pid, (parent, _) in processes.items() if parent == root]
-        if not children:
-            return native_process
-        if len(children) != 1 or (not native_process and name not in {"sh", "bash", "zsh", "node"}):
+        if native_process:
+            return not children
+        if len(children) != 1 or name not in {"sh", "bash", "zsh", "node"}:
             return False
         root = children[0]
     return False
@@ -211,6 +213,55 @@ async def process_tree_clear(sup: Any) -> bool:
             await proc.wait()
 
 
+def scheduled_work_clear(path: Path, key: str) -> bool:
+    """A Stop hook's background snapshot does not cover native timers.
+
+    There is no authoritative completion/cancellation snapshot for those timers.
+    Conservatively keep any session that has used scheduling running, even after
+    cancellation or Resume. Old, oversized or incomplete history is unknown.
+    Read with a separate connection off the event loop and bound the work.
+    """
+    deadline = time.monotonic() + 1
+    try:
+        with contextlib.closing(
+            sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.2)
+        ) as conn:
+            conn.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
+            row = conn.execute(
+                "SELECT started_at FROM sessions WHERE session_key=?", (key,)
+            ).fetchone()
+            # Startup retention can remove events after 30 days. An old session
+            # cannot prove that its retained history contains every timer request.
+            if not row or row[0] < (time.time() - 30 * 86400) * 1000:
+                return False
+            rows = conn.execute(
+                "SELECT CASE WHEN length(payload_json)<=65536 THEN payload_json END "
+                "FROM events WHERE session_key=? "
+                "AND event_type IN ('PreToolUse','PostToolUse','UserPromptSubmit') "
+                "ORDER BY ts DESC LIMIT 4097",
+                (key,),
+            )
+            size = 0
+            for index, (raw,) in enumerate(rows):
+                if raw is None or index == 4096 or time.monotonic() > deadline:
+                    return False
+                size += len(raw)
+                if size > 8 * 1024 * 1024:
+                    return False
+                event = json.loads(raw)
+                tool = event.get("tool_name", "")
+                prompt = event.get("prompt", "")
+                if not isinstance(tool, str) or not isinstance(prompt, str):
+                    return False
+                if tool.lower() in {"schedulewakeup", "croncreate"} or re.match(
+                    r"^/loop(?:\s|$)", prompt.lstrip(), re.IGNORECASE
+                ):
+                    return False
+            return True
+    except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
+        return False
+
+
 class IdleStops:
     def __init__(self, server: Server) -> None:
         self.server = server
@@ -232,7 +283,13 @@ class IdleStops:
         ):
             self.clocks.pop(key, None)
 
+    @property
+    def available(self) -> bool:
+        return self.server.edition.includes("idle_stopping")
+
     def describe(self, key: str) -> dict[str, Any]:
+        if not self.available:
+            raise APIError(403, "Idle stopping is not enabled in this installation")
         if self.preferences.error:
             raise APIError(409, "Idle stopping settings could not be read")
         return {
@@ -242,6 +299,7 @@ class IdleStops:
         }
 
     def configure(self, key: str, body: Any) -> dict[str, Any]:
+        self.describe(key)
         if (
             not isinstance(body, dict)
             or set(body) != {"enabled"}
@@ -282,6 +340,8 @@ class IdleStops:
         }
 
     def pulse(self, now: int) -> list[dict[str, Any]]:
+        if not self.available:
+            return []
         result = []
         for record in self.notices.records:
             if record["at"] < now - fleet_pulse.WINDOW_MS:
@@ -311,11 +371,13 @@ class IdleStops:
             raise APIError(409, "The conversation changed. Check the session before resuming.")
 
     @staticmethod
-    def stamp(sup: Any) -> tuple[float, int]:
-        return (sup._last_input, sup.last_owner_input_ms)
+    def stamp(sup: Any) -> tuple[float, int, float]:
+        return (sup._last_input, sup.last_owner_input_ms, sup._last_output)
 
     def blocked(self, key: str, sup: Any, *, full: bool = False) -> str | None:
         s = self.server
+        if not self.available:
+            return "Idle stopping is not enabled in this installation"
         fetched = s.history._conn.execute(
             "SELECT state, launched, runtime FROM sessions WHERE session_key=?", (key,)
         ).fetchone()
@@ -400,6 +462,10 @@ class IdleStops:
                 self.clocks.pop(key, None)
                 self.reasons[key] = reason
                 return False
+            if not await asyncio.to_thread(scheduled_work_clear, s.history.path, key):
+                self.clocks.pop(key, None)
+                self.reasons[key] = "Scheduled work may still be pending; kept running"
+                return False
             identity = s.history.native_identity(key)
             cwd = Path(sup.cwd)
             resumable = await asyncio.to_thread(
@@ -447,6 +513,9 @@ class IdleStops:
     async def loop(self) -> None:
         while True:
             await asyncio.sleep(5)
+            if not self.available:
+                self.clocks.clear()
+                continue
             keys = [k for k, enabled in self.preferences.values.items() if enabled]
             if not keys:
                 continue

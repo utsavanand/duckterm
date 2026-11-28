@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, PulseEvent, RelayNote } from "./api";
 import { IdleStopResume } from "./IdleStopControls";
+import { useFeature } from "./edition";
 import { ago } from "./tower";
 
 type Kind = "needs" | "pr" | "artifact" | "idle_stop";
@@ -16,6 +17,7 @@ export function FleetPulse({ needs, now, onNeeds, onOpenTerminal }: {
   onNeeds: () => void;
   onOpenTerminal: (key: string) => void;
 }) {
+  const idleStopping = useFeature("idle_stopping");
   const [events, setEvents] = useState<PulseEvent[]>([]);
   const [error, setError] = useState("");
   const [shown, setShown] = useState<Set<Kind>>(() => new Set(FILTERS.map(([k]) => k)));
@@ -34,7 +36,7 @@ export function FleetPulse({ needs, now, onNeeds, onOpenTerminal }: {
     ...needs.map((n) => ({ kind: "needs" as const, at: n.created_at, title: n.question ?? n.questions?.[0]?.question ?? (n.detail ? `Wants to run ${n.detail}` : "Needs you"), name: n.name, session_key: n.session_key, note: n })),
     ...events,
   ]
-    .filter((e) => shown.has(e.kind === "release" ? "pr" : e.kind))
+    .filter((e) => (e.kind !== "idle_stop" || idleStopping) && shown.has(e.kind === "release" ? "pr" : e.kind))
     .sort((a, b) => b.at - a.at);
 
   const toggle = (k: Kind) => setShown((s) => { const next = new Set(s); if (next.has(k)) next.delete(k); else next.add(k); return next; });
@@ -43,7 +45,7 @@ export function FleetPulse({ needs, now, onNeeds, onOpenTerminal }: {
     <aside className="rd-pulse" aria-label="Pulse">
       <header><span className="rd-pulse-beat" aria-hidden="true" /><h2>Pulse</h2><small>{rows.length} {rows.length === 1 ? "event" : "events"} · 7 days</small></header>
       <div className="rd-pulse-filters">
-        {FILTERS.map(([k, label]) => <button key={k} aria-pressed={shown.has(k)} onClick={() => toggle(k)}>{label}</button>)}
+        {FILTERS.filter(([k]) => k !== "idle_stop" || idleStopping).map(([k, label]) => <button key={k} aria-pressed={shown.has(k)} onClick={() => toggle(k)}>{label}</button>)}
       </div>
       {error && <p className="rd-oracle-error" role="alert">Pulse could not load: {error}</p>}
       <ol className="rd-pulse-feed">
