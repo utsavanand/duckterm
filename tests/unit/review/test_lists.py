@@ -1,10 +1,13 @@
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from duckterm.persistence.history import HistoryStore
-from duckterm.review import lists
+from duckterm.review import lists, workspace
 
 NO_SIGNING = ["-c", "tag.gpgsign=false", "-c", "tag.forceSignAnnotated=false"]
 
@@ -550,3 +553,65 @@ def test_a_local_folder_origin_is_named_unsupported_not_unreachable(
     subprocess.run(["git", "clone", "-q", str(clone), str(other)], check=True)
     run(other, "remote", "set-url", "origin", "https://example.invalid/r.git")
     assert lists.build([session("s8", other)])["repos"][0]["error"] == "The remote is unreachable"
+
+
+def fake_reads(monkeypatch: pytest.MonkeyPatch, seconds: float) -> list[float]:
+    """Replace the slow git and GitHub read with one that takes `seconds`, lists
+    one more pull request each time (#1, then #1 and #2, ...) and records when
+    it ran; returns those times."""
+    reads: list[float] = []
+
+    def read(repo: str, branches: list[str]) -> dict[str, Any]:
+        time.sleep(seconds)
+        n = len(reads) + 1
+        pulls = [
+            {"number": i, "head": "feature", "head_sha": "", "base": "main"}
+            for i in range(1, n + 1)
+        ]
+        entry = {"at": time.time(), "slug": None, "default": "main", "heads": None, "pulls": pulls}
+        entry["read"] = n
+        reads.append(entry["at"])
+        with lists._lock:
+            lists._cache[repo] = entry
+        return entry
+
+    monkeypatch.setattr(lists, "_read_repo_state", read)
+    lists._cache.clear()
+    return reads
+
+
+def test_a_review_pages_parallel_requests_share_one_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = fake_reads(monkeypatch, 0.2)
+    with ThreadPoolExecutor(4) as pool:
+        states = list(pool.map(lambda _: lists._repo_state("/r", [], refresh=False), range(4)))
+    assert len(reads) == 1
+    assert {s["read"] for s in states} == {1}
+
+
+def test_an_old_copy_is_served_at_once_and_refreshed_behind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reads = fake_reads(monkeypatch, 0.2)
+    lists._repo_state("/r", [], refresh=False)
+    lists._cache["/r"]["at"] -= lists.CACHE_SECONDS + 1
+    started = time.time()
+    state = lists._repo_state("/r", [], refresh=False)
+    assert time.time() - started < 0.1 and state["read"] == 1
+    deadline = time.time() + 5
+    while len(reads) < 2 and time.time() < deadline:
+        time.sleep(0.02)
+    assert lists._repo_state("/r", [], refresh=False)["read"] == 2
+    # The owner's Refresh waits for a new read.
+    assert lists._repo_state("/r", [], refresh=True)["read"] == 3
+
+
+def test_a_pull_request_opened_after_the_copy_was_read_still_opens(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run(git_repo, "checkout", "-q", "-b", "feature")
+    commit(git_repo, "new.txt", "new\n", "feature")
+    reads = fake_reads(monkeypatch, 0)
+    lists._repo_state(str(git_repo), [], refresh=False)  # lists only #1
+    target = workspace.resolve(str(git_repo), "2")
+    assert target.pr is not None and target.pr["number"] == 2
+    assert len(reads) == 2

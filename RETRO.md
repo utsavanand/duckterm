@@ -1,3 +1,13 @@
+## 2026-11-28 — A cache that expires makes every visit a first visit
+
+Opening a pull request for review read the repository's GitHub pulls and
+fetched from origin before showing anything, about 3 s. The page sends its
+first requests in parallel, each found the cache empty and read again (9.5 s
+on the owner's server), and the copy expired after 60 s, so opening any PR a
+minute later paid it all again (owner: "once a pr loads once it should not have
+to load again"). Reads now run once per repository, and an old copy is served
+at once while a thread refreshes it.
+
 ## 2026-11-27 — Parallel reviewers raced for one diff file
 
 The first real run of the review stage (kaho-reports#8) failed after three

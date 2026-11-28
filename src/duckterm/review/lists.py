@@ -41,6 +41,8 @@ _PUSH_VALUE_OPTIONS = {"-o", "--push-option", "--repo", "--receive-pack", "--exe
 
 _lock = threading.Lock()
 _cache: dict[str, dict[str, Any]] = {}
+# One lock per repository, held while its state is read from git and GitHub.
+_reading: dict[str, threading.Lock] = {}
 # Rows that can no longer change, by (repo, PR number, head sha): closed PRs,
 # and merged ones once a release tag contains them. A folder lists dozens of
 # these from its push history, and rebuilding them each poll cost seconds.
@@ -374,15 +376,47 @@ def branch_owners(commands: list[tuple[str, int, str, str]]) -> dict[tuple[str, 
     return owners
 
 
+def _repo_lock(repo: str) -> threading.Lock:
+    with _lock:
+        return _reading.setdefault(repo, threading.Lock())
+
+
 def _repo_state(repo: str, branches: list[str], *, refresh: bool) -> dict[str, Any]:
-    """GitHub pulls and remote heads for one repository, refreshed at most
-    once per CACHE_SECONDS unless the owner asked."""
-    now = time.time()
+    """GitHub pulls and remote heads for one repository. Reading them takes
+    seconds, so once a repository has been read every caller gets that copy at
+    once, and a copy older than CACHE_SECONDS is refreshed on a thread behind
+    them. Only the first read, and a refresh the owner asked for, wait. One read
+    per repository runs at a time: a review page's parallel requests used to
+    each read it, which took a cold open from 3 s to 9 s (owner, 2026-11-28)."""
+    asked = time.time()
     with _lock:
         entry = _cache.get(repo)
-        fresh = entry is not None and now - entry["at"] < CACHE_SECONDS
-        if entry is not None and not refresh and fresh:
+    if entry is not None and not refresh:
+        if asked - entry["at"] >= CACHE_SECONDS and not _repo_lock(repo).locked():
+            threading.Thread(target=_refresh_behind, args=(repo, branches), daemon=True).start()
+        return entry
+    with _repo_lock(repo):
+        with _lock:
+            entry = _cache.get(repo)
+        # Another caller read it while this one waited.
+        if entry is not None and entry["at"] >= asked:
             return entry
+        return _read_repo_state(repo, branches)
+
+
+def _refresh_behind(repo: str, branches: list[str]) -> None:
+    lock = _repo_lock(repo)
+    if not lock.acquire(blocking=False):
+        return
+    try:
+        _read_repo_state(repo, branches)
+    except Exception:  # noqa: BLE001 - keep serving the last copy; the next caller retries
+        pass
+    finally:
+        lock.release()
+
+
+def _read_repo_state(repo: str, branches: list[str]) -> dict[str, Any]:
     slug = git.github_slug(repo)
     default = git.default_branch(repo)
     heads = git.remote_heads(repo)
