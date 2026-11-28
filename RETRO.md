@@ -1,3 +1,13 @@
+## 2026-11-28 — Transparent HTML over an opaque window still looks opaque
+
+The initial Glass review checked WebKit alpha but missed the native material's
+own fill and opaque terminal/covered-page layers. The slider must adjust the
+native backing as well as web surfaces. Hide covered, inert pages without
+unmounting terminals; keep glyphs opaque while changing only their default
+background. A WebKit snapshot cannot prove desktop visibility: verify the final
+composited window, and do not count wallpaper-only captures from a process
+without Screen Recording access as evidence. Fixed approved tint needs no slider.
+
 ## 2026-11-28 — Glass needs a native material and an opaque fallback
 
 CSS backdrop blur cannot reveal windows behind a WKWebView. The optional Glass

@@ -22,7 +22,7 @@ declare global {
     __rubbertermDesktop?: Desktop;
     webkit?: {
       messageHandlers?: {
-        windowAppearance?: { postMessage: (message: { enabled: boolean; theme: "light" | "dark" }) => Promise<{ enabled: boolean; reduceTransparency: boolean }> };
+        windowAppearance?: { postMessage: (message: { enabled: boolean; theme: "light" | "dark"; translucency: number }) => Promise<{ enabled: boolean; reduceTransparency: boolean }> };
         remoteSession?: { postMessage: (message: unknown) => void };
         launchRequest?: { postMessage: (message: unknown) => Promise<unknown> };
         approval?: { postMessage: (message: unknown) => Promise<unknown> };

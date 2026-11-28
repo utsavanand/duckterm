@@ -11,7 +11,7 @@ export function parseGlassEffect(value: string | null): GlassEffect {
     const number = (key: "translucency" | "tint", max: number) =>
       typeof data?.[key] === "number" && Number.isFinite(data[key])
         ? Math.max(0, Math.min(max, data[key])) : GLASS_DEFAULTS[key];
-    return { enabled: data?.enabled === true, translucency: number("translucency", 80), tint: number("tint", 100) };
+    return { enabled: data?.enabled === true, translucency: number("translucency", 80), tint: GLASS_DEFAULTS.tint };
   } catch { return { ...GLASS_DEFAULTS }; }
 }
 
@@ -43,18 +43,18 @@ export function useGlassEffect(mode: "light" | "dark") {
     if (!window.__rubbertermDesktop?.canSetWindowAppearance || !bridge) {
       setNative(false); setReduced(false); return;
     }
-    bridge.postMessage({ enabled: glass.enabled, theme: mode }).then(result => {
+    bridge.postMessage({ enabled: glass.enabled, theme: mode, translucency: glass.translucency }).then(result => {
       if (!current) return;
       setNative(result.enabled === true);
       setReduced(result.reduceTransparency === true);
     }).catch(() => { if (current) setNative(false); });
     return () => { current = false; };
-  }, [glass.enabled, mode, revision]);
+  }, [glass.enabled, glass.translucency, mode, revision]);
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.glass = String(glass.enabled);
-    root.dataset.nativeGlass = String(native && !reduced);
-    const tint = (n: number) => Math.round(n * glass.tint / 100);
+    root.dataset.nativeGlass = String(glass.enabled && native && !reduced);
+    const tint = (n: number) => Math.round(n * GLASS_DEFAULTS.tint / 100);
     const light = mode === "light";
     // The window frame carries the tint; reading surfaces stay near-neutral.
     root.style.setProperty("--glass-chrome-rgb", light ? `${239 - tint(5)}, ${239 + tint(4)}, ${239 - tint(2)}` : `${24 - tint(3)}, ${24 + tint(12)}, ${24 + tint(2)}`);

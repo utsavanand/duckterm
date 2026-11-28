@@ -7,6 +7,10 @@ final class DashboardMaterialTests: XCTestCase {
     func testAppearancePayloadValidation() {
         XCTAssertNotNil(DashboardAppearanceRequest(["enabled": true, "theme": "dark"]))
         XCTAssertNotNil(DashboardAppearanceRequest(["enabled": false, "theme": "light"]))
+        XCTAssertEqual(DashboardAppearanceRequest(["enabled": true, "theme": "dark", "translucency": 80])?.translucency, 80)
+        for invalid: Any in [true, "80", -1, 81, Double.infinity] {
+            XCTAssertNil(DashboardAppearanceRequest(["enabled": true, "theme": "dark", "translucency": invalid]))
+        }
         XCTAssertNil(DashboardAppearanceRequest(["enabled": 1, "theme": "dark"]))
         XCTAssertNil(DashboardAppearanceRequest(["enabled": "yes", "theme": "dark"]))
         XCTAssertNil(DashboardAppearanceRequest(["enabled": true, "theme": "unknown"]))
@@ -22,6 +26,10 @@ final class DashboardMaterialTests: XCTestCase {
         material.apply(enabled: true, theme: "dark", reduceTransparency: false)
         XCTAssertTrue(material.glassEnabled)
         XCTAssertFalse(window.isOpaque)
+        let effect = material.subviews.compactMap { $0 as? NSVisualEffectView }.first!
+        material.apply(enabled: true, theme: "dark", reduceTransparency: false, translucency: 80)
+        XCTAssertEqual(effect.alphaValue, 0.2, accuracy: 0.001)
+        XCTAssertEqual(effect.blendingMode, .behindWindow)
         XCTAssertEqual(web.value(forKey: "drawsBackground") as? Bool, false)
         material.apply(enabled: true, theme: "light", reduceTransparency: true)
         XCTAssertFalse(material.glassEnabled)

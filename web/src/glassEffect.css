@@ -37,13 +37,14 @@
   --glass-selected: #292e2b;
 }
 :root[data-glass="true"][data-native-glass="true"] {
+  --glass-terminal-host: transparent;
   --glass-chrome: rgba(var(--glass-chrome-rgb), var(--glass-chrome-opacity));
   --glass-panel: rgba(var(--glass-panel-rgb), var(--glass-panel-opacity));
   --glass-reading: rgba(var(--glass-reading-rgb), var(--glass-reading-opacity));
   background: transparent;
 }
 :root[data-glass="true"] body,
-:root[data-glass="true"] :is(#root, .rd-app, .rd-workspace, .rd-workspace-panes, .rd-panels-3, .rd-workspace-content, .rd-grid) { background: transparent; }
+:root[data-glass="true"] :is(#root, .rd-app, .rd-workspace, .rd-workspace-panes, .rd-panels-3, .rd-workspace-content, .rd-terminal-pane, .rd-grid, .rd-grid-tile) { background: transparent; }
 :root[data-glass="true"] :is(.rd-topbar, .rd-agents, .rd-context-pane, .rd-grid-bar, .rd-grid-tile-head) { background: var(--glass-chrome); }
 :root[data-glass="true"] :is(.rd-tower-layer, .rd-folder-page, .ar-page, .rd-message-reader, .rd-timeline, .rd-panel-empty) { background: var(--glass-panel); }
 :root[data-glass="true"] :is(.rd-tower-bar, .ar-header) { background: var(--bg); }
@@ -69,3 +70,9 @@
 }
 /* Filled actions need the matching foreground in either color mode. */
 :root[data-glass="true"] .rd-btn-primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+
+/* A translucent page must see the desktop, not the still-mounted page below.
+   Visibility keeps terminal sizing and sessions intact while suppressing paint. */
+:root[data-glass="true"] :is(.rd-workspace-panes, .rd-workspace-content)[inert] { visibility: hidden; }
+:root[data-glass="true"] .rd-view-toggle { background: var(--glass-chrome); }
+:root[data-glass="true"] .rd-home-layer { background: transparent; }

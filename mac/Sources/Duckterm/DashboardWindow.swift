@@ -12,6 +12,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private var material: DashboardMaterial?
     private var glassRequested = false
     private var glassTheme = "dark"
+    private var glassTranslucency = 35.0
     private lazy var artifactDownloads = ArtifactDownloads(
         chooseDestination: { [weak self] name, done in
             guard let host = self?.sheetHost() else { done(nil); return }
@@ -118,6 +119,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             }
             glassRequested = request.enabled
             glassTheme = request.theme
+            glassTranslucency = request.translucency
             applyWindowAppearance()
             replyHandler(["enabled": material?.glassEnabled == true,
                           "reduceTransparency": NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency], nil)
@@ -263,7 +265,8 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
 
     private func applyWindowAppearance() {
         material?.apply(enabled: glassRequested, theme: glassTheme,
-                        reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
+                        reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
+                        translucency: glassTranslucency)
     }
 
     @objc private func transparencyChanged() {
