@@ -55,7 +55,7 @@ for(const modern of [false,true]) test(`model rendering ${modern ? "v2" : "legac
     await page.route(`**${reviewPath}/ask`,route=>route.fulfill({json:exchange('line')}));
     await page.route(`**${reviewPath}/cards`,route=>route.fulfill({json:{head_sha:'synthetic',stale:false,running:false,cards:[
       {id:'intent',number:1,title:'Intent',status:'ready',data:{summary:prose('intent'),claims:[],unclaimed:[],diagram:hostileDiagram,verdict:'QA'}},
-      {id:'blast',number:8,title:'Blast',status:'ready',data:{symbols:[],diagram:'graph LR\n  A["readinessRows"] --> B["Boards.tsx"]',index:{base_files:1,head_files:1},limits:'',consequence:prose('blast'),risks:[],model_status:'ready',verdict:'QA'}},
+      {id:'blast',number:8,title:'Blast',status:'ready',data:{symbols:[],diagram:'graph LR\n  A["readinessRows<br/>readiness.ts"] --> B["Boards.tsx"]',index:{base_files:1,head_files:1},limits:'',consequence:prose('blast'),risks:[],model_status:'ready',verdict:'QA'}},
       {id:'author',number:10,title:'Author',status:'ready',data:{trajectory:prose('trajectory'),verification:prose('verification'),events:[],turns:1,commits:1,pushes:0,verification_runs:[],abandoned_commands:[],owner_decisions:[],session:{key,name:'Synthetic',runtime:'generic'},model_status:'ready',verdict:'QA'}}
     ]}}));
     await page.goto(base());await expandFolder(page,folder);await page.locator('.rd-row-name',{hasText:'pr-list-agent'}).click();await page.getByRole('button',{name:'PRs',exact:true}).click();
