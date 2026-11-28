@@ -112,6 +112,10 @@ class MessageCache:
 
     def _make_room(self, path: Path, size: int) -> None:
         """Free unrelated LRU records before allocating the incoming transcript."""
+        # Evicting peers cannot make an individually oversized allocation fit.
+        # The final retained-size check will discard an uncacheable entry.
+        if size > self._max_bytes:
+            return
         other_bytes = sum(item.retained_bytes for key, item in self._states.items() if key != path)
         other_files = len(self._states) - int(path in self._states)
         for key in tuple(self._states):
@@ -123,9 +127,10 @@ class MessageCache:
                 del self._states[key]
 
     def _trim(self, path: Path, state: _State) -> None:
-        self._make_room(path, state.retained_bytes)
         if state.retained_bytes > self._max_bytes:
             self._states.pop(path, None)
+            return
+        self._make_room(path, state.retained_bytes)
 
     def _state(self, path: Path) -> _State | None:
         try:

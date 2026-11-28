@@ -67,9 +67,9 @@ def test_parsed_containers_count_toward_budget(tmp_path):
 def test_response_bytes_count_toward_budget(tmp_path):
     path = tmp_path / "response.jsonl"
     path.write_bytes(line("hello " * 1000))
-    cache = MessageCache(claude_lines)
-    cache.read(path)
-    cache._max_bytes = cache._states[path].retained_bytes + 100
+    probe = MessageCache(claude_lines)
+    probe.read(path)
+    cache = MessageCache(claude_lines, max_bytes=probe._states[path].retained_bytes + 100)
     response = cache.response(path, "runtime", "native")
     assert json.loads(response)["messages"][0]["blocks"][0]["text"] == "hello " * 1000
     assert path not in cache._states
@@ -88,3 +88,30 @@ def test_overlapping_cold_reads_parse_large_source_once(tmp_path, monkeypatch):
         replies = list(pool.map(lambda _: cache.response(path, "codex", "native"), range(3)))
     assert all(reply is replies[0] for reply in replies)
     assert len([call for call in parse.call_args_list if call.args[0]]) == 1
+
+
+@pytest.mark.parametrize("oversized_by", ["parsed", "response", "source"])
+def test_uncacheable_session_preserves_other_cached_replies(tmp_path, monkeypatch, oversized_by):
+    first, second, oversized = (tmp_path / name for name in ("first", "second", "oversized"))
+    first.write_bytes(line("first"))
+    second.write_bytes(line("second"))
+    text = "x" * (120_000 if oversized_by == "response" else 220_000)
+    oversized.write_bytes(line(text if oversized_by == "source" else "expand"))
+    settled_clock(oversized, monkeypatch)
+
+    def parser(lines, start):
+        return claude_lines(
+            [line(text).decode() if '"expand"' in row else row for row in lines], start
+        )
+
+    cache = MessageCache(parser, max_bytes=200_000)
+    replies = {path: cache.response(path, "runtime", "native") for path in (first, second)}
+    for _ in range(2):
+        response = cache.response(oversized, "runtime", "native")
+        assert json.loads(response)["messages"][0]["blocks"][0]["text"] == text
+        assert oversized not in cache._states
+        assert set(cache._states) == {first, second}
+        assert sum(state.retained_bytes for state in cache._states.values()) <= 200_000
+        with patch.object(Path, "open", side_effect=AssertionError("evicted unrelated session")):
+            for path, reply in replies.items():
+                assert cache.response(path, "runtime", "native") is reply
