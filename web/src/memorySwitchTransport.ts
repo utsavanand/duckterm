@@ -21,8 +21,8 @@ export interface MemoryCoverage {
   source_count: number; covered_source_count: number; gap_count: number;
   gaps: MemoryGap[]; has_more: boolean; details_cursor: string | null; handoff?: MaintainedHandoff;
 }
-export const preparationStages = ["queued", "capturing", "summarizing", "writing", "reviewing", "repairing", "checking",
-  "reading", "assembling", "checking_sources", "ready", "failed", "stale_source", "incomplete_source", "canceled"] as const;
+export const preparationStages = ["queued", "capturing", "summarizing", "writing", "reviewing", "repairing", "reconciling",
+  "checking", "reading", "assembling", "checking_sources", "ready", "failed", "stale_source", "incomplete_source", "canceled"] as const;
 export interface PreparationProgress {
   stage: typeof preparationStages[number]; startedAt: number; updatedAt: number;
   completed?: number; total?: number;
