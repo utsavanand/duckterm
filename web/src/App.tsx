@@ -72,6 +72,7 @@ import { Modal, ToastProvider, useToast } from "./ui";
 import { useEventStream } from "./useEventStream";
 import { useSessionSelection } from "./useSessionSelection";
 import { useTheme } from "./useTheme";
+import { useGlassEffect } from "./useGlassEffect";
 import { useSidebarDensity } from "./useSidebarDensity";
 import { useFolders } from "./useFolders";
 import "./sidebarDensity.css";
@@ -116,6 +117,7 @@ function Dashboard() {
   );
   const toast = useToast();
   const { theme, resolved: mode, setTheme } = useTheme();
+  const glassControls = useGlassEffect(mode);
   const appearance = useInterfaceAppearance();
   const { density, setDensity } = useSidebarDensity();
 
@@ -430,7 +432,7 @@ function Dashboard() {
             <span className="rd-rules-badge">{ruleCandidates}</span>
           )}
         </button>
-        <DashboardMenus theme={theme} onTheme={setTheme} sessions={sessions} density={density} onDensity={setDensity} notifyOn={notifications.on} onNotify={() => void notifications.toggle()} notificationHelp={notifications.help} onAction={(action) => {
+        <DashboardMenus glassControls={glassControls} theme={theme} onTheme={setTheme} sessions={sessions} density={density} onDensity={setDensity} notifyOn={notifications.on} onNotify={() => void notifications.toggle()} notificationHelp={notifications.help} onAction={(action) => {
           if (action === "bugreport") {
             try { if (openNativeBugReport()) return; }
             catch (e) { toast(`Could not open the bug reporter: ${(e as Error).message}`, "err"); return; }

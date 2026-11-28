@@ -1,3 +1,12 @@
+## 2026-11-28 — Glass needs a native material and an opaque fallback
+
+CSS backdrop blur cannot reveal windows behind a WKWebView. The optional Glass
+effect now uses a native behind-window material, with opaque menus and denser
+reading surfaces. Keep the color mode separate from the effect, default it off,
+and restore both native and web backgrounds when disabled. Test macOS Reduce
+transparency as well as persistence and switching light/dark; clearing the
+overscroll background alone does not make the web view transparent.
+
 ## 2026-11-27 — Refusing a repository's network config left a race; don't read it at all
 
 Review fetched with the owner's credentials from the session's own
