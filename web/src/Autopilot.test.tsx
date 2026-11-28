@@ -59,6 +59,7 @@ beforeEach(() => {
         { kind: "tool", name: "Bash", text: "pytest -q tests/test_row.py", error: false },
         { kind: "result", name: "", text: "1 failed", error: true },
         { kind: "message", name: "", text: "<img src=x onerror=alert(1)> Fixed it.", error: false }] }
+      : path.endsWith("/auto-merge/challenge") ? { payload: "duckterm-approve v1\npr=auto-merge" }
       : path.startsWith("/api/autopilot/runs/") && method === "GET" ? detail(path.split("/").pop()!)
       : path.endsWith("/backlog") ? { issues: [7, 8] }
       : {};
@@ -228,7 +229,7 @@ function waitingRun() {
   overview.runs.unshift({ id: "r3", autopilot: "ap-1", autopilot_name: "duckterm issues", workspace: "Team", flow: "autopilot/issue-to-merge",
     repo: "o/duckterm", trigger: "github-issue", item: { number: 43, title: "Row stuck" }, branch: "autopilot/r3", state: "waiting_gate",
     started_at: Date.now(), classification: { surfaces: ["server"], security: { level: "touches", areas: ["auth"] }, ai: "deterministic", data: "none" },
-    gate: { step: "spec-gate", question: "Approve the fix spec?", choices: ["approve", "revise", "reject"], shown: "# Fix",
+    gate: { step: "spec-gate", question: "Approve the fix spec?", choices: ["approve", "revise", "reject"], shown: "# Fix", shown_sha256: "5eb1",
       why: "security touches auth", asked_at: Date.now() - 12 * 60_000 } });
 }
 
@@ -241,7 +242,7 @@ it("a spec waiting for approval says why the policy asked, and approving answers
   expect(within(card).getByText("security")).toHaveClass("ap-risk-sec");
   expect(within(card).getByText("waiting 12 min")).toBeInTheDocument();
   await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Approve" })); });
-  expect(sent.find(r => r.method === "POST")).toEqual({ method: "POST", path: "/api/autopilot/runs/r3/gate", body: { step: "spec-gate", answer: "approve" } });
+  expect(sent.find(r => r.method === "POST")).toEqual({ method: "POST", path: "/api/autopilot/runs/r3/gate", body: { step: "spec-gate", answer: "approve", shown_sha256: "5eb1" } });
 });
 
 it("rejecting a spec sends it back with the note, or ends the run", async () => {
@@ -253,7 +254,7 @@ it("rejecting a spec sends it back with the note, or ends the run", async () => 
   expect(send).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Note for the spec step"), { target: { value: "Keep the cap." } });
   await act(async () => { fireEvent.click(send); });
-  expect(sent.filter(r => r.method === "POST").map(r => r.body)).toEqual([{ step: "spec-gate", answer: "revise", note: "Keep the cap." }]);
+  expect(sent.filter(r => r.method === "POST").map(r => r.body)).toEqual([{ step: "spec-gate", answer: "revise", note: "Keep the cap.", shown_sha256: "5eb1" }]);
 });
 
 it("a run's steps name what ran each one: Claude Code, Codex, a script or you", async () => {
@@ -435,4 +436,42 @@ it("a CI fix's run shows the failed commit, the cause and the failing log", asyn
   expect(screen.queryByText(/Posted on the issue/)).toBeNull();
   await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Gates" })); });
   expect(screen.getByText(/always asks you before it merges/)).toBeInTheDocument();
+});
+
+function earnedAutopilot() {
+  overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "duckterm issues", repo: "o/duckterm",
+    workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false, keep_merge_approval: false },
+    budget_m: 5, max_runs: 2, active: 0, watch: {}, auto_merge: "shadow", shadow_done: 10 }];
+}
+
+async function openEditConfirm() {
+  await mount();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Edit" })); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Next" })); });
+}
+
+it("in a browser, auto-merge cannot be turned on: it needs Touch ID in the Mac app", async () => {
+  earnedAutopilot();
+  await openEditConfirm();
+  expect(screen.getByRole("checkbox", { name: /Merge low-risk changes/ })).toBeDisabled();
+  expect(screen.getByText(/Turn it on in the DuckTerm app, with Touch ID/)).toBeInTheDocument();
+});
+
+it("in the Mac app, turning auto-merge on saves the edit, then signs the setup with Touch ID", async () => {
+  const sign = vi.fn(async () => "sig-2");
+  vi.stubGlobal("webkit", { messageHandlers: { approval: { postMessage: async (m: { operation: string }) =>
+    m.operation === "sign" ? sign() : "key" } } });
+  vi.stubGlobal("__rubbertermDesktop", { canApprove: true, targets: [] });
+  earnedAutopilot();
+  await openEditConfirm();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Merge low-risk changes/ }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  const writes = sent.filter(r => r.method !== "GET");
+  expect(writes.map(r => r.path)).toEqual([
+    "/api/autopilot/autopilots/ap-1", "/api/autopilot/autopilots/ap-1/auto-merge/challenge", "/api/autopilot/autopilots/ap-1/auto-merge/approve",
+  ]);
+  expect(writes[0].body).toMatchObject({ auto_merge: "shadow" });  // the edit itself never sets "on"
+  expect(writes[2].body).toEqual({ payload: "duckterm-approve v1\npr=auto-merge", signature: "sig-2" });
 });

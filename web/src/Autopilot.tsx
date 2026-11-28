@@ -299,7 +299,7 @@ function GateActions({ run, onAnswered, onRead }: {
     setBusy(true);
     setError("");
     try {
-      await autopilotApi.answer(run.id, gate.step, choice, note);
+      await autopilotApi.answer(run.id, gate.step, choice, note, gate.shown_sha256);
       setRejecting(false);
       await onAnswered();
     } catch (e) {
@@ -815,6 +815,7 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
   const [busy, setBusy] = useState(false);
   // Open issues that the edited labels or issue repository newly match.
   const [backlog, setBacklog] = useState<number[]>([]);
+  const signer = approvalSigner();
   const [runBacklog, setRunBacklog] = useState(false);
 
   useEffect(() => {
@@ -871,8 +872,16 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
     setBusy(true);
     setError("");
     try {
-      if (editing) await autopilotApi.update(editing.id, { ...finished(), backlog: runBacklog ? "run" : "new" });
-      else await autopilotApi.create(finished());
+      if (editing) {
+        // "on" is set only by a Touch ID approval of the saved setup, never by the edit itself
+        const turningOn = draft.auto_merge === "on" && editing.auto_merge !== "on";
+        const edit = { ...finished(), backlog: runBacklog ? "run" as const : "new" as const };
+        await autopilotApi.update(editing.id, turningOn ? { ...edit, auto_merge: editing.auto_merge ?? "shadow" } : edit);
+        if (turningOn) {
+          const { payload } = await autopilotApi.autoMergeChallenge(editing.id);
+          await autopilotApi.autoMergeApprove(editing.id, payload, await signer!.sign(payload));
+        }
+      } else await autopilotApi.create(finished());
       onSaved();
     } catch (e) {
       setError((e as Error).message);
@@ -971,8 +980,12 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
         onChange={e => setDraft({ ...draft, approvals: { ...draft.approvals, spec_on_visible: e.target.checked } })} />Also approve the spec for any visible change</label>
       <label className="ap-opt"><input type="checkbox" checked={draft.auto_merge === "off"}
         onChange={e => setDraft({ ...draft, auto_merge: e.target.checked ? "off" : "shadow" })} />Keep approving every merge after the first 10</label>
-      {(editing?.shadow_done ?? 0) >= 10 && draft.auto_merge !== "off" && <label className="ap-opt"><input type="checkbox" checked={draft.auto_merge === "on"}
-        onChange={e => setDraft({ ...draft, auto_merge: e.target.checked ? "on" : "shadow" })} />Merge without asking when CI passes and no rule needs you</label>}
+      {(editing?.shadow_done ?? 0) >= 10 && draft.auto_merge !== "off" && <>
+        <label className="ap-opt"><input type="checkbox" checked={draft.auto_merge === "on"} disabled={!signer && editing?.auto_merge !== "on"}
+          onChange={e => setDraft({ ...draft, auto_merge: e.target.checked ? "on" : "shadow" })} />Merge low-risk changes without asking when CI passes</label>
+        <p className="ap-muted ap-small">Low risk: small, routine, every CI check green, no CI fix, and nothing in auth, schema, release, dependencies, CI config or your path rules.
+          {editing?.auto_merge !== "on" && (signer ? " Turning it on asks for Touch ID." : " Turn it on in the DuckTerm app, with Touch ID.")}</p>
+      </>}
       </>}
       {backlog.length > 0 && <fieldset className="ap-backlog">
         <legend>{backlog.length === 1 ? "1 open issue" : `${backlog.length} open issues`} in {draft.issue_repo || draft.repo} {backlog.length === 1 ? "matches" : "match"} the new settings</legend>

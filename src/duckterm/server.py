@@ -468,6 +468,13 @@ _ROUTES: list[Route] = [
     Route("POST", "",
           lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.merge_approve, seg, body=b),
           **_mid("/api/autopilot/runs/", "/merge/approve")),
+    # Auto-merge turns on only with a Touch ID signature too.
+    Route("POST", "",
+          lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.auto_merge_challenge, seg, body=b),
+          **_mid("/api/autopilot/autopilots/", "/auto-merge/challenge")),
+    Route("POST", "",
+          lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.auto_merge_approve, seg, body=b),
+          **_mid("/api/autopilot/autopilots/", "/auto-merge/approve")),
     Route("GET", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.run, seg),
           prefix="/api/autopilot/runs/"),
     # ── connectors (GitHub, Railway, … — credentials + MCP install) ──

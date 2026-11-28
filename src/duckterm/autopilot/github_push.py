@@ -203,6 +203,22 @@ def checks(repo: str, sha: str, token: str) -> tuple[str, str]:
     return "pass", ""
 
 
+def all_success(repo: str, sha: str, token: str) -> bool:
+    """Whether every check on the commit succeeded: at least one, all read
+    (more than one page of check runs counts as not), each concluded
+    "success", and the combined status success or absent. Neutral, skipped
+    and stale count as not succeeded."""
+    found = _api(token, "GET", f"/repos/{repo}/commits/{sha}/check-runs?per_page=100")
+    runs = found.get("check_runs") or []
+    status = _api(token, "GET", f"/repos/{repo}/commits/{sha}/status")
+    statuses = status.get("statuses") or []
+    if (not runs and not statuses) or int(found.get("total_count") or 0) > len(runs):
+        return False
+    if any(r.get("status") != "completed" or r.get("conclusion") != "success" for r in runs):
+        return False
+    return not statuses or status.get("state") == "success"
+
+
 JOB_LOG_TAIL = 6000
 
 

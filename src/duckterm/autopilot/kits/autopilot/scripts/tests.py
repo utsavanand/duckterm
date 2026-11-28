@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """Flow exec step: run the repository's test command and route on its exit
 code, so whether tests passed is never a model's opinion. The command comes
 from the autopilot's settings (`test_command`), split like a shell would but

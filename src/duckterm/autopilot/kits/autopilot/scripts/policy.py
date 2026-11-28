@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """Decide where a person must approve. No model decides this; the
 classifications are models', the rules are here. Anything missing or
 unreadable requires the gate, and the policy can only add gates.
@@ -42,19 +42,27 @@ def spec_reasons(c: Any, issue: dict[str, Any], settings: dict[str, Any]) -> lis
     if not isinstance(c, dict):
         return ["the spec has no readable classification"]
     security = c.get("security") or {}
-    if security.get("level") != "none":
+    # areas named under level "none" contradict it, so they count too
+    if security.get("level") != "none" or security.get("areas"):
         areas = ", ".join(str(a) for a in security.get("areas") or []) or "unnamed areas"
         reasons.append(f"security touches {areas}")
     if c.get("data") != "none":
         reasons.append(f"data: {c.get('data')}")
     if c.get("ai") != "deterministic":
         reasons.append("AI behaviour")
-    if (c.get("regression") or {}).get("level") == "broad":
-        reasons.append("broad regression risk")
+    regression = (c.get("regression") or {}).get("level")
+    if regression not in ("none", "contained"):
+        reasons.append(
+            "broad regression risk" if regression == "broad" else "unknown regression risk"
+        )
     if c.get("size") not in ("small", "medium"):
         reasons.append("large change")
     surfaces = c.get("surfaces")
-    if not isinstance(surfaces, list) or len(surfaces) > 2:
+    if not isinstance(surfaces, list) or not all(isinstance(s, str) and s for s in surfaces):
+        reasons.append("unreadable surfaces")
+    elif not surfaces:
+        reasons.append("no surfaces named")
+    elif len(surfaces) > 2:
         reasons.append("more than 2 surfaces")
     if settings.get("spec_on_visible") and c.get("user_visible") is not False:
         reasons.append("user visible (your setting)")

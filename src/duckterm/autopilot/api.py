@@ -170,6 +170,14 @@ def merge_approve(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
     return runs.merge_approve(run_id, body)
 
 
+def auto_merge_challenge(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    return runs.auto_merge_challenge(autopilot_id)
+
+
+def auto_merge_approve(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    return runs.auto_merge_approve(autopilot_id, body)
+
+
 def summary() -> dict[str, Any]:
     return runs.summary()
 
@@ -201,7 +209,7 @@ def _tick_issues(get: github_watch.Get, entry: dict[str, Any]) -> None:
     room = entry["max_runs"] - runs.active(entry["id"])
     labels = entry["triggers"]["github-issue"]["labels"]
     ready = github_watch.poll(
-        get, store.issue_repo(entry), labels, _seen(entry["id"]), max(0, room)
+        get, store.issue_repo(entry), labels, _seen(entry["id"]), max(0, room), entry["repo"]
     )
     for item in ready:
         runs.start(entry, "github-issue", item)

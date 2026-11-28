@@ -51,6 +51,11 @@ def test_a_routine_fix_skips_the_spec_gate(tmp_path: Path) -> None:
         # a value the policy does not know is never read as routine
         ({"security": {"level": "minor"}}, "security touches unnamed areas"),
         ({"size": "tiny"}, "large change"),
+        ({"regression": {"level": "wide"}}, "unknown regression risk"),
+        ({"regression": {}}, "unknown regression risk"),
+        ({"security": {"level": "none", "areas": ["auth"]}}, "security touches auth"),
+        ({"surfaces": []}, "no surfaces named"),
+        ({"surfaces": [1]}, "unreadable surfaces"),
     ],
 )
 def test_each_risk_requires_the_spec_gate(
@@ -80,3 +85,29 @@ def test_the_person_can_require_the_gate_for_more(
 ) -> None:
     decided = _policy(tmp_path, ROUTINE, **inputs)
     assert (decided["choice"], decided["reason"]) == ("gate", reason)
+
+
+def test_kit_scripts_never_load_code_from_the_writable_home(tmp_path: Path) -> None:
+    # a step before the policy could plant usercustomize.py in the sandbox's
+    # home; run by its shebang, as the flow runs it, the script must not load it
+    base = tmp_path / "userbase"
+    env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "PYTHONUSERBASE": str(base)}
+    site = subprocess.run(
+        ["python3", "-c", "import site; print(site.getusersitepackages())"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    Path(site).mkdir(parents=True)
+    marker = tmp_path / "loaded"
+    (Path(site) / "usercustomize.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
+    body = json.dumps({"classification": None, "issue": "{}"})
+    for script in SCRIPT.parent.glob("*.py"):
+        subprocess.run([str(script), "spec"], input=body, env=env, capture_output=True, text=True)
+        assert not marker.exists(), script.name
+    # without -I the same run would have loaded it
+    subprocess.run(
+        ["python3", str(SCRIPT), "spec"], input=body, env=env, capture_output=True, text=True
+    )
+    assert marker.exists()
