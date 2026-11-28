@@ -38,7 +38,7 @@ def mail_boundary(conn: sqlite3.Connection, key: str, required: dict[str, Any]) 
 
 
 def capture(conn: sqlite3.Connection, key: str, scope: dict[str, Any]) -> dict[str, Any]:
-    root, folder = scope["root"], scope["folder"]
+    root = scope["root"]
     tasks = [
         dict(r)
         for r in conn.execute(
@@ -60,11 +60,6 @@ def capture(conn: sqlite3.Connection, key: str, scope: dict[str, Any]) -> dict[s
     ]
     task_count = tasks[0]["total"] if tasks else 0
     mail_count = mail[0]["total"] if mail else 0
-    folder_count = conn.execute(
-        "SELECT count(*) FROM folder_tasks WHERE status IN ('in_progress','parked') "
-        "AND (folder=? OR substr(folder,1,length(?)+1)=?||'/')",
-        (folder, folder, folder),
-    ).fetchone()[0]
     for task in tasks:
         task.pop("total")
         task["title_truncated"] = len(task["title"]) > TITLE_CHARS
@@ -76,7 +71,6 @@ def capture(conn: sqlite3.Connection, key: str, scope: dict[str, Any]) -> dict[s
         "mail": mail,
         "work_references": {
             "policy": "discovery-pointers-only-v1",
-            "folder_open_tasks": folder_count,
             "assigned_open_tasks": task_count,
             "omitted_task_pointers": task_count - len(tasks),
             "incoming_messages": mail_count,

@@ -1,3 +1,18 @@
+## 2026-11-28 — Harness switch died on a progress label and on other agents' tasks
+
+Switching bugs-dev to Codex showed "Invalid memory response" under "Work
+changed during preparation" every time. Two causes. The summary step reports a
+"reconciling" stage that the switch dialog's strict validator did not list, so
+any switch with records to summarize was rejected as malformed and relabelled as
+a source change. Behind that, the "current work" fingerprint included a count of
+open tasks across the whole workspace, so any peer finishing a task made the
+preparation stale. In Nourish that happened within a minute.
+Lesson: when a server adds a value to a field a client validates strictly, grep
+every client list for that field. And a staleness fingerprint should cover only
+what belongs to the agent; anything workspace-wide fails it for reasons the agent
+never caused. Find both by running the real client validator against the live
+server (an esbuild bundle of the transport), not fixtures.
+
 ## 2026-11-28 — An uncacheable session must not flush its neighbors
 
 ## 2026-11-28 — Admit cache entries only after measuring the complete response
