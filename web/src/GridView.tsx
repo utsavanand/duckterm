@@ -32,13 +32,13 @@ export function GridView({
   onClose,
   focus = false,
   storageKey,
-  onPin, searchSessions, focusTarget, onFocusSession, backButton,
+  onPin, searchSessions, focusTarget, onFocusSession, navigationButtons,
 }: {
   title: string;
   searchSessions?: SessionView[];
   focusTarget?: { key: string; revision: number } | null;
   onFocusSession?: (key: string) => void;
-  backButton?: ReactNode;
+  navigationButtons?: ReactNode;
   focus?: boolean;
   storageKey?: string;
   onPin?: (session: SessionView) => Promise<void>;
@@ -243,7 +243,7 @@ export function GridView({
   return (
     <div className="rd-grid">
       <div className="rd-grid-bar">
-        {focus && backButton}
+        {focus && navigationButtons}
         <span className="rd-grid-title">
           {focus ? `Focus · ${agents.length} pinned` : `${shown + dockedList.length} running`}
         </span>

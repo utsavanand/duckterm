@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { api, apiDelete, apiPost, base, postEvent, seedSession } from "./helpers";
 
-test("session Back preserves drafts; Focus search reveals an unpinned folder match without changing pins or its grid", async ({ page }) => {
+test("session Back and Forward preserve drafts; Focus search reveals an unpinned folder match without changing pins or its grid", async ({ page }) => {
   test.setTimeout(90_000);
   const keys: string[] = [];
   const names = ["Navigation main-dev", "Navigation ui-dev", "Navigation main-qa", "Navigation resume"];
@@ -29,6 +29,10 @@ test("session Back preserves drafts; Focus search reveals an unpinned folder mat
     await page.getByRole("button", { name: `Back to ${names[0]}`, exact: true }).click();
     terminal = page.locator(".rd-terminal-slot:visible");
     await expect(terminal.locator(".xterm-rows")).toContainText("DRAFT_STAYS_HERE");
+    await page.getByRole("button", { name: `Forward to ${names[1]}`, exact: true }).click();
+    await expect(page.getByRole("button", { name: "No next session", exact: true })).toBeDisabled();
+    await page.getByRole("button", { name: `Back to ${names[0]}`, exact: true }).click();
+    await expect(page.locator(".rd-terminal-slot:visible .xterm-rows")).toContainText("DRAFT_STAYS_HERE");
     await expect(rail.getByRole("img", { name: "Waiting for your response" })).toBeVisible();
     const waiting = rail.locator(".st-waiting .rd-activity-outline");
     await expect(waiting).toHaveCSS("animation-name", "rd-activity-attention");
@@ -56,6 +60,11 @@ test("session Back preserves drafts; Focus search reveals an unpinned folder mat
     await page.keyboard.press("Enter");
     await expect(page.locator(".rd-grid-tile:visible .rd-grid-tile-name")).toHaveText([names[3]]);
     expect((await (await api(`/sessions`)).json()).sessions.find((s: { session_key: string }) => s.session_key === keys[3]).pinned).toBeFalsy();
+    await expect(page.getByRole("button", { name: "No next session", exact: true })).toBeDisabled();
+    await page.getByRole("button", { name: `Back to ${names[0]}`, exact: true }).click();
+    await expect(page.locator(".rd-grid-tile:visible .xterm-rows")).toContainText("GRID_DRAFT");
+    await page.getByRole("button", { name: `Forward to ${names[3]}`, exact: true }).click();
+    await expect(page.locator(".rd-grid-tile:visible .rd-grid-tile-name")).toHaveText([names[3]]);
     await page.getByRole("button", { name: "▦ Grid", exact: true }).click();
     await expect(page.locator(".rd-grid-tile:visible")).toHaveCount(3);
     await expect(page.locator(".rd-grid-tile").filter({ hasText: names[0] }).locator(".xterm-rows")).toContainText("GRID_DRAFT");

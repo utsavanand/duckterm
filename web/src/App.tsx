@@ -71,7 +71,7 @@ import {
 import { Modal, ToastProvider, useToast } from "./ui";
 import { useEventStream } from "./useEventStream";
 import { useSessionHistory } from "./useSessionHistory";
-import { SessionBackButton } from "./SessionBackButton";
+import { SessionNavigationButtons } from "./SessionNavigationButtons";
 import { useSessionSelection } from "./useSessionSelection";
 import { useTheme } from "./useTheme";
 import { useSidebarDensity } from "./useSidebarDensity";
@@ -240,8 +240,8 @@ function Dashboard() {
     setSelectedKey(key);
     setFocusTarget(previous => ({ key, revision: (previous?.revision ?? 0) + 1 }));
   }
-  function previousSession() {
-    const key = navigation.back();
+  function visitSession(direction: "back" | "forward") {
+    const key = navigation[direction]();
     if (!key) return;
     setTowerOpen(false); setHomeOpen(false); setSelectedFolder(null); setAppearanceFolder(null);
     setView("terminal");
@@ -473,7 +473,7 @@ function Dashboard() {
         <GridView key="focus" title="Focus" focus
           agents={pinnedSessions} folders={[]} themeFor={themeFor}
           searchSessions={sessions} focusTarget={focusTarget} onFocusSession={focusSession}
-          backButton={<SessionBackButton previous={navigation.previous} onBack={previousSession} />}
+          navigationButtons={<SessionNavigationButtons previous={navigation.previous} next={navigation.next} onBack={() => visitSession("back")} onForward={() => visitSession("forward")} />}
           onPin={toggleSessionPin} onSwitchFolder={() => undefined}
           onClose={() => setFocusOpen(false)} />
       ) : gridFolder !== null ? (
@@ -558,7 +558,7 @@ function Dashboard() {
           {selectedFolder !== null && <FolderView key={selectedFolder} folder={selectedFolder} onOpenSession={setSelectedKey} onGrid={() => setGridFolder(selectedFolder)} onMessage={has("inbox") ? () => setInboxFolder(selectedFolder) : undefined} onNewSession={() => { setLaunchGroup(selectedFolder); setModal("launch"); }} />}
           <section className="rd-terminal-pane" style={selectedFolder !== null ? { display: "none" } : undefined}>
             <div className="rd-view-toggle">
-              <SessionBackButton previous={navigation.previous} onBack={previousSession} />
+              <SessionNavigationButtons previous={navigation.previous} next={navigation.next} onBack={() => visitSession("back")} onForward={() => visitSession("forward")} />
               <button
                 className={view === "terminal" ? "active" : ""}
                 onClick={() => setView("terminal")}
