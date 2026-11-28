@@ -1,5 +1,9 @@
 ## 2026-11-28 — An uncacheable session must not flush its neighbors
 
+## 2026-11-28 — Admit cache entries only after measuring the complete response
+
+Dropping oversized entries at final trim was insufficient: speculative source-size reservations and a parsed-only trim could already evict other sessions. Real Claude and Codex fixtures reproduced both paths even though synthetic oversized tests passed. Remove speculative eviction and defer response-path admission until serialized bytes are counted. The bound covers retained state after admission, not transient parsing memory. Regression tests must exercise the public response path with real parsers and verify neighboring sessions stay warm across repeated oversized reads.
+
 Review of the Messages cache fix caught eviction running before checking whether the incoming entry could fit by itself. One oversized session could flush all other cached sessions on every poll. Reject an oversized retained entry before eviction, and skip impossible preallocation reservations. Regression tests replay oversized parsed data, serialized responses and source files twice while proving neighboring replies stay cached. Configure test budgets at construction rather than lowering them after reads.
 
 ## 2026-11-27 — Messages cache charged discarded provider history as resident memory

@@ -74,6 +74,8 @@ class MessageCache:
     Returned records are deeply detached, including nested tool input and blocks.
     Ignored source records do not consume the retained-data budget. Cached JSON
     responses and parsed Python containers do; an oversized response is not kept.
+    The budget bounds retained cache state after admission, not transient parsing
+    or serialization allocations. Uncacheable entries never evict their peers.
     Raw input is buffered by chunk plus the longest unfinished line, rather than
     the whole transcript. Parsed records and complete responses remain in memory.
     """
@@ -94,7 +96,7 @@ class MessageCache:
         """Immutable JSON HTTP payload; unchanged polls never copy message trees."""
         path = path.resolve()
         with self._lock:
-            state = self._state(path)
+            state = self._state(path, defer_trim=True)
             if state is None:
                 return b'{"messages": []}'
             scope = (runtime, session_id)
@@ -111,7 +113,7 @@ class MessageCache:
             return state.response
 
     def _make_room(self, path: Path, size: int) -> None:
-        """Free unrelated LRU records before allocating the incoming transcript."""
+        """Free unrelated LRU records when admitting a measured cache entry."""
         # Evicting peers cannot make an individually oversized allocation fit.
         # The final retained-size check will discard an uncacheable entry.
         if size > self._max_bytes:
@@ -132,7 +134,7 @@ class MessageCache:
             return
         self._make_room(path, state.retained_bytes)
 
-    def _state(self, path: Path) -> _State | None:
+    def _state(self, path: Path, *, defer_trim: bool = False) -> _State | None:
         try:
             stat = path.stat()
             identity = (stat.st_dev, stat.st_ino)
@@ -149,11 +151,9 @@ class MessageCache:
             if state is None or state.identity != identity or stat.st_size < state.stamp[0]:
                 self._states.pop(path, None)
                 state = _State(identity)
-            # Reserve space for new parsed content before allocating it. Source
-            # bytes already scanned are not resident and must not evict this
-            # entry (large Codex compaction records are mostly not messages).
-            incoming = max(0, stat.st_size - state.offset)
-            self._make_room(path, state.retained_bytes + min(incoming, READ_CHUNK) * 4)
+            # Source size cannot predict retained containers or the JSON reply.
+            # Admit only after measuring the complete entry: speculative eviction
+            # can discard useful peers for an entry that will never fit.
             verified_at = time.time_ns()
             with path.open("rb") as source:
                 # Size growth alone does not establish an append: transcript
@@ -216,7 +216,8 @@ class MessageCache:
             state.response_scope = None
             self._states[path] = state
             self._states.move_to_end(path)
-            self._trim(path, state)
+            if not defer_trim:
+                self._trim(path, state)
             return state
         except OSError:
             self._states.pop(path, None)
