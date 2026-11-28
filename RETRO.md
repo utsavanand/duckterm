@@ -1,3 +1,10 @@
+## 2026-11-28 — An automatic action needs a visible update on the same computer
+
+Session menus can control remote agents, but Pulse currently reads its server's
+local events. Offering idle stopping on a remote row would stop an agent without
+showing its notice here. Keep the toggle scoped to this server's sessions until
+remote Pulse updates are supported; test the absence of that remote control.
+
 ## 2026-11-28 — An idle deadline needs a final input and lifecycle check
 
 An old idle timestamp is not permission to stop an agent: it may own a background

@@ -1,3 +1,4 @@
+import { sessionRef } from "./hostTransport";
 import { requestCheckpoint } from "./checkpointRequests";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
@@ -74,4 +75,12 @@ it.each([["Lite", LITE, 1], ["Code", CODE, 1], ["Full", FULL, 1], ["disabled con
   render(<SessionActions session={s} anchor={{ key: s.key, x: 10, y: 10, trigger: document.body }} onClose={vi.fn()} onFork={vi.fn()} onRename={vi.fn()} onDelete={vi.fn()} onNotes={vi.fn()} />, { wrapper: edition(features) });
   for (const name of ["Merge back", "Merge with agent", "Checkpoint"]) expect(screen.queryAllByRole("menuitem", { name })).toHaveLength(count);
   expect(screen.getByRole("menuitem", { name: "Rename" })).toBeInTheDocument();
+});
+
+
+it("does not enable remote idle stopping when this dashboard cannot show its Pulse updates", () => {
+  const s = { key: sessionRef("another-mac", "agent"), label: "Remote", state: "idle", startedAt: 1, runtime: "codex", launched: true } as SessionView;
+  render(<SessionActions session={s} anchor={{ key: s.key, x: 10, y: 10, trigger: document.body }} onClose={vi.fn()} onFork={vi.fn()} onRename={vi.fn()} onDelete={vi.fn()} onNotes={vi.fn()} />, { wrapper: edition(FULL) });
+  expect(screen.queryByRole("menuitemcheckbox", { name: "Stop after 30 minutes idle" })).toBeNull();
+  expect(api.idleStop).not.toHaveBeenCalled();
 });
