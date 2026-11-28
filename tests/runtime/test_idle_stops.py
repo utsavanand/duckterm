@@ -528,7 +528,7 @@ def test_loop_and_unknown_schedule_history_keep_running(idle_rig):
     assert not scheduled_work_clear(server.history.path, "a")
 
 
-@pytest.mark.parametrize("unknown", ["old", "large", "missing", "many"])
+@pytest.mark.parametrize("unknown", ["old", "large", "multibyte", "missing", "many"])
 def test_schedule_verification_is_bounded_and_fails_closed(idle_rig, unknown):
     server, _, _ = idle_rig
     conn = server.history._conn
@@ -537,10 +537,11 @@ def test_schedule_verification_is_bounded_and_fails_closed(idle_rig, unknown):
         return
     if unknown == "old":
         conn.execute("UPDATE sessions SET started_at=1 WHERE session_key='a'")
-    elif unknown == "large":
+    elif unknown in {"large", "multibyte"}:
+        content = "x" * 65536 if unknown == "large" else "🙂" * 20000
         conn.execute(
             "INSERT INTO events VALUES ('oversized','a','PreToolUse',1,?)",
-            (json.dumps({"tool_name": "Read", "tool_input": "x" * 65536}),),
+            (json.dumps({"tool_name": "Read", "tool_input": content}, ensure_ascii=False),),
         )
     else:
         conn.executemany(

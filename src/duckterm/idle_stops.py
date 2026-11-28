@@ -235,7 +235,7 @@ def scheduled_work_clear(path: Path, key: str) -> bool:
             if not row or row[0] < (time.time() - 30 * 86400) * 1000:
                 return False
             rows = conn.execute(
-                "SELECT CASE WHEN length(payload_json)<=65536 THEN payload_json END "
+                "SELECT CASE WHEN length(CAST(payload_json AS BLOB))<=65536 THEN payload_json END "
                 "FROM events WHERE session_key=? "
                 "AND event_type IN ('PreToolUse','PostToolUse','UserPromptSubmit') "
                 "ORDER BY ts DESC LIMIT 4097",
@@ -245,7 +245,7 @@ def scheduled_work_clear(path: Path, key: str) -> bool:
             for index, (raw,) in enumerate(rows):
                 if raw is None or index == 4096 or time.monotonic() > deadline:
                     return False
-                size += len(raw)
+                size += len(raw.encode("utf-8"))
                 if size > 8 * 1024 * 1024:
                     return False
                 event = json.loads(raw)
