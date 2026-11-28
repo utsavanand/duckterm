@@ -148,6 +148,8 @@ class Bridge:
         self.analysis = analysis or Analysis(server, directory)
         self.owns_analysis = analysis is None
         self.listener: asyncio.Server | None = None
+        # The listener's TLS identity, which relayed phones are served with too.
+        self.context: ssl.SSLContext | None = None
         self.connections: set[asyncio.StreamWriter] = set()
         self.handlers: set[asyncio.Task[None]] = set()
         self.peers: Counter[str] = Counter()
@@ -430,9 +432,12 @@ class Bridge:
                                 handler.cancel()
             await asyncio.sleep(REVOCATION_CHECK_SECONDS)
 
-    async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        peername = writer.get_extra_info("peername")
-        peer = peername[0] if peername else "-"
+    async def handle(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, peer: str | None = None
+    ) -> None:
+        if peer is None:
+            peername = writer.get_extra_info("peername")
+            peer = peername[0] if peername else "-"
         if len(self.connections) >= CONNECTIONS or self.peers[peer] >= CONNECTIONS_PER_PEER:
             writer.close()
             return
@@ -443,7 +448,7 @@ class Bridge:
             self.handlers.add(handler)
         try:
             for served in range(REQUESTS_PER_CONNECTION):
-                if not await self.serve_one(reader, writer, first=served == 0):
+                if not await self.serve_one(reader, writer, first=served == 0, peer=peer):
                     break
         finally:
             self.connections.discard(writer)
@@ -458,7 +463,7 @@ class Bridge:
                 await writer.wait_closed()
 
     async def serve_one(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, first: bool
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, first: bool, peer: str
     ) -> bool:
         """Serve one request; True when the connection may carry another."""
         started = time.monotonic()
@@ -503,10 +508,9 @@ class Bridge:
                     return False
                 body = await read_body(reader, headers, max_bytes=limit)
             # wait_for_change bounds /v2/events by itself.
-            peername = writer.get_extra_info("peername")
             async with asyncio.timeout(None if path == "/v2/events" else 5):
                 status, response = await self.dispatch(
-                    method, target, headers, body, writer, peer=peername[0] if peername else "-"
+                    method, target, headers, body, writer, peer=peer
                 )
                 outcome = str(status)
                 # Opt-in: Apple's URL loading asks for keep-alive; one-shot clients don't.
@@ -545,10 +549,9 @@ class Bridge:
                 )
         finally:
             if first or logged_method != "-":
-                peer = writer.get_extra_info("peername")
                 record(
                     self.directory,
-                    f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {peer[0] if peer else '-'} "
+                    f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {peer} "
                     f"{logged_method} {logged_path} {outcome} "
                     f"{round((time.monotonic() - started) * 1000)}ms",
                 )
@@ -595,6 +598,7 @@ async def start(
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(directory / "ducky-cert.pem", directory / "ducky-key.pem")
     bridge = Bridge(server, directory, messages, analysis)
+    bridge.context = context
     bridge.listener = await asyncio.start_server(
         bridge.handle, host, config["port"], ssl=context, ssl_handshake_timeout=5, limit=8192
     )

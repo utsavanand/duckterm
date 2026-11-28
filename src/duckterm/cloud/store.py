@@ -178,6 +178,12 @@ class Store:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    def mac(self, device_id: str) -> dict[str, Any] | None:
+        row = self.db.execute(
+            "SELECT host_id FROM macs WHERE device_id = ?", (device_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
     def ticket_secret(self, account_id: str, host_id: str) -> bytes | None:
         row = self.db.execute(
             "SELECT m.ticket_secret FROM macs m JOIN devices d ON d.id = m.device_id"

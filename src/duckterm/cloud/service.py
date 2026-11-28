@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from duckterm.cloud import tickets
 from duckterm.cloud.github import GitHub, GitHubError
+from duckterm.cloud.relay import Relay
 from duckterm.cloud.store import Store, TooManyDevices
 from duckterm.transport.httpio import parse_request_line, read_body, read_headers, write_response
 
@@ -77,6 +78,7 @@ class AccountService:
         self.public_url = public_url.rstrip("/")
         self.recent: defaultdict[tuple[str, str], deque[float]] = defaultdict(deque)
         self.open: Counter[str] = Counter()
+        self.relay = Relay(store)
 
     def limited(self, peer: str, bucket: str, limit: int) -> bool:
         now = time.monotonic()
@@ -237,14 +239,19 @@ class AccountService:
         if (method, path) == ("GET", "/v1/devices"):
             return 200, {"devices": self.store.devices(account)}, {}
         if method == "DELETE" and path.startswith("/v1/devices/"):
-            if not self.store.remove_device(account, path.removeprefix("/v1/devices/")):
+            removed = path.removeprefix("/v1/devices/")
+            if not self.store.remove_device(account, removed):
                 raise Refused(404, "no_such_device")
+            self.relay.drop({removed})
             return 200, {"removed": True}, {}
         if (method, path) == ("POST", "/v1/session/sign-out"):
             self.store.remove_device(account, device["id"])
+            self.relay.drop({device["id"]})
             return 200, {"removed": True}, {}
         if (method, path) == ("DELETE", "/v1/account"):
+            devices = {row["id"] for row in self.store.devices(account)}
             self.store.remove_account(account)
+            self.relay.drop(devices)
             return 200, {"removed": True}, {}
         raise Refused(404, "not_found")
 
@@ -273,10 +280,15 @@ class AccountService:
                 if tls is not None:
                     await writer.start_tls(tls)
                 method, target = parse_request_line(await reader.readline())
-                if not target.startswith("/") or len(target) > 4096:
+                if not (target.startswith("/") or method == "CONNECT") or len(target) > 4096:
                     raise ValueError("Invalid target")
                 headers = await read_headers(reader)
-                body = await read_body(reader, headers, max_bytes=8192)
+                relayed = method == "CONNECT" or target.startswith("/v1/relay/")
+                body = b"" if relayed else await read_body(reader, headers, max_bytes=8192)
+            if relayed:
+                # A relayed connection stays counted in self.open for as long as it lasts.
+                await self.relay.serve(method, target, headers, reader, writer)
+                return
             async with asyncio.timeout(REQUEST_SECONDS):
                 status, payload, extra = await self.dispatch(method, target, headers, body, address)
                 await write_response(
