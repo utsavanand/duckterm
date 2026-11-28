@@ -305,7 +305,7 @@ export function GridView({
               key={s.key}
               className="rd-grid-dock-chip"
               title="Bring back into the grid"
-              onClick={() => focus && onFocusSession ? onFocusSession(s.key) : expand(s.key)}
+              onClick={() => { setSpotlight(null); expand(s.key); }}
             >
               <span className={`rd-state st-${s.state}`}>
                 <span className="dot" />

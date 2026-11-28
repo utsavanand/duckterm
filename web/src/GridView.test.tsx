@@ -35,3 +35,15 @@ it("searches folders, opens unpinned sessions, preserves the grid and drafts, an
   expect(terminal).toHaveValue("unsent draft");
   expect(screen.queryByRole("textbox", { name: "Terminal job" })).not.toBeInTheDocument();
 });
+
+it("keeps dock chips adding a pane to the grid", () => {
+  const rows = ["first", "second", "third", "docked"].map(key => ({ key, label: key, state: "idle", pinned: true, ptyOwned: true } as SessionView));
+  const focusSession = vi.fn();
+  render(<GridView title="Focus" focus agents={rows} folders={[]} themeFor={() => "dark"}
+    onFocusSession={focusSession} onClose={() => undefined} onSwitchFolder={() => undefined} />);
+  expect(screen.queryByRole("textbox", { name: "Terminal docked" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "docked" }));
+  expect(screen.getByRole("textbox", { name: "Terminal docked" })).toBeVisible();
+  expect(screen.getAllByRole("textbox")).toHaveLength(4);
+  expect(focusSession).not.toHaveBeenCalled();
+});
