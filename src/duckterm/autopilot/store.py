@@ -89,13 +89,17 @@ def delete(autopilot_id: str) -> None:
         _save(kept)
 
 
-def set_shadow(autopilot_id: str, done: int) -> None:
-    """Record how many shadow merges in a row the owner approved unchanged."""
+def set_shadow(autopilot_id: str, done: int, mode: str | None = None) -> None:
+    """Record how many shadow merges in a row the owner approved unchanged,
+    and the auto-merge mode when given. Both are the server's to set: "on"
+    only after a Touch ID approval (runs.auto_merge_approve)."""
     with _LOCK:
         entries = load()
         for entry in entries:
             if entry["id"] == autopilot_id:
                 entry["shadow_done"] = done
+                if mode is not None:
+                    entry["auto_merge"] = mode
                 _save(entries)
                 return
 
@@ -147,18 +151,24 @@ def validated(body: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
     mode = str(body.get("auto_merge") or base.get("auto_merge") or "shadow")
     if mode not in AUTO_MERGE:
         raise ValueError("Choose how merges are approved")
+    if mode == "on" and base.get("auto_merge") != "on":
+        raise ValueError("Turning on auto-merge needs Touch ID in the DuckTerm app")
     shadow_done = int(base.get("shadow_done") or 0)
-    if mode == "on" and shadow_done < SHADOW_RUNS:
-        raise ValueError(
-            f"Auto-merge turns on after {SHADOW_RUNS} merges you approved as they stood; "
-            f"{shadow_done} so far"
-        )
     raw_rules = body.get("rules")
     raw_rules = raw_rules if isinstance(raw_rules, dict) else {}
     rules = {
         field: [str(p).strip() for p in raw_rules.get(field) or [] if str(p).strip()][:50]
         for field in RULE_FIELDS
     }
+    # What earned auto-merge was this repository under these rules: another
+    # one, or looser rules, start the count over (owner, 2026-11-28).
+    if "repo" in base and (repo, issue_repo, rules) != (
+        base["repo"],
+        str(base.get("issue_repo") or base["repo"]),
+        base.get("rules") or {f: [] for f in RULE_FIELDS},
+    ):
+        shadow_done = 0
+        mode = "shadow" if mode == "on" else mode
     raw_approvals = body.get("approvals")
     approvals = raw_approvals if isinstance(raw_approvals, dict) else {}
     return {

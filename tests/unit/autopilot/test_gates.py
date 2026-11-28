@@ -342,6 +342,7 @@ class _GitHub:
         self.pushed = 0
         self.merged: list[str] = []
         self.moved_to: str | None = None
+        self.all_success = True
 
 
 @pytest.fixture
@@ -370,6 +371,7 @@ def merging(published: list[str], monkeypatch: pytest.MonkeyPatch) -> _GitHub:
     monkeypatch.setattr(
         github_push, "merge", lambda repo, n, sha, title, token: gh.merged.append(sha) or "m1"
     )
+    monkeypatch.setattr(github_push, "all_success", lambda repo, sha, token: gh.all_success)
     monkeypatch.setattr(approvals, "key_status", lambda: {"enrolled": True})
     monkeypatch.setattr(approvals, "verify", lambda payload, sig: sig == "touch-id")
     _Steps.classification = ROUTINE
@@ -475,18 +477,108 @@ def test_ci_that_keeps_failing_ends_the_run_after_three_fixes(merging: _GitHub) 
 
 def test_a_fix_a_path_rule_names_asks_even_with_auto_merge_on(merging: _GitHub) -> None:
     entry = _autopilot(rules={"security": ["fix.txt"]})
-    store.set_shadow(entry["id"], 10)
-    store.update(entry["id"], {"auto_merge": "on"})
+    store.set_shadow(entry["id"], 10, mode="on")
     run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
     assert run["state"] == "waiting_gate"
     assert run["gate"]["why"] == "path rule (security): fix.txt"
 
 
-def test_with_auto_merge_on_a_routine_fix_merges_when_ci_passes(merging: _GitHub) -> None:
+def _turn_on(entry: dict[str, Any], signature: str = "touch-id") -> dict[str, Any]:
+    payload = runs.auto_merge_challenge(entry["id"])["payload"]
+    return runs.auto_merge_approve(entry["id"], {"payload": payload, "signature": signature})
+
+
+def test_auto_merge_turns_on_only_with_touch_id_after_10_approved_merges(
+    merging: _GitHub,
+) -> None:
     entry = _autopilot()
-    with pytest.raises(ValueError, match="after 10"):
-        store.update(entry["id"], {"auto_merge": "on"})
     store.set_shadow(entry["id"], 10)
-    store.update(entry["id"], {"auto_merge": "on"})
+    # the install token alone, which any local session holds, cannot
+    with pytest.raises(ValueError, match="Touch ID"):
+        store.update(entry["id"], {"auto_merge": "on"})
+    with pytest.raises(ValueError, match="signature"):
+        _turn_on(entry, signature="forged")
+    # signed for the setup as it was, then the path rules were loosened
+    store.update(entry["id"], {"rules": {"security": ["src/auth/*"]}})
+    store.set_shadow(entry["id"], 10)
+    payload = runs.auto_merge_challenge(entry["id"])["payload"]
+    store.update(entry["id"], {"rules": {"security": []}})
+    store.set_shadow(entry["id"], 10)
+    with pytest.raises(ValueError, match="another setup"):
+        runs.auto_merge_approve(entry["id"], {"payload": payload, "signature": "touch-id"})
+    assert _turn_on(entry)["auto_merge"] == "on"
     run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
     assert run["state"] == "merged" and merging.merged == [run["ci_head"]]
+
+
+def test_auto_merge_waits_for_10_approved_merges(merging: _GitHub) -> None:
+    entry = _autopilot()
+    store.set_shadow(entry["id"], 9)
+    with pytest.raises(ValueError, match="after 10"):
+        runs.auto_merge_challenge(entry["id"])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"repo": "o/other"}, {"issue_repo": "o/reports"}, {"rules": {"security": []}}],
+)
+def test_another_repository_or_looser_rules_put_auto_merge_back_to_shadow(
+    merging: _GitHub, change: dict[str, Any]
+) -> None:
+    entry = _autopilot(rules={"security": ["src/auth/*"]})
+    store.set_shadow(entry["id"], 10, mode="on")
+    updated = store.update(entry["id"], change)
+    assert (updated["auto_merge"], updated["shadow_done"]) == ("shadow", 0)
+    # renaming touches neither
+    store.set_shadow(entry["id"], 10, mode="on")
+    assert store.update(entry["id"], {"name": "x"})["auto_merge"] == "on"
+
+
+def test_rejecting_a_merge_puts_auto_merge_back_to_shadow(merging: _GitHub) -> None:
+    entry = _autopilot(rules={"security": ["fix.txt"]})  # gated despite "on"
+    store.set_shadow(entry["id"], 10, mode="on")
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    runs.answer(run_id, {"step": "merge-gate", "answer": "reject"})
+    assert {k: store.get(entry["id"])[k] for k in ("auto_merge", "shadow_done")} == {
+        "auto_merge": "shadow",
+        "shadow_done": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("setup", "why"),
+    [
+        ({"ci": [("fail", "boom"), ("pass", "")]}, "a CI fix changed the code after the review"),
+        ({"ci": [("none", "")]}, "CI did not run"),
+        ({"all_success": False}, "not every CI check succeeded"),
+    ],
+)
+def test_with_auto_merge_on_ci_that_is_not_plainly_green_still_asks(
+    merging: _GitHub, setup: dict[str, Any], why: str
+) -> None:
+    for k, v in setup.items():
+        setattr(merging, k, v)
+    entry = _autopilot()
+    store.set_shadow(entry["id"], 10, mode="on")
+    run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
+    assert run["state"] == "waiting_gate" and merging.merged == []
+    assert why in run["gate"]["why"]
+
+
+def test_a_merge_approval_is_bound_to_its_pull_request_and_used_once(
+    merging: _GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from duckterm.review import approvals
+
+    entry = _autopilot()
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    payload = runs.merge_challenge(run_id)["payload"]
+    forged = payload.replace("pr=5", "pr=6")
+    monkeypatch.setattr(approvals, "take_challenge", lambda p: approvals.parse_payload(p))
+    with pytest.raises(ValueError, match="different merge"):
+        runs.merge_approve(run_id, {"payload": forged, "signature": "touch-id"})
+    runs.merge_approve(run_id, {"payload": payload, "signature": "touch-id"})
+    run = runs.get(run_id)
+    assert run["state"] == "merged" and "merge_gate" not in run
+    with pytest.raises(ValueError, match="not waiting"):
+        runs.merge_approve(run_id, {"payload": payload, "signature": "touch-id"})

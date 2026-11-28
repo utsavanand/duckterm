@@ -55,6 +55,7 @@ beforeEach(() => {
       : path === "/folders" ? { folders: ["Team", "Docs"] }
       : method === "POST" && path === "/api/autopilot/autopilots" ? { id: "ap-2" }
       : path.endsWith("/merge/challenge") ? { payload: "duckterm-approve v1\nhead=abc" }
+      : path.endsWith("/auto-merge/challenge") ? { payload: "duckterm-approve v1\npr=auto-merge" }
       : path.startsWith("/api/autopilot/runs/") && method === "GET" ? detail(path.split("/").pop()!)
       : path.endsWith("/backlog") ? { issues: [7, 8] }
       : {};
@@ -331,4 +332,42 @@ it("Read spec opens the run on its Spec tab", async () => {
 it("shows no Needs you section when nothing waits", async () => {
   await mount();
   expect(screen.queryByRole("heading", { name: /Needs you/ })).toBeNull();
+});
+
+function earnedAutopilot() {
+  overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "duckterm issues", repo: "o/duckterm",
+    workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false, keep_merge_approval: false },
+    budget_m: 5, max_runs: 2, active: 0, watch: {}, auto_merge: "shadow", shadow_done: 10 }];
+}
+
+async function openEditConfirm() {
+  await mount();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Edit" })); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Next" })); });
+}
+
+it("in a browser, auto-merge cannot be turned on: it needs Touch ID in the Mac app", async () => {
+  earnedAutopilot();
+  await openEditConfirm();
+  expect(screen.getByRole("checkbox", { name: /Merge low-risk changes/ })).toBeDisabled();
+  expect(screen.getByText(/Turn it on in the DuckTerm app, with Touch ID/)).toBeInTheDocument();
+});
+
+it("in the Mac app, turning auto-merge on saves the edit, then signs the setup with Touch ID", async () => {
+  const sign = vi.fn(async () => "sig-2");
+  vi.stubGlobal("webkit", { messageHandlers: { approval: { postMessage: async (m: { operation: string }) =>
+    m.operation === "sign" ? sign() : "key" } } });
+  vi.stubGlobal("__rubbertermDesktop", { canApprove: true, targets: [] });
+  earnedAutopilot();
+  await openEditConfirm();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Merge low-risk changes/ }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  const writes = sent.filter(r => r.method !== "GET");
+  expect(writes.map(r => r.path)).toEqual([
+    "/api/autopilot/autopilots/ap-1", "/api/autopilot/autopilots/ap-1/auto-merge/challenge", "/api/autopilot/autopilots/ap-1/auto-merge/approve",
+  ]);
+  expect(writes[0].body).toMatchObject({ auto_merge: "shadow" });  // the edit itself never sets "on"
+  expect(writes[2].body).toEqual({ payload: "duckterm-approve v1\npr=auto-merge", signature: "sig-2" });
 });

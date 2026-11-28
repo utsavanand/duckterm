@@ -207,6 +207,11 @@ export const autopilotApi = {
     call<{ payload: string }>("POST", `/api/autopilot/runs/${encodeURIComponent(runId)}/merge/challenge`, {}),
   mergeApprove: (runId: string, payload: string, signature: string) =>
     call<{ ok: boolean }>("POST", `/api/autopilot/runs/${encodeURIComponent(runId)}/merge/approve`, { payload, signature }),
+  // Turning auto-merge on: the Mac app signs a challenge bound to this autopilot's setup.
+  autoMergeChallenge: (id: string) =>
+    call<{ payload: string }>("POST", `/api/autopilot/autopilots/${encodeURIComponent(id)}/auto-merge/challenge`, {}),
+  autoMergeApprove: (id: string, payload: string, signature: string) =>
+    call<AutopilotEntry>("POST", `/api/autopilot/autopilots/${encodeURIComponent(id)}/auto-merge/approve`, { payload, signature }),
   // shown_sha256: the gate's, as read, so an answer cannot apply to a spec rewritten since
   answer: (runId: string, step: string, answer: string, note?: string, shown_sha256?: string) =>
     call<{ ok: boolean }>("POST", `/api/autopilot/runs/${encodeURIComponent(runId)}/gate`, { step, answer, note, shown_sha256 }),

@@ -207,6 +207,15 @@ def answer(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
                 "at": int(time.time() * 1000),
             }
         )
+        if step != "merge-gate":
+            try:
+                limit = int(store.get(meta["autopilot"])["max_runs"])
+            except KeyError:  # the autopilot was removed; this run still finishes
+                limit = 1
+            if active(meta["autopilot"]) >= limit:
+                raise ValueError(
+                    f"{limit} of this autopilot's runs are running; answer when one finishes"
+                )
         if step == "merge-gate":
             if choice == "approve":
                 raise ValueError("Approving a merge needs Touch ID in the DuckTerm app")
@@ -385,22 +394,36 @@ def _deliver(root: Path) -> None:
             raise RuntimeError("fixing CI changed nothing; the pull request stays open")
         github_push.push(project, meta["repo"], meta["branch"], token, meta["base_sha"])
     receipt = _receipt(root) or {}
-    files = [
-        f
-        for f in _git_out(project, "diff", "--name-only", meta["base_sha"], "HEAD").split("\n")
-        if f
-    ]
+    changed = (changes(project, meta["base_sha"]) or {}).get("files")
+    if changed is None:
+        raise RuntimeError(
+            "could not read the change to decide the merge; the pull request stays open"
+        )
+    files = [str(f["path"]) for f in changed]
     try:
         entry = store.get(meta["autopilot"])
     except KeyError:
         entry = {}
     hits = delivery.path_hits(files, entry.get("rules") or {})
+    spec_class = classification(project, receipt, step="spec")
+    diff_class = classification(project, receipt, step="security")
     reasons = delivery.merge_policy(
-        classification(project, receipt, step="spec"),
-        classification(project, receipt, step="security"),
+        spec_class,
+        diff_class,
         hits,
         any(g.get("step") == "spec-gate" for g in receipt.get("gates") or []),
     )
+    # Merging without a person needs low risk too, read here from the final
+    # diff and CI; a shadow merge counts only if it would have qualified.
+    reasons += delivery.not_low_risk(
+        changed,
+        result,
+        result == "pass" and github_push.all_success(meta["repo"], head, token),
+        fixes,
+        spec_class,
+        diff_class,
+    )
+    reasons = list(dict.fromkeys(reasons))
     gate = delivery.merge_gate(
         reasons,
         str(entry.get("auto_merge") or "shadow"),
@@ -493,10 +516,23 @@ def merge_approve(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(str(exc)) from None
     with _META_LOCK:
         root, meta, gate = _waiting_merge(run_id)
-        if (fields["release"], fields["head"]) != (run_id, gate["head"]):
+        if (
+            fields["release"],
+            fields["head"],
+            fields["folder"],
+            fields["github"],
+            fields["pr"],
+        ) != (
+            run_id,
+            gate["head"],
+            "autopilot",
+            meta["repo"],
+            str(meta["pr"]["number"]),
+        ):
             raise ValueError("That approval was for a different merge; approve again")
         if not signed:
             raise ValueError("The signature does not match this Mac's Touch ID key")
+        meta.pop("merge_gate", None)  # one approval, one merge
         meta.setdefault("answers", []).append(
             {
                 "step": "merge-gate",
@@ -512,6 +548,62 @@ def merge_approve(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
         target=_merge_approved, args=(root, gate), name=f"autopilot-{run_id}", daemon=True
     ).start()
     return {"ok": True}
+
+
+def auto_merge_challenge(autopilot_id: str) -> dict[str, Any]:
+    """A Touch ID challenge for turning auto-merge on, bound to the autopilot
+    and to its repositories and path rules as they are now."""
+    from duckterm.review import approvals
+
+    entry = store.get(autopilot_id)
+    if int(entry.get("shadow_done") or 0) < store.SHADOW_RUNS:
+        raise ValueError(
+            f"Auto-merge turns on after {store.SHADOW_RUNS} merges you approved as they stood; "
+            f"{entry.get('shadow_done') or 0} so far"
+        )
+    if not approvals.key_status()["enrolled"]:
+        raise ValueError("No Touch ID key is bound; open the DuckTerm app on this Mac")
+    payload = approvals.challenge(
+        {
+            "repo": store.issue_repo(entry),
+            "github": entry["repo"],
+            "pr": "auto-merge",
+            "head": _setup_digest(entry),
+            "folder": "autopilot",
+            "release": autopilot_id,
+        }
+    )
+    return {"payload": payload}
+
+
+def auto_merge_approve(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Turn auto-merge on, on a Touch ID signature over this autopilot's
+    challenge. A request with the install token alone never can."""
+    from duckterm.review import approvals
+
+    try:
+        payload = str(body.get("payload") or "")
+        fields = approvals.take_challenge(payload)
+        signed = approvals.verify(payload, body.get("signature"))
+    except approvals.ApprovalError as exc:
+        raise ValueError(str(exc)) from None
+    entry = store.get(autopilot_id)
+    expected = (autopilot_id, "auto-merge", entry["repo"], _setup_digest(entry), "autopilot")
+    if (fields["release"], fields["pr"], fields["github"], fields["head"], fields["folder"]) != (
+        expected
+    ):
+        raise ValueError("That approval was for another setup; approve again")
+    if not signed:
+        raise ValueError("The signature does not match this Mac's Touch ID key")
+    if int(entry.get("shadow_done") or 0) < store.SHADOW_RUNS:
+        raise ValueError("Auto-merge is not earned yet")
+    store.set_shadow(autopilot_id, int(entry["shadow_done"]), mode="on")
+    return store.get(autopilot_id)
+
+
+def _setup_digest(entry: dict[str, Any]) -> str:
+    setup = [entry["repo"], store.issue_repo(entry), entry.get("rules") or {}]
+    return hashlib.sha256(json.dumps(setup, sort_keys=True).encode()).hexdigest()
 
 
 def _merge_approved(root: Path, gate: dict[str, Any]) -> None:
