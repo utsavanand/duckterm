@@ -175,6 +175,11 @@ def published(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return out
 
 
+def _saw(run_id: str) -> dict[str, str]:
+    """What the app sends back with an answer: the hash of what it showed."""
+    return {"shown_sha256": runs.get(run_id)["gate"]["shown_sha256"]}
+
+
 def _start() -> str:
     entry = {
         "id": "a1",
@@ -209,7 +214,7 @@ def test_approving_builds_in_a_new_sandbox_on_what_is_left_of_the_budget(
     published: list[str],
 ) -> None:
     run_id = _start()
-    runs.answer(run_id, {"step": "spec-gate", "answer": "approve"})
+    runs.answer(run_id, {"step": "spec-gate", "answer": "approve", **_saw(run_id)})
     run = runs.get(run_id)
     assert run["state"] == "succeeded"
     assert _Steps.calls[:3] == ["triage", "spec", "build"]
@@ -226,7 +231,7 @@ def test_approving_builds_in_a_new_sandbox_on_what_is_left_of_the_budget(
 
 def test_rejecting_ends_the_run_without_building_or_publishing(published: list[str]) -> None:
     run_id = _start()
-    runs.answer(run_id, {"step": "spec-gate", "answer": "reject"})
+    runs.answer(run_id, {"step": "spec-gate", "answer": "reject", **_saw(run_id)})
     run = runs.get(run_id)
     assert run["state"] == "rejected"
     assert run["ended_at"]
@@ -249,7 +254,7 @@ def test_an_answer_must_name_the_waiting_gate_and_one_of_its_choices(
 
 def test_a_gate_is_answered_once(published: list[str]) -> None:
     run_id = _start()
-    runs.answer(run_id, {"step": "spec-gate", "answer": "approve"})
+    runs.answer(run_id, {"step": "spec-gate", "answer": "approve", **_saw(run_id)})
     with pytest.raises(ValueError):
         runs.answer(run_id, {"step": "spec-gate", "answer": "reject"})
     with pytest.raises(KeyError):
@@ -267,7 +272,7 @@ def test_a_routine_fix_needs_no_spec_approval(published: list[str]) -> None:
 def test_a_spec_sent_back_is_rewritten_with_the_note(published: list[str]) -> None:
     run_id = _start()
     note = "Keep the 400-char truncation."
-    runs.answer(run_id, {"step": "spec-gate", "answer": "revise", "note": note})
+    runs.answer(run_id, {"step": "spec-gate", "answer": "revise", "note": note, **_saw(run_id)})
     run = runs.get(run_id)
     assert run["state"] == "waiting_gate"
     assert _Steps.calls == ["triage", "spec", "spec"]
@@ -275,10 +280,24 @@ def test_a_spec_sent_back_is_rewritten_with_the_note(published: list[str]) -> No
     assert run["answers"][0]["note"] == note
 
 
+def test_an_answer_given_to_an_earlier_spec_does_not_approve_its_rewrite(
+    published: list[str],
+) -> None:
+    run_id = _start()
+    first = _saw(run_id)
+    runs.answer(run_id, {"step": "spec-gate", "answer": "revise", "note": "shorter", **first})
+    for stale in ({}, first):
+        with pytest.raises(ValueError, match="read it again"):
+            runs.answer(run_id, {"step": "spec-gate", "answer": "approve", **stale})
+    assert runs.get(run_id)["state"] == "waiting_gate" and published == []
+    runs.answer(run_id, {"step": "spec-gate", "answer": "approve", **_saw(run_id)})
+    assert published == [run_id]
+
+
 def test_a_rewrite_that_changes_nothing_fails_the_run(published: list[str]) -> None:
     run_id = _start()
     _Steps.vary = False
-    runs.answer(run_id, {"step": "spec-gate", "answer": "revise", "note": "again"})
+    runs.answer(run_id, {"step": "spec-gate", "answer": "revise", "note": "again", **_saw(run_id)})
     receipt = runs._receipt(runs.runs_root() / run_id) or {}
     assert runs.get(run_id)["state"] == "failed"
     assert "unchanged from the previous attempt" in receipt["failure"]["reason"]

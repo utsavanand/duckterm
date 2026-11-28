@@ -161,6 +161,7 @@ def tick() -> None:
                 entry["triggers"]["github-issue"]["labels"],
                 _seen(entry["id"]),
                 max(0, room),
+                entry["repo"],
             )
             for item in ready:
                 runs.start(entry, "github-issue", item)

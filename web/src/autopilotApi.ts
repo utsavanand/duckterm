@@ -59,7 +59,7 @@ export interface AutopilotRun {
   // Set while state is waiting_gate. `shown` is the step output the gate
   // asks about (the spec), as text written by the model; `why` is the policy
   // step's reason for asking.
-  gate?: { step: string; question: string; choices: string[]; shown: string; why: string; asked_at: number } | null;
+  gate?: { step: string; question: string; choices: string[]; shown: string; shown_sha256?: string; why: string; asked_at: number } | null;
   answers?: { step: string; answer: string; note?: string | null; by: string; at: number }[];
   // What the spec step judged the fix to touch; the policy reads it.
   classification?: Classification | null;
@@ -176,6 +176,7 @@ export const autopilotApi = {
   run: (id: string) => call<AutopilotRunDetail>("GET", `/api/autopilot/runs/${encodeURIComponent(id)}`),
   runOnce: (id: string, issue: number) =>
     call<{ run_id: string }>("POST", `/api/autopilot/autopilots/${encodeURIComponent(id)}/run`, { issue }),
-  answer: (runId: string, step: string, answer: string, note?: string) =>
-    call<{ ok: boolean }>("POST", `/api/autopilot/runs/${encodeURIComponent(runId)}/gate`, { step, answer, note }),
+  // shown_sha256: the gate's, as read, so an answer cannot apply to a spec rewritten since
+  answer: (runId: string, step: string, answer: string, note?: string, shown_sha256?: string) =>
+    call<{ ok: boolean }>("POST", `/api/autopilot/runs/${encodeURIComponent(runId)}/gate`, { step, answer, note, shown_sha256 }),
 };
