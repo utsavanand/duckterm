@@ -1,3 +1,18 @@
+## 2026-11-28 — A merge sent a pointer to memory, and the receiver never read it
+
+Merging bugs-dev into ui-dev in Nourish sent the latest span summary (six
+sentences) and a command to read the rest of bugs-dev's memory. ui-dev
+acknowledged the summary and never ran the command. A resume exam scored the
+packet at 16% (16 questions from the raw transcript, Codex answering, Opus
+grading blind). The packet now carries the source's reconciled items, its older
+digest notes (labelled as possibly out of date) and about 16 KB of its latest
+conversation, and scored 53-59% across two runs. The first cut scored 44-47%
+because the conversation tail was mostly DuckTerm's injected notices and repeated
+assistant messages, and because a session older than span checkpoints keeps most
+of its history in the older notes.
+Lesson: a handoff is what arrives, not what is reachable. Score it on what the
+receiver can answer, and read the tail you build before trusting a budget figure.
+
 ## 2026-11-27 — Refusing a repository's network config left a race; don't read it at all
 
 Review fetched with the owner's credentials from the session's own
