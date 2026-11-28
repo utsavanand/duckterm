@@ -46,3 +46,33 @@ it("does not add automatic selection restoration or fallback to the visit stack"
   act(() => view.result.current.select("b"));
   expect(view.result.current.previous).toBeNull();
 });
+it("restores forward visits and clears that path only when a different session is opened", () => {
+  const view = mount([row("a"), row("b"), row("c"), row("d")]);
+  act(() => view.result.current.navigate("b"));
+  act(() => view.result.current.navigate("c"));
+  act(() => view.result.current.back());
+  expect(view.result.current.next?.key).toBe("c");
+  act(() => view.result.current.navigate("b"));
+  expect(view.result.current.next?.key).toBe("c");
+  act(() => view.result.current.back());
+  act(() => view.result.current.forward());
+  expect(view.result.current.key).toBe("b");
+  act(() => view.result.current.forward());
+  expect(view.result.current.key).toBe("c");
+  expect(view.result.current.next).toBeNull();
+  act(() => view.result.current.back());
+  act(() => view.result.current.navigate("d"));
+  expect(view.result.current.next).toBeNull();
+  expect(view.result.current.previous?.key).toBe("b");
+});
+it("skips removed forward visits", () => {
+  const rows = [row("a"), row("b"), row("c")], view = mount(rows);
+  act(() => view.result.current.navigate("b"));
+  act(() => view.result.current.navigate("c"));
+  act(() => view.result.current.back());
+  act(() => view.result.current.back());
+  view.rerender({ sessions: [rows[0], rows[2]] });
+  expect(view.result.current.next?.key).toBe("c");
+  act(() => view.result.current.forward());
+  expect(view.result.current.key).toBe("c");
+});
