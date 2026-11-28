@@ -51,7 +51,7 @@ test("Focus pins: cap, live input, top-three entry, stopped sessions and unpin",
     }
     await page.screenshot({path:"/tmp/duckterm-focus-implemented-grid.png"});
     await page.locator(".rd-grid-cols").selectOption("1");
-    await tile("focus-c").locator(".rd-grid-tile-collapse").click();
+    await tile("focus-c").getByTitle("Collapse to the dock", { exact: true }).click();
     await expect(page.locator(".rd-grid-dock-chip",{hasText:"focus-c"})).toBeVisible();
     await page.reload();
     await page.getByRole("button", {name:"Focus · 3",exact:true}).click();

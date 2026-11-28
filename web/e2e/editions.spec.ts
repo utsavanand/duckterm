@@ -261,7 +261,7 @@ test("an unavailable edition keeps only the core instead of assuming Full", asyn
   await withSession("unknown-agent", async folder => {
     await open(page, folder, "unknown-agent");
     await expect(page.getByText(/Feature list unavailable/)).toBeVisible();
-    await expect(page.locator(".rd-view-toggle").getByRole("button")).toHaveText(["Terminal", "Messages", /Shell/]);
+    await expect(page.locator(".rd-view-toggle button:not(.rd-session-back)")).toHaveText(["Terminal", "Messages", /Shell/]);
   });
   expect(requests.filter(path => ADVANCED.some(pattern => pattern.test(path)))).toEqual([]);
 });
