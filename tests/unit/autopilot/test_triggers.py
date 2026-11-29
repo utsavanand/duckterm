@@ -118,6 +118,7 @@ class FakeGitHub:
         self.labeled_by: dict[int, str] = {}
         self.writers = {"maintainer"}
         self.repos: dict[str, Any] = {"/repos/o/r": {"permissions": {"push": True}}}
+        self.issues_hidden: set[str] = set()  # repositories whose issues the token can't read
 
     def add(self, number: int, labels: list[str], by: str = "maintainer", pr: bool = False) -> None:
         item: dict[str, Any] = {
@@ -132,6 +133,13 @@ class FakeGitHub:
         self.labeled_by[number] = by
 
     def __call__(self, path: str) -> Any:
+        if (
+            "/issues?" in path
+            and path.split("/issues?")[0].removeprefix("/repos/") in self.issues_hidden
+        ):
+            return None
+        if path.startswith("/repos/o/reports/issues?"):
+            return []
         if path.startswith("/repos/o/r/issues?"):
             wanted = path.split("labels=")[1].split("&")[0] if "labels=" in path else None
             return [
@@ -270,6 +278,56 @@ def test_a_setup_the_token_cannot_carry_out_is_refused(
         api.update(entry["id"], {"repo": "o/r"})
     # pausing touches no repository, so it works without GitHub
     assert api.update(entry["id"], {"on": False})["on"] is False
+
+
+@pytest.mark.parametrize("issue_repo", ["o/r", "o/reports"])
+def test_a_token_that_can_push_but_not_read_issues_is_refused(
+    home: Path, monkeypatch: pytest.MonkeyPatch, issue_repo: str
+) -> None:
+    # a fine-grained token with Contents and no Issues permission
+    from duckterm.autopilot import api
+
+    gh = FakeGitHub()
+    gh.repos["/repos/o/reports"] = {"permissions": {"push": True}}
+    gh.issues_hidden = {issue_repo}
+    monkeypatch.setattr(api, "_github", lambda: gh)
+    with pytest.raises(ValueError, match=f"can't read the issues in {issue_repo}"):
+        api.create(_body(issue_repo=issue_repo))
+    assert store.load() == []
+    gh.issues_hidden = set()
+    entry = api.create(_body(issue_repo=issue_repo))
+    gh.issues_hidden = {issue_repo}
+    with pytest.raises(ValueError, match=f"can't read the issues in {issue_repo}"):
+        api.update(entry["id"], {"repo": "o/r"})
+
+
+def test_a_repository_name_in_other_letter_case_is_the_same_record(tmp_path: Path) -> None:
+    # GitHub names are case-insensitive: renaming the case must not rerun started issues
+    gh = FakeGitHub()
+    seen = tmp_path / "seen.json"
+    github_watch.poll(gh, "o/r", ["autopilot"], seen, 5)
+    gh.add(1, ["autopilot"])
+    assert [i["number"] for i in github_watch.poll(gh, "o/r", ["autopilot"], seen, 5)] == [1]
+
+    def upper(path: str) -> Any:
+        return gh(path.replace("/repos/O/R", "/repos/o/r"))
+
+    assert github_watch.waiting(upper, "O/R", ["autopilot"], seen) == []
+    github_watch.relabel(seen, "O/R", ["autopilot"], [], "run")
+    assert github_watch.poll(upper, "O/R", ["autopilot"], seen, 5) == []
+    # a file written under both spellings before keys were lowercased keeps both
+    seen.write_text(
+        json.dumps(
+            {
+                "repos": {
+                    "o/r": {"labels": ["autopilot"], "started": [1]},
+                    "O/R": {"labels": ["autopilot"], "started": [2]},
+                }
+            }
+        )
+    )
+    gh.add(2, ["autopilot"])
+    assert github_watch.poll(gh, "o/r", ["autopilot"], seen, 5) == []
 
 
 def test_autopilot_routes_belong_to_the_autopilot_flag() -> None:

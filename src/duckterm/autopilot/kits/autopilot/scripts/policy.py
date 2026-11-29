@@ -37,11 +37,16 @@ def read_json(value: Any) -> Any:
     return value
 
 
+def _object(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def spec_reasons(c: Any, issue: dict[str, Any], settings: dict[str, Any]) -> list[str]:
     reasons = []
     if not isinstance(c, dict):
         return ["the spec has no readable classification"]
-    security = c.get("security") or {}
+    # a field that is not an object reads as empty, which gates below
+    security = _object(c.get("security"))
     # areas named under level "none" contradict it, so they count too
     if security.get("level") != "none" or security.get("areas"):
         areas = ", ".join(str(a) for a in security.get("areas") or []) or "unnamed areas"
@@ -50,7 +55,7 @@ def spec_reasons(c: Any, issue: dict[str, Any], settings: dict[str, Any]) -> lis
         reasons.append(f"data: {c.get('data')}")
     if c.get("ai") != "deterministic":
         reasons.append("AI behaviour")
-    regression = (c.get("regression") or {}).get("level")
+    regression = _object(c.get("regression")).get("level")
     if regression not in ("none", "contained"):
         reasons.append(
             "broad regression risk" if regression == "broad" else "unknown regression risk"
@@ -58,7 +63,9 @@ def spec_reasons(c: Any, issue: dict[str, Any], settings: dict[str, Any]) -> lis
     if c.get("size") not in ("small", "medium"):
         reasons.append("large change")
     surfaces = c.get("surfaces")
-    if not isinstance(surfaces, list) or not all(isinstance(s, str) and s for s in surfaces):
+    if not isinstance(surfaces, list) or not all(
+        isinstance(s, str) and s.strip() for s in surfaces
+    ):
         reasons.append("unreadable surfaces")
     elif not surfaces:
         reasons.append("no surfaces named")
@@ -84,13 +91,14 @@ def _rank(scale: tuple[str, ...], value: Any) -> int:
 def higher_fields(spec: dict[str, Any], diff: dict[str, Any]) -> list[str]:
     """Fields the reviewer, reading the diff, rated higher than the spec did."""
     out = []
-    if _rank(REGRESSION, (diff.get("regression") or {}).get("level")) > _rank(
-        REGRESSION, (spec.get("regression") or {}).get("level")
+    if _rank(REGRESSION, _object(diff.get("regression")).get("level")) > _rank(
+        REGRESSION, _object(spec.get("regression")).get("level")
     ):
         out.append("regression")
-    if (diff.get("security") or {}).get("level") != "none" and (spec.get("security") or {}).get(
-        "level"
-    ) == "none":
+    if (
+        _object(diff.get("security")).get("level") != "none"
+        and _object(spec.get("security")).get("level") == "none"
+    ):
         out.append("security")
     for field, quiet in (("ai", "deterministic"), ("data", "none")):
         if diff.get(field) != quiet and spec.get(field) == quiet:
@@ -99,7 +107,10 @@ def higher_fields(spec: dict[str, Any], diff: dict[str, Any]) -> list[str]:
         out.append("user visible")
     if _rank(SIZE, diff.get("size")) > _rank(SIZE, spec.get("size")):
         out.append("size")
-    if not set(diff.get("surfaces") or []) <= set(spec.get("surfaces") or []):
+    found, planned = diff.get("surfaces"), spec.get("surfaces")
+    if not (isinstance(found, list) and isinstance(planned, list)) or not {
+        str(s) for s in found
+    } <= {str(s) for s in planned}:
         out.append("surfaces")
     return out
 
@@ -115,7 +126,7 @@ def merge_reasons(
         diff = {}
     spec = spec if isinstance(spec, dict) else {}
     for c in (spec, diff):
-        regression = c.get("regression") or {}
+        regression = _object(c.get("regression"))
         if regression.get("level") == "contained":
             features = ", ".join(str(f) for f in regression.get("features") or []) or "a feature"
             reasons.append(f"could break {features}")
