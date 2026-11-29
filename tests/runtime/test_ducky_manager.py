@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from duckterm.editions import LITE
+from duckterm.editions import LITE, EditionConfig
 from duckterm.helpers.private_files import private_write
 from duckterm.mobile import manager as manager_module
 from duckterm.mobile.cli import configure, enable
@@ -365,5 +365,33 @@ def test_running_desktop_survives_discovery_error_and_hot_setup(app, monkeypatch
         assert status(root)["state"] == "stopped"
         await closed("127.0.0.1", mobile_port)
         await closed("127.0.0.1", desktop_port)
+
+    asyncio.run(run())
+
+
+def test_relay_connector_runs_with_the_listener_only_behind_the_flag(app, monkeypatch):
+    server, root = app
+    monkeypatch.setattr(manager_module.network, "detect_address", lambda **_: "127.0.0.1")
+    setup(root)
+
+    async def run():
+        manager = Manager(server, root)
+        try:
+            await manager.tick()
+            assert manager.bridge is not None and manager.connector is None
+            await manager.close_listener()
+            server.edition = EditionConfig("lite", LITE.features | {"ducky_remote"})
+            await manager.tick()
+            assert manager.connector is not None
+            connector, runner = manager.connector
+            # Not signed in: it idles rather than dialing anywhere.
+            assert connector.bridge is manager.bridge and not runner.done()
+            (root / "ducky-bridge.json").unlink()
+            await manager.tick()
+            assert manager.connector is None
+            await asyncio.sleep(0)
+            assert runner.cancelled()
+        finally:
+            await manager.close_listener()
 
     asyncio.run(run())

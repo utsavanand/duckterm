@@ -5,6 +5,13 @@
   color-scheme: light;
   /* Flat Home-aligned surfaces. Color is reserved for semantic state. */
   --icon-muted: #666;
+  --activity-spinner: #367eb7;
+  --activity-wait-fg: #181200;
+  --m-add: color-mix(in srgb, var(--ok) 10%, transparent);
+  --m-add-n: color-mix(in srgb, var(--ok) 16%, transparent);
+  --m-del: color-mix(in srgb, var(--danger) 10%, transparent);
+  --m-del-n: color-mix(in srgb, var(--danger) 16%, transparent);
+  --m-sel: color-mix(in srgb, var(--fg) 7%, transparent);
 
   font-size: calc(16px * var(--ui-scale, 1));
   --bg: #fafafa;
@@ -15,7 +22,7 @@
   --fg: #202020;
   --body: rgba(0,0,0,.82);
   --muted: rgba(0,0,0,.64);
-  --faint: rgba(0,0,0,.5);
+  --faint: rgba(0,0,0,.58);
   --ok: #2f7d43;
   --danger: #c8423a;
   --warn: #9a6700;
@@ -82,6 +89,7 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --icon-muted: #a5a5a5;
+  --activity-spinner: #80b5e3;
 
   --bg: #101010;
   --panel: #151515;
@@ -3317,3 +3325,52 @@ select {
 /* What the records already say, above an "Ask anyway" send (ask_intents). */
 .rd-oracle-records { display: grid; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .rd-oracle-records .rd-msg-text { font-size: inherit; line-height: 1.45; }
+
+/* Accepted opt-in Glass material overrides canonical tokens so every alias agrees. */
+:root[data-glass="true"] {
+  background: var(--bg);
+  --bg: #f7f8f7;
+  --panel: #f0f2f0;
+  --raise: #f0f2f0;
+  --bg-code: #f7f8f7;
+  --fg: #202622;
+  --body: #343b36;
+  --muted: #58625b;
+  --line: #222b2526;
+  --border-strong: #929b95;
+  --brand-green: #486d55;
+  --brand-green-strong: #32503c;
+  --faint: var(--muted);
+  --line-soft: var(--line);
+  --glass-panel-rgb: 247, 248, 247;
+  --glass-reading-rgb: 249, 249, 249;
+  --glass-selected: #e5e9e6;
+  --glass-chrome: rgb(var(--glass-chrome-rgb));
+  --glass-panel: rgb(var(--glass-panel-rgb));
+  --glass-reading: rgb(var(--glass-reading-rgb));
+}
+:root[data-glass="true"][data-theme="dark"] {
+  --bg: #121413;
+  --panel: #1a1d1b;
+  --raise: #1a1d1b;
+  --bg-code: #111211;
+  --fg: #eceeed;
+  --body: #c8ceca;
+  --muted: #a3aaa5;
+  --line: #e5ebe526;
+  --border-strong: #58615b;
+  --brand-green: #9bbaa5;
+  --brand-green-strong: #c1cdc4;
+  --faint: var(--muted);
+  --line-soft: var(--line);
+  --glass-panel-rgb: 20, 21, 20;
+  --glass-reading-rgb: 17, 18, 17;
+  --glass-selected: #292e2b;
+}
+:root[data-glass="true"][data-native-glass="true"] {
+  --glass-terminal-host: transparent;
+  --glass-chrome: rgba(var(--glass-chrome-rgb), var(--glass-chrome-opacity));
+  --glass-panel: rgba(var(--glass-panel-rgb), var(--glass-panel-opacity));
+  --glass-reading: rgba(var(--glass-reading-rgb), var(--glass-reading-opacity));
+  background: transparent;
+}

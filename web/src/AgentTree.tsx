@@ -434,7 +434,7 @@ function GroupHeader({
           {leaf}
         </button>
         <span className="rd-group-count">{count}</span>
-        <div className="rd-workspace-actions" aria-label={`Actions for ${name}`}>
+        <div className="rd-workspace-actions" role="group" aria-label={`Actions for ${name}`}>
         {onOpenInbox && <button
           className="rd-group-phone"
           title={desktop() ? "View this workspace’s interactions on This Mac" : "View workspace interactions"}

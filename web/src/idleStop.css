@@ -1,0 +1,2 @@
+.rd-idle-stop-action { display: flex; align-items: center; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
+.rd-idle-stop-action [role="alert"] { color: var(--danger); font-size: 12px; }

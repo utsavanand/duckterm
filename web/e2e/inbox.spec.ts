@@ -31,7 +31,7 @@ test("Inbox beside Timeline shows real session questions and replies", async ({ 
   await page.goto(base());
   await expandFolder(page, "inbox-test/frontend");
   await page.locator(".rd-row-name", { hasText: "Client implementation" }).click();
-  const tabs = page.locator(".rd-view-toggle > button");
+  const tabs = page.locator(".rd-view-toggle > button:not(.rd-session-back)");
   await expect(page.getByRole("button", { name: "Open Client implementation inbox, 1 pending" })).toBeVisible();
   await expect.poll(() => tabs.evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label")))).toEqual(["Terminal", "Messages", "Timeline", "Inbox (1)", "Code explorer", "Artifacts", "PRs", "Flows"]);
   await page.getByRole("button", { name: "Open Client implementation inbox, 1 pending" }).click();

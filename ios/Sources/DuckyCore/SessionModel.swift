@@ -4,8 +4,10 @@ import Foundation
 /// The three protocol routes the session model needs; DuckyClient is the real one.
 public protocol DuckyTransport: AnyObject {
     func claim(_ invitation: Invitation, name: String) async throws -> PairStatus
+    func claimAccount(ticket: String) async throws -> PairStatus
     func pairingStatus() async throws -> PairStatus
     func snapshot(cursor: String?) async throws -> HostSnapshot
+    func events(cursor: String) async throws -> EventsResult
     func conversation(sessionID: String) async throws -> ConversationSnapshot
     func send(_ message: OutgoingMessage) async throws -> MessageReceipt
     func receipt(requestID: String, sessionID: String) async throws -> MessageReceipt
@@ -15,6 +17,8 @@ public protocol DuckyTransport: AnyObject {
     func close()
 }
 public extension DuckyTransport {
+    func claimAccount(ticket: String) async throws -> PairStatus { throw DuckyError.unavailable(404) }
+    func events(cursor: String) async throws -> EventsResult { throw DuckyError.unavailable(404) }
     func analysisContext(scope: AnalysisScope) async throws -> AnalysisContext { throw DuckyError.unavailable(404) }
     func askAnalysis(_ submission: AnalysisSubmission, scope: AnalysisScope) async throws -> AnalysisReceipt { throw DuckyError.unavailable(404) }
     func analysisReceipt(requestID: String, scope: AnalysisScope) async throws -> AnalysisReceipt { throw DuckyError.unavailable(404) }
@@ -102,6 +106,8 @@ public final class SessionModel: ObservableObject {
     private var tracker = NoticeTracker()
     private var cursor: String?
     private var poller: Task<Void, Never>?
+    // A Mac from before /v2/events answers 404; the poll loop then sleeps between reads instead.
+    private var eventsSupported = true
     // Every await checks this; forgetting or re-pairing makes older responses inert.
     private var generation = 0
     // Leaving or returning to the foreground invalidates refreshes but keeps the pairing.
@@ -168,6 +174,32 @@ public final class SessionModel: ObservableObject {
         } catch {
             candidate.close()
             if mine == pairingAttempt { self.error = error.localizedDescription }
+        }
+    }
+
+    /// Asks a Mac on the signed-in account to list this iPhone. Like an invitation claim, the
+    /// credential is saved only once the Mac accepts; failures are the caller's to explain.
+    public func pair(account paired: PairedHost, ticket: String) async throws {
+        let candidate = try makeTransport(paired)
+        pairingAttempt += 1
+        let mine = pairingAttempt
+        do {
+            let status = try await candidate.claimAccount(ticket: ticket)
+            guard mine == pairingAttempt else { candidate.close(); return }
+            // Once this phone has revealed its nonce, only the Mac's original answer may make a
+            // code: a service that saw the reveal could otherwise grind a new Mac nonce offline.
+            if let saved = paired.macNonce, status.macNonce != saved { throw DuckyError.macNonceChanged }
+            // The Mac's nonce makes the code; an allowed phone (a retry) may not get one again.
+            let saved = status.macNonce.map { paired.with(macNonce: $0) } ?? paired
+            try credentials.save(saved)
+            reset(to: .awaitingApproval)
+            transport = candidate
+            host = saved
+            deviceID = status.id
+            if status.status == "active" { await refresh() }
+        } catch {
+            candidate.close()
+            throw error
         }
     }
 
@@ -271,14 +303,32 @@ public final class SessionModel: ObservableObject {
                 self.reconnecting = (1...Self.quickRetries).contains(misses)
                 do {
                     if self.reconnecting { try await self.retryPause() }
-                    else if self.statusFollowsReplies { try await self.conversationPause() }
-                    else { try await self.pause() }
+                    // The owner is at the Mac comparing codes; notice the approval within seconds.
+                    else if self.statusFollowsReplies || self.phase == .awaitingApproval { try await self.conversationPause() }
+                    else { try await self.waitForChange() }
                 } catch { return }
             }
         }
     }
 
     static let quickRetries = 3
+
+    /// Returns as soon as the Mac reports a change, or after its own wait; the loop then reads
+    /// the snapshot either way. Without a live cursor, or on any failure, it sleeps as before.
+    private func waitForChange() async throws {
+        guard eventsSupported, phase == .live, let transport, let cursor else { try await pause(); return }
+        do {
+            _ = try await transport.events(cursor: cursor)
+        } catch DuckyError.unavailable(404) {
+            eventsSupported = false
+            try await pause()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            try await pause()
+        }
+    }
 
     /// While an open chat's agent is working or a send is unresolved, status follows the reply pace.
     private var statusFollowsReplies: Bool {
@@ -601,6 +651,7 @@ public final class SessionModel: ObservableObject {
         retryTask?.cancel(); retryTask = nil; retrying = false
         transport?.close()
         transport = nil
+        eventsSupported = true
         host = nil; deviceID = nil
         snapshot = nil; snapshotAt = nil
         notices = []; tracker = NoticeTracker(); cursor = nil

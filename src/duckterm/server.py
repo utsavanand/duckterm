@@ -300,6 +300,21 @@ def _mid(prefix: str, suffix: str) -> dict[str, str]:
 # The bundle and icons carry no owner data, and the locked page needs them.
 _PUBLIC_ICONS = frozenset({"/favicon.svg", "/favicon.ico"})
 
+# The dashboard shows agent and model text, and libraries such as mermaid put
+# it into the live page before anything can check it. Each source check has
+# missed a route (#509, #590 twice), so the page itself may load nothing from
+# another origin: images, styles, fonts, media and connections stay on this
+# server or in data:/blob: URLs. Artifact previews are srcdoc frames, which
+# inherit this policy on top of their own stricter one; their selection
+# reporter and interactive artifacts are inline scripts and handlers, so
+# script-src allows inline but no other origin.
+DASHBOARD_POLICY = (
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob:; "
+    "media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+
 _LOCKED_PAGE = """<!doctype html><meta charset="utf-8"><title>DuckTerm</title>
 <body style="font:15px -apple-system,system-ui,sans-serif;margin:3em">
 <p>DuckTerm is running, but this page needs your sign-in link.</p>
@@ -376,6 +391,12 @@ _ROUTES: list[Route] = [
           **_mid("/sessions/", "/checkpoints")),
     Route("GET", "", lambda s, r, w, h, b, seg: s._session_digest(w, seg),
           **_mid("/sessions/", "/digest")),
+    Route("GET", "", lambda s, r, w, h, b, seg: s._idle_stop_settings(w, seg),
+          **_mid("/sessions/", "/idle-stop")),
+    Route("POST", "", lambda s, r, w, h, b, seg: s._idle_stop_settings(w, seg, b),
+          **_mid("/sessions/", "/idle-stop")),
+    Route("POST", "", lambda s, r, w, h, b, seg: s._resume_idle_stop(w, seg, b),
+          **_mid("/sessions/", "/idle-stop/resume")),
     # ── control ──
     Route("GET", "/runtimes/discovery", lambda s, r, w, h, b, seg: s._runtime_discovery(w)),
     Route("GET", "/runtimes/opencode/launch-options",
@@ -455,10 +476,14 @@ _ROUTES: list[Route] = [
           lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.create, body=b)),
     Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.run_once, seg, body=b),
           **_mid("/api/autopilot/autopilots/", "/run")),
+    Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.backlog, seg, body=b),
+          **_mid("/api/autopilot/autopilots/", "/backlog")),
     Route("PATCH", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.update, seg, body=b),
           prefix="/api/autopilot/autopilots/"),
     Route("DELETE", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.delete, seg),
           prefix="/api/autopilot/autopilots/"),
+    Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.answer, seg, body=b),
+          **_mid("/api/autopilot/runs/", "/gate")),
     Route("GET", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.run, seg),
           prefix="/api/autopilot/runs/"),
     # ── connectors (GitHub, Railway, … — credentials + MCP install) ──
@@ -636,6 +661,9 @@ class Server:
         from duckterm.archives import Archives
 
         self.archives = Archives(self)
+        from duckterm.idle_stops import IdleStops
+
+        self.idle_stops = IdleStops(self)
         self._connector_status_task: asyncio.Task[list[dict[str, object]]] | None = None
 
     # Activity that means a session moved past an *earlier* permission prompt:
@@ -665,6 +693,8 @@ class Server:
         ):
             event["auto_reviewed"] = True
         self.history.record(event)
+        if hasattr(self, "idle_stops"):
+            self.idle_stops.observe(event)
         self.approvals.from_event(event)
         if event.get("event_type") == events.STOP:
             key = event.get("session_key") or event.get("session_id")
@@ -1191,7 +1221,7 @@ class Server:
                     SELF_PROBE_HEADER: "1",
                     "Cache-Control": "no-store",
                     "X-Frame-Options": "DENY",
-                    "Content-Security-Policy": "frame-ancestors 'none'",
+                    "Content-Security-Policy": DASHBOARD_POLICY,
                     "X-Content-Type-Options": "nosniff",
                 },
             )
@@ -2283,7 +2313,14 @@ class Server:
                 session=None,
                 local=True,
             )
-            await cards.generate_all(target, diff, row, only=only, author_facts=author_facts)
+            await cards.generate_all(
+                target,
+                diff,
+                row,
+                only=only,
+                author_facts=author_facts,
+                design=self.edition.includes("review_v2"),
+            )
 
         self._review_tasks[str(target.directory)] = asyncio.get_running_loop().create_task(run())
 
@@ -3611,6 +3648,12 @@ class Server:
         if self.restarts.running(session_key):
             await _write_json(writer, 409, {"error": "Restart is already in progress"})
             return
+        stopped = await self._stop_supervised(session_key)
+        status = 200 if stopped else 404
+        await _write_json(writer, status, {"stopped": stopped, "session_key": session_key})
+
+    async def _stop_supervised(self, session_key: str) -> bool:
+        """Shared Stop semantics; caller holds the session lifecycle lock."""
         self.restarts.cancel(session_key)
         # An in-process supervised session has a PTY we can terminate directly.
         # A session running in the user's own terminal (duckterm run / a tab we
@@ -3626,8 +3669,38 @@ class Server:
         if stopped:
             self._set_lifecycle(session_key, "stopped")
             self.approvals.drop_session(session_key)
-        status = 200 if stopped else 404
-        await _write_json(writer, status, {"stopped": stopped, "session_key": session_key})
+        return stopped
+
+    async def _idle_stop_settings(
+        self, writer: asyncio.StreamWriter, key: str, body: bytes | None = None
+    ) -> None:
+        try:
+            if self.history.session(key) is None:
+                raise APIError(404, "Session not found")
+            result = (
+                self.idle_stops.describe(key)
+                if body is None
+                else self.idle_stops.configure(key, json.loads(body or b"{}"))
+            )
+        except APIError as exc:
+            await _write_json(writer, exc.status, {"error": str(exc)})
+            return
+        await _write_json(writer, 200, result)
+
+    async def _resume_idle_stop(self, writer: asyncio.StreamWriter, key: str, body: bytes) -> None:
+        try:
+            request = json.loads(body or b"{}")
+            if not isinstance(request, dict) or set(request) != {"notice_id"}:
+                raise APIError(400, "An idle-stop update is required")
+            async with self._lifecycle_locks.setdefault(key, asyncio.Lock()):
+                self.idle_stops.validate_resume(key, request["notice_id"])
+                if self.archives.pending(key) or self.restarts.pending(key):
+                    raise APIError(409, "Another session operation is pending")
+                status, result = await self._resume_session_locked(key, exact=True)
+        except APIError as exc:
+            await _write_json(writer, exc.status, {"error": str(exc)})
+            return
+        await _write_json(writer, status, result)
 
     def _set_lifecycle(self, session_key: str, lifecycle: str) -> None:
         """Publish a lifecycle event (stopped/archived) for a session. The bus
@@ -3754,7 +3827,14 @@ class Server:
         # Stop publishes its paused state before awaiting child exit. Serialize
         # Resume through the final Stop write so the new launch stays busy.
         async with self._lifecycle_locks.setdefault(session_key, asyncio.Lock()):
-            return await self._resume_session_locked(session_key, exact=exact)
+            return await self._resume_session_locked(
+                session_key,
+                exact=(
+                    exact
+                    or self.idle_stops.preferences.error
+                    or session_key in self.idle_stops.preferences.values
+                ),
+            )
 
     async def _resume_session_locked(
         self, session_key: str, *, exact: bool = False
@@ -5837,7 +5917,11 @@ class Server:
                 )
             # A dropped poll must not cancel the refresh other polls share.
             cached = self._pulse_cache = (now, await asyncio.shield(refresh))
-        await _write_json(writer, 200, {"events": cached[1]})
+        # Idle-stop updates are local and fresh even while the repository feed
+        # is cached. They never trigger more Git work or invalidate its refresh.
+        pulse = [*cached[1], *self.idle_stops.pulse(now)]
+        pulse.sort(key=lambda event: event["at"], reverse=True)
+        await _write_json(writer, 200, {"events": pulse[: fleet_pulse.LIMIT]})
 
     _FLEET_MAIL_MS = 10 * 60_000
 
@@ -7386,6 +7470,27 @@ class Server:
         await _write_json(writer, 200, {"synced_files": files})
 
     async def _input(self, writer: asyncio.StreamWriter, session_key: str, body: bytes) -> None:
+        # Invalidate a pending idle probe BEFORE waiting on its lifecycle lock.
+        self.idle_stops.observe({"session_key": session_key, "event_type": events.ATTENDED})
+        supervisor = self.orchestrator.get(session_key)
+        if getattr(supervisor, "_idle_stopping", False):
+            await _write_json(
+                writer,
+                409,
+                {"error": "Session is stopping after inactivity. Resume before sending."},
+            )
+            return
+        async with self._lifecycle_locks.setdefault(session_key, asyncio.Lock()):
+            if supervisor is not None and self.orchestrator.get(session_key) is not supervisor:
+                await _write_json(
+                    writer, 409, {"error": "Session changed. Check it before sending again."}
+                )
+                return
+            await self._input_locked(writer, session_key, body)
+
+    async def _input_locked(
+        self, writer: asyncio.StreamWriter, session_key: str, body: bytes
+    ) -> None:
         supervisor = self.orchestrator.get(session_key)
         if supervisor is None:
             await _write_json(writer, 404, {"error": "no live session (not launched by Duckterm)"})
@@ -7946,6 +8051,7 @@ class Server:
                 on_listening(host, port)
             self.archives.recover()
             sweeper = asyncio.create_task(self._sweep_dead_loop())
+            idle_stops = asyncio.create_task(self.idle_stops.loop())
             auto_checkpoints = (
                 asyncio.create_task(self.auto_checkpoints.loop())
                 if self.edition.includes("checkpoints")
@@ -7976,7 +8082,7 @@ class Server:
                     self._mobile_messages = None
                     # Cancel producers together; a hung optional service must not
                     # keep SSH tunnels or terminal viewers alive behind it.
-                    workers = [mobile_manager, sweeper]
+                    workers = [mobile_manager, sweeper, idle_stops]
                     if auto_checkpoints is not None:
                         workers.append(auto_checkpoints)
                     if autopilot_worker is not None:

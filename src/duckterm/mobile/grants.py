@@ -15,8 +15,15 @@ from pathlib import Path
 from typing import Any
 
 from duckterm.helpers.private_files import private_read, private_write
+from duckterm.mobile.account import commitment, matching_code
 
 TOKEN = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
+# A real phone reveals its nonce right after claiming. One that doesn't was
+# probably checking a code it didn't like, so it counts as a strike; a few
+# strikes a day pause account claims, so those silent 1-in-10,000 guesses
+# stay a few a day.
+REVEAL_SECONDS = 30
+STRIKES_PER_DAY = 3
 CAPABILITIES = frozenset(
     {"status:read", "conversation:read", "session:send", "analysis:folder", "analysis:oracle"}
 )
@@ -24,6 +31,10 @@ CAPABILITIES = frozenset(
 
 class Denied(ValueError):
     pass
+
+
+class ClaimGone(Denied):
+    """A retried account claim whose entry expired or was struck; ask again from scratch."""
 
 
 def digest(token: str) -> str:
@@ -314,6 +325,128 @@ class Grants:
                     return
         raise Denied("Ducky device does not have this capability")
 
+    def claim_account(
+        self,
+        token: str,
+        claims: dict[str, Any],
+        commit: str,
+        *,
+        retry: bool = False,
+        now: int | None = None,
+    ) -> dict[str, Any]:
+        """A phone that proved it is on this Mac's account waits here for the owner.
+
+        `retry` comes from a phone that already has this Mac's nonce: if its entry
+        is gone it gets ClaimGone instead of a new, unrevealed claim (a strike).
+
+        The ticket only proves the account; the owner still approves on the Mac,
+        comparing the code with the one the phone shows. The code exists only
+        once the phone reveals the nonce behind `commit` (reveal_account).
+        """
+        now = int(time.time()) if now is None else now
+        name = claims["phone_name"]
+        if not TOKEN.fullmatch(token):
+            raise Denied("Invalid pairing credential")
+        if not name.strip() or len(name) > 80 or any(ord(c) < 32 for c in name):
+            raise ValueError("Device name must be 1–80 printable characters")
+        # Settled in its own write, so strikes are kept even when this claim is refused.
+        with self.locked(write=True) as state:
+            _settle_account_claims(state, now)
+        with self.locked(write=True) as state:
+            # Again inside this write, so a retry never finds a dead entry.
+            _settle_account_claims(state, now)
+            token_hash = digest(token)
+            for identifier, device in state["devices"].items():
+                if secrets.compare_digest(device["token_hash"], token_hash):
+                    # A retried claim, or a phone that is already allowed. A retry
+                    # must keep its commitment, or the nonce exchange could restart.
+                    if device.get("commit") not in (None, commit):
+                        raise Denied("Account claim already made with another commitment")
+                    return {
+                        "id": identifier,
+                        "status": device["status"],
+                        "host_id": state["host_id"],
+                        **({"mac_nonce": device["mac_nonce"]} if device.get("mac_nonce") else {}),
+                    }
+            if retry:
+                raise ClaimGone("This request expired; ask the Mac again")
+            if len(state["claim_strikes"]) >= STRIKES_PER_DAY:
+                raise Denied("Account pairing is paused after unfinished requests; try tomorrow")
+            # One unrevealed claim at a time: a real phone reveals at once, and a burst
+            # can't fit extra guesses in before their strikes land.
+            if any(_unrevealed(value) for value in state["devices"].values()):
+                raise Denied("Another phone is finishing its request; try again shortly")
+            spent = {
+                nonce: expires_at
+                for nonce, expires_at in state.get("spent_tickets", {}).items()
+                if expires_at > now
+            }
+            # Each ticket makes one claim, so a copied ticket can't come back
+            # after the owner removes the device it created.
+            if claims["nonce"] in spent:
+                raise Denied("Account ticket already used")
+            # One entry per signed-in phone, allowed or waiting: a leaked ticket
+            # can't add a second "Utsav's iPhone" for the owner to confuse with
+            # the real one.
+            if any(
+                value.get("account", {}).get("phone_id") == claims["phone_id"]
+                for value in state["devices"].values()
+            ):
+                raise Denied("This phone is already on this Mac")
+            waiting = [
+                value
+                for value in state["devices"].values()
+                if value.get("account") and value["status"] == "pending"
+            ]
+            if len(waiting) >= 4:
+                raise ValueError("Too many phones are waiting for approval on this Mac")
+            if len(state["devices"]) >= 32:
+                raise ValueError("Remove an old Ducky device before pairing another")
+            identifier = uuid.uuid4().hex
+            state["devices"][identifier] = {
+                "name": name.strip(),
+                "token_hash": token_hash,
+                "status": "pending",
+                "created_at": now,
+                "expires_at": now + 600,
+                "last_seen_at": None,
+                "account": {"login": claims["login"], "phone_id": claims["phone_id"]},
+                "commit": commit,
+                "mac_nonce": secrets.token_hex(16),
+            }
+            spent[claims["nonce"]] = claims["expires_at"]
+            state["spent_tickets"] = spent
+            return {
+                "id": identifier,
+                "status": "pending",
+                "host_id": state["host_id"],
+                "mac_nonce": state["devices"][identifier]["mac_nonce"],
+            }
+
+    def reveal_account(
+        self, token: str, phone_nonce: str, certificate_sha256: str, *, now: int | None = None
+    ) -> None:
+        """The phone's nonce, checked against its commitment; only now is there a code."""
+        now = int(time.time()) if now is None else now
+        token_hash = digest(token)
+        # A reveal after REVEAL_SECONDS finds its claim already struck; the strike is
+        # written before the refusal below can discard it.
+        with self.locked(write=True) as state:
+            _settle_account_claims(state, now)
+        with self.locked(write=True) as state:
+            for device in state["devices"].values():
+                if not secrets.compare_digest(device["token_hash"], token_hash):
+                    continue
+                if device["status"] != "pending" or not device.get("commit"):
+                    raise Denied("No account claim is waiting for this phone")
+                if not secrets.compare_digest(device["commit"], commitment(phone_nonce)):
+                    raise Denied("The nonce doesn't match this phone's commitment")
+                device["code"] = matching_code(
+                    token, certificate_sha256, phone_nonce, device["mac_nonce"]
+                )
+                return
+        raise Denied("No account claim is waiting for this phone")
+
     def devices(self) -> list[dict[str, Any]]:
         with self.locked() as state:
             return [
@@ -324,6 +457,13 @@ class Grants:
                         for field in ("name", "status", "created_at", "expires_at")
                     },
                     "last_seen_at": value.get("last_seen_at"),
+                    # Account claims: who signed in, and the code the owner compares.
+                    **({"account": value["account"]} if value.get("account") else {}),
+                    **(
+                        {"code": value["code"]}
+                        if value.get("code") and value["status"] == "pending"
+                        else {}
+                    ),
                     "capabilities": (
                         capabilities(value.get("capabilities"))
                         if value["status"] == "active"
@@ -406,3 +546,23 @@ class Grants:
 
 def _approval_capabilities(value: list[str] | None) -> list[str]:
     return capabilities(value, strict=True)
+
+
+def _unrevealed(device: dict[str, Any]) -> bool:
+    return bool(device["status"] == "pending" and device.get("commit") and not device.get("code"))
+
+
+def _settle_account_claims(state: dict[str, Any], now: int) -> None:
+    """Drop expired pending devices; an account claim left unrevealed is a strike,
+    checked first so waiting out the expiry doesn't erase it."""
+    strikes = [at for at in state.get("claim_strikes", []) if at > now - 86400]
+    kept = {}
+    for key, value in state["devices"].items():
+        if _unrevealed(value) and value["created_at"] + REVEAL_SECONDS <= now:
+            strikes.append(now)
+            continue
+        if value["status"] == "pending" and value["expires_at"] <= now:
+            continue
+        kept[key] = value
+    state["devices"] = kept
+    state["claim_strikes"] = strikes

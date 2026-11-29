@@ -13,9 +13,9 @@ function styles(dir: string): string[] {
 function violations(source: string): string[] {
   const css = source.replace(/\/\*[\s\S]*?\*\//g, "");
   const problems: string[] = [];
-  if (/#[\da-f]{3,8}\b|\brgba?\(/i.test(css)) problems.push("local color");
+  if (/#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\((?!\s*var\()/i.test(css)) problems.push("local color");
   for (const match of css.matchAll(/(?:^|[;{])\s*(border(?:-(?:top|bottom)-(?:left|right))?-radius|box-shadow)\s*:\s*([^;}]+)/g)) {
-    const value = match[2].trim();
+    const value = match[2].trim().replace(/\s*!important$/, "");
     if (match[1] === "box-shadow" ? value !== "none" : !/^(?:0|var\(--radius(?:-round)?\))$/.test(value)) problems.push(match[1]);
   }
   if (/@font-face/.test(css)) problems.push("local font face");
@@ -26,6 +26,9 @@ describe("shared visual vocabulary", () => {
   it("rejects local palettes and shapes, including minified CSS", () => {
     expect(violations(".x{color:#abc;border-radius:3px;box-shadow:0 0 3px black}")).toEqual(["local color", "border-radius", "box-shadow"]);
     expect(violations(".x{color:rgba(0,0,0,.5);border-top-left-radius:4px}")).toEqual(["local color", "border-top-left-radius"]);
+    expect(violations(".x{color:hsl(120 50% 50%)}")).toEqual(["local color"]);
+    expect(violations(".x{color:oklch(.8 .1 120)}")).toEqual(["local color"]);
+    expect(violations(".x{background:rgba(var(--glass-panel-rgb),var(--glass-panel-opacity))}")).toEqual([]);
     expect(violations(".x{box-shadow:var(--shadow-selected)}")).toEqual(["box-shadow"]);
     expect(violations(".x{box-shadow:var(--anything)}")).toEqual(["box-shadow"]);
     expect(violations("/* #abcdef */ .x{color:var(--fg);border-radius:var(--radius);box-shadow:none}")).toEqual([]);

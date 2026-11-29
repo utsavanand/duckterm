@@ -53,7 +53,7 @@ test("Lite runs continuity, saved artifacts and factual overviews without coding
     await open(page, folder, "lite-agent");
     const views = page.locator(".rd-view-toggle");
     // The e2e server runs with every development flag on, so the flagged Flows tab shows in Lite too.
-    const buttons = views.getByRole("button");
+    const buttons = views.locator("button:not(.rd-session-back)");
     await expect(buttons).toHaveCount(7);
     for (const [index, name] of ["Terminal", "Messages", "Timeline", /^Inbox/, "Artifacts", "Flows", /Shell/].entries()) {
       await expect(buttons.nth(index)).toHaveAccessibleName(name);
@@ -265,7 +265,7 @@ test("an unavailable edition keeps only the core instead of assuming Full", asyn
   await withSession("unknown-agent", async folder => {
     await open(page, folder, "unknown-agent");
     await expect(page.getByText(/Feature list unavailable/)).toBeVisible();
-    const tabs = page.locator(".rd-view-toggle").getByRole("button");
+    const tabs = page.locator(".rd-view-toggle button:not(.rd-session-back)");
     await expect(tabs).toHaveCount(3);
     await expect(tabs.nth(0)).toHaveAccessibleName("Terminal");
     await expect(tabs.nth(1)).toHaveAccessibleName("Messages");

@@ -96,7 +96,7 @@ def test_request_tmux_wait_leaves_event_loop_available(tmp_path, monkeypatch, op
                 pass
 
             monkeypatch.setattr("duckterm.server._write_json", write_json)
-            await Server._input(server, None, "test-loop", b'{"text":"hello"}')
+            await Server._input_locked(server, None, "test-loop", b'{"text":"hello"}')
         elif operation == "screen":
             await Server._reconcile_waiting(
                 server,
