@@ -85,5 +85,6 @@ export function modelHtml(md: string): string {
   return DOMPurify.sanitize(marked.parse(md, { async: false }) as string, {
     ALLOWED_TAGS: MODEL_TAGS,
     ALLOWED_ATTR: MODEL_ATTRS,
+    ALLOW_DATA_ATTR: false,
   });
 }

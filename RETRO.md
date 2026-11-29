@@ -1,3 +1,22 @@
+## 2026-11-28 — A failed render still renders
+
+A diagram mermaid couldn't parse still left its "Syntax error" graphic on the
+page, because mermaid.render() adds the error drawing to the page before it
+throws. Catching the throw kept the source but not a clean page (main-qa-2 on
+#509 and #557: 24 stray error nodes). A library that renders into the live
+page has to be told not to render on failure (suppressErrorRendering). A
+try/catch only covers what the call returns.
+
+## 2026-11-28 — A check after the fetch is too late
+
+Review diagrams were checked after mermaid.render(), but mermaid puts the
+diagram into the live page to measure it, so a label <img srcset> or a node
+image had already fetched when the SVG was refused. The SVG check was also a
+regex that knew only href and src, so srcset, poster and background got
+through (security MEDIUM on #509). Decide on the input before anything renders
+it: diagrams with HTML, entity codes, node images or click links stay as
+source, and the rendered SVG passes an element allowlist parsed as XML.
+
 ## 2026-11-28 — Newer isn't yours
 
 The readiness fix let a passing gate log stand in for CI. The log at
@@ -6,6 +25,16 @@ that it was newer than the commit, so a pass from another repo made a PR with
 no CI read "Ready to release" (main-qa-2 on #503). Evidence counts toward a
 pass only when it names what it tested. An unattributed log may still block on
 failure, but only CI on this head can make the row ready.
+
+## 2026-11-26 — Allow what you render, don't deny what you thought of
+
+modelHtml first stripped a list of tags that load things: img, video, iframe,
+style and so on. Security and QA still found <input type="image" src>, which
+fetches without a click, and mermaid copying injected themeCSS url() into the
+diagram's <style>. A real browser run of the old code made requests through
+both. Model text now keeps only the tags markdown produces, and review
+diagrams refuse styling directives before rendering and any non-# url() or
+outside href after.
 
 ## 2026-11-26 — Shown isn't counted
 
