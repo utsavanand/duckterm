@@ -94,6 +94,10 @@ class APNs:
 
     def send(self, device_token: str, environment: str, kind: str) -> str:
         """'sent', 'gone' when the phone's token is dead, or 'failed'."""
+        try:
+            provider_token = self.provider_token()
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return "failed"  # A missing or unreadable key; the other pushes still go.
         payload = json.dumps(
             {"aps": {"alert": {"title": "Ducky", "body": TEXT[kind]}, "sound": "default"}}
         )
@@ -104,7 +108,7 @@ class APNs:
                 "http2",
                 "silent",
                 "max-time = 10",
-                f"header = {_quoted('authorization: bearer ' + self.provider_token())}",
+                f"header = {_quoted('authorization: bearer ' + provider_token)}",
                 f"header = {_quoted('apns-topic: ' + self.topic)}",
                 'header = "apns-push-type: alert"',
                 # A burst of the same kind shows as one notification on the phone.

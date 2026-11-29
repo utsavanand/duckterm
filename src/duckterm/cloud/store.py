@@ -47,6 +47,10 @@ CREATE TABLE IF NOT EXISTS push_tokens (
     token TEXT NOT NULL,
     environment TEXT NOT NULL CHECK (environment IN ('development', 'production'))
 );
+-- One phone install has one APNs token; when it signs in again as a new device,
+-- the newest registration wins so the phone isn't pushed twice.
+DELETE FROM push_tokens WHERE rowid NOT IN (SELECT MAX(rowid) FROM push_tokens GROUP BY token);
+CREATE UNIQUE INDEX IF NOT EXISTS push_tokens_token ON push_tokens (token);
 CREATE TABLE IF NOT EXISTS sign_ins (
     state TEXT PRIMARY KEY,
     challenge TEXT NOT NULL,
@@ -190,6 +194,9 @@ class Store:
         return dict(row) if row else None
 
     def set_push_token(self, device_id: str, token: str, environment: str) -> None:
+        self.db.execute(
+            "DELETE FROM push_tokens WHERE token = ? AND device_id != ?", (token, device_id)
+        )
         self.db.execute(
             "INSERT INTO push_tokens (device_id, token, environment) VALUES (?, ?, ?)"
             " ON CONFLICT (device_id) DO UPDATE SET"

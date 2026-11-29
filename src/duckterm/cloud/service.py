@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import concurrent.futures
 import contextlib
 import functools
 import json
@@ -36,6 +37,9 @@ PUSH_TOKEN = re.compile(r"[0-9a-f]{64,200}")
 # Pushes are coalesced on the Mac; this only stops a runaway one.
 NOTIFIES_PER_MINUTE = 10
 NOTIFY_PHONES = 8
+# Pushes run curl, each up to 15 s; their own few threads keep a burst from
+# taking the default pool that other blocking calls share.
+PUSH_THREADS = 4
 BASE64URL = re.compile(r"[A-Za-z0-9_-]{43,128}")
 VERIFIER = re.compile(r"[A-Za-z0-9._~-]{43,128}")  # RFC 7636 section 4.1
 # The VM terminates TLS itself, so the socket's peer address is the client.
@@ -83,6 +87,7 @@ class AccountService:
         self.store = store
         self.github = github
         self.apns = apns
+        self.pushes = concurrent.futures.ThreadPoolExecutor(PUSH_THREADS, "push")
         self.public_url = public_url.rstrip("/")
         self.recent: defaultdict[tuple[str, str], deque[float]] = defaultdict(deque)
         self.open: Counter[str] = Counter()
@@ -218,9 +223,12 @@ class AccountService:
             raise Refused(429, "rate_limited")
         rows = self.store.push_tokens(device["account_id"], phones)
         # Side by side, so a few phones still fit well inside REQUEST_SECONDS.
+        loop = asyncio.get_running_loop()
         outcomes = await asyncio.gather(
             *(
-                asyncio.to_thread(self.apns.send, row["token"], row["environment"], kind)
+                loop.run_in_executor(
+                    self.pushes, self.apns.send, row["token"], row["environment"], kind
+                )
                 for row in rows
             )
         )
