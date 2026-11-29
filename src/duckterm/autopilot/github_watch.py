@@ -59,9 +59,9 @@ def poll(
     the run pushes, when the issues live elsewhere."""
     records = _records(seen_path, repo)
     found = _open_issues(get, repo, labels)
-    record = records.get(repo)
+    record = records.get(repo.lower())
     if record is None:
-        records[repo] = {"labels": labels, "started": sorted(found)}
+        records[repo.lower()] = {"labels": labels, "started": sorted(found)}
         _write(seen_path, {"repos": records})
         return []
     started = set(record.get("started") or [])
@@ -76,7 +76,7 @@ def poll(
             ready.append(_summary(issue, who))
             started.add(number)
     if ready or record.get("labels") != labels:
-        records[repo] = {**record, "labels": labels, "started": sorted(started)}
+        records[repo.lower()] = {**record, "labels": labels, "started": sorted(started)}
         _write(seen_path, {"repos": records})
     return ready
 
@@ -84,7 +84,7 @@ def poll(
 def waiting(get: Get, repo: str, labels: list[str], seen_path: Path) -> list[int]:
     """Open issues in repo with any of labels that have not started a run:
     what watching them would pick up, before the labeller check."""
-    started = set((_records(seen_path, repo).get(repo) or {}).get("started") or [])
+    started = set((_records(seen_path, repo).get(repo.lower()) or {}).get("started") or [])
     return sorted(set(_open_issues(get, repo, labels)) - started)
 
 
@@ -94,21 +94,39 @@ def relabel(seen_path: Path, repo: str, labels: list[str], skip: list[int], answ
     labelled from now on run. answer is what the person chose, kept for the
     record."""
     records = _records(seen_path, repo)
-    started = set((records.get(repo) or {}).get("started") or [])
-    records[repo] = {"labels": labels, "started": sorted(started | set(skip)), "on_change": answer}
+    started = set((records.get(repo.lower()) or {}).get("started") or [])
+    records[repo.lower()] = {
+        "labels": labels,
+        "started": sorted(started | set(skip)),
+        "on_change": answer,
+    }
     _write(seen_path, {"repos": records})
 
 
 def _records(seen_path: Path, repo: str) -> dict[str, dict[str, Any]]:
-    """Each issue repository's record. Files from before per-repository
-    records hold one, for `repo` in the file or, older still, for the
-    repository being polled."""
+    """Each issue repository's record, keyed by its lowercased name: GitHub
+    names are case-insensitive, so Acme/Reports and acme/reports are one
+    repository. Files from before per-repository records hold one, for
+    `repo` in the file or, older still, for the repository being polled."""
     data = _read(seen_path)
     if "repos" in data:
-        return dict(data["repos"])
-    if not data:
+        found = dict(data["repos"])
+    elif data:
+        found = {str(data.get("repo") or repo): {k: v for k, v in data.items() if k != "repo"}}
+    else:
         return {}
-    return {str(data.get("repo") or repo): {k: v for k, v in data.items() if k != "repo"}}
+    records: dict[str, dict[str, Any]] = {}
+    for name, record in found.items():
+        same = records.get(name.lower())
+        if same is not None:  # written under two spellings before keys were lowercased
+            record = {
+                **record,
+                "started": sorted(
+                    set(same.get("started") or []) | set(record.get("started") or [])
+                ),
+            }
+        records[name.lower()] = record
+    return records
 
 
 def check_access(get: Get, repo: str, issue_repo: str) -> None:
@@ -127,6 +145,10 @@ def check_access(get: Get, repo: str, issue_repo: str) -> None:
         # which needs push access to the issue repository too
         if not (issues.get("permissions") or {}).get("push"):
             raise ValueError(f"The GitHub token can't push to {issue_repo}")
+    # push on the repository does not imply reading its issues: a fine-grained
+    # token can have Contents without Issues, and then nothing would ever start
+    if not isinstance(get(f"/repos/{issue_repo}/issues?state=open&per_page=1"), list):
+        raise ValueError(f"The GitHub token can't read the issues in {issue_repo}")
 
 
 def issue(get: Get, repo: str, number: int) -> dict[str, Any]:

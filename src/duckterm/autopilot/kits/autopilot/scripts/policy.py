@@ -37,11 +37,16 @@ def read_json(value: Any) -> Any:
     return value
 
 
+def _object(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def spec_reasons(c: Any, issue: dict[str, Any], settings: dict[str, Any]) -> list[str]:
     reasons = []
     if not isinstance(c, dict):
         return ["the spec has no readable classification"]
-    security = c.get("security") or {}
+    # a field that is not an object reads as empty, which gates below
+    security = _object(c.get("security"))
     # areas named under level "none" contradict it, so they count too
     if security.get("level") != "none" or security.get("areas"):
         areas = ", ".join(str(a) for a in security.get("areas") or []) or "unnamed areas"
@@ -50,7 +55,7 @@ def spec_reasons(c: Any, issue: dict[str, Any], settings: dict[str, Any]) -> lis
         reasons.append(f"data: {c.get('data')}")
     if c.get("ai") != "deterministic":
         reasons.append("AI behaviour")
-    regression = (c.get("regression") or {}).get("level")
+    regression = _object(c.get("regression")).get("level")
     if regression not in ("none", "contained"):
         reasons.append(
             "broad regression risk" if regression == "broad" else "unknown regression risk"
@@ -58,7 +63,9 @@ def spec_reasons(c: Any, issue: dict[str, Any], settings: dict[str, Any]) -> lis
     if c.get("size") not in ("small", "medium"):
         reasons.append("large change")
     surfaces = c.get("surfaces")
-    if not isinstance(surfaces, list) or not all(isinstance(s, str) and s for s in surfaces):
+    if not isinstance(surfaces, list) or not all(
+        isinstance(s, str) and s.strip() for s in surfaces
+    ):
         reasons.append("unreadable surfaces")
     elif not surfaces:
         reasons.append("no surfaces named")
