@@ -1,3 +1,7 @@
+## 2026-11-28 — "Load failed" on a question the server answered
+
+Ask DuckTerm on Home showed "Load failed" twice for "What are some major tasks ongoing right now?", yet oracle-chat.json held both answers. The Mac app's web view drops a request with no reply for 60 s, and a deep fleet answer may take up to the server's 180 s model limit, so the server finished after the page had given up. Unit tests never wait a minute, and no one tried it in the app on real data. The fix: a fleet question the connection drops now waits for its saved exchange in the Oracle chat. When a server-side limit is longer than the client's, check the client's own timeout too.
+
 ## 2026-11-28 — Verify Focus toolbar controls at narrow widths
 
 Adding navigation and search made the fixed-width Focus toolbar overflow at 390px, hiding Search and the return action. Laptop-only checks missed it. Wrap the toolbar below 600px, remove its spacer, and let an open search use a full row. Browser regressions must require the complete search and return buttons, input, and results panel to stay in the viewport in both themes, then exercise returning to Sessions.

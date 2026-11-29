@@ -577,6 +577,9 @@ export interface KitEntry {
 export interface KitWorkspace { name: string; repositories: string[] }
 export interface KitCatalog { kits: KitEntry[]; workspaces: KitWorkspace[]; harnesses: string[]; harnesses_present: Record<string, boolean> }
 
+const ASK_WAIT_MS = 240_000;
+const ASK_POLL_MS = 5_000;
+
 export const api = {
   featureFlags: () => get<{ restart_required: boolean; flags: { id: string; name: string; default: boolean; enabled: boolean; reason: string }[] }>("/feature-flags", undefined, { authed: true }),
   edition: () => get<EditionDescription>("/edition", undefined, { authed: true }),
@@ -726,11 +729,28 @@ export const api = {
     post<{ exchange: OracleExchange }>(`/folders/${encodeURIComponent(folder)}/dispatch`, request),
   folderChat: (folder: string) => artifactRequest<{ messages: OracleExchange[] }>(`/folders/${encodeURIComponent(folder)}/chat`),
   // Only a request with a request key can come back as a message plan.
-  fleetAsk: ((question: string, folder?: string, requestKey?: string) =>
-    post<FleetAnswer | { plan: FolderMessagePlan }>(
-      "/fleet/ask",
-      { question, ...(folder !== undefined ? { folder } : {}), ...(requestKey !== undefined ? { request_key: requestKey } : {}) },
-    )) as {
+  fleetAsk: (async (question: string, folder?: string, requestKey?: string) => {
+    const sent = Date.now();
+    try {
+      return await post<FleetAnswer | { plan: FolderMessagePlan }>(
+        "/fleet/ask",
+        { question, ...(folder !== undefined ? { folder } : {}), ...(requestKey !== undefined ? { request_key: requestKey } : {}) },
+      );
+    } catch (e) {
+      // The Mac app's web view drops a request that has had no reply for 60 s
+      // ("Load failed"), but a deep answer can take up to the server's 180 s
+      // model limit, and the server still saves it to the Oracle chat. So a
+      // dropped fleet question waits for its exchange there.
+      if (!(e instanceof TypeError) || folder !== undefined) throw e;
+      while (Date.now() - sent < ASK_WAIT_MS) {
+        await new Promise(resolve => setTimeout(resolve, ASK_POLL_MS));
+        const saved = await get<{ messages: OracleExchange[] }>("/oracle/chat").catch(() => null);
+        const exchange = saved?.messages.find(x => x.q === question && x.at >= sent && !x.key);
+        if (exchange) return { answer: exchange.a, exchange, sessions: [] };
+      }
+      throw e;
+    }
+  }) as {
     (question: string): Promise<FleetAnswer>;
     (question: string, folder: undefined, requestKey: string): Promise<OracleRouted>;
     (question: string, folder: string, requestKey?: string): Promise<FleetAnswer | { plan: FolderMessagePlan }>;
