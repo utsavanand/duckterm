@@ -103,7 +103,7 @@ final class AccountTests: XCTestCase {
     }
 
     func testCloudURLMustBeAnHTTPSOrigin() {
-        XCTAssertEqual(AccountPairing.cloudURL("https://relay.duckterm.utsava.xyz/")?.absoluteString, "https://relay.duckterm.utsava.xyz")
+        XCTAssertEqual(AccountPairing.cloudURL("https://relay.duckterm.dev/")?.absoluteString, "https://relay.duckterm.dev")
         for value in ["", "http://relay.example", "$(DUCKY_CLOUD_URL)", "https://relay.example/v1", "https://u:p@relay.example"] {
             XCTAssertNil(AccountPairing.cloudURL(value), value)
         }
