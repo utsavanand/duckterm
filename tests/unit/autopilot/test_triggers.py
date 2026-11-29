@@ -116,6 +116,8 @@ class FakeGitHub:
         self.issues: dict[int, dict[str, Any]] = {}
         self.labeled_by: dict[int, str] = {}
         self.writers = {"maintainer"}
+        self.repos: dict[str, Any] = {"/repos/o/r": {"permissions": {"push": True}}}
+        self.issues_hidden: set[str] = set()  # repositories whose issues the token can't read
 
     def add(self, number: int, labels: list[str], by: str = "maintainer", pr: bool = False) -> None:
         item: dict[str, Any] = {
@@ -130,6 +132,13 @@ class FakeGitHub:
         self.labeled_by[number] = by
 
     def __call__(self, path: str) -> Any:
+        if (
+            "/issues?" in path
+            and path.split("/issues?")[0].removeprefix("/repos/") in self.issues_hidden
+        ):
+            return None
+        if path.startswith("/repos/o/reports/issues?"):
+            return []
         if path.startswith("/repos/o/r/issues?"):
             wanted = path.split("labels=")[1].split("&")[0] if "labels=" in path else None
             return [
@@ -146,6 +155,8 @@ class FakeGitHub:
         if "/collaborators/" in path:
             login = path.split("/")[5]
             return {"permission": "write" if login in self.writers else "read"}
+        if path.count("/") == 3:
+            return self.repos.get(path)
         raise AssertionError(path)
 
 
@@ -191,11 +202,27 @@ def test_runs_beyond_the_limit_wait_for_the_next_poll(tmp_path: Path) -> None:
     assert _poll(gh, tmp_path, ["autopilot"], limit=2) == [9]
 
 
-def test_changing_the_labels_starts_over_from_what_is_there(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("answer", "runs"), [(None, [4]), ("new", [4]), ("run", [3, 4])])
+def test_a_label_change_keeps_what_started_and_asks_about_what_now_matches(
+    home: Path, monkeypatch: pytest.MonkeyPatch, answer: str | None, runs: list[int]
+) -> None:
+    from duckterm.autopilot import api
+
     gh = FakeGitHub()
-    _poll(gh, tmp_path, ["autopilot"])
-    gh.add(10, ["bug"])
-    assert _poll(gh, tmp_path, ["bug"]) == []
+    monkeypatch.setattr(api, "_github", lambda: gh)
+    entry = store.create(_body(triggers={"github-issue": {"labels": ["autopilot"]}}))
+    seen = api._seen(entry["id"])
+    gh.add(1, ["autopilot"])
+    github_watch.poll(gh, "o/r", ["autopilot"], seen, 5)
+    gh.add(2, ["autopilot"])
+    assert [i["number"] for i in github_watch.poll(gh, "o/r", ["autopilot"], seen, 5)] == [2]
+    gh.add(3, ["bug"])
+    edit: dict[str, Any] = {"triggers": {"github-issue": {"labels": ["autopilot", "bug"]}}}
+    assert api.backlog(entry["id"], edit) == {"issues": [3]}
+    api.update(entry["id"], {**edit, "backlog": answer} if answer else edit)
+    gh.add(4, ["bug"])
+    polled = github_watch.poll(gh, "o/r", ["autopilot", "bug"], seen, 5)
+    assert [i["number"] for i in polled] == runs
 
 
 def test_watching_another_issue_repository_starts_over_from_what_is_there(
@@ -212,6 +239,94 @@ def test_watching_another_issue_repository_starts_over_from_what_is_there(
     assert [i["number"] for i in github_watch.poll(other, "o/reports", ["autopilot"], seen, 5)] == [
         12
     ]
+
+
+@pytest.mark.parametrize(
+    ("repos", "error"),
+    [
+        ({"/repos/o/r": {"permissions": {"push": False}}}, "can't push to o/r"),
+        ({"/repos/o/r": {"permissions": {"push": True}}}, "can't reach o/reports"),
+        (
+            {
+                "/repos/o/r": {"permissions": {"push": True}},
+                "/repos/o/reports": {"permissions": {}},
+            },
+            "can't push to o/reports",
+        ),
+        ({}, "can't reach o/r"),
+    ],
+)
+def test_a_setup_the_token_cannot_carry_out_is_refused(
+    home: Path, monkeypatch: pytest.MonkeyPatch, repos: dict[str, Any], error: str
+) -> None:
+    from duckterm.autopilot import api
+
+    gh = FakeGitHub()
+    monkeypatch.setattr(api, "_github", lambda: gh)
+    gh.repos = repos
+    with pytest.raises(ValueError, match=error):
+        api.create(_body(issue_repo="o/reports"))
+    assert store.load() == []
+    gh.repos = {
+        "/repos/o/r": {"permissions": {"push": True}},
+        "/repos/o/reports": {"permissions": {"push": True}},
+    }
+    entry = api.create(_body(issue_repo="o/reports"))
+    gh.repos = repos
+    with pytest.raises(ValueError, match=error):
+        api.update(entry["id"], {"repo": "o/r"})
+    # pausing touches no repository, so it works without GitHub
+    assert api.update(entry["id"], {"on": False})["on"] is False
+
+
+@pytest.mark.parametrize("issue_repo", ["o/r", "o/reports"])
+def test_a_token_that_can_push_but_not_read_issues_is_refused(
+    home: Path, monkeypatch: pytest.MonkeyPatch, issue_repo: str
+) -> None:
+    # a fine-grained token with Contents and no Issues permission
+    from duckterm.autopilot import api
+
+    gh = FakeGitHub()
+    gh.repos["/repos/o/reports"] = {"permissions": {"push": True}}
+    gh.issues_hidden = {issue_repo}
+    monkeypatch.setattr(api, "_github", lambda: gh)
+    with pytest.raises(ValueError, match=f"can't read the issues in {issue_repo}"):
+        api.create(_body(issue_repo=issue_repo))
+    assert store.load() == []
+    gh.issues_hidden = set()
+    entry = api.create(_body(issue_repo=issue_repo))
+    gh.issues_hidden = {issue_repo}
+    with pytest.raises(ValueError, match=f"can't read the issues in {issue_repo}"):
+        api.update(entry["id"], {"repo": "o/r"})
+
+
+def test_a_repository_name_in_other_letter_case_is_the_same_record(tmp_path: Path) -> None:
+    # GitHub names are case-insensitive: renaming the case must not rerun started issues
+    gh = FakeGitHub()
+    seen = tmp_path / "seen.json"
+    github_watch.poll(gh, "o/r", ["autopilot"], seen, 5)
+    gh.add(1, ["autopilot"])
+    assert [i["number"] for i in github_watch.poll(gh, "o/r", ["autopilot"], seen, 5)] == [1]
+
+    def upper(path: str) -> Any:
+        return gh(path.replace("/repos/O/R", "/repos/o/r"))
+
+    assert github_watch.waiting(upper, "O/R", ["autopilot"], seen) == []
+    github_watch.relabel(seen, "O/R", ["autopilot"], [], "run")
+    assert github_watch.poll(upper, "O/R", ["autopilot"], seen, 5) == []
+    # a file written under both spellings before keys were lowercased keeps both
+    seen.write_text(
+        json.dumps(
+            {
+                "repos": {
+                    "o/r": {"labels": ["autopilot"], "started": [1]},
+                    "O/R": {"labels": ["autopilot"], "started": [2]},
+                }
+            }
+        )
+    )
+    gh.add(2, ["autopilot"])
+    assert github_watch.poll(gh, "o/r", ["autopilot"], seen, 5) == []
 
 
 def test_autopilot_routes_belong_to_the_autopilot_flag() -> None:
@@ -247,3 +362,58 @@ def test_a_workspace_sees_its_own_and_its_subfolders_flows_and_runs(home: Path) 
     entries = [e for e in store.load() if api.in_workspace(e, "Team")]
     assert sorted(e["workspace"] for e in entries) == ["Team", "Team/web"]
     assert [r["id"] for r in runs.list_runs() if api.in_workspace(r, "Team")] == ["r1"]
+
+
+def test_moving_to_another_issue_repository_and_back_starts_nothing_again(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from duckterm.autopilot import api
+
+    gh = FakeGitHub()
+    gh.repos["/repos/o/reports"] = {"permissions": {"push": True}}
+
+    def get(path: str) -> Any:  # o/reports has no issues of its own
+        return [] if path.startswith("/repos/o/reports/issues?") else gh(path)
+
+    monkeypatch.setattr(api, "_github", lambda: get)
+    entry = api.create(_body(triggers={"github-issue": {"labels": ["autopilot"]}}))
+    seen = api._seen(entry["id"])
+    github_watch.poll(get, "o/r", ["autopilot"], seen, 5)
+    gh.add(1, ["autopilot"])
+    assert [i["number"] for i in github_watch.poll(get, "o/r", ["autopilot"], seen, 5)] == [1]
+    api.update(entry["id"], {"issue_repo": "o/reports"})
+    gh.add(2, ["autopilot"])
+    # back, choosing to run open issues that match: #2 has not run, #1 has
+    assert api.backlog(entry["id"], {"issue_repo": "o/r"}) == {"issues": [2]}
+    api.update(entry["id"], {"issue_repo": "o/r", "backlog": "run"})
+    assert [i["number"] for i in github_watch.poll(get, "o/r", ["autopilot"], seen, 5)] == [2]
+
+
+def test_a_record_from_before_per_repository_records_is_kept(tmp_path: Path) -> None:
+    gh = FakeGitHub()
+    gh.add(1, ["autopilot"])
+    gh.add(2, ["autopilot"])
+    seen = tmp_path / "seen.json"
+    seen.write_text(json.dumps({"repo": "o/r", "labels": ["autopilot"], "started": [1]}))
+    assert _poll(gh, tmp_path, ["autopilot"]) == [2]
+    seen.write_text(json.dumps({"labels": ["autopilot"], "started": [1, 2]}))  # older still
+    assert _poll(gh, tmp_path, ["autopilot"]) == []
+
+
+def test_a_labeller_needs_write_access_to_the_code_repository_too(tmp_path: Path) -> None:
+    # write access to a reports repository alone must not push code elsewhere
+    gh = FakeGitHub()
+    seen = tmp_path / "seen.json"
+    asked: list[str] = []
+
+    def get(path: str) -> Any:
+        if "/collaborators/" in path:
+            asked.append(path.split("/")[2] + "/" + path.split("/")[3])
+            if path.startswith("/repos/o/code/"):
+                return {"permission": "read"}
+        return gh(path)
+
+    github_watch.poll(get, "o/r", ["autopilot"], seen, 5, "o/code")
+    gh.add(5, ["autopilot"])
+    assert github_watch.poll(get, "o/r", ["autopilot"], seen, 5, "o/code") == []
+    assert "o/code" in asked
