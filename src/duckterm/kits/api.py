@@ -922,13 +922,23 @@ def remember_launch(session_key: str, folder: str) -> None:
     _write_private(_launch_file(session_key), json.dumps({"folder": folder}) + "\n")
 
 
-def launch_folder(session_key: str) -> str | None:
+def _read_launch(path: Path) -> str | None:
     try:
-        data = json.loads(_launch_file(session_key).read_text())
+        data = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
     folder = data.get("folder") if isinstance(data, dict) else None
     return str(folder) if folder else None
+
+
+def launch_folder(session_key: str) -> str | None:
+    return _read_launch(_launch_file(session_key))
+
+
+def launch_folders() -> set[str]:
+    """Every folder DuckTerm has launched a session in."""
+    found = (_read_launch(path) for path in _launch_file("_").parent.glob("*.json"))
+    return {folder for folder in found if folder}
 
 
 def policy_matches(policy: dict[str, Any] | None, folder: str) -> bool:

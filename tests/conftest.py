@@ -141,7 +141,9 @@ def _no_summarizer_autodetect() -> Iterator[None]:
 
 @pytest.fixture
 def git_repo(tmp_path: Path) -> Path:
-    """A real git repo with one commit, for worktree tests."""
+    """A real git repo with one commit, for worktree tests. It is recorded as
+    a launch folder, as the launcher records a session's repository, since
+    review reads only launched repositories (review.git.launched)."""
     repo = tmp_path / "repo"
     repo.mkdir()
 
@@ -156,4 +158,20 @@ def git_repo(tmp_path: Path) -> Path:
     (repo / "README.md").write_text("base\n")
     git("add", "README.md")
     git("commit", "-q", "-m", "initial")
-    return repo
+    return record_launch(repo)
+
+
+def record_launch(path: Path) -> Path:
+    """Record `path` as a folder DuckTerm launched a session in, as the
+    launcher does. Review runs git only in launched repositories."""
+    import uuid
+
+    from duckterm.kits import api as kits_api
+
+    kits_api.remember_launch(f"launched-{uuid.uuid4().hex}", str(path))
+    return path
+
+
+@pytest.fixture
+def launch():
+    return record_launch

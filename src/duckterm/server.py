@@ -1958,8 +1958,9 @@ class Server:
             live.sort(key=lambda r: r.get("branch") != branch)
 
             def find() -> dict[str, Any] | None:
+                launched = git_review.launched_roots()
                 for candidate in live:
-                    if lists._worktree_branch(candidate) == (repo, branch):
+                    if lists._worktree_branch(candidate, launched) == (repo, branch):
                         return candidate
                 return None
 
@@ -2992,8 +2993,10 @@ class Server:
         return flags
 
     def _remember_launch(self, key: str, folder: object) -> None:
-        """The launcher is the only writer of where a session lives (kits)."""
-        if not folder or not self.edition.includes("skill_kits"):
+        """The launcher is the only writer of where a session lives. Kits
+        install only there, and the review platform runs git only in launched
+        repositories, so it is recorded in every edition."""
+        if not folder:
             return
         from duckterm.kits import api as kits_api
 

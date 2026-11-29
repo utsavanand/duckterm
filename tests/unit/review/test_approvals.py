@@ -183,9 +183,12 @@ def test_preconditions_name_the_reason_for_each_failure() -> None:
 
 
 @pytest.fixture
-def fleet(git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+def fleet(
+    git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launch: Any
+) -> dict[str, Any]:
     clone = tmp_path / "clone"
     subprocess.run(["git", "clone", "-q", str(git_repo), str(clone)], check=True)
+    launch(clone)
     run(clone, "config", "user.email", "t@duckterm.local")
     run(clone, "config", "user.name", "T")
     run(clone, "checkout", "-q", "-b", "duckterm/feature")

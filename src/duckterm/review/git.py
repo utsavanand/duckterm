@@ -138,6 +138,56 @@ def run(path: str | Path, *args: str, timeout: float = 15, local_folder: bool = 
     return result.stdout
 
 
+def launched_roots() -> list[Path]:
+    """Where review may run git: the folders DuckTerm launched sessions in
+    (written by the launcher alone), with each one's checkout root and main
+    repository. Hooks report a session's cwd and the folders its pushes ran
+    in, so an agent can point them at a repository whose config names a
+    program; review never runs git outside these roots (security, 2026-11).
+    Never the home folder, nor a folder that contains it."""
+    from duckterm.kits import api as kits_api
+
+    home = Path.home().resolve()
+    roots = {root for folder in kits_api.launch_folders() for root in _roots_of(Path(folder))}
+    return [r for r in roots if not (r == home or home.is_relative_to(r))]
+
+
+def _roots_of(folder: Path) -> tuple[Path, ...]:
+    """The launch folder, its checkout root and its main repository, read
+    from .git on disk: no git runs, so nothing a repository's config names
+    can, and no call outlasts a caller's deadline."""
+    try:
+        folder = folder.resolve()
+        top = next((d for d in (folder, *folder.parents) if (d / ".git").exists()), None)
+        if top is None:
+            return ()
+        dot = top / ".git"
+        if dot.is_dir():
+            return (folder, top)
+        # A worktree: ".git" names its git dir, whose "commondir" leads to the
+        # main repository's .git.
+        text = dot.read_text(errors="replace").strip()
+        if not text.startswith("gitdir:"):
+            return (folder, top)
+        gitdir = (top / text[len("gitdir:") :].strip()).resolve()
+        common = (gitdir / (gitdir / "commondir").read_text().strip()).resolve()
+    except OSError:
+        return ()
+    return (folder, top, common.parent)
+
+
+def launched(path: str | Path, roots: list[Path] | None = None) -> bool:
+    """Whether `path` is inside a launched repository. Decided from the path
+    alone: no git runs in it first."""
+    try:
+        resolved = Path(path).resolve()
+    except (OSError, RuntimeError):
+        return False
+    return any(
+        resolved.is_relative_to(root) for root in (launched_roots() if roots is None else roots)
+    )
+
+
 def is_repo(path: str | Path) -> bool:
     try:
         return run(path, "rev-parse", "--is-inside-work-tree").strip() == "true"
