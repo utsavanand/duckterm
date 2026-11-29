@@ -1,3 +1,10 @@
+## 2026-11-28 — Agent replies are text, not embedded page content
+
+Oracle reused the Markdown renderer for inbox replies, allowing image URLs in
+peer text to become browser requests. Render these replies as text nodes, as
+Home does, preserving line breaks. Verify both the literal text and absence of
+image requests in a real browser; HTML sanitization alone does not prevent loads.
+
 ## 2026-11-27 — Chat progress must describe work, not guessed delays
 
 A single static “checking agents” line concealed both elapsed time and the step

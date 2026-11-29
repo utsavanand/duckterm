@@ -186,3 +186,18 @@ it("a slow reply refresh cannot erase a newer answer", async () => {
     expect(screen.getByText("New answer")).toBeVisible();
   } finally { cleanup(); vi.useRealTimers(); }
 });
+
+
+it("renders agent inbox replies literally, including image markup and markdown", async () => {
+  const answer = '<img src="https://example.invalid/reply-probe">\n**literal text**';
+  vi.mocked(api.oracleChat).mockResolvedValue({ messages: [{
+    q: "Ask QA", a: "Sent", at: 1, key: "q-reply", to: "main-qa",
+    reply: { status: "answered", answer, answered_at: 2 },
+  }] });
+  const { container } = render(<OracleChat relay={NO_RELAY} onRelayChange={() => {}} />);
+  const reply = await screen.findByText(answer, { normalizer: text => text });
+  expect(reply.textContent).toBe(answer);
+  expect(reply).toHaveStyle({ whiteSpace: "pre-wrap", overflowWrap: "anywhere" });
+  expect(container.querySelector("img")).toBeNull();
+  expect(reply.querySelector("strong")).toBeNull();
+});

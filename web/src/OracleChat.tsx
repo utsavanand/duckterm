@@ -299,7 +299,7 @@ export function OracleChat({
                 className="rd-oracle-a rd-msg-text"
                 dangerouslySetInnerHTML={{ __html: modelHtml(e.exchange.a) }}
               />
-              {e.exchange.key ? <><AgentReplyProgress at={e.exchange.at} status={e.exchange.reply?.status ?? "queued"} answeredAt={e.exchange.reply?.answered_at} name={e.exchange.to} />{e.exchange.reply?.answer && <div className="rd-oracle-a rd-msg-text" dangerouslySetInnerHTML={{ __html: html(e.exchange.reply.answer) }} />}</> : <ChatProgress value={e.exchange.progress} />}
+              {e.exchange.key ? <><AgentReplyProgress at={e.exchange.at} status={e.exchange.reply?.status ?? "queued"} answeredAt={e.exchange.reply?.answered_at} name={e.exchange.to} />{e.exchange.reply?.answer && <div className="rd-oracle-a rd-msg-text" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{e.exchange.reply.answer}</div>}</> : <ChatProgress value={e.exchange.progress} />}
             </div>
           ) : e.type === "note" ? (
             <NoteCard key={e.note.id} note={e.note} rules={relay.rules} onChange={onRelayChange} onPropose={(t) => void propose(t)} onOpenTerminal={onOpenTerminal} />
