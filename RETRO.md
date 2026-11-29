@@ -1,3 +1,16 @@
+## 2026-11-29 — Close the class at the page, not the route at the parser
+
+Model text reached the page through mermaid, which puts a diagram into the
+live DOM to measure it, so a fetch had happened before any SVG check ran. The
+source check then missed a route in every review round: init directives and
+HTML labels (#509), styling after a space or "}" (#590), a sequence actor icon
+(#590 again). The dashboard sent only frame-ancestors, so each miss was a live
+leak. A Content-Security-Policy with no remote image, style, font, media or
+connect source closes the class whatever the parser does; the source check
+stays, so diagrams fail as readable text rather than as blocked loads. The
+browser suite now fails on any violation it didn't aim at a .invalid host, so
+the policy can't quietly break a feature.
+
 ## 2026-11-29 — Budget boundaries must preserve useful memory and truthful omissions
 
 An oversized legacy note stopped selection before smaller notes, and an

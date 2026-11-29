@@ -300,6 +300,21 @@ def _mid(prefix: str, suffix: str) -> dict[str, str]:
 # The bundle and icons carry no owner data, and the locked page needs them.
 _PUBLIC_ICONS = frozenset({"/favicon.svg", "/favicon.ico"})
 
+# The dashboard shows agent and model text, and libraries such as mermaid put
+# it into the live page before anything can check it. Each source check has
+# missed a route (#509, #590 twice), so the page itself may load nothing from
+# another origin: images, styles, fonts, media and connections stay on this
+# server or in data:/blob: URLs. Artifact previews are srcdoc frames, which
+# inherit this policy on top of their own stricter one; their selection
+# reporter and interactive artifacts are inline scripts and handlers, so
+# script-src allows inline but no other origin.
+DASHBOARD_POLICY = (
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob:; "
+    "media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+
 _LOCKED_PAGE = """<!doctype html><meta charset="utf-8"><title>DuckTerm</title>
 <body style="font:15px -apple-system,system-ui,sans-serif;margin:3em">
 <p>DuckTerm is running, but this page needs your sign-in link.</p>
@@ -1206,7 +1221,7 @@ class Server:
                     SELF_PROBE_HEADER: "1",
                     "Cache-Control": "no-store",
                     "X-Frame-Options": "DENY",
-                    "Content-Security-Policy": "frame-ancestors 'none'",
+                    "Content-Security-Policy": DASHBOARD_POLICY,
                     "X-Content-Type-Options": "nosniff",
                 },
             )
