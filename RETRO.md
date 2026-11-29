@@ -54,6 +54,14 @@ through (security MEDIUM on #509). Decide on the input before anything renders
 it: diagrams with HTML, entity codes, node images or click links stay as
 source, and the rendered SVG passes an element allowlist parsed as XML.
 
+## 2026-11-28 — A schema check on keys isn't a type check
+
+Review cards check model replies only for their top-level keys, so a design
+reply with "boxes" as an object or a change's "files" as a number got past
+the check and raised a TypeError in finish_design (security LOW on #556).
+Anything that reads model JSON past the checked keys must treat a wrong shape
+as a failed reply. finish() errors now omit the card with a reason.
+
 ## 2026-11-28 — Newer isn't yours
 
 The readiness fix let a passing gate log stand in for CI. The log at
@@ -80,6 +88,15 @@ diagram's <style>. A real browser run of the old code made requests through
 both. Model text now keeps only the tags markdown produces, and review
 diagrams refuse styling directives before rendering and any non-# url() or
 outside href after.
+
+## 2026-11-27 — The approved preview is the scope
+
+The owner approved a five-tab review preview. #503 shipped the shell with
+Changes as a placeholder and Map and History without their diagrams, noted
+as "follow-ups", and the owner found out by opening the preview again. A
+preview the owner says yes to is the build list: every board in it ships, or
+the owner is asked before one is split out, and every status report names
+what of it is not built.
 
 ## 2026-11-26 — Shown isn't counted
 
