@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from duckterm import memory_assembly, memory_contract, memory_summary_input
@@ -10,6 +11,16 @@ from duckterm.core.session_api import APIError
 
 RECENT_BYTES = 16000
 MAX_RECENT_MESSAGE_CHARS = 3000
+# Text DuckTerm and the harness add to the agent's prompt, not the conversation.
+# Replayed into a new harness, an old capability notice points at the previous
+# instance's instruction file (2026-11-28 switch exam).
+INJECTED = (
+    "Duckterm session capability:",
+    "<system-reminder>",
+    "<local-command-",
+    "# AGENTS.md instructions for ",
+    "<environment_context>",
+)
 
 
 def assemble(
@@ -76,23 +87,24 @@ def assemble(
     # The latest exchanges carry who did what most recently, which summaries
     # compress; measured 2026-10-30, a raw tail removed most wrong answers about
     # current state.
-    recent: list[str] = []
+    recent: list[dict[str, str]] = []
     size = 0
     for row in reversed(original_rows):
         if row["kind"] != "conversation" or row["reference_only"]:
             continue
-        if row["role"] not in {"user", "assistant"}:
+        if row["role"] not in {"user", "assistant"} or row["text"].lstrip().startswith(INJECTED):
             continue
         text = row["text"]
         if len(text) > MAX_RECENT_MESSAGE_CHARS:
             half = MAX_RECENT_MESSAGE_CHARS // 2
             text = text[:half] + " [... middle omitted ...] " + text[-half:]
         name = handles.setdefault(row["source"] + ":" + row["version"], f"T{len(handles) + 1}")
-        line = f"[{name}:{row['record']}] {row['role']}: {text}"
-        size += len(line.encode()) + 1
+        message = {"ref": f"{name}:{row['record']}", "role": row["role"], "text": text}
+        # Bytes inside the indented JSON list, with its comma and indent.
+        size += len(json.dumps(message, ensure_ascii=False).encode()) + 4
         if size > RECENT_BYTES:
             break
-        recent.append(line)
+        recent.append(message)
     protected["ref_sources"] = {
         "usage": "T1:3282 is record 3282 of source handle T1: "
         "duckterm memory read <handle> --record 3282",
@@ -175,6 +187,6 @@ def assemble(
             if source["kind"] == "session"
         ],
         tools=TOOLS,
-        recent="\n".join(reversed(recent)),
+        recent=list(reversed(recent)),
     )
     return text, handoff, []

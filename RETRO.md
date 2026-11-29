@@ -1,3 +1,15 @@
+## 2026-11-29 — The switch brief replayed the latest messages as plain lines
+
+A harness switch put the source's latest messages into the new agent's
+prompt as plain "[ref] role: text" lines, the same class as #569's security
+finding: a line could close nothing but still read as DuckTerm's own text.
+The tail also replayed DuckTerm's old capability notices and Codex's AGENTS.md
+and environment messages, which pointed the new agent at the previous
+instance's instruction files. The latest messages are now one JSON value with
+a trust label, injected harness text is skipped, and the saved items carry the
+same label. Lesson: every handoff that copies another agent's text needs the
+same fence; fixing one route leaves the others open.
+
 ## 2026-11-28 — Switch preparation adopted memory edits made during summarization
 
 Selected-record summarization keeps a frozen input, but preparation refreshed its
