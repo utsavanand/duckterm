@@ -392,19 +392,22 @@ public final class AccountModel: ObservableObject {
     public func deleteAccount() async -> Bool {
         guard let session, let transport else { return false }
         error = nil
-        do { try await transport.deleteAccount(token: session.sessionToken) }
+        let deleted: Bool
+        do { try await transport.deleteAccount(token: session.sessionToken); deleted = true }
         catch AccountError.signedOut {
-            // Already gone on the service, or this session expired; forgetting it is right either way.
+            // Already gone on the service, or only this session expired with the account
+            // still there: forget the session either way, but not the Mac.
+            deleted = false
         } catch {
             self.error = (error as? AccountError)?.errorDescription ?? AccountError.service.errorDescription
             return false
         }
         try? store.forget()
         self.session = nil; macs = nil; phase = .signedOut
-        // A Mac found through the account was reached through its relay, now gone: keeping
+        // A Mac found through this account was reached through its relay, now gone: keeping
         // it would leave its last agent list on screen, reconnecting for good. A Mac paired
-        // with an invitation never depended on the account and stays.
-        if devices.host?.accountLogin != nil { devices.forget() }
+        // with an invitation, or through another account, stays.
+        if deleted, devices.host?.accountLogin == session.login { devices.forget() }
         return true
     }
 

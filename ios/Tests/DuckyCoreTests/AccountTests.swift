@@ -214,6 +214,28 @@ final class AccountTests: XCTestCase {
         XCTAssertNil(devices.host); XCTAssertNil(credentials.saved)
         XCTAssertEqual(devices.phase, .unpaired)
 
+        // An expired session can't tell a deleted account from a live one: the Mac stays.
+        let found = PairedHost(mac: studio, token: String(repeating: "t", count: 43), login: signedIn.login,
+                               phoneNonce: String(repeating: "1", count: 32))
+        credentials = FakeStore(found); accountStore.saved = signedIn
+        cloud.deleteError = AccountError.signedOut
+        let (expired, stillPaired) = models()
+        await stillPaired.restore()
+        let gone = await expired.deleteAccount()
+        XCTAssertTrue(gone); XCTAssertNil(accountStore.saved)
+        XCTAssertEqual(stillPaired.host, found)
+        cloud.deleteError = nil
+
+        // A Mac found through another account stays too.
+        let other = PairedHost(mac: studio, token: String(repeating: "t", count: 43), login: "someone-else",
+                               phoneNonce: String(repeating: "1", count: 32))
+        credentials = FakeStore(other); accountStore.saved = signedIn
+        let (third, otherPaired) = models()
+        await otherPaired.restore()
+        let removedThird = await third.deleteAccount()
+        XCTAssertTrue(removedThird)
+        XCTAssertEqual(otherPaired.host, other)
+
         let invitation = Invitation(version: 1, hostID: studio.hostID, invite: String(repeating: "x", count: 43),
             expiresAt: 4_102_444_800, url: studio.url, certificateSHA256: studio.certificateSHA256)
         let invited = PairedHost(invitation: invitation, token: String(repeating: "t", count: 43))
@@ -221,9 +243,19 @@ final class AccountTests: XCTestCase {
         let (second, kept) = models()
         await kept.restore()
         XCTAssertEqual(kept.host, invited)
-        let gone = await second.deleteAccount()
-        XCTAssertTrue(gone)
+        let removed = await second.deleteAccount()
+        XCTAssertTrue(removed)
         XCTAssertEqual(kept.host, invited); XCTAssertEqual(credentials.saved, invited)
+    }
+
+    func testTheRelayCarriesOnlyHTTPSToTheMac() {
+        // Info.plist exempts ducky.invalid from ATS for the Mac's certificate name only; the
+        // relayed URL takes its scheme from the Mac's address, which must be https.
+        let plain = AccountMac(id: "d3", name: "Plain Mac", lastSeenAt: 1_795_000_000, hostID: studio.hostID,
+                               certificateSHA256: studio.certificateSHA256, tlsName: nil, url: URL(string: "http://192.168.1.24:4430")!)
+        XCTAssertTrue(studio.valid); XCTAssertFalse(plain.valid)
+        let host = PairedHost(mac: plain, token: String(repeating: "t", count: 43), login: "octo", phoneNonce: String(repeating: "1", count: 32))
+        XCTAssertThrowsError(try DuckyClient(host: host, relay: RelayRoute(cloudURL: URL(string: "https://relay.example"), session: signedIn)))
     }
 
     func testSeveralMacsWaitForAChoice() async throws {
