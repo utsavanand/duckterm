@@ -194,12 +194,15 @@ def answer(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(
                 f"The run waits at {gate['step']} for one of: {', '.join(gate['choices'])}"
             )
-        # compared even when nothing is shown, so emptying or deleting the
-        # spec while the run waits cannot keep an earlier approval
-        if body.get("shown_sha256") != gate["shown_sha256"]:
-            raise ValueError("What this gate shows changed since you read it; read it again")
-        if gate["too_large"] and choice == "approve":
-            raise ValueError("The spec is too large to review here, so it can't be approved")
+        # A merge is bound to the head it was asked about, through Touch ID;
+        # any other gate to the file it shows. Compared even when nothing is
+        # shown, so emptying or deleting the spec while the run waits cannot
+        # keep an earlier approval.
+        if step != "merge-gate":
+            if body.get("shown_sha256") != gate["shown_sha256"]:
+                raise ValueError("What this gate shows changed since you read it; read it again")
+            if gate["too_large"] and choice == "approve":
+                raise ValueError("The spec is too large to review here, so it can't be approved")
         # Only the owner reaches this API today; `by` is where a person's
         # name goes once runs are shared (people-and-projects spec).
         meta.setdefault("answers", []).append(

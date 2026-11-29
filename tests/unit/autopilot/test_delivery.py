@@ -149,6 +149,29 @@ def test_path_rules_name_each_changed_file_they_match() -> None:
             ["path rule (data): db/schema.sql"],
         ),
         (ROUTINE, None, [], False, ["the security review gave no readable classification"]),
+        # a field that is not an object, or surfaces that are not a list, ask
+        # instead of crashing the script
+        (
+            ROUTINE,
+            {**ROUTINE, "security": "touches", "regression": "unknown"},
+            [],
+            False,
+            ["the review rated it higher than the spec: regression, security"],
+        ),
+        (
+            {**ROUTINE, "regression": ["contained"]},
+            {**ROUTINE, "surfaces": [{"name": "web"}]},
+            [],
+            False,
+            ["the review rated it higher than the spec: surfaces"],
+        ),
+        (
+            ROUTINE,
+            {**ROUTINE, "surfaces": "web"},
+            [],
+            False,
+            ["the review rated it higher than the spec: surfaces"],
+        ),
     ],
 )
 def test_the_merge_policy_asks_for_each_risk_and_never_from_the_issue(
