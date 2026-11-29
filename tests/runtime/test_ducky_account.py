@@ -422,24 +422,41 @@ def test_claims_left_unrevealed_are_strikes_and_three_pause_account_pairing(tmp_
     grants = Grants(tmp_path)
     now = 1_800_000_000
     pin = "a" * 64
+
+    def strikes():
+        with grants.locked() as state:
+            return len(state.get("claim_strikes", []))
+
     # A real phone reveals at once and is unaffected.
     token, nonce = secrets.token_urlsafe(32), secrets.token_hex(16)
-    grants.claim_account(token, _claims("real", now), commitment(nonce), now=now)
+    real = grants.claim_account(token, _claims("real", now), commitment(nonce), now=now)
     grants.reveal_account(token, nonce, pin, now=now + 1)
-    # A claim never revealed is struck after REVEAL_SECONDS, and a late reveal is refused.
-    for strike in range(3):
-        late, late_nonce = secrets.token_urlsafe(32), secrets.token_hex(16)
-        at = now + 100 * strike
-        grants.claim_account(late, _claims(f"guess-{strike}", at), commitment(late_nonce), now=at)
-        with pytest.raises(Denied):
-            grants.reveal_account(late, late_nonce, pin, now=at + REVEAL_SECONDS)
+    grants.approve(real["id"])
+    # One unrevealed claim at a time: a burst can't fit guesses in before strikes land.
+    grants.claim_account(secrets.token_urlsafe(32), _claims("g1", now), "0" * 64, now=now)
+    with pytest.raises(Denied, match="finishing"):
+        grants.claim_account(secrets.token_urlsafe(32), _claims("g2", now), "0" * 64, now=now)
+    # Waiting out the 600 s expiry doesn't erase the strike, and a refused request
+    # (here a spent ticket) still writes it.
+    spent = {**_claims("g3", now), "expires_at": now + 5000}
+    grants.claim_account(secrets.token_urlsafe(32), spent, "0" * 64, now=now + 700)
+    with pytest.raises(Denied, match="ticket already used"):
+        grants.claim_account(secrets.token_urlsafe(32), spent, "0" * 64, now=now + 700 + 700)
+    assert strikes() == 2
+    # A late reveal is refused, and its strike is kept too.
+    late, late_nonce = secrets.token_urlsafe(32), secrets.token_hex(16)
+    at = now + 2000
+    grants.claim_account(late, _claims("g4", at), commitment(late_nonce), now=at)
+    with pytest.raises(Denied):
+        grants.reveal_account(late, late_nonce, pin, now=at + REVEAL_SECONDS)
+    assert strikes() == 3
     assert [d["account"]["phone_id"] for d in grants.devices()] == ["real"]
     # Three strikes in a day pause account claims, even with a fresh ticket.
     with pytest.raises(Denied, match="paused"):
         grants.claim_account(
-            secrets.token_urlsafe(32), _claims("next", now + 400), "0" * 64, now=now + 400
+            secrets.token_urlsafe(32), _claims("next", at + 60), "0" * 64, now=at + 60
         )
-    resumed = now + 200 + 86400 + 1
+    resumed = at + 86400 + 1
     pending = grants.claim_account(
         secrets.token_urlsafe(32), _claims("next", resumed), "0" * 64, now=resumed
     )
@@ -458,3 +475,26 @@ def test_a_retry_after_its_claim_expired_never_gets_a_dead_pending_entry(tmp_pat
     # 600 s later the entry is gone; the same token and ticket can't revive it.
     with pytest.raises(Denied, match="ticket already used"):
         grants.claim_account(token, claims, commitment(nonce), now=now + 601)
+
+
+def test_a_retry_from_a_phone_whose_claim_is_gone_gets_410_not_a_new_strike(app, cloud):
+    server, root = app
+    service, github = cloud
+    bridge, ticket = _signed_in_mac_and_phone(server, root, service, github)
+    token, nonce = secrets.token_urlsafe(32), secrets.token_hex(16)
+
+    def claim(**extra):
+        body = {"ticket": ticket(), "token": token, "commit": commitment(nonce), **extra}
+        return asyncio.run(
+            bridge.dispatch("POST", "/v1/pair/account", {}, json.dumps(body).encode())
+        )
+
+    status, first = claim()
+    assert status == 202
+    # While the entry exists, a retry is the same claim with the same Mac nonce.
+    assert claim(retry=True)[1]["mac_nonce"] == first["mac_nonce"]
+    bridge.grants.revoke(first["id"])
+    # Gone: the retry creates nothing, so the phone can start over cleanly.
+    assert claim(retry=True)[0] == 410
+    assert bridge.grants.devices() == []
+    assert claim(retry=False)[0] == 400

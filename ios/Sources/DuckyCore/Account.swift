@@ -333,9 +333,21 @@ public final class AccountModel: ObservableObject {
             var paired = PairedHost(mac: mac, token: reuse ? existing!.token : try DuckyClient.newCredential(), login: session.login,
                                     phoneNonce: reuse ? existing!.phoneNonce! : try AccountPairing.newNonce())
             if reuse, let saved = existing!.macNonce { paired = paired.with(macNonce: saved) }
-            let ticket = try await transport.ticket(hostID: mac.hostID, token: session.sessionToken)
+            var ticket = try await transport.ticket(hostID: mac.hostID, token: session.sessionToken)
             guard AccountPairing.validTicket(ticket) else { throw AccountError.service }
-            do { try await devices.pair(account: paired, ticket: ticket) }
+            do {
+                do { try await devices.pair(account: paired, ticket: ticket) }
+                catch DuckyError.unavailable(410) {
+                    // The earlier request expired on the Mac: start over with a new credential
+                    // and nonce, never re-revealing the old one.
+                    devices.forget()
+                    paired = PairedHost(mac: mac, token: try DuckyClient.newCredential(), login: session.login,
+                                        phoneNonce: try AccountPairing.newNonce())
+                    ticket = try await transport.ticket(hostID: mac.hostID, token: session.sessionToken)
+                    guard AccountPairing.validTicket(ticket) else { throw AccountError.service }
+                    try await devices.pair(account: paired, ticket: ticket)
+                }
+            }
             catch let failure as URLError where Self.unreachable.contains(failure.code) { throw AccountError.macUnreachable(mac.name) }
             catch DuckyError.unavailable(403) { throw AccountError.macRefused(mac.name) }
             catch DuckyError.unavailable(404) { throw AccountError.macUnsupported(mac.name) }

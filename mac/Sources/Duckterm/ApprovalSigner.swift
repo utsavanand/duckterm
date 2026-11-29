@@ -46,7 +46,15 @@ enum ApprovalSigner {
         /// Present in what the owner signs: the permissions chosen in the window.
         var capabilities: [String]? = nil
 
-        var reason: String { "allow \(name) to use your agents (code \(code))" }
+        var reason: String {
+            guard let capabilities else { return "allow \(name) to use your agents (code \(code))" }
+            var words = ["view status"]
+            if !Set(capabilities).isDisjoint(with: ["conversation:read", "session:send"]) { words.append("use conversations") }
+            if capabilities.contains("analysis:folder") { words.append("ask folder questions") }
+            if capabilities.contains("analysis:oracle") { words.append("ask Oracle questions") }
+            let list = words.count == 1 ? words[0] : words.dropLast().joined(separator: ", ") + " and " + words.last!
+            return "allow \(name) to \(list) (code \(code))"
+        }
     }
 
     /// The challenge from `ducky claim --json` plus the chosen permissions, which is what Approve signs.
