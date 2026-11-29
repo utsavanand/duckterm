@@ -122,6 +122,8 @@ class SessionSupervisor:
         self._input_task: asyncio.Task[None] | None = None
         self._write_lock = threading.RLock()
         self._last_input = 0.0
+        self._last_output = 0.0
+        self._idle_stopping = False
         # Wall-clock ms of the owner's last keystroke, for Oracle: no nudge is
         # pasted while someone may be typing into this terminal.
         self.last_owner_input_ms = 0
@@ -561,6 +563,8 @@ class SessionSupervisor:
             self._output_subs.discard(queue)
 
     def _record_bytes(self, chunk: bytes) -> None:
+        if chunk:
+            self._last_output = time.monotonic()
         self._byte_tail.append(chunk)
         for queue in list(self._byte_subs):
             try:
@@ -658,6 +662,28 @@ class SessionSupervisor:
             return True
         return False
 
+    def claim_idle_stop(self, stamp: tuple[float, int, float]) -> bool:
+        """Commit a verified idle stop without racing a worker-thread write.
+
+        Never wait for the write lock on the event loop. A winning stop rejects
+        subsequent writes; a winning input invalidates the observed stamp.
+        """
+        if not self._write_lock.acquire(blocking=False):
+            return False
+        try:
+            if (
+                self._idle_stopping
+                or self._preparing
+                or self._byte_subs
+                or stamp != (self._last_input, self.last_owner_input_ms, self._last_output)
+                or (self._input_queue is not None and not self._input_queue.empty())
+            ):
+                return False
+            self._idle_stopping = True
+            return True
+        finally:
+            self._write_lock.release()
+
     def write_bytes(self, data: bytes) -> bool:
         """Write raw bytes to the agent's stdin — the terminal path. Unlike
         write_input (line/key semantics for the approval flow), this passes
@@ -667,8 +693,10 @@ class SessionSupervisor:
             return self._write_bytes(data)
 
     def _write_bytes(self, data: bytes) -> bool:
-        if self._preparing:
+        if self._preparing or self._idle_stopping:
             return False
+        if not is_terminal_report(data):
+            self._last_input = time.monotonic()
         if self._tmux_target is not None and self.running:
             return tmux.send_raw(self._tmux_target, data)
         if self._primary_fd is not None and self.running:
@@ -693,7 +721,7 @@ class SessionSupervisor:
         return await result
 
     def _enqueue_input(self, data: bytes, result: asyncio.Future[bool] | None = None) -> None:
-        if self._preparing:
+        if self._preparing or self._idle_stopping:
             if result is not None:
                 result.set_result(False)
             return
@@ -720,8 +748,10 @@ class SessionSupervisor:
         the action must recheck its authority and target before writing anything.
         Cancellation never authorizes replay of a possibly started action.
         """
-        if self._preparing or (
-            self._preparation is not None and not self._preparation.allow_automation
+        if (
+            self._preparing
+            or self._idle_stopping
+            or (self._preparation is not None and not self._preparation.allow_automation)
         ):
             return False
         if self._input_task is not None and (
@@ -732,6 +762,7 @@ class SessionSupervisor:
         if self._input_queue is None:
             self._input_queue = asyncio.Queue()
             self._input_task = asyncio.create_task(self._drain_input())
+        self._last_input = time.monotonic()
         self._input_queue.put_nowait(_InputAction(action, ready, result))
         return await result
 
@@ -739,6 +770,9 @@ class SessionSupervisor:
         # Direct owner/automation input also uses this lock. A compound paste
         # and Enter must not be split by a caller outside the websocket FIFO.
         with self._write_lock:
+            if self._idle_stopping:
+                return False
+            self._last_input = time.monotonic()
             return action()
 
     async def _drain_input(self) -> None:
@@ -808,11 +842,14 @@ class SessionSupervisor:
             return self._write_input(text)
 
     def _write_input(self, text: str) -> bool:
-        if self._preparing or (
-            self._preparation is not None and not self._preparation.allow_automation
+        if (
+            self._preparing
+            or self._idle_stopping
+            or (self._preparation is not None and not self._preparation.allow_automation)
         ):
             return False
         self.last_owner_input_ms = int(time.time() * 1000)
+        self._last_input = time.monotonic()
         if self._tmux_target is not None and self.running:
             stripped = text.rstrip("\r\n")
             enter = text.endswith(("\r", "\n"))

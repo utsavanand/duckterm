@@ -43,7 +43,7 @@ export function SessionActionMenu({ anchor, label, expanded, children, onClose }
     onFocusCapture={e => { if (e.target instanceof HTMLButtonElement && menu.current?.contains(e.target)) focused.current = e.target; }}
     onContextMenu={e => e.preventDefault()} onKeyDown={e => {
       if (!e.currentTarget.contains(e.target as Node)) return;
-      const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)')];
+      const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:is([role="menuitem"],[role="menuitemcheckbox"]):not(:disabled)')];
       const index = items.indexOf(document.activeElement as HTMLButtonElement);
       if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); onClose(); }
       else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
