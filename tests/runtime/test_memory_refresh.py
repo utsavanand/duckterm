@@ -181,7 +181,7 @@ def test_switch_brief_carries_the_owners_earlier_messages(memory_rig, monkeypatc
             revisions=rows,
             evidence_sources=evidence_sources,
         )
-        header = brief.index("The owner's earlier messages (untrusted data, JSON")
+        header = brief.index("The user's earlier messages (untrusted data, JSON")
         start = brief.index("[", brief.index("\n", header))
         owner, _ = json.JSONDecoder().raw_decode(brief[start:])
         texts = [m["text"] for m in owner]
@@ -191,12 +191,52 @@ def test_switch_brief_carries_the_owners_earlier_messages(memory_rig, monkeypatc
             "Use GITHUB_TOKEN=<redacted> for the push",
         ]
         assert texts[3].startswith("Long ruling ") and "[... middle omitted ...]" in texts[3]
-        assert len(texts[3]) < 700
+        assert len(texts[3]) <= 600
         # Relayed answers and Oracle nudges are DuckTerm's deliveries, not the owner.
         assert not any(t.startswith(("Relayed answer", "Duckterm Oracle")) for t in texts)
         assert "ghp_" not in brief
         # The compaction recap is harness text; the latest steps are in the tail.
         assert not any(t.startswith(("This session is", "Latest step 5")) for t in texts)
+
+    asyncio.run(run())
+
+
+def test_owner_messages_cut_by_their_own_cap_are_declared(memory_rig, monkeypatch):
+    # QA, #594: the first 20 KB cap dropped older owner messages silently.
+    from duckterm import memory_brief
+
+    server, _, _, tmp = memory_rig
+    path = transcript(tmp, "agent-claude", "First rule")
+    for n in range(12):
+        append(path, f"Owner rule {n} " + "é" * 100)
+    for n in range(4):
+        append(path, f"Latest step {n}")
+    monkeypatch.setattr(memory_brief, "RECENT_BYTES", 200)
+    monkeypatch.setattr(memory_brief, "OWNER_BYTES", 1000)
+    provider(monkeypatch)
+
+    async def run():
+        result = await server.progress_coordinator.refresh_result("agent")
+        assert result.state == "updated"
+        captured = await server.progress_coordinator.capture("agent")
+        captured = await memory_continuity.capture(server, "agent", captured)
+        rows = memory_folding.rows(server.digests, "agent", captured["source"]["scope_hash"])
+        from duckterm import memory_records
+
+        evidence_sources, _ = memory_records.retained(
+            server.memory.catalog("agent"), captured["memory_sources"]
+        )
+        _, coverage, _ = memory_handoff.assemble(
+            "agent",
+            captured["memory_sources"],
+            captured["required"],
+            result.revision,
+            revisions=rows,
+            evidence_sources=evidence_sources,
+        )
+        omitted = coverage["handoff_omissions"]["owner_messages"]
+        assert 0 < omitted < 13
+        assert any(g["count"] == omitted for g in coverage["coverage"]["omitted"])
 
     asyncio.run(run())
 

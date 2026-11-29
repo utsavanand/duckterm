@@ -31,6 +31,7 @@ INJECTED = (
 # (2026-11-29). The largest session's owner messages clip to about 20 KB.
 OWNER_BYTES = 20000
 MAX_OWNER_MESSAGE_CHARS = 600
+MAX_OWNER_MESSAGE_BYTES = 2400
 # Harness text recorded as user turns, beyond what INJECTED already covers.
 NOT_OWNER = (
     *INJECTED,
@@ -148,6 +149,7 @@ def assemble(
         ):
             delivered.add(value["text"].strip())
     owner: list[dict[str, str]] = []
+    owner_cut = 0
     size = 0
     for row in reversed(original_rows):
         text = row["text"].strip()
@@ -167,14 +169,16 @@ def assemble(
         if ref in in_recent:
             continue
         if len(text) > MAX_OWNER_MESSAGE_CHARS:
-            half = MAX_OWNER_MESSAGE_CHARS // 2
-            text = text[:half] + " [... middle omitted ...] " + text[-half:]
+            half = (MAX_OWNER_MESSAGE_CHARS - len(OMITTED)) // 2
+            text = text[:half] + OMITTED + text[-half:]
+        text = memory_summary_input.fit(text, MAX_OWNER_MESSAGE_BYTES, OMITTED)
         if owner and owner[-1]["text"] == text:
             continue
         message = {"ref": ref, "text": text}
         size += len(json.dumps(message, ensure_ascii=False).encode()) + 4
         if size > OWNER_BYTES:
-            break
+            owner_cut += 1  # declared in coverage, never dropped silently
+            continue
         owner.append(message)
     protected["ref_sources"] = {
         "usage": "T1:3282 is record 3282 of source handle T1: "
@@ -260,5 +264,6 @@ def assemble(
         tools=TOOLS,
         recent=list(reversed(recent)),
         owner=list(reversed(owner)),
+        owner_omitted=owner_cut,
     )
     return text, handoff, []
