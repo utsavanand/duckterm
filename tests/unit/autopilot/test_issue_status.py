@@ -43,3 +43,11 @@ def test_model_text_stays_off_an_issue_repository_apart_from_the_code(kind: str)
     # model wrote from private code
     body = issue_status.message({**META, "issue_repo": "o/reports"}, kind, "uses src/x.py") or ""
     assert "src/x.py" not in body and "```" not in body
+
+
+@pytest.mark.parametrize("kind", ["pr", "merged", "merge-gate", "ended"])
+def test_a_separate_issue_repository_is_never_told_the_code_repository(kind: str) -> None:
+    body = issue_status.message({**META, "issue_repo": "o/reports"}, kind) or ""
+    assert "o/code" not in body and "the pull request" in body.lower()
+    own = issue_status.message(META, kind) or ""
+    assert "o/code#5" in own

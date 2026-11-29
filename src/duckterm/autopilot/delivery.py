@@ -78,7 +78,7 @@ RISKY_NAMES = {
                      "requirements*.txt", "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile*",
                      "go.mod", "go.sum", "Cargo.toml", "Cargo.lock", "Gemfile*", "*.gradle*",
                      "pom.xml", "setup.py", "Package.swift", "Package.resolved", "*.csproj",
-                     "composer.json", "composer.lock", "bun.lockb", "bun.lock"),
+                     "composer.json", "composer.lock", "bun.lockb", "bun.lock", ".gitmodules"),
     "CI or test config": ("conftest.py", "Makefile", "*.mk", "tox.ini", "noxfile.py",
                           "pytest.ini", "setup.cfg", "jest.config*", "vitest.config*",
                           "playwright.config*", ".gitlab-ci.yml", "Dockerfile*",
@@ -128,13 +128,16 @@ def not_low_risk(
     ci_fixes: int,
     spec_class: dict[str, Any] | None,
     diff_class: dict[str, Any] | None,
+    test_command: str,
 ) -> list[str]:
-    """Why a merge is not low risk, read from the final diff and CI on the
-    host; empty when it is. `files` are the diff's {path, added, removed}.
-    The owner's path rules are the merge policy's, which names each match."""
+    """Why a merge is not low risk, read from the final diff, CI and the
+    autopilot's settings on the host; empty when it is. `files` are the
+    diff's {path, added, removed, submodule}. The owner's path rules are the
+    merge policy's, which names each match."""
     reasons = []
     for f in files:
-        area = risky_area(str(f["path"]))
+        # a submodule bump pulls in another repository's code unreviewed
+        area = "dependencies" if f.get("submodule") else risky_area(str(f["path"]))
         if area:
             reasons.append(f"changes {area}: {f['path']}")
     lines = sum(int(f.get("added") or 0) + int(f.get("removed") or 0) for f in files)
@@ -147,6 +150,8 @@ def not_low_risk(
         reasons.append("CI did not run" if ci == "none" else "not every CI check succeeded")
     if ci_fixes:
         reasons.append("a CI fix changed the code after the review")
+    if not test_command:
+        reasons.append("tests did not run (no test command)")
     if not (_routine(spec_class) and _routine(diff_class)):
         reasons.append("the spec or the review did not classify it as routine")
     return list(dict.fromkeys(reasons))
@@ -202,13 +207,16 @@ def merge_gate(
     }
 
 
-def count_shadow(autopilot_id: str, *, approved: bool) -> None:
+def count_shadow(autopilot_id: str, repo: str, *, approved: bool) -> None:
     """A shadow merge approved as it stood adds one toward auto-merge; any
     rejection, or a head that moved before merging, starts the count over and
-    turns auto-merge back to shadow."""
+    turns auto-merge back to shadow. A run on `repo` earns nothing once the
+    autopilot points at another repository."""
     try:
         entry = store.get(autopilot_id)
     except KeyError:  # the autopilot was removed while the run waited
+        return
+    if approved and entry.get("repo") != repo:
         return
     if approved:
         store.set_shadow(

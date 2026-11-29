@@ -273,7 +273,7 @@ def answer(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
             meta["state"] = "running"
         _write_meta(root, meta)
     if step == "merge-gate":
-        delivery.count_shadow(meta["autopilot"], approved=False)
+        delivery.count_shadow(meta["autopilot"], meta["repo"], approved=False)
         _settle(root)
         return {"ok": True}
     threading.Thread(
@@ -397,7 +397,11 @@ def _settle(root: Path) -> None:
         return
     if not meta.get("ended_at"):
         _update(root, ended_at=int(time.time() * 1000))
-    detail = str(meta.get("outcome") or meta.get("cancel_reason") or "")
+    # a cancel that lands mid-step keeps the step's outcome, which can be
+    # model text: a cancelled run says only why the server cancelled it
+    detail = str(
+        (meta.get("cancel_reason") if meta["state"] == "cancelled" else meta.get("outcome")) or ""
+    )
     if meta["state"] == "needs_info":
         questions = _newest_output(
             root / "repo", _receipt(root) or {}, "questions", SPEC_CAP, step="triage"
@@ -722,6 +726,7 @@ def _deliver(root: Path) -> None:
                 fixes,
                 diff_class,
                 diff_class,
+                str(meta.get("test_command") or ""),
             ),
         ]
         mode = "off"
@@ -742,6 +747,7 @@ def _deliver(root: Path) -> None:
             fixes,
             spec_class,
             diff_class,
+            str(meta.get("test_command") or ""),
         )
         reasons = list(dict.fromkeys(reasons))
         mode = str(entry.get("auto_merge") or "shadow")
@@ -934,10 +940,10 @@ def _merge_approved(root: Path, gate: dict[str, Any]) -> None:
     try:
         _merge(root, gate["head"])
         if gate.get("shadow"):
-            delivery.count_shadow(meta["autopilot"], approved=True)
+            delivery.count_shadow(meta["autopilot"], meta["repo"], approved=True)
     except Exception as exc:  # noqa: BLE001 — any failure ends the run with its reason
         _update(root, state="failed", error=str(exc)[:500])
-        delivery.count_shadow(meta["autopilot"], approved=False)
+        delivery.count_shadow(meta["autopilot"], meta["repo"], approved=False)
     _settle(root)
 
 
@@ -1078,6 +1084,13 @@ def changes(project: Path, base: str) -> dict[str, Any] | None:
         # -z: without it git quotes a path with non-ASCII, a quote, a tab or a
         # backslash ("migrations/0042_\303\251.py"), and the risk checks miss it
         numstat, _ = _git_capped(project, DIFF_CAP, "--numstat", "-z", base)
+        # --raw -z is ":<old mode> <new mode> <old> <new> <status>\0<path>\0"
+        raw = _git_capped(project, DIFF_CAP, "--raw", "-z", base)[0].split("\0")
+        submodules = {
+            path
+            for head, path in zip(raw[::2], raw[1::2], strict=False)
+            if "160000" in head.lstrip(":").split()[:2]
+        }
         files = []
         for line in filter(None, numstat.split("\0")):
             added, removed, path = line.split("\t", 2)
@@ -1088,6 +1101,7 @@ def changes(project: Path, base: str) -> dict[str, Any] | None:
                     "added": 0 if binary else int(added),
                     "removed": 0 if binary else int(removed),
                     "binary": binary,
+                    "submodule": path in submodules,
                 }
             )
         patch, cut = _git_capped(project, DIFF_CAP, "--no-color", base)

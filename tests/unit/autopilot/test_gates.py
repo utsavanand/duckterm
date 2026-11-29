@@ -473,6 +473,7 @@ def _autopilot(**over: Any) -> dict[str, Any]:
             "flow": "autopilot/issue-to-merge",
             "repo": "o/r",
             "triggers": {"github-issue": {"labels": ["autopilot"]}},
+            "test_command": "true",  # the tests step runs it for real
             **over,
         }
     )
@@ -529,6 +530,19 @@ def test_a_push_after_approval_stops_the_merge_and_starts_the_count_over(
     run = runs.get(run_id)
     assert run["state"] == "failed" and "moved" in run["error"]
     assert merging.merged == []
+    assert store.get(entry["id"])["shadow_done"] == 0
+
+
+def test_approving_a_run_started_before_a_repo_change_does_not_count_for_the_new_repo(
+    merging: _GitHub,
+) -> None:
+    entry = _autopilot()
+    store.set_shadow(entry["id"], 2)
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    store.update(entry["id"], {"repo": "o/other"})
+    assert store.get(entry["id"])["shadow_done"] == 0
+    _approve(run_id)
+    assert runs.get(run_id)["state"] == "merged"
     assert store.get(entry["id"])["shadow_done"] == 0
 
 
@@ -690,6 +704,20 @@ def test_cancelling_a_run_waiting_for_its_spec_ends_it_and_tells_the_issue(
         runs.cancel(run_id)
 
 
+def test_a_cancel_racing_a_step_says_only_why_it_was_cancelled(
+    published: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from duckterm import github_projects
+
+    monkeypatch.setattr(github_projects, "local_token", lambda: ("t", {}))
+    run_id = _start()
+    # a step's outcome, which can be model text, landed just before the cancel
+    runs._update(runs.runs_root() / run_id, outcome="Flaky: ping @org ![x](https://e.example)")
+    runs.cancel(run_id, "the label was removed")
+    assert _comments[-1][2].startswith("The run was cancelled (the label was removed).")
+    assert "@org" not in _comments[-1][2]
+
+
 def test_removing_the_label_cancels_only_runs_the_label_started(published: list[str]) -> None:
     by_label = runs.start(
         {"id": "a1", "name": "x", "flow": "autopilot/issue-to-merge", "repo": "o/r", "budget_m": 5},
@@ -760,6 +788,7 @@ def _ci_autopilot() -> dict[str, Any]:
             "flow": "autopilot/fix-failing-ci",
             "repo": "o/r",
             "triggers": {"github-ci": {"branch": "main"}},
+            "test_command": "true",
         }
     )
 
