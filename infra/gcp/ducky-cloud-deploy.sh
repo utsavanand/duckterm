@@ -5,14 +5,17 @@
 # so rerunning is safe. In order:
 #   infra/gcp/ducky-cloud-deploy.sh infra          network, firewall, static IP, VM, snapshots
 #   (point DNS: an A record for $DOMAIN at the address `infra` prints)
-#   infra/gcp/ducky-cloud-deploy.sh code <commit>  install that commit and the systemd unit
+#   infra/gcp/ducky-cloud-deploy.sh code <commit>  install that commit and the systemd unit;
+#                     it must be on origin/main (reviewed and merged). `code --unreviewed <commit>`
+#                     installs a branch commit and says so; use it only for a reviewed PR head.
 #   infra/gcp/ducky-cloud-deploy.sh github         GitHub OAuth app id and secret (prompted)
 #   infra/gcp/ducky-cloud-deploy.sh tls            Let's Encrypt certificate, then start
 #   infra/gcp/ducky-cloud-deploy.sh apns <p8> <key id> <team id>
 #   infra/gcp/ducky-cloud-deploy.sh apple <p8> <key id> <team id> <services id>
 #   infra/gcp/ducky-cloud-deploy.sh check          service state and a request from here
 #
-# Secrets and keys travel over SSH stdin, never in a command line.
+# Secrets and keys travel over SSH stdin, never in a command line. The daily disk
+# snapshots hold the same secrets, so compute IAM on the project stays owner-only.
 set -euo pipefail
 
 PROJECT=duckterm-20260920
@@ -40,6 +43,7 @@ new = [line for line in sys.stdin.read().splitlines() if \"=\" in line]
 keys = {line.split(\"=\", 1)[0] for line in new}
 kept = [line for line in lines if line.split(\"=\", 1)[0] not in keys]
 fd = os.open(path + \".new\", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+os.fchmod(fd, 0o600)
 os.write(fd, (\"\\n\".join(kept + new) + \"\\n\").encode())
 os.close(fd)
 os.replace(path + \".new\", path)
@@ -51,6 +55,13 @@ put_key() {
     --command="sudo install -m 0640 -o root -g ducky-cloud /dev/stdin /etc/ducky-cloud/$2" <"$1"
 }
 need() { [[ "$2" =~ $3 ]] || { echo "Invalid $1: $2" >&2; exit 2; }; }
+# A rerun skips what exists; this says when what exists isn't what the script would create.
+expect() {
+  local what=$1 want=$2 have
+  shift 2
+  have=$("$@" 2>/dev/null || true)
+  [ "$have" = "$want" ] || echo "WARNING: $what is '$have', expected '$want'; left unchanged" >&2
+}
 
 infra() {
   g services enable compute.googleapis.com iap.googleapis.com
@@ -67,6 +78,10 @@ infra() {
   exists g compute firewall-rules describe "$NETWORK-web" ||
     g compute firewall-rules create "$NETWORK-web" --network="$NETWORK" \
       --allow=tcp:80,tcp:443 --source-ranges=0.0.0.0/0 --target-tags=ducky-cloud
+  expect "SSH rule sources" "35.235.240.0/20" \
+    g compute firewall-rules describe "$NETWORK-iap-ssh" --format='value(sourceRanges.list())'
+  expect "web rule ports" "80;443" g compute firewall-rules describe "$NETWORK-web" \
+    --format='value(allowed[].ports.flatten().list(separator=";"))'
   exists g compute addresses describe ducky-cloud --region="$REGION" ||
     g compute addresses create ducky-cloud --region="$REGION"
   local address
@@ -79,6 +94,10 @@ infra() {
       --tags=ducky-cloud --no-service-account --no-scopes \
       --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring \
       --metadata=enable-oslogin=TRUE,block-project-ssh-keys=TRUE
+  expect "VM service account" "" \
+    g compute instances describe "$NAME" --zone="$ZONE" --format='value(serviceAccounts[].email)'
+  expect "VM tags" "ducky-cloud" \
+    g compute instances describe "$NAME" --zone="$ZONE" --format='value(tags.items.list())'
   # The spec's daily snapshot: the SQLite file is the only state on the VM.
   exists g compute resource-policies describe ducky-cloud-daily --region="$REGION" ||
     g compute resource-policies create snapshot-schedule ducky-cloud-daily --region="$REGION" \
@@ -97,14 +116,24 @@ infra() {
 }
 
 code() {
+  local reviewed=1
+  if [ "${1:-}" = --unreviewed ]; then reviewed=0; shift; fi
   need commit "${1:-}" '^[0-9a-f]{40}$'
+  # Any fork's commit is reachable by SHA on GitHub, so only main's history is reviewed code.
+  git -C "$HERE" fetch -q origin main
+  if ! git -C "$HERE" merge-base --is-ancestor "$1" origin/main 2>/dev/null; then
+    [ "$reviewed" = 0 ] || { echo "$1 is not on origin/main; pass --unreviewed to install it anyway" >&2; exit 2; }
+    echo "Installing $1, which is not on origin/main (--unreviewed)." >&2
+  fi
   # The unit file comes from this checkout; the code from the public repository at that commit.
   {
     echo "set -euo pipefail"
     echo "cat > /etc/systemd/system/ducky-cloud.service <<'UNIT'"
     cat "$HERE/../linux/ducky-cloud.service"
     echo "UNIT"
-    echo "/opt/duckterm/venv/bin/pip install --quiet --no-deps --force-reinstall 'duckterm @ git+$REPO@$1'"
+    # The build backend comes from Ubuntu's signed setuptools wheel, never from PyPI.
+    echo "/opt/duckterm/venv/bin/pip install --quiet --no-index /usr/share/python-wheels/setuptools-*.whl"
+    echo "/opt/duckterm/venv/bin/pip install --quiet --no-deps --no-build-isolation --force-reinstall 'duckterm @ git+$REPO@$1'"
     echo "systemctl daemon-reload"
     echo "systemctl enable ducky-cloud >/dev/null"
     echo "echo $1 > /opt/duckterm/deployed-commit"
@@ -164,7 +193,13 @@ check() {
   on_vm <<'SCRIPT'
 echo "deployed: $(cat /opt/duckterm/deployed-commit 2>/dev/null || echo none)"
 echo "service: $(systemctl is-active ducky-cloud)"
-echo "certificate expires: $(openssl x509 -enddate -noout -in /etc/ducky-cloud/cert.pem 2>/dev/null || echo none)"
+end=$(openssl x509 -enddate -noout -in /etc/ducky-cloud/cert.pem 2>/dev/null | cut -d= -f2)
+# No Let's Encrypt account email, so this line is the expiry warning.
+if [ -n "$end" ]; then
+  echo "certificate: $end ($(( ($(date -d "$end" +%s) - $(date +%s)) / 86400 )) days left)"
+else
+  echo "certificate: none"
+fi
 SCRIPT
   # From outside: a signed-out request must get the service's own 401.
   curl -sS --max-time 10 -o /dev/null -w "GET https://$DOMAIN/v1/me -> %{http_code}\n" \

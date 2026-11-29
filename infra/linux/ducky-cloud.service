@@ -33,6 +33,19 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LimitCORE=0
+PrivateDevices=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+LockPersonality=true
+SystemCallArchitectures=native
+# TLS, GitHub/Apple/APNs over HTTPS, and the resolver's local socket.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# The metadata server hands out instance credentials; the service never needs it.
+# DNS still works: the service asks systemd-resolved on 127.0.0.53.
+IPAddressDeny=169.254.169.254
 
 [Install]
 WantedBy=multi-user.target
