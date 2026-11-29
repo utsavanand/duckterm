@@ -1,3 +1,12 @@
+## 2026-11-28 — Refuse the tag, not the character
+
+To stop HTML in diagram labels, #509 refused any source containing "<". That
+also refused mermaid's own syntax: A <|-- B, A <--> B, <<interface>> and
+<<choice>>, so ordinary class and state diagrams showed as source (security
+LOW). A filter should match the thing that's dangerous, here a tag start (<
+before a letter, /, ! or ?), and the tests should include the syntax it has to
+let through.
+
 ## 2026-11-28 — A failed render still renders
 
 A diagram mermaid couldn't parse still left its "Syntax error" graphic on the
