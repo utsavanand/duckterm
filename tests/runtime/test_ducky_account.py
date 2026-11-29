@@ -352,24 +352,41 @@ def test_claims_left_unrevealed_are_strikes_and_three_pause_account_pairing(tmp_
     grants = Grants(tmp_path)
     now = 1_800_000_000
     pin = "a" * 64
+
+    def strikes():
+        with grants.locked() as state:
+            return len(state.get("claim_strikes", []))
+
     # A real phone reveals at once and is unaffected.
     token, nonce = secrets.token_urlsafe(32), secrets.token_hex(16)
-    grants.claim_account(token, _claims("real", now), commitment(nonce), now=now)
+    real = grants.claim_account(token, _claims("real", now), commitment(nonce), now=now)
     grants.reveal_account(token, nonce, pin, now=now + 1)
-    # A claim never revealed is struck after REVEAL_SECONDS, and a late reveal is refused.
-    for strike in range(3):
-        late, late_nonce = secrets.token_urlsafe(32), secrets.token_hex(16)
-        at = now + 100 * strike
-        grants.claim_account(late, _claims(f"guess-{strike}", at), commitment(late_nonce), now=at)
-        with pytest.raises(Denied):
-            grants.reveal_account(late, late_nonce, pin, now=at + REVEAL_SECONDS)
+    grants.approve(real["id"])
+    # One unrevealed claim at a time: a burst can't fit guesses in before strikes land.
+    grants.claim_account(secrets.token_urlsafe(32), _claims("g1", now), "0" * 64, now=now)
+    with pytest.raises(Denied, match="finishing"):
+        grants.claim_account(secrets.token_urlsafe(32), _claims("g2", now), "0" * 64, now=now)
+    # Waiting out the 600 s expiry doesn't erase the strike, and a refused request
+    # (here a spent ticket) still writes it.
+    spent = {**_claims("g3", now), "expires_at": now + 5000}
+    grants.claim_account(secrets.token_urlsafe(32), spent, "0" * 64, now=now + 700)
+    with pytest.raises(Denied, match="ticket already used"):
+        grants.claim_account(secrets.token_urlsafe(32), spent, "0" * 64, now=now + 700 + 700)
+    assert strikes() == 2
+    # A late reveal is refused, and its strike is kept too.
+    late, late_nonce = secrets.token_urlsafe(32), secrets.token_hex(16)
+    at = now + 2000
+    grants.claim_account(late, _claims("g4", at), commitment(late_nonce), now=at)
+    with pytest.raises(Denied):
+        grants.reveal_account(late, late_nonce, pin, now=at + REVEAL_SECONDS)
+    assert strikes() == 3
     assert [d["account"]["phone_id"] for d in grants.devices()] == ["real"]
     # Three strikes in a day pause account claims, even with a fresh ticket.
     with pytest.raises(Denied, match="paused"):
         grants.claim_account(
-            secrets.token_urlsafe(32), _claims("next", now + 400), "0" * 64, now=now + 400
+            secrets.token_urlsafe(32), _claims("next", at + 60), "0" * 64, now=at + 60
         )
-    resumed = now + 200 + 86400 + 1
+    resumed = at + 86400 + 1
     pending = grants.claim_account(
         secrets.token_urlsafe(32), _claims("next", resumed), "0" * 64, now=resumed
     )
