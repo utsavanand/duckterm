@@ -52,9 +52,9 @@ export function useMermaid(container: RefObject<HTMLElement | null>, dependency:
     import("mermaid").then(async ({ default: mermaid }) => {
       if (!live) return;
       const dark = document.documentElement.getAttribute("data-theme") !== "light";
-      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default", htmlLabels: false,
+      mermaid.initialize({ suppressErrorRendering: true, startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default", htmlLabels: false,
         flowchart: { htmlLabels: false }, class: { htmlLabels: false },
-        secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "themeCSS", "themeVariables", "fontFamily", "htmlLabels", "flowchart", "class"] });
+        secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "themeCSS", "themeVariables", "fontFamily", "htmlLabels", "flowchart", "class", "suppressErrorRendering"] });
       for (const el of [...blocks]) {
         el.setAttribute("data-rendered", "1");
         const source = el.textContent ?? "";

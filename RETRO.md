@@ -1,3 +1,12 @@
+## 2026-11-28 — A failed render still renders
+
+A diagram mermaid couldn't parse still left its "Syntax error" graphic on the
+page, because mermaid.render() adds the error drawing to the page before it
+throws. Catching the throw kept the source but not a clean page (main-qa-2 on
+#509 and #557: 24 stray error nodes). A library that renders into the live
+page has to be told not to render on failure (suppressErrorRendering). A
+try/catch only covers what the call returns.
+
 ## 2026-11-28 — A check after the fetch is too late
 
 Review diagrams were checked after mermaid.render(), but mermaid puts the
