@@ -361,11 +361,15 @@ def test_an_unreadable_issue_list_cancels_nothing(
 
 
 def test_too_many_labelled_issues_to_read_cancels_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    def get(path: str) -> Any:
-        page = int(parse_qs(urlsplit(path).query)["page"][0])
-        return [{"number": page * 1000 + n} for n in range(github_watch.PER_PAGE)]
+    pages: list[int] = []
 
+    def get(path: str) -> Any:
+        pages.append(int(parse_qs(urlsplit(path).query)["page"][0]))
+        return [{"number": pages[-1] * 1000 + n} for n in range(github_watch.PER_PAGE)]
+
+    # None, not a set: a partial list would cancel the runs on pages unread
     assert github_watch.labelled(get, "o/r", ["autopilot"]) is None
+    assert pages == list(range(1, github_watch.PAGES + 1))
 
 
 def test_autopilot_routes_belong_to_the_autopilot_flag() -> None:

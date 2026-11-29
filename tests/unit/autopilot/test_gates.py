@@ -694,6 +694,20 @@ def test_cancelling_a_run_waiting_for_its_spec_ends_it_and_tells_the_issue(
         runs.cancel(run_id)
 
 
+def test_a_cancel_racing_a_step_says_only_why_it_was_cancelled(
+    published: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from duckterm import github_projects
+
+    monkeypatch.setattr(github_projects, "local_token", lambda: ("t", {}))
+    run_id = _start()
+    # a step's outcome, which can be model text, landed just before the cancel
+    runs._update(runs.runs_root() / run_id, outcome="Flaky: ping @org ![x](https://e.example)")
+    runs.cancel(run_id, "the label was removed")
+    assert _comments[-1][2].startswith("The run was cancelled (the label was removed).")
+    assert "@org" not in _comments[-1][2]
+
+
 def test_removing_the_label_cancels_only_runs_the_label_started(published: list[str]) -> None:
     by_label = runs.start(
         {"id": "a1", "name": "x", "flow": "autopilot/issue-to-merge", "repo": "o/r", "budget_m": 5},
