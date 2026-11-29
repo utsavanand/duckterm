@@ -18,6 +18,9 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     ["a state choice", "stateDiagram-v2\n  state check <<choice>>\n  [*] --> check\n  check --> ok: x < 3"],
     ["a two-way flowchart arrow", "graph LR\n  A <--> B\n  C <-- D"],
     ["a two-way sequence arrow", "sequenceDiagram\n  A <<->> B: sync"],
+    // QA on #590: labels break lines with \n, and Windows paths carry backslashes.
+    ["the cross-computer collaboration doc diagram", "flowchart LR\n    L[Mac agents] --> M[Mac DuckTerm service\\nlocal inbox and durable outbox]\n    M <-->|Authenticated sync over SSH| C[duckterm-dev\\nshared directory, grants and durable mailbox]\n    R[Agents on duckterm-dev] --> C\n    O[Other remote agents] --> S[Their DuckTerm service]\n    S <-->|Authenticated sync over SSH| C"],
+    ["a Windows path label", "graph LR\n  A[\"C:\\\\Users\\\\duck\"] --> B"],
   ])("renders %s", (_, source) => {
     expect(diagramSourceSafe(source)).toBe(true);
   });
@@ -48,6 +51,11 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     ["a CSS escape for url(", "block-beta\n  a b style a fill:\\75rl(https://evil.example/ah)"],
     ["an @import", "block-beta\n  a b style a x:y}@import 'https://evil.example/ai'"],
     ["an image-set", "block-beta\n  a b style a fill:image-set('https://evil.example/aj' 1x)"],
+    ["a non-hex CSS escape", "block-beta\n  a b style a fill:u\\rl(https://evil.example/ak)"],
+    // Security on #590 at ce378df8: mermaid loads an actor icon while measuring.
+    ["a sequence actor icon", 'sequenceDiagram\n  participant A\n  A->>B: hi\n  properties A: {"icon": "https://evil.example/al"}'],
+    ["sequence actor details", 'sequenceDiagram\n  participant A\n  A->>B: hi\n  details A: page-element-id'],
+    ["actor properties after ;", 'sequenceDiagram; participant A; properties A: {"icon": "https://evil.example/am"}'],
     ["a class diagram HTML label", "classDiagram\n  class A[\"<img srcset='https://evil.example/q 1x'>\"]"],
     ["a closing tag", "graph LR\n  A[\"</text><img src='https://evil.example/x'>\"] --> B"],
     ["an HTML comment", "graph LR\n  A[\"<!-- x -->\"] --> B"],
