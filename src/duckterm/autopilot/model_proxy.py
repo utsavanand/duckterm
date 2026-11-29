@@ -510,9 +510,11 @@ def main() -> None:
         anthropic_url=os.environ.get("DUCKTERM_ANTHROPIC_URL", ANTHROPIC),
         openai_url=os.environ.get("DUCKTERM_OPENAI_URL", OPENAI),
         anthropic_oauth_token=creds.get("CLAUDE_CODE_OAUTH_TOKEN"),
-        chatgpt=(creds["CHATGPT_ACCESS_TOKEN"], creds["CHATGPT_ACCOUNT_ID"])
-        if creds.get("CHATGPT_ACCESS_TOKEN") and creds.get("CHATGPT_ACCOUNT_ID")
-        else None,
+        chatgpt=(
+            (creds["CHATGPT_ACCESS_TOKEN"], creds["CHATGPT_ACCOUNT_ID"])
+            if creds.get("CHATGPT_ACCESS_TOKEN") and creds.get("CHATGPT_ACCOUNT_ID")
+            else None
+        ),
         chatgpt_url=os.environ.get("DUCKTERM_CHATGPT_URL", CHATGPT),
     )
     host, port = args.control.rsplit(":", 1)
