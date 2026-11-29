@@ -163,6 +163,8 @@ class FolderTasks:
         self.scoped(member, row["folder"])
         with self.conn:
             if len(bits) == 3 and method == "PATCH":
+                if row["owner_session"] != member["session_key"]:
+                    raise APIError(403, "Only the task owner can update this task")
                 return {"task": self.update(row["id"], req)}
             if (
                 len(bits) == 4
@@ -177,6 +179,13 @@ class FolderTasks:
                     raise APIError(
                         403, "Approval tasks cannot be handed off; request a new approval"
                     )
+                # A retry is a read-only success, even if the recipient has
+                # moved since receiving the task. Shared visibility is not
+                # permission to mutate another session's work.
+                if row["owner_session"] == target["session_key"]:
+                    return {"task": row}
+                if row["owner_session"] != member["session_key"]:
+                    raise APIError(403, "Only the task owner can hand off this task")
                 note = row["note"]
                 if target["folder"] != row["folder"]:
                     sender = member.get("name") or member["session_key"]

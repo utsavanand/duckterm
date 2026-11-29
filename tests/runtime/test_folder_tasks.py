@@ -229,7 +229,7 @@ def test_handoff_moves_task_and_preserves_history_and_discovery(rig, source_fold
     assert row["id"] in h.folder_tasks.handoff_context("b")
     # Retrying an already completed handoff does not duplicate the trail.
     repeated = task(h, creds["a"], path=path + "/handoff", body={"session": "b"})["task"]
-    assert repeated["note"] == handed["note"]
+    assert repeated == handed
     returned = task(h, creds["b"], path=path + "/handoff", body={"session": "a"})["task"]
     assert returned["note"] == handed["note"] + f"\nHanded off from {target_folder} by release-dev."
     assert returned["folder"] == source_folder
@@ -278,3 +278,57 @@ def test_signed_approval_task_cannot_be_reassigned(rig, target_folder):
         task(h, creds["a"], path=f"/tasks/{row['id']}/handoff", body={"session": "b"})
     assert exc.value.status == 403
     assert h.folder_tasks.get(row["id"]) == row
+
+
+@pytest.mark.parametrize("peer_folder", ["work/core", "work/release"])
+@pytest.mark.parametrize("recipient", ["b", "c"])
+def test_peer_cannot_take_or_redirect_another_owners_task(rig, peer_folder, recipient):
+    h, creds = rig
+    h.set_meta("a", group="work/core")
+    h.set_meta("b", group=peer_folder)
+    h.set_meta("c", group="work/qa")
+    creds["c"] = enroll(h, "c", "work")
+    row = task(h, creds["a"], body={"title": "Owner work"})["task"]
+    assert row["id"] in {r["id"] for r in task(h, creds["b"], "GET", "/tasks?folder=work")["tasks"]}
+    with pytest.raises(APIError) as exc:
+        task(h, creds["b"], path=f"/tasks/{row['id']}/handoff", body={"session": recipient})
+    assert exc.value.status == 403
+    assert h.folder_tasks.get(row["id"]) == row
+    assert row["id"] in h.folder_tasks.handoff_context("a")
+    assert task(h, creds["b"], "GET")["tasks"] == []
+
+
+@pytest.mark.parametrize("approval", [False, True])
+@pytest.mark.parametrize("change", [{"status": "done"}, {"status": "parked"}, {"note": "Replaced"}])
+def test_peer_cannot_update_task_even_when_visible(rig, approval, change):
+    h, creds = rig
+    with h._conn:
+        row = h.folder_tasks.start(
+            "work", "a", "Owner work", identity="approval-owner" if approval else None
+        )
+    with pytest.raises(APIError) as exc:
+        task(h, creds["b"], "PATCH", f"/tasks/{row['id']}", change)
+    assert exc.value.status == 403
+    assert h.folder_tasks.get(row["id"]) == row
+    # The actual recipient may still keep its own task status and notes current.
+    updated = task(h, creds["a"], "PATCH", f"/tasks/{row['id']}", change)["task"]
+    assert all(updated[key] == value for key, value in change.items())
+
+
+def test_handoff_retry_is_read_only_after_recipient_moves(rig):
+    h, creds = rig
+    row = task(h, creds["a"], body={"title": "Deliver once"})["task"]
+    path = f"/tasks/{row['id']}/handoff"
+    handed = task(h, creds["a"], path=path, body={"session": "b"})["task"]
+    h.set_meta("b", group="work/release")
+    repeated = task(h, creds["a"], path=path, body={"session": "b"})["task"]
+    assert repeated == handed
+    assert h.folder_tasks.get(row["id"]) == handed
+    # A former owner cannot take the task back or edit it after handoff.
+    with pytest.raises(APIError) as exc:
+        task(h, creds["a"], path=path, body={"session": "a"})
+    assert exc.value.status == 403
+    with pytest.raises(APIError) as exc:
+        task(h, creds["a"], "PATCH", f"/tasks/{row['id']}", {"status": "done"})
+    assert exc.value.status == 403
+    assert h.folder_tasks.get(row["id"]) == handed

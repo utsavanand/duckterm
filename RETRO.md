@@ -1,3 +1,13 @@
+## 2026-11-29 — Shared task visibility is not mutation authority
+
+The sibling-folder handoff checked shared-root membership but not task ownership.
+A peer could take or redirect another session's task; the older status-update
+route also let peers change task status and notes. Require the current owner
+for both mutations. A handoff to the existing owner is a read-only result, not
+another update, including when that recipient has moved folders. Tests must
+include hostile peers in the same root and assert that every stored field stays
+unchanged on denial or retry. Root-boundary tests alone did not catch this gap.
+
 ## 2026-11-29 — Task handoff should follow the shared root
 
 Task assignment checked both the permitted shared root and the task's original
