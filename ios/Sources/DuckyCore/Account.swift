@@ -285,10 +285,13 @@ public final class AccountModel: ObservableObject {
         defer { askingHostID = nil }
         do {
             let existing = devices.host
-            // Asking the same Mac again keeps the credential and the commitment it was sent with.
+            // Asking the same Mac again keeps the credential and the commitment it was sent with,
+            // and the Mac's nonce once one came back: the claim client then accepts only that
+            // nonce, so a revealed phone nonce can't be paired with a new, ground Mac nonce.
             let reuse = existing?.hostID == mac.hostID && existing?.certificateSHA256 == mac.certificateSHA256 && existing?.phoneNonce != nil
-            let paired = PairedHost(mac: mac, token: reuse ? existing!.token : try DuckyClient.newCredential(), login: session.login,
+            var paired = PairedHost(mac: mac, token: reuse ? existing!.token : try DuckyClient.newCredential(), login: session.login,
                                     phoneNonce: reuse ? existing!.phoneNonce! : try AccountPairing.newNonce())
+            if reuse, let saved = existing!.macNonce { paired = paired.with(macNonce: saved) }
             let ticket = try await transport.ticket(hostID: mac.hostID, token: session.sessionToken)
             guard AccountPairing.validTicket(ticket) else { throw AccountError.service }
             do { try await devices.pair(account: paired, ticket: ticket) }
