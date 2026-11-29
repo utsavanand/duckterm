@@ -16,6 +16,7 @@ costs one page of pulls plus one check-runs and one reviews call per open PR.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shlex
@@ -357,15 +358,20 @@ def branch_owners(commands: list[tuple[str, int, str, str]]) -> dict[tuple[str, 
     it. Only rows inside the PUSH_DAYS window are read, so a branch whose
     first push has aged out belongs to whoever pushed it first within the
     window. Runs in a worker: it calls git to map each directory to its
-    repository."""
+    repository, and only in launched repositories (git.launched); a push from
+    anywhere else is placed only through a recorded `git worktree add` run in
+    a launched one."""
     roots: dict[str, str | None] = {}
     worktrees: dict[str, str] = {}
+    launched = git.launched_roots()
 
     def root(directory: str) -> str | None:
         if directory not in roots:
-            try:
-                roots[directory] = git.repo_root(directory)
-            except git.ReviewGitError:
+            roots[directory] = None
+            if git.launched(directory, launched):
+                with contextlib.suppress(git.ReviewGitError):
+                    roots[directory] = git.repo_root(directory)
+            if roots[directory] is None:
                 made = next((w for w in worktrees if within(directory, w)), None)
                 roots[directory] = root(worktrees[made]) if made else None
         return roots[directory]
@@ -626,11 +632,16 @@ def _row(
     }
 
 
-def _worktree_branch(row: dict[str, Any]) -> tuple[str, str] | None:
-    """(repository root, branch) for a session that works in a git checkout.
-    The branch is "" when the checkout is detached, mid-rebase included."""
+def _worktree_branch(
+    row: dict[str, Any], launched: list[Path] | None = None
+) -> tuple[str, str] | None:
+    """(repository root, branch) for a session that works in a git checkout
+    inside a launched repository (git.launched). The branch is "" when the
+    checkout is detached, mid-rebase included."""
     path = row.get("worktree_path") or row.get("cwd")
-    if not path or not Path(str(path)).is_dir() or not git.is_repo(str(path)):
+    if not path or not Path(str(path)).is_dir() or not git.launched(str(path), launched):
+        return None
+    if not git.is_repo(str(path)):
         return None
     try:
         repo = git.repo_root(str(path))
@@ -654,8 +665,9 @@ def build(
     build: past `deadline` (time.monotonic()) the rest are listed unread."""
     owners = owners or {}
     by_repo: dict[str, list[tuple[dict[str, Any], str]]] = {}
+    launched = git.launched_roots()
     for row in sessions:
-        found = _worktree_branch(row)
+        found = _worktree_branch(row, launched)
         if found is None:
             continue
         repo, branch = found

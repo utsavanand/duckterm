@@ -6,6 +6,7 @@ engine underneath, so the page and the terminal cannot disagree."""
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import os
@@ -914,21 +915,65 @@ def _launch_file(session_key: str) -> Path:
     return _teams_dir().parent / "kits" / "launches" / f"{name}.json"
 
 
-def remember_launch(session_key: str, folder: str) -> None:
+def remember_launch(
+    session_key: str, folder: str, repo: str | None = None, common: str | None = None
+) -> None:
     """DuckTerm launched `session_key` in `folder`. This is the one record of
     where a session lives that its hooks never touch: the session row's
     repo_path and cwd follow every hook event, so a `claude` the agent starts
-    in another repository moves them there."""
-    _write_private(_launch_file(session_key), json.dumps({"folder": folder}) + "\n")
+    in another repository moves them there. `repo` (the main repository's
+    working tree) and `common` (its git common dir) are read by the launcher
+    before the agent starts, so review never takes them from the folder's .git
+    later, which the agent can rewrite."""
+    if common:
+        folder = str(Path(folder).resolve())
+    record = {"folder": folder, **({"repo": repo} if repo else {})}
+    record |= {"common": common} if common else {}
+    _write_private(_launch_file(session_key), json.dumps(record) + "\n")
+
+
+def forget_launch(session_key: str) -> None:
+    """The session is deleted, so its folder no longer counts as launched."""
+    with contextlib.suppress(FileNotFoundError):
+        _launch_file(session_key).unlink()
+
+
+def _read_launch(path: Path) -> dict[str, str] | None:
+    """A launch record, read without following a symlink: records sit under
+    the DuckTerm home, which agents can write to."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd) as f:
+            data = json.loads(f.read())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not data.get("folder"):
+        return None
+    return {k: str(data[k]) for k in ("folder", "repo", "common") if data.get(k)}
+
+
+def launch_record(session_key: str) -> dict[str, str] | None:
+    return _read_launch(_launch_file(session_key))
 
 
 def launch_folder(session_key: str) -> str | None:
-    try:
-        data = json.loads(_launch_file(session_key).read_text())
-    except (OSError, ValueError):
-        return None
-    folder = data.get("folder") if isinstance(data, dict) else None
-    return str(folder) if folder else None
+    record = launch_record(session_key)
+    return record["folder"] if record else None
+
+
+def launch_records() -> list[dict[str, str]]:
+    """Every launch record: its folder, and its main repository when DuckTerm
+    made the folder as a worktree."""
+    directory = _launch_file("_").parent
+    if directory.is_symlink():
+        return []
+    found = (_read_launch(path) for path in directory.glob("*.json"))
+    return [record for record in found if record]
+
+
+def launch_folders() -> set[str]:
+    """Every folder DuckTerm has launched a session in."""
+    return {record["folder"] for record in launch_records()}
 
 
 def policy_matches(policy: dict[str, Any] | None, folder: str) -> bool:

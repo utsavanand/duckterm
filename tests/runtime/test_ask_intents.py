@@ -729,9 +729,11 @@ def test_legacy_digests_are_read_only_for_spans_before_they_froze(fleet, monkeyp
     assert "legacy deliverables" not in answers[-1]
 
 
-def test_merges_and_releases_name_the_agent_whose_branch_merged(fleet, monkeypatch, tmp_path):
+def test_merges_and_releases_name_the_agent_whose_branch_merged(
+    fleet, monkeypatch, tmp_path, launch
+):
     server, owner = fleet
-    repo = tmp_path / "repo"
+    repo = launch(tmp_path / "repo")
 
     def git(*args):
         subprocess.run(
@@ -1069,12 +1071,13 @@ def test_a_failed_build_is_answered_and_not_retried_per_question(fleet, monkeypa
     assert "- Pull requests: couldn't build the PR list at " in health
 
 
-def test_the_pr_list_build_stops_reading_repositories_at_its_deadline(tmp_path):
+def test_the_pr_list_build_stops_reading_repositories_at_its_deadline(tmp_path, launch):
     from duckterm.review import lists as review_lists
 
     repo = tmp_path / "late"
     repo.mkdir()
     subprocess.run(["git", "init", "-q", "-b", "feat", str(repo)], check=True)
+    launch(repo)
     row = {"session_key": "k", "name": "dev", "cwd": str(repo)}
     result = review_lists.build([row], deadline=time.monotonic() - 1)
     assert result["rows"] == []

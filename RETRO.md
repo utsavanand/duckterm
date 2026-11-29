@@ -1,3 +1,13 @@
+## 2026-11-29 — Choose where to run, not only what runs
+
+Review hardened every git call against programs a repository's config names
+(#496, #520), but it still chose the repositories from paths agents report: a
+session's cwd and the folders its pushes ran in. Each new git command or
+config key reopened the hole. Decide the place from a record only DuckTerm
+writes (the launch folder), check a path against it before any git runs, and
+derive a launch folder's repository from .git on disk rather than by asking
+git there.
+
 ## 2026-11-29 — Probe the cache with the real reader
 
 #566's tests replaced the whole reader with a stub, so they never saw what a

@@ -105,6 +105,19 @@ def _no_real_terminal() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _no_leftover_launch_records() -> None:
+    """Launch records live in the session-wide test home, and the first record
+    for a session key wins, so one test's "parent" would decide another's."""
+    import shutil
+
+    from duckterm.kits import api as kits_api
+    from duckterm.review import git as review_git
+
+    shutil.rmtree(kits_api._launch_file("_").parent, ignore_errors=True)
+    review_git._scopes.clear()
+
+
+@pytest.fixture(autouse=True)
 def _fast_prompt_submit(monkeypatch: pytest.MonkeyPatch) -> None:
     """Server._submit_prompt pauses and waits for a submit event; tests
     shouldn't spend real seconds on that."""
@@ -141,7 +154,9 @@ def _no_summarizer_autodetect() -> Iterator[None]:
 
 @pytest.fixture
 def git_repo(tmp_path: Path) -> Path:
-    """A real git repo with one commit, for worktree tests."""
+    """A real git repo with one commit, for worktree tests. It is recorded as
+    a launch folder, as the launcher records a session's repository, since
+    review reads only launched repositories (review.git.launched)."""
     repo = tmp_path / "repo"
     repo.mkdir()
 
@@ -156,4 +171,22 @@ def git_repo(tmp_path: Path) -> Path:
     (repo / "README.md").write_text("base\n")
     git("add", "README.md")
     git("commit", "-q", "-m", "initial")
-    return repo
+    return record_launch(repo)
+
+
+def record_launch(path: Path) -> Path:
+    """Record `path` as a folder DuckTerm launched a session in, as the
+    launcher does. Review runs git only in launched repositories."""
+    import uuid
+
+    from duckterm.kits import api as kits_api
+    from duckterm.review import git as review_git
+
+    main, common = review_git.launch_facts(path) or (None, None)
+    kits_api.remember_launch(f"launched-{uuid.uuid4().hex}", str(path), main, common)
+    return path
+
+
+@pytest.fixture
+def launch():
+    return record_launch
