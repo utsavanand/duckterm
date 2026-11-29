@@ -8,6 +8,17 @@ escaping keeps every quote and newline inside its string. The same exam
 packet scored the same in the new form (63%) and grew 8%. Lesson: follow the
 pattern artifact and file feedback already use (JSON plus a trust label)
 whenever another agent's text goes into a prompt.
+## 2026-11-28 — Merging a fork back sent a summary twice and a pointer nobody read
+
+A merge-back exam on a real fork (human-driver into autopilot, 16 questions)
+answered 22% from the packet the merge sent. The packet held the progress
+summary, the same text again as the latest checkpoint, and a memory pointer the
+parent never followed. Fork merge-backs now carry the fork's saved items, older
+notes and latest exchanges, as agent merges do since #569 (65%). The duplicate is
+gone. When one fix lands for one handoff, check the other handoff paths: agent
+merges and fork merge-backs built their packets separately and had the same gap.
+Moving the shared size limit into core also avoided an import cycle that only
+mypy reported.
 
 ## 2026-11-28 — A merge sent a pointer to memory, and the receiver never read it
 

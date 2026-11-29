@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from duckterm import memory_access
 from duckterm.agent_merge_git import snapshot
-from duckterm.core.session_api import APIError, _text
+from duckterm.core.session_api import MERGE_PACKET_BYTES, APIError, _text
 from duckterm.helpers import security
 from duckterm.persistence.saved_state import current_revision, fingerprint, memory_scope
 from duckterm.transport.httpio import write_json
@@ -25,7 +25,6 @@ BUCKET = "agent_merge_v1"
 # reviewed summary alone answered 16%, adding the saved items and the latest
 # ~16 KB of conversation answered 63%. The destination rarely follows a pointer.
 ITEMS_BYTES = 24000
-PACKET_BYTES = 64000
 # Text DuckTerm and the harness add to the agent's prompt, not the conversation.
 INJECTED = ("Duckterm session capability:", "<system-reminder>", "<local-command-")
 UNTRUSTED = (
@@ -88,7 +87,7 @@ def _context(server: "Server", row: dict[str, Any]) -> str:
     return "\n".join(lines).strip()
 
 
-async def _saved_memory(server: "Server", key: str) -> str:
+async def saved_memory(server: "Server", key: str) -> str:
     """The source's current saved items and latest exchanges, as a harness switch gets them."""
     from duckterm import memory_brief, memory_lifecycle, memory_reconcile, memory_summary_input
     from duckterm.core import memory_folding
@@ -314,7 +313,7 @@ async def send(server: "Server", source: str, request: dict[str, Any]) -> dict[s
             memory_access.grant(server.history, source, target) if request.get("memory") else None
         )
         if access:
-            saved = await _saved_memory(server, source)
+            saved = await saved_memory(server, source)
             if saved:
                 lines += ["", saved]
             lines += ["", memory_access.instructions(source, access["summaryRevision"])]
@@ -351,7 +350,7 @@ async def send(server: "Server", source: str, request: dict[str, Any]) -> dict[s
                 else "Keep both agents open and preserve their conversation histories."
             ),
         ]
-        packet = _text("\n".join(lines), "combined merge request", PACKET_BYTES)
+        packet = _text("\n".join(lines), "combined merge request", MERGE_PACKET_BYTES)
         now = int(time.time() * 1000)
         record = {
             "id": identity,
@@ -408,7 +407,7 @@ async def send(server: "Server", source: str, request: dict[str, Any]) -> dict[s
             request_key=identity,
             priority=True,
             assignment=save,
-            max_bytes=PACKET_BYTES,
+            max_bytes=MERGE_PACKET_BYTES,
         )
         server._oracle_soon()
         if record["closeSource"]:

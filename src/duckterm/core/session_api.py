@@ -158,6 +158,9 @@ def _public_question(row: dict[str, Any]) -> dict[str, Any]:
 # Request keys of fork merge summaries: merge:<child session key>:<unique>.
 # Only owner_message with a validated merged_from may store one.
 MERGE_PREFIX = "merge:"
+# Merge packets carry the source's saved memory and latest exchanges (agent
+# merges and fork merge-backs), so they may exceed the 16 KiB owner-message cap.
+MERGE_PACKET_BYTES = 64000
 
 # A priority owner message nobody has replied to: never swept while open.
 _OPEN_PRIORITY = "(priority = 1 AND status IN ('queued', 'read'))"
