@@ -1,3 +1,7 @@
+## 2026-11-28 — Shared typography and palettes must include defaults and portals
+
+Home, workspace and review styling diverged because each page carried its own palette. Centralize the approved values and font faces, keep old names as aliases, and reject local literals in a guard test. Check the appearance hook as well: its stored default was overriding the bundled font. Preserve explicit font choices, terminal palettes and status colors. Replacing a shadow must preserve meaningful focus and selection indicators as borders or outlines; inspect populated wide and narrow screens in both themes.
+
 ## 2026-11-28 — Harness switch died on a progress label and on other agents' tasks
 
 Switching bugs-dev to Codex showed "Invalid memory response" under "Work

@@ -1,5 +1,5 @@
 .rd-timeline { padding: 25px 28px 48px; max-width: 1000px; margin: 0 auto; color: var(--text); }
-.rd-timeline h1 { font-size: 1.3125rem; font-weight: 600; margin: 0 0 5px; }
+.rd-timeline h1 { font-size: 1.3125rem; font-weight: 500; margin: 0 0 5px; }
 .rd-timeline h1 span { font-size: 0.75rem; color: var(--text-soft); font-weight: 400; margin-left: 7px; }
 .rd-timeline-intro { color: var(--text-soft); font-size: 0.8125rem; margin: 0 0 17px; }
 .rd-timeline-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 17px 0; }
@@ -9,12 +9,12 @@
 .rd-timeline-entry time { color: var(--text-soft); font-size: 0.6875rem; padding-top: 2px; }
 .rd-timeline-mark { color: var(--brand-green-strong); }
 .rd-timeline-entry p { margin: 4px 0; }
-.rd-timeline-entry strong { font-weight: 550; }
+.rd-timeline-entry strong { font-weight: 500; }
 .rd-timeline-full-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .rd-timeline-checkpoint { font-size: 0.8125rem; }
 .rd-timeline-checkpoint summary { cursor: pointer; }
 .rd-timeline-cp-heading { display: inline-flex; align-items: baseline; gap: 12px; width: calc(100% - 20px); flex-wrap: wrap; }
-.rd-checkpoint-status { margin-left: auto; border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; font-size: 0.6875rem; }
+.rd-checkpoint-status { margin-left: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 1px 6px; font-size: 0.6875rem; }
 .rd-timeline-excerpt { display: block; color: var(--text-soft); font-size: 0.75rem; line-height: 1.6; margin: 6px 0 0 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rd-checkpoint-facts { display: grid; grid-template-columns: 112px minmax(0,1fr); gap: 5px 12px; font-size: 0.75rem; margin: 14px 0; }
 .rd-checkpoint-facts dt { color: var(--text-soft); }

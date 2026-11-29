@@ -110,11 +110,11 @@ test("owner reviews a real project transcript, stale choices fail, attachment ne
     await expect(card.getByRole("button", { name: "Undo attachment", exact: true })).toBeVisible();
     // Ghost controls use the panel surface; the foreground must follow its theme.
     await expect(card.getByRole("button", { name: "Undo attachment" })).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    await expect(card.getByRole("button", { name: "Undo attachment" })).toHaveCSS("color", "rgb(23, 23, 23)");
+    await expect(card.getByRole("button", { name: "Undo attachment" })).toHaveCSS("color", "rgb(17, 17, 17)");
     await page.screenshot({ path: "/tmp/conversation-undo-implemented-light.png" });
     await page.evaluate(() => document.documentElement.dataset.theme = "dark");
     await expect(card.getByRole("button", { name: "Undo attachment" })).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    await expect(card.getByRole("button", { name: "Undo attachment" })).toHaveCSS("color", "rgb(236, 238, 237)");
+    await expect(card.getByRole("button", { name: "Undo attachment" })).toHaveCSS("color", "rgb(244, 244, 244)");
     await page.screenshot({ path: "/tmp/conversation-undo-implemented-dark.png" });
     const sidebarResume = (await sessionMenu(page)).getByRole("menuitem", { name: "Resume", exact: true });
     await sessionMenu(page); await expect(sidebarResume).toBeEnabled();
