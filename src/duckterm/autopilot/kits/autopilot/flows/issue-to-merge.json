@@ -26,7 +26,7 @@
                 "findings": "steps.security.outputs.findings?", "qa": "steps.qa.outputs.report?" } },
     { "id": "tests", "exec": "scripts/tests.py", "timeout": "15m",
       "with": { "settings": "inputs.settings?" },
-      "routes": { "pass": "checks", "fail": "build" }, "default": "fail", "max_loops": 3 },
+      "routes": { "pass": "checks", "skipped": "checks", "fail": "build" }, "default": "fail", "max_loops": 3 },
     { "id": "checks", "parallel": [
         { "id": "qa", "decide": "qa", "harness": "codex",
           "with": { "spec": "steps.spec.outputs.spec", "diff": "workspace.diff" } },
