@@ -1,3 +1,17 @@
+## 2026-11-29 — Commands in a list were misread; in place, the procedure came out right
+
+Every handoff missed how Nourish deploys, because the agent only ever ran
+`node scripts/deploy.mjs` and never wrote it in a message. Handing the span
+writer a separate list of routine commands made it guess their purpose: one
+run saved "deploy = git push, Railway builds". The owner's model separates
+episodic summaries from running memory (procedures, facts, open work), so the
+running memory now has its own call per chunk that sees the whole current
+memory and the chunk's messages with commands in place ("I'm deploying" then
+the command). Three offline runs and two end-to-end switches all saved the
+correct deploy procedure, with fewer items and the same exam scores. Behind
+the running_memory flag. Lesson: give a model evidence where it happened, not
+pulled out of context, and let the writer that keeps a list see the list.
+
 ## 2026-11-29 — Owner messages in the switch brief included DuckTerm's own deliveries
 
 The first cut of the owner-messages block counted every user turn as the

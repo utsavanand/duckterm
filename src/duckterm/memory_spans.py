@@ -146,7 +146,12 @@ def prompt(plan: dict[str, Any]) -> str:
     payload = {"records": render(plan["selected"])}
     if plan.get("context_records"):
         payload["context_records"] = render(plan["context_records"])
-    return prompts.render("span_write", payload=json.dumps(payload, ensure_ascii=False))
+    return prompts.render(_template(plan), payload=json.dumps(payload, ensure_ascii=False))
+
+
+def _template(plan: dict[str, Any]) -> str:
+    # With running memory on, items come from their own call; spans stay episodic.
+    return "span_write_episodic" if plan.get("episodic") else "span_write"
 
 
 def clip(text: str) -> str:
@@ -220,6 +225,7 @@ def plan(captured: dict[str, Any], lower: dict[str, Any]) -> dict[str, Any]:
         "retained_sources": [],
         "memory_sources": [],
         "required_work": {"kinds": {}},
+        "episodic": captured.get("running_memory") is True,
     }
     pending = []
     consumed = []
@@ -293,7 +299,7 @@ def plan(captured: dict[str, Any], lower: dict[str, Any]) -> dict[str, Any]:
         {
             "policy": POLICY,
             "summary_policy": captured["policy"],
-            "writer_instructions": fingerprint(prompts.load("span_write")),
+            "writer_instructions": fingerprint(prompts.load(_template(result))),
             "checkpoint_models": captured.get("checkpoint_settings", {}),
             "scope": lower["scope"],
             "ranges": result["ranges"],

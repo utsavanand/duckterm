@@ -81,6 +81,7 @@ DEVELOPMENT = frozenset(
         "ask_intents",
         "idle_stopping",
         "review_v2",
+        "running_memory",
     }
 )
 
