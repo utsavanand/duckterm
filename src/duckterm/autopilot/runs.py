@@ -961,6 +961,13 @@ def _receipt(root: Path) -> dict[str, Any] | None:
     receipts = [r for r in (_one_receipt(root, f) for f in found) if r is not None]
     if not receipts:
         return None
+    # Runner ids end in a random suffix, so two started in the same second
+    # sort by chance: the flow's own run comes first, the rest by start.
+    try:
+        flow_run = json.loads((root / "autopilot.json").read_text()).get("runner_run")
+    except (OSError, ValueError):
+        flow_run = None
+    receipts.sort(key=lambda r: (r.get("run_id") != flow_run, int(r.get("started_at") or 0)))
     main, *later = receipts
     for extra in later:
         main["attempts"] = [*(main.get("attempts") or []), *(extra.get("attempts") or [])]
