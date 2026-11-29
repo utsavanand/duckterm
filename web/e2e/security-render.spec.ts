@@ -36,6 +36,7 @@ test("patched diagram dependencies render while message HTML stays sanitized", a
             "```mermaid\ngraph LR\n  A --> B -->\n```",
             // Security on #590: mermaid loads an actor icon while measuring, so it stays as source.
             '```mermaid\nsequenceDiagram\n  participant A\n  A->>B: hi\n  properties A: {"icon": "https://render.invalid/actor-icon"}\n```',
+            '```mermaid\nsequenceDiagram\n  participant A\n  loop x\n  A->>A: hi\n  end properties A: {"icon": "https://render.invalid/end-icon"}\n```',
           ].join("\n\n"),
         }],
       }],
@@ -50,6 +51,7 @@ test("patched diagram dependencies render while message HTML stays sanitized", a
     await expect(page.locator(".rd-mermaid-svg svg")).toHaveCount(4);
     await expect(page.locator(".rd-msg-text")).toContainText("@import url(https://render.invalid/stereotype)");
     await expect(page.locator(".rd-msg-text")).toContainText("https://render.invalid/actor-icon");
+    await expect(page.locator(".rd-msg-text")).toContainText("https://render.invalid/end-icon");
     await expect(page.locator(".rd-mermaid-svg").nth(2)).toContainText("Duck");
     await expect(page.locator(".rd-mermaid-svg").nth(3)).toContainText("Done");
     await expect(page.locator(".rd-mermaid-svg").first()).toContainText("Safe");

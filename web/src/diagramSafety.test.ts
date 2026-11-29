@@ -55,6 +55,10 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     // Security on #590 at ce378df8: mermaid loads an actor icon while measuring.
     ["a sequence actor icon", 'sequenceDiagram\n  participant A\n  A->>B: hi\n  properties A: {"icon": "https://evil.example/al"}'],
     ["sequence actor details", 'sequenceDiagram\n  participant A\n  A->>B: hi\n  details A: page-element-id'],
+    // Security on #590 at 04e1128b: a block's `end` starts a statement too.
+    ["actor properties after a loop's end", 'sequenceDiagram\n  participant A\n  loop x\n  A->>A: hi\n  end properties A: {"icon": "https://evil.example/an"}'],
+    ["actor properties after END and a tab", 'sequenceDiagram\n  participant A\n  rect rgb(0,0,0)\n  A->>A: hi\n  END\tProperties A: {"icon": "https://evil.example/ao"}'],
+    ["actor details after a box's end", "sequenceDiagram\n  box Team\n  participant A\n  end details A: page-element-id"],
     ["actor properties after ;", 'sequenceDiagram; participant A; properties A: {"icon": "https://evil.example/am"}'],
     ["a class diagram HTML label", "classDiagram\n  class A[\"<img srcset='https://evil.example/q 1x'>\"]"],
     ["a closing tag", "graph LR\n  A[\"</text><img src='https://evil.example/x'>\"] --> B"],

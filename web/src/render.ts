@@ -98,7 +98,8 @@ export function modelHtml(md: string): string {
 // statement after a space, so any url(, @import or image-set in the source is
 // refused too, and a backslash whenever the source styles anything, since a CSS
 // escape such as \75rl( or u\rl( decodes to url(; labels use \n for line
-// breaks), no sequence actor properties or details (an actor icon is an image
+// breaks), no sequence actor properties or details anywhere, since `end` and
+// other block closers also start a statement (an actor icon is an image
 // mermaid loads while measuring),
 // no HTML in labels (a tag start: < before a letter, /, ! or ?; or mermaid's
 // #name; and &name; entity codes for it), no node images or icons
@@ -106,7 +107,7 @@ export function modelHtml(md: string): string {
 // A <--> B, <<interface>> and <<choice>> render. <br> alone is kept: agents use
 // it for line breaks, and with HTML labels off mermaid draws it as one. A
 // refused diagram stays as readable source.
-const UNSAFE_SOURCE = /%%\{|^\s*---|(^|[;}])\s*(classDef|style|linkStyle|click|properties|details)\s|url\s*\(|@import|image-set|<[a-z/!?]|@\{|[#&]#?\w+;/im;
+const UNSAFE_SOURCE = /%%\{|^\s*---|(^|[;}])\s*(classDef|style|linkStyle|click)\s|\b(properties|details)[ \t]+\S+\s*:|url\s*\(|@import|image-set|<[a-z/!?]|@\{|[#&]#?\w+;/im;
 const STYLES = /\b(classDef|style|linkStyle)\b/i;
 export function diagramSourceSafe(source: string): boolean {
   if (source.includes("\\") && STYLES.test(source)) return false;
