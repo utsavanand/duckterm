@@ -1,3 +1,13 @@
+## 2026-11-29 — The merge budget kept the oldest saved items and cut the newest
+
+The merge packet filled its 24 KB item budget oldest first, so on a long
+session (release-dev has ~300 items) the newest items and every older note
+were the ones left out. It now keeps the newest of each group, with intent
+and rules before facts and older notes last, the order a harness switch
+already uses, and it states how many older items it left out. Lesson: when a
+budget cuts a chronological list, decide which end goes and test with more
+items than fit.
+
 ## 2026-11-29 — The merge packet let a transcript line read as a request
 
 Security review of #569: the merge packet copied the source's saved items,

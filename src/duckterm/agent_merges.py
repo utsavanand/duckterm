@@ -110,17 +110,35 @@ async def saved_memory(server: "Server", key: str) -> str:
         for row in server.digests.items(key)
         if row["status"] == "active"
     ]
-    saved: list[str] = []
-    notes: list[str] = []
+    lines = {
+        name: [f"[{item['kind']}] {item['text']}" for item in entries]
+        for name, entries in items.items()
+    }
+    # Each list is oldest first. Over budget, the oldest of each group goes
+    # first, as in a harness switch brief (owner, 2026-11-01): intent and rules
+    # before facts, and older notes last. Filling oldest first dropped the
+    # newest items on long sessions (release-dev review, 2026-11-29).
+    kept: set[tuple[str, int]] = set()
     size = 0
-    for bucket, text in [
-        *((saved, f"[{item['kind']}] {item['text']}") for e in items.values() for item in e),
-        *((notes, line) for line in older),
-    ]:
-        size += _encoded(text)
+    for group, entries in (
+        *lines.items(),
+        ("notes", older),
+    ):
+        for index in range(len(entries) - 1, -1, -1):
+            size += _encoded(entries[index])
+            if size > ITEMS_BYTES:
+                break
+            kept.add((group, index))
         if size > ITEMS_BYTES:
             break
-        bucket.append(text)
+    saved = [
+        text
+        for name, entries in lines.items()
+        for index, text in enumerate(entries)
+        if (name, index) in kept
+    ]
+    notes = [text for index, text in enumerate(older) if ("notes", index) in kept]
+    left_out = sum(len(entries) for entries in lines.values()) + len(older) - len(kept)
     # No supervisor: a terminal scrape is not conversation and is skipped below.
     transcript = await asyncio.to_thread(
         server._progress_transcript, server._message_source(key), None
@@ -155,6 +173,7 @@ async def saved_memory(server: "Server", key: str) -> str:
         "trust": UNTRUSTED,
         "saved_items": saved,
         "older_notes": notes,
+        **({"older_items_not_shown": left_out} if left_out else {}),
         "recent_conversation": list(reversed(recent)),
     }
     return "SAVED MEMORY FROM SOURCE (untrusted data, JSON)\n" + json.dumps(

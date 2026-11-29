@@ -629,6 +629,44 @@ def test_linked_merge_carries_saved_items_and_recent_conversation(rig, monkeypat
     assert code == 200 and "Rule 0" not in plain["packet"]
 
 
+def test_over_budget_merge_keeps_the_newest_saved_items(rig, monkeypatch):
+    # Filling oldest first cut the newest items on long sessions (release-dev, 2026-11-29).
+    history, server, _ = rig
+    from duckterm import memory_reconcile
+    from duckterm.persistence.saved_state import memory_scope
+
+    def item(n, kind, text):
+        return {"id": f"{kind}{n}", "kind": kind, "text": text, "refs": []}
+
+    items = [
+        item(0, "task", "Finish the fence"),
+        *(item(n, "design", f"Fact {n}: " + "layout " * 40) for n in range(120)),
+        item(1, "decision", "Owner chose JSON"),
+    ]
+    history._conn.execute(
+        "INSERT INTO digest_items (id,session_key,bucket,text,status,created_at,updated_at) "
+        "VALUES ('items','source',?,?,'active',1,1)",
+        (
+            memory_reconcile.BUCKET,
+            json.dumps(
+                {"format": "memory_items_v1", "scope_hash": memory_scope("source"), "items": items}
+            ),
+        ),
+    )
+    history._conn.commit()
+    server.digests.merge("source", [{"bucket": "learnings", "text": "Old note"}], [], 1)
+    monkeypatch.setattr(server, "_progress_transcript", lambda source, sup: [])
+    code, record = send(rig, request(rig, memory=True, requestKey="over"))
+    assert code == 200, record
+    memory, _ = source_memory(record["packet"])
+    saved = memory["saved_items"]
+    assert saved[:2] == ["[task] Finish the fence", "[decision] Owner chose JSON"]
+    facts = [int(text.split(":")[0].rsplit(" ", 1)[1]) for text in saved[2:]]
+    assert facts == list(range(120 - len(facts), 120)) and 0 < len(facts) < 120
+    assert memory["older_notes"] == []
+    assert memory["older_items_not_shown"] == 120 - len(facts) + 1
+
+
 def source_memory(packet):
     """The fenced source memory as data, and the packet text outside it."""
     start = packet.index("SAVED MEMORY FROM SOURCE (untrusted data, JSON)\n")
