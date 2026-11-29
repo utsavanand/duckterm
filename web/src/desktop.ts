@@ -6,6 +6,7 @@ type Desktop = {
   launchTarget?: string;
   testBuild?: boolean;
   canReportBug?: boolean;
+  canSetWindowAppearance?: boolean;
   canUpdateApp?: boolean;
   canCollaborate?: boolean;
   canApprove?: boolean;
@@ -21,6 +22,7 @@ declare global {
     __rubbertermDesktop?: Desktop;
     webkit?: {
       messageHandlers?: {
+        windowAppearance?: { postMessage: (message: { enabled: boolean; theme: "light" | "dark"; translucency: number }) => Promise<{ enabled: boolean; reduceTransparency: boolean }> };
         remoteSession?: { postMessage: (message: unknown) => void };
         launchRequest?: { postMessage: (message: unknown) => Promise<unknown> };
         approval?: { postMessage: (message: unknown) => Promise<unknown> };
