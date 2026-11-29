@@ -87,7 +87,9 @@ def test_a_run_detail_has_each_attempt_the_issue_the_spec_and_the_change(
     assert d["loops"] == {"check": 1}
     assert d["issue_body"] == "It breaks."
     assert d["spec"] == "# Spec\nFix it."
-    assert d["changes"]["files"] == [{"path": "a.py", "added": 2, "removed": 1, "binary": False}]
+    assert d["changes"]["files"] == [
+        {"path": "a.py", "added": 2, "removed": 1, "binary": False, "submodule": False}
+    ]
     assert "-two\n+2\n+three" in d["changes"]["patch"]
     assert d["changes"]["cut"] is False
 
@@ -195,3 +197,18 @@ def test_a_path_git_would_quote_is_listed_as_it_is_so_the_risk_checks_see_it(
     files = (runs.changes(repo, base) or {})["files"]
     assert [f["path"] for f in files] == [name]
     assert delivery.risky_area(files[0]["path"]) in ("schema", "security")
+
+
+def test_a_submodule_bump_is_marked_so_it_is_never_low_risk(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "a.txt").write_text("a\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    # a gitlink entry, as `git submodule add` writes, without cloning anything
+    _git(repo, "update-index", "--add", "--cacheinfo", f"160000,{base},vendor/lib")
+    _git(repo, "commit", "-qm", "bump")
+    files = (runs.changes(repo, base) or {})["files"]
+    assert [(f["path"], f["submodule"]) for f in files] == [("vendor/lib", True)]

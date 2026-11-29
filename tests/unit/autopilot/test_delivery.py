@@ -252,6 +252,7 @@ def _not_low(**over: Any) -> list[str]:
         "ci_fixes": 0,
         "spec_class": ROUTINE,
         "diff_class": ROUTINE,
+        "test_command": "pytest -q",
         **over,
     }
     return delivery.not_low_risk(**args)
@@ -304,6 +305,12 @@ def _not_low(**over: Any) -> list[str]:
         ({"ci": "none", "ci_all_success": False}, "CI did not run"),
         ({"ci_all_success": False}, "not every CI check succeeded"),
         ({"ci_fixes": 1}, "a CI fix changed the code after the review"),
+        ({"test_command": ""}, "tests did not run (no test command)"),
+        ({"files": [_file(".gitmodules")]}, "changes dependencies: .gitmodules"),
+        (
+            {"files": [{**_file("vendor/lib", 1, 1), "submodule": True}]},
+            "changes dependencies: vendor/lib",
+        ),
         ({"spec_class": None}, NOT_ROUTINE),
         ({"diff_class": {**ROUTINE, "user_visible": True}}, NOT_ROUTINE),
         ({"diff_class": {**ROUTINE, "regression": {"level": "contained"}}}, NOT_ROUTINE),
