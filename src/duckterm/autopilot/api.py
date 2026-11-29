@@ -196,7 +196,8 @@ def tick() -> None:
             labels = entry["triggers"]["github-issue"]["labels"]
             if labels:
                 still = github_watch.labelled(get, store.issue_repo(entry), labels)
-                runs.cancel_unlabelled(entry["id"], still)
+                if still is not None:
+                    runs.cancel_unlabelled(entry["id"], still)
             _watch[entry["id"]] = {"checked_at": _now()}
         except Exception as exc:  # noqa: BLE001 — one repository's failure must not stop the rest
             _watch[entry["id"]] = {"checked_at": _now(), "error": str(exc)[:300]}
