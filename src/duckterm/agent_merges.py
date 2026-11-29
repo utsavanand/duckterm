@@ -125,7 +125,12 @@ async def saved_memory(server: "Server", key: str) -> str:
         ("notes", older),
     ):
         for index in range(len(entries) - 1, -1, -1):
-            size += _encoded(entries[index])
+            cost = _encoded(entries[index])
+            # An indivisible item larger than the whole budget can never fit.
+            # Count it as omitted without hiding smaller, useful items.
+            if cost > ITEMS_BYTES:
+                continue
+            size += cost
             if size > ITEMS_BYTES:
                 break
             kept.add((group, index))
@@ -164,7 +169,7 @@ async def saved_memory(server: "Server", key: str) -> str:
         if size > memory_brief.RECENT_BYTES:
             break
         recent.append(message)
-    if not (saved or notes or recent):
+    if not (saved or notes or recent or left_out):
         return ""
     # One JSON value: escaping keeps any quote or newline in the source's text
     # inside its string, so no transcript line can close the block and read as

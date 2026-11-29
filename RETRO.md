@@ -1,3 +1,14 @@
+## 2026-11-29 — Budget boundaries must preserve useful memory and truthful omissions
+
+An oversized legacy note stopped selection before smaller notes, and an
+all-omitted result hid the omission counter entirely. Skip items that cannot
+fit even an empty budget and retain the counter when nothing else fits.
+A merged owner rule also inherited its oldest contributor's position despite
+its newest `since` value, so newest-first selection discarded recent advice.
+Place merged items at their newest contributor's position. Regression checks
+deliver real loopback HTTP merges into private inboxes, including Unicode
+byte limits, oversized notes and a recent rule among 100 older rules.
+
 ## 2026-11-29 — The merge budget kept the oldest saved items and cut the newest
 
 The merge packet filled its 24 KB item budget oldest first, so on a long
