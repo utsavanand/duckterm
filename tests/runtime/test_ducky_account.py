@@ -332,3 +332,59 @@ def test_the_cli_won_t_allow_an_account_phone(app, cloud, capsys):
     assert run(argparse.Namespace(ducky_command="approve", device_id=pending["id"])) == 1
     assert "Pair iPhone window" in capsys.readouterr().err
     assert [d["status"] for d in bridge.grants.devices()] == ["pending"]
+
+
+def _claims(phone_id, now):
+    return {
+        "login": "octo",
+        "phone_id": phone_id,
+        "phone_name": "Utsav's iPhone",
+        "nonce": secrets.token_hex(16),
+        "expires_at": now + 300,
+    }
+
+
+def test_claims_left_unrevealed_are_strikes_and_three_pause_account_pairing(tmp_path):
+    """A service playing the phone sees the Mac's nonce first and can skip the
+    reveal when its code would be wrong; each skip costs a strike."""
+    from duckterm.mobile.grants import REVEAL_SECONDS, Denied, Grants
+
+    grants = Grants(tmp_path)
+    now = 1_800_000_000
+    pin = "a" * 64
+    # A real phone reveals at once and is unaffected.
+    token, nonce = secrets.token_urlsafe(32), secrets.token_hex(16)
+    grants.claim_account(token, _claims("real", now), commitment(nonce), now=now)
+    grants.reveal_account(token, nonce, pin, now=now + 1)
+    # A claim never revealed is struck after REVEAL_SECONDS, and a late reveal is refused.
+    for strike in range(3):
+        late, late_nonce = secrets.token_urlsafe(32), secrets.token_hex(16)
+        at = now + 100 * strike
+        grants.claim_account(late, _claims(f"guess-{strike}", at), commitment(late_nonce), now=at)
+        with pytest.raises(Denied):
+            grants.reveal_account(late, late_nonce, pin, now=at + REVEAL_SECONDS)
+    assert [d["account"]["phone_id"] for d in grants.devices()] == ["real"]
+    # Three strikes in a day pause account claims, even with a fresh ticket.
+    with pytest.raises(Denied, match="paused"):
+        grants.claim_account(
+            secrets.token_urlsafe(32), _claims("next", now + 400), "0" * 64, now=now + 400
+        )
+    resumed = now + 200 + 86400 + 1
+    pending = grants.claim_account(
+        secrets.token_urlsafe(32), _claims("next", resumed), "0" * 64, now=resumed
+    )
+    assert pending["status"] == "pending"
+
+
+def test_a_retry_after_its_claim_expired_never_gets_a_dead_pending_entry(tmp_path):
+    from duckterm.mobile.grants import Denied, Grants
+
+    grants = Grants(tmp_path)
+    now = 1_800_000_000
+    token, nonce = secrets.token_urlsafe(32), secrets.token_hex(16)
+    claims = {**_claims("phone", now), "expires_at": now + 3600}
+    grants.claim_account(token, claims, commitment(nonce), now=now)
+    grants.reveal_account(token, nonce, "a" * 64, now=now + 1)
+    # 600 s later the entry is gone; the same token and ticket can't revive it.
+    with pytest.raises(Denied, match="ticket already used"):
+        grants.claim_account(token, claims, commitment(nonce), now=now + 601)
