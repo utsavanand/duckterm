@@ -53,7 +53,11 @@ test("Lite runs continuity, saved artifacts and factual overviews without coding
     await open(page, folder, "lite-agent");
     const views = page.locator(".rd-view-toggle");
     // The e2e server runs with every development flag on, so the flagged Flows tab shows in Lite too.
-    await expect(views.getByRole("button")).toHaveText(["Terminal", "Messages", "Timeline", /^Inbox/, "Artifacts", "Flows", /Shell/]);
+    const buttons = views.getByRole("button");
+    await expect(buttons).toHaveCount(7);
+    for (const [index, name] of ["Terminal", "Messages", "Timeline", /^Inbox/, "Artifacts", "Flows", /Shell/].entries()) {
+      await expect(buttons.nth(index)).toHaveAccessibleName(name);
+    }
     await expect(page.getByRole("button", { name: "Oracle", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "AGENTS.md", exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Connectors" })).toHaveCount(0);

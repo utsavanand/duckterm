@@ -31,7 +31,7 @@ test("top-level readers filter artifacts, run bundled React, and retain versione
     await expandFolder(page, "Reader tests");
     await page.locator(".rd-row-name", { hasText: "Reader review" }).click();
     const tabs = page.locator(".rd-view-toggle");
-    const names = await tabs.locator("button").allTextContents();
+    const names = await tabs.locator("button").evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label") || button.textContent || ""));
     expect(names.indexOf("Code explorer")).toBe(names.findIndex(n => n.startsWith("Inbox")) + 1);
     expect(names.indexOf("Artifacts")).toBe(names.indexOf("Code explorer") + 1);
     await tabs.getByRole("button", { name: "Artifacts", exact: true }).click();
