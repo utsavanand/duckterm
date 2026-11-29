@@ -90,8 +90,15 @@ final class AccountTests: XCTestCase {
 
     func testMatchingCodeEqualsTheMacsPythonFunction() {
         // Vectors from duckterm.mobile.account.matching_code.
-        XCTAssertEqual(AccountPairing.matchingCode(token: String(repeating: "t", count: 43), certificateSHA256: String(repeating: "a", count: 64)), "0538")
-        XCTAssertEqual(AccountPairing.matchingCode(token: String(repeating: "AbC_-", count: 9), certificateSHA256: String(repeating: "0123456789abcdef", count: 4)), "6856")
+        XCTAssertEqual(AccountPairing.matchingCode(token: String(repeating: "t", count: 43), certificateSHA256: String(repeating: "a", count: 64),
+                                                   phoneNonce: String(repeating: "1", count: 32), macNonce: String(repeating: "2", count: 32)), "1504")
+        XCTAssertEqual(AccountPairing.matchingCode(token: String(repeating: "AbC_-", count: 9), certificateSHA256: String(repeating: "0123456789abcdef", count: 4),
+                                                   phoneNonce: String(repeating: "ab", count: 16), macNonce: String(repeating: "cd", count: 16)), "1284")
+        // duckterm.mobile.account.commitment
+        XCTAssertEqual(AccountPairing.commitment(phoneNonce: String(repeating: "1", count: 32)),
+                       "3e7c684e7245337659bca4aaca3697babfd29ff60a88632880d6e27d9afff67d")
+        let nonce = try? AccountPairing.newNonce()
+        XCTAssertTrue(AccountPairing.validNonce(nonce)); XCTAssertNotEqual(nonce, try? AccountPairing.newNonce())
     }
 
     func testPKCEUsesS256AndAVerifierTheServiceAccepts() throws {
@@ -125,7 +132,10 @@ final class AccountTests: XCTestCase {
         XCTAssertEqual(host.macName, "Studio Mac")
         XCTAssertEqual(host.accountLogin, "octo")
         XCTAssertEqual(credentials.saved, host)
-        XCTAssertEqual(host.matchingCode, AccountPairing.matchingCode(token: host.token, certificateSHA256: studio.certificateSHA256))
+        // The code exists only with the Mac's nonce, which answered this phone's commitment.
+        XCTAssertEqual(host.macNonce, String(repeating: "2", count: 32))
+        XCTAssertEqual(host.matchingCode, AccountPairing.matchingCode(token: host.token, certificateSHA256: studio.certificateSHA256,
+                                                                      phoneNonce: try XCTUnwrap(host.phoneNonce), macNonce: String(repeating: "2", count: 32)))
 
         // The owner allows it on the Mac: the next poll sees it active and reads status.
         transports[0].status = "active"

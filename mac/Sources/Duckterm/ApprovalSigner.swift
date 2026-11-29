@@ -32,6 +32,21 @@ enum ApprovalSigner {
         }
     }
 
+    /// Allowing a phone that asked through the account (`ducky claim --json`). The
+    /// Python side refuses the approval without this signature, so an agent that
+    /// drives the same command can't allow a phone without the owner.
+    static let allowHeader = "duckterm-allow-phone v1"
+    static let allowFields = ["device", "name", "login", "code", "nonce", "expires"]
+
+    struct Allow: Equatable {
+        let device: String
+        let name: String
+        let login: String
+        let code: String
+
+        var reason: String { "allow \(name) to use your agents (code \(code))" }
+    }
+
     enum SignerError: LocalizedError {
         case unavailable, malformed
         var errorDescription: String? {
@@ -59,6 +74,25 @@ enum ApprovalSigner {
               let github = values["github"], github.split(separator: "/").count == 2,
               let folder = values["folder"] else { return nil }
         return Request(pr: pr, github: github, head: head, folder: folder)
+    }
+
+    static func parseAllow(_ payload: String) -> Allow? {
+        guard payload.utf8.count <= 4096 else { return nil }
+        let lines = payload.components(separatedBy: "\n")
+        guard lines.count == allowFields.count + 1, lines[0] == allowHeader else { return nil }
+        var values: [String: String] = [:]
+        for (name, line) in zip(allowFields, lines.dropFirst()) {
+            guard line.hasPrefix(name + "=") else { return nil }
+            let value = String(line.dropFirst(name.count + 1))
+            guard !value.isEmpty else { return nil }
+            values[name] = value
+        }
+        guard let device = values["device"], device.range(of: "^[a-f0-9]{32}\\z", options: .regularExpression) != nil,
+              let code = values["code"], code.range(of: "^[0-9]{4}\\z", options: .regularExpression) != nil,
+              let name = values["name"], let login = values["login"],
+              values["nonce"]?.range(of: "^[a-f0-9]{32}\\z", options: .regularExpression) != nil,
+              values["expires"]?.allSatisfy(\.isNumber) == true else { return nil }
+        return Allow(device: device, name: name, login: login, code: code)
     }
 
     static var available: Bool { SecureEnclave.isAvailable }
@@ -137,10 +171,10 @@ enum ApprovalSigner {
     /// Base64 DER ECDSA signature over the payload. Blocks on the Touch ID
     /// prompt, so it runs off the main thread.
     static func sign(_ payload: String) async throws -> String {
-        guard let request = parse(payload) else { throw SignerError.malformed }
+        guard let reason = parse(payload)?.reason ?? parseAllow(payload)?.reason else { throw SignerError.malformed }
         return try await Task.detached(priority: .userInitiated) {
             let context = LAContext()
-            context.localizedReason = request.reason
+            context.localizedReason = reason
             let key = try loadOrCreate(context: context)
             return try key.signature(for: Data(payload.utf8)).derRepresentation.base64EncodedString()
         }.value
