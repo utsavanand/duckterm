@@ -13,8 +13,9 @@
   border-bottom: 1px solid var(--border);
   color: var(--text-soft);
   font-weight: 500;
-  padding-top: 12px;
-  padding-bottom: 12px;
+  padding: 6px 14px;
+  min-height: 39px;
+  font-size: .6875rem;
 }
 .rd-workspace-panes :is(.rd-panel-toggle, .rd-btn, .rd-row-resume) { border-radius: var(--radius); }
 .rd-workspace-panes .rd-group-head { font-weight: 500; letter-spacing: 0; }
@@ -95,13 +96,13 @@
 .rd-workspace-panes .rd-group-head.selected { background:var(--mono-selected); border-left:2px solid var(--fg); box-shadow:none; }
 
 /* Flat Home-aligned navigation; selection is an underline, not a raised tile. */
-.rd-workspace-panes .rd-view-toggle { gap: 6px; padding: 8px 14px; flex-wrap: wrap; }
+.rd-workspace-panes .rd-view-toggle { gap: 4px; padding: 3px 12px; flex-wrap: wrap; }
 :root .rd-workspace-panes .rd-view-toggle > .rd-session-tab {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
-  width: 40px; height: 34px; padding: 0; flex: none;
-  color: var(--icon-muted); border: 0; border-bottom: 2px solid transparent;
+  width: 36px; height: 32px; padding: 0; flex: none;
+  color: var(--icon-muted); border: 0; border-bottom: 1px solid transparent;
 }
-.rd-session-tab svg { width: 19px; height: 19px; display: block; }
+.rd-session-tab svg { width: 18px; height: 18px; display: block; }
 :root .rd-workspace-panes .rd-view-toggle > .rd-session-tab.active {
   color: var(--fg); border-bottom-color: var(--fg);
   background: transparent;
@@ -120,3 +121,59 @@
   background: var(--panel);
   box-shadow: none; border: 1px solid var(--line);
 }
+
+/* Approved Home density. Rem sizes retain the interface-size preference.
+   Scope to workspace chrome/readers; terminal geometry and font stay independent. */
+.rd-topbar { min-height:35px; padding:3px 14px; }
+.rd-topbar .rd-btn { font-size:.75rem; padding:3px 10px; }
+.rd-topbar .rd-live { font-size:.75rem; }
+.rd-workspace-panes { font-size:.84375rem; line-height:1.5; }
+.rd-workspace-panes .rd-btn { font-size:.75rem; padding:3px 10px; border-color:var(--line); }
+.rd-workspace-panes :is(.rd-panel-head,.rd-context-pane) .rd-btn:not(.rd-btn-primary) { background:transparent; }
+.rd-workspace-panes .rd-group-head { font-size:.75rem; padding-inline:14px; }
+.rd-workspace-panes .rd-row { padding-inline:14px; }
+.rd-app[data-density="standard"] .rd-workspace-panes .rd-row-name { font-size:.8125rem; }
+.rd-workspace-panes .rd-agent-search { margin:8px 14px; padding:4px 8px; border-color:var(--line); background:transparent; }
+.rd-workspace-panes .rd-agent-search input { font-size:.75rem; }
+.rd-workspace-panes .rd-agent-search:focus-within { outline-color:var(--fg); border-color:var(--fg); }
+.rd-workspace-panes .rd-context-tabs { padding:0 14px; gap:18px; min-height:35px; }
+.rd-workspace-panes .rd-context-tabs > button { padding:7px 0; font-size:.75rem; }
+.rd-workspace-panes #context-view-session { background:var(--bg); font-size:.75rem; }
+.rd-workspace-panes .rd-session-overview { padding:12px 14px; }
+.rd-workspace-panes .rd-session-overview-title h2 { font-size:.9375rem; }
+.rd-workspace-panes .rd-session-work { margin:6px 0; }
+.rd-workspace-panes .rd-session-section > summary { padding:10px 14px; min-height:38px; font-size:.75rem; }
+.rd-workspace-panes .rd-session-section[open] > summary > span:first-child { font:500 .6875rem/1.5 var(--mono); text-transform:uppercase; letter-spacing:.08em; color:var(--muted); }
+.rd-workspace-panes .rd-session-section-body { padding:0 14px 12px; }
+.rd-workspace-panes .rd-section-actions { margin-top:9px; }
+.rd-workspace-panes .rd-session-section .rd-section-actions > .rd-btn { padding:2px 8px; border-color:var(--line); background:transparent; font-size:.6875rem; }
+.rd-workspace-panes .rd-session-metrics { gap:12px; margin-bottom:10px; }
+.rd-workspace-panes .rd-session-metrics strong { font-size:.9375rem; }
+.rd-workspace-panes .rd-session-context-total strong { font-size:.9375rem; }
+.rd-workspace-panes .rd-session-controls-title > strong { font-size:.9375rem; }
+.rd-workspace-panes .rd-message-toolbar { padding:8px 14px; font-size:.75rem; }
+.rd-workspace-panes .rd-message-reader { padding:0 14px 12px; }
+.rd-workspace-panes .rd-message-reader .rd-message { padding:12px 0; margin:0; }
+.rd-workspace-panes .rd-message-reader .rd-message-head { margin-bottom:8px; font-size:.75rem; }
+.rd-workspace-panes .rd-message-reader :is(.rd-msg-text,.rd-turn-user) { font-size:.84375rem; line-height:1.5; }
+.rd-workspace-panes .rd-message-reader .rd-msg-text h1 { font-size:1rem; font-weight:500; }
+.rd-workspace-panes .rd-message-reader .rd-msg-text h2 { font-size:.9375rem; font-weight:500; }
+.rd-workspace-panes .rd-message-reader .rd-msg-text h3 { font-size:.84375rem; font-weight:500; }
+.rd-workspace-panes .rd-message-reader .rd-msg-text strong { font-weight:500; }
+.rd-workspace-panes .rd-message-actions .rd-btn { background:transparent; border-color:var(--line); padding:2px 8px; font-size:.6875rem; }
+.rd-workspace-panes .rd-messages > .rd-followup { margin:10px 14px; padding:7px 7px 7px 12px; border:1px solid var(--line); background:transparent; gap:8px; }
+.rd-workspace-panes .rd-messages > .rd-followup input { font-size:.8125rem; }
+@media(min-width:1101px) {
+  .rd-workspace .rd-workspace-panes .rd-panels-3 { grid-template-columns:var(--agents-width,264px) minmax(0,1fr) var(--context-width,320px); }
+}
+@media(min-width:1700px) {
+  .rd-workspace .rd-workspace-panes .rd-panels-3 { grid-template-columns:var(--agents-width,286px) minmax(0,1fr) var(--context-width,350px); }
+}
+
+.rd-workspace-panes .rd-messages-wrap { background:var(--bg); }
+
+.rd-workspace-panes :is(.rd-oracle-row,.rd-autopilot-row,.rd-support-row) { padding:10px 14px; gap:10px; font-size:.8125rem; }
+/* Hover actions must wrap instead of moving over the workspace-name target. */
+.rd-workspace-panes .rd-group-head { flex-wrap:wrap; gap:6px; }
+.rd-workspace-panes .rd-group-name { flex:1 0 120px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rd-workspace-panes .rd-side-collapsed > .rd-panel-head { padding:6px 4px; justify-content:center; }

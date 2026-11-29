@@ -86,3 +86,9 @@ Add a test that fails when any `web/src/**/*.css` other than `theme.css` contain
 The owner rejected the native raised sidebar, then approved the flat Home-aligned mock at `/tmp/duckterm-home-flat-mock/index.html`. Use plain black/white/grey surfaces, compact spacing and thin dividers. Color is reserved for meaningful status; no green surface wash, gradients, bevels or shadows.
 
 Sessions retain 19px symbols in 40×34px controls for Terminal, Messages, Timeline, Inbox, Code explorer, Artifacts, PRs and Flows. Active tabs use an underline. Accessible names retain unread counts; labels work on hover and focus, dismiss with Escape, and stay outside the clipped terminal pane. Terminal palettes and the separately accepted Glass effect remain independent.
+
+## Home density (owner-approved 2026-11-29)
+
+Sessions and AGENTS.md use Home’s compact typography and controls: 13.5px reading text, 15px titles, 11px monospaced section labels, 12px control text, 12px/14px section insets, and quiet one-pixel dividers. Implement text sizes in rem so the interface-size preference still works. Standard desktop panes default to 264px agents and 320px context (286px/350px on large desktops); collapsed-panel widths remain independent. Preserve the existing narrow stacked layout.
+
+Rules keep their content, scope, examples, exceptions and save/review safeguards. Extra scope narration and rule rationale expand on demand. Pencil controls retain accessible labels and hover/focus hints. Terminal fonts, colors, duck poses and lifecycle behavior remain independent.

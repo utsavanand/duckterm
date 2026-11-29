@@ -88,6 +88,17 @@ for(const theme of ['dark','light']) for(const width of [1440,900]) {
    }));
    expect(surfaces.length).toBeGreaterThan(5);
    expect(surfaces.every(style => style.image === 'none' && style.shadow === 'none')).toBe(true);
+   // Match Home's compact reading size and preserve width on panel collapse.
+   await expect(page.locator('.rd-message-reader .rd-msg-text')).toHaveCSS('font-size','13.5px');
+   await expect(page.locator('.rd-view-toggle .rd-session-tab').first()).toHaveCSS('height','32px');
+   if(width===1440) {
+    expect((await page.locator('.rd-agents').boundingBox())!.width).toBe(264);
+    expect((await page.locator('.rd-context-pane').boundingBox())!.width).toBe(320);
+    await page.getByRole('button',{name:'Collapse Context panel'}).click();
+    expect((await page.locator('.rd-agents').boundingBox())!.width).toBe(264);
+    expect((await page.locator('.rd-context-pane').boundingBox())!.width).toBe(36);
+    await page.getByRole('button',{name:'Show Context panel'}).click();
+   }
    await shot('sessions');
    await page.getByRole('button',{name:'Settings',exact:true}).click();
    await expect(page.getByRole('region',{name:'Settings',exact:true})).toBeVisible();
@@ -95,6 +106,17 @@ for(const theme of ['dark','light']) for(const width of [1440,900]) {
    await page.keyboard.press('Escape');
    await page.getByRole('button',{name:'AGENTS.md',exact:true}).click();
    await expect(page.locator('.ar-rule')).toHaveCount(rules.length);
+   await expect(page.locator('.ar-main h1')).toHaveCSS('font-size','15px');
+   await expect(page.locator('.ar-tools input')).toHaveCSS('border-top-color',theme==='dark'?'rgb(44, 44, 44)':'rgb(217, 217, 217)');
+   await page.getByText('About scope',{exact:true}).click();
+   await expect(page.getByText('Global, named-agent, and session scopes are not available yet.')).toBeVisible();
+   await page.getByText('About scope',{exact:true}).click();
+   const edit=page.locator('.ar-edit').first();
+   await edit.hover();
+   await expect(edit.locator('.ar-icon-hint')).toBeVisible();
+   await edit.click();
+   await expect(page.locator('.ar-editor')).toBeVisible();
+   await page.getByRole('button',{name:'Cancel',exact:true}).click();
    await shot('rules');
    await page.goto('/');
    await page.locator('.rd-group-name').filter({hasText:group}).first().click();
