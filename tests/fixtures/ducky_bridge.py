@@ -217,6 +217,11 @@ async def run(root: Path, mode: str) -> None:
             elif operation == "stats":
                 print(json.dumps({**counters, "ca": False}), flush=True)
                 continue
+            elif operation == "code":
+                # The code the Mac's approval window would show for this phone.
+                device = next(d for d in bridge.grants.devices() if d["id"] == identifier)
+                print(device.get("code", "none"), flush=True)
+                continue
             else:
                 raise ValueError("Unknown fixture action")
             print("ok", flush=True)

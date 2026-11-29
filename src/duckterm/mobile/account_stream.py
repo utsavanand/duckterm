@@ -6,12 +6,16 @@ commands on stdin, stdin EOF cancels. Three ceremonies:
 - signin: GitHub's device flow, showing the code in the app.
 - claims: the account and the phones on it waiting for this Mac, re-sent
   whenever either changes, so the app can post a notification.
-- claim: the owner allows or denies one waiting phone.
+- claim: the owner allows or denies one waiting phone. Allowing needs a Touch ID
+  signature over the window's challenge from the Mac app's Secure Enclave key
+  (the same key that approves merges), so an agent that runs this command
+  can't allow a phone that asked from anywhere through the account.
 """
 
 from __future__ import annotations
 
 import contextlib
+import secrets
 import time
 from pathlib import Path
 from typing import Any
@@ -26,8 +30,10 @@ from duckterm.mobile.pairing_stream import (
     emit,
     validate_analysis_scopes,
 )
+from duckterm.review import approvals
 
 WATCH_SECONDS = 1.0
+ALLOW_HEADER = "duckterm-allow-phone v1"
 
 
 class Cancelled(Exception):
@@ -135,6 +141,21 @@ def claims_json(directory: Path) -> int:
     return _run(body)
 
 
+def allow_challenge(device: dict[str, Any], nonce: str) -> str:
+    """What the owner signs with Touch ID; the Mac app shows it as the prompt's reason."""
+    return "\n".join(
+        [
+            ALLOW_HEADER,
+            f"device={device['id']}",
+            f"name={device['name']}",
+            f"login={device['login']}",
+            f"code={device['code']}",
+            f"nonce={nonce}",
+            f"expires={device['expires_at']}",
+        ]
+    )
+
+
 def claim_json(directory: Path, device_id: str) -> int:
     grants = Grants(directory)
 
@@ -146,7 +167,9 @@ def claim_json(directory: Path, device_id: str) -> int:
         if offered is None or offered["expires_at"] <= time.time():
             emit("expired", phase="pending")
             return 1
-        emit("pending", device=offered)
+        # One nonce per window: a signature never carries over to another one.
+        challenge = allow_challenge(offered, secrets.token_hex(16))
+        emit("pending", device={**offered, "challenge": challenge})
         while True:
             if time.time() >= offered["expires_at"]:
                 emit("expired", phase="pending")
@@ -168,6 +191,12 @@ def claim_json(directory: Path, device_id: str) -> int:
                 grants.revoke(device_id)
                 emit("denied", device=identity)
                 return 0
+            try:
+                signed = approvals.verify(challenge, command.get("signature"))
+            except approvals.ApprovalError as exc:
+                raise CeremonyError("approval_unavailable") from exc
+            if not signed:
+                raise CeremonyError("touch_id_required")
             try:
                 approved = capabilities(command.get("capabilities"), strict=True)
                 validate_analysis_scopes(directory, approved)

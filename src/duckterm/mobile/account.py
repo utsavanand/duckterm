@@ -38,10 +38,23 @@ class AccountError(ValueError):
         self.code = code
 
 
-def matching_code(token: str, certificate_sha256: str) -> str:
-    """Four digits both screens show. The cloud never sees the token, so a server
-    that swapped in another Mac's certificate would produce a different code."""
-    raw = hashlib.sha256(f"ducky-match:{certificate_sha256}:{token}".encode()).digest()
+def commitment(phone_nonce: str) -> str:
+    """What the phone sends before it may see the Mac's nonce."""
+    return hashlib.sha256(f"ducky-commit:{phone_nonce}".encode()).hexdigest()
+
+
+def matching_code(token: str, certificate_sha256: str, phone_nonce: str, mac_nonce: str) -> str:
+    """Four digits both screens show.
+
+    Each side adds a random nonce, and the phone commits to its own before it
+    sees the Mac's. A sign-in service that put itself in the middle runs one
+    claim with the phone and another with the Mac, and must fix its side of
+    each before it learns the other side's nonce, so it can't search for a
+    token or nonce that makes the codes agree: it gets one 1-in-10,000 guess
+    per request the owner sees.
+    """
+    text = f"ducky-match-v2:{certificate_sha256}:{token}:{phone_nonce}:{mac_nonce}"
+    raw = hashlib.sha256(text.encode()).digest()
     return f"{int.from_bytes(raw[:4], 'big') % 10000:04d}"
 
 

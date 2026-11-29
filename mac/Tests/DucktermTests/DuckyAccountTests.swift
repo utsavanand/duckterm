@@ -5,8 +5,12 @@ import XCTest
 final class DuckyAccountTests: XCTestCase {
     private let deviceID = String(repeating: "b", count: 32)
     private let now = Date(timeIntervalSince1970: 1000)
+    private func challenge(code: String = "4821", name: String = "Utsav’s iPhone") -> String {
+        ["duckterm-allow-phone v1", "device=" + deviceID, "name=" + name, "login=octo", "code=" + code,
+         "nonce=" + String(repeating: "c", count: 32), "expires=1500"].joined(separator: "\n")
+    }
     private var claim: DuckyPairingDevice {
-        .init(id: deviceID, name: "Utsav’s iPhone", expiresAt: 1500, login: "octo", code: "4821")
+        .init(id: deviceID, name: "Utsav’s iPhone", expiresAt: 1500, login: "octo", code: "4821", challenge: challenge())
     }
 
     func testAccountFramesAcceptOnlyGitHubsDevicePageAndExactCodes() throws {
@@ -17,7 +21,8 @@ final class DuckyAccountTests: XCTestCase {
                        .signInCode("WDJB-MJHT", URL(string: "https://github.com/login/device")!))
         XCTAssertEqual(try decode(["state": "signed_in", "login": "octo-cat"]), .signedIn("octo-cat"))
         let device: [String: Any] = ["id": deviceID, "name": "Utsav’s iPhone", "expires_at": 1500, "login": "octo", "code": "4821"]
-        XCTAssertEqual(try decode(["state": "claims", "login": "octo", "devices": [device]]), .claims(login: "octo", devices: [claim]))
+        XCTAssertEqual(try decode(["state": "claims", "login": "octo", "devices": [device]]),
+                       .claims(login: "octo", devices: [.init(id: deviceID, name: "Utsav’s iPhone", expiresAt: 1500, login: "octo", code: "4821")]))
         XCTAssertEqual(try decode(["state": "claims", "login": NSNull(), "devices": []]), .claims(login: nil, devices: []))
         for bad: [String: Any] in [
             ["state": "code", "user_code": "WDJB-MJHT", "verification_uri": "https://evil.example/login/device"],
@@ -36,12 +41,15 @@ final class DuckyAccountTests: XCTestCase {
 
     @MainActor func testClaimWindowOffersTheWaitingPhoneWithoutAnInvitation() async {
         let transport = FakeAccountTransport()
-        let model = DuckyPairingModel(makeTransport: { transport }, authenticate: { _ in true }, now: { self.now },
-                                      expectsInvitation: false)
+        var signed: [String] = []
+        // The password check alone never allows an account phone: only the enclave signature does.
+        let model = DuckyPairingModel(makeTransport: { transport }, authenticate: { _ in XCTFail("not the gate"); return true },
+                                      sign: { signed.append($0); return "SIG" }, now: { self.now }, expectsInvitation: false)
         model.start(); transport.onEvent?(.pending(claim))
         XCTAssertEqual(model.state, .pending(claim))
         model.approve()
-        await settle { transport.commands == ["approve:\(self.deviceID)"] }
+        await settle { transport.commands == ["approve:\(self.deviceID):signed:SIG"] }
+        XCTAssertEqual(signed, [challenge()])
         transport.onEvent?(.approved(.init(id: deviceID, name: claim.name, expiresAt: nil, capabilities: ["status:read"])))
         XCTAssertEqual(model.state, .approved(.init(id: deviceID, name: claim.name, expiresAt: nil, capabilities: ["status:read"])))
 
@@ -57,6 +65,38 @@ final class DuckyAccountTests: XCTestCase {
             XCTAssertEqual(rejecting.state, .error("pairing_failed"), "\(event)")
             XCTAssertTrue(other.cancelled)
         }
+    }
+
+    @MainActor func testAllowingAnAccountPhoneNeedsTheEnclaveSignatureOverThisWindowsChallenge() async {
+        // Cancelled at the Touch ID prompt: nothing is sent and Allow works again.
+        let cancelled = FakeAccountTransport()
+        let waiting = DuckyPairingModel(makeTransport: { cancelled }, authenticate: { _ in true }, sign: { _ in nil },
+                                        now: { self.now }, expectsInvitation: false)
+        waiting.start(); cancelled.onEvent?(.pending(claim))
+        waiting.approve()
+        await settle { !waiting.busy }
+        XCTAssertEqual(cancelled.commands, []); XCTAssertEqual(waiting.state, .pending(claim))
+
+        // A Mac that can't sign, or a claim frame without a challenge, says Touch ID is needed.
+        for (device, sign) in [(claim, { (_: String) async throws -> String? in throw ApprovalSigner.SignerError.unavailable }),
+                               (DuckyPairingDevice(id: deviceID, name: claim.name, expiresAt: 1500, login: "octo", code: "4821"),
+                                { (_: String) async throws -> String? in "SIG" })] {
+            let transport = FakeAccountTransport()
+            let model = DuckyPairingModel(makeTransport: { transport }, authenticate: { _ in true }, sign: sign,
+                                          now: { self.now }, expectsInvitation: false)
+            model.start(); transport.onEvent?(.pending(device))
+            model.approve()
+            await settle { model.state == .error("touch_id_required") }
+            XCTAssertEqual(transport.commands, [])
+        }
+
+        // The prompt can only ever name the phone and code this window shows.
+        XCTAssertTrue(claim.valid)
+        for wrong in [challenge(code: "1111"), challenge(name: "Someone else"), "duckterm-approve v1\nrepo=x", ""] {
+            let device = DuckyPairingDevice(id: deviceID, name: claim.name, expiresAt: 1500, login: "octo", code: "4821", challenge: wrong)
+            XCTAssertFalse(device.valid, wrong)
+        }
+        XCTAssertEqual(ApprovalSigner.parseAllow(challenge())?.reason, "allow Utsav’s iPhone to use your agents (code 4821)")
     }
 
     @MainActor func testSignInOpensGitHubOnceAndEndsTheProcessWhenSignedIn() {
@@ -146,8 +186,8 @@ final class DuckyAccountTests: XCTestCase {
     var commands: [String] = []
     var cancelled = false
     func start() async throws {}
-    func send(action: String, deviceID: String?, capabilities: [String]?) throws {
-        commands.append("\(action):\(deviceID ?? "")")
+    func send(action: String, deviceID: String?, capabilities: [String]?, signature: String?) throws {
+        commands.append("\(action):\(deviceID ?? "")" + (signature.map { ":signed:" + $0 } ?? ""))
     }
     func cancel() { cancelled = true }
 }
