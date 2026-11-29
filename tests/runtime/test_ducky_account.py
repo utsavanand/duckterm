@@ -15,7 +15,7 @@ from duckterm.cloud.service import AccountService
 from duckterm.cloud.store import Store
 from duckterm.editions import LITE, EditionConfig
 from duckterm.mobile import account
-from duckterm.mobile.account import AccountError, matching_code
+from duckterm.mobile.account import AccountError, commitment, matching_code
 from duckterm.mobile.bridge import Bridge, start
 from duckterm.mobile.cli import configure
 from duckterm.persistence.history import HistoryStore
@@ -113,21 +113,39 @@ def test_signed_in_mac_lets_its_accounts_phone_wait_for_approval_with_a_matching
     )
     bridge = Bridge(server, root)
     token = secrets.token_urlsafe(32)
+    phone_nonce = secrets.token_hex(16)
 
-    async def claim(ticket, credential):
-        body = json.dumps({"ticket": ticket, "token": credential}).encode()
+    async def claim(ticket, credential, commit=None):
+        commit = commit or commitment(phone_nonce)
+        body = json.dumps({"ticket": ticket, "token": credential, "commit": commit}).encode()
         return await bridge.dispatch("POST", "/v1/pair/account", {}, body)
+
+    async def reveal(nonce):
+        body = json.dumps({"token": token, "nonce": nonce}).encode()
+        return await bridge.dispatch("POST", "/v1/pair/account/reveal", {}, body)
 
     async def run():
         code, pending = await claim(issued["ticket"], token)
         assert code == 202 and pending["status"] == "pending"
+        mac_nonce = pending["mac_nonce"]
         [device] = bridge.grants.devices()
         assert device["name"] == "Utsav's iPhone" and device["account"]["login"] == "octo"
-        # The phone computes the same code from its own token and the pin it was given.
-        assert device["code"] == matching_code(token, studio["certificate_sha256"])
-        # A retry with the same credential is the same claim; a leaked ticket with
-        # another credential can't add a look-alike while the phone waits.
-        assert (await claim(issued["ticket"], token))[1]["id"] == pending["id"]
+        # No code until the phone reveals the nonce it committed to.
+        assert "code" not in device
+        assert (await reveal(secrets.token_hex(16)))[0] == 403
+        assert "code" not in bridge.grants.devices()[0]
+        assert (await reveal(phone_nonce))[0] == 200
+        # The phone computes the same code from its token, its nonce, the Mac's
+        # nonce and the pin it was given.
+        assert bridge.grants.devices()[0]["code"] == matching_code(
+            token, studio["certificate_sha256"], phone_nonce, mac_nonce
+        )
+        # A retry with the same credential and commitment is the same claim, with
+        # the same Mac nonce; another commitment can't restart the exchange.
+        retried = await claim(issued["ticket"], token)
+        assert (retried[1]["id"], retried[1]["mac_nonce"]) == (pending["id"], mac_nonce)
+        assert (await claim(issued["ticket"], token, commitment("0" * 32)))[0] == 403
+        # A leaked ticket with another credential can't add a look-alike while the phone waits.
         assert (await claim(issued["ticket"], secrets.token_urlsafe(32)))[0] == 403
         headers = {"authorization": "Ducky " + token}
         assert (await bridge.dispatch("GET", "/v2/snapshot", headers, b""))[0] == 403
@@ -143,7 +161,9 @@ def test_account_claims_need_the_flag_and_a_signed_in_mac(app, cloud):
     server, root = app
     configure(root, "127.0.0.1", 4430)
     bridge = Bridge(server, root)
-    body = json.dumps({"ticket": "a.b", "token": secrets.token_urlsafe(32)}).encode()
+    body = json.dumps(
+        {"ticket": "a.b", "token": secrets.token_urlsafe(32), "commit": "0" * 64}
+    ).encode()
 
     async def run():
         assert (await bridge.dispatch("POST", "/v1/pair/account", {}, body))[0] == 404
@@ -211,7 +231,9 @@ def test_a_ticket_makes_one_claim_and_a_phone_appears_once(app, cloud):
     first = ticket()
 
     def claim(value, token=None, peer="192.0.2.1"):
-        body = json.dumps({"ticket": value, "token": token or secrets.token_urlsafe(32)})
+        body = json.dumps(
+            {"ticket": value, "token": token or secrets.token_urlsafe(32), "commit": "0" * 64}
+        )
         return asyncio.run(
             bridge.dispatch("POST", "/v1/pair/account", {}, body.encode(), peer=peer)
         )
@@ -237,7 +259,7 @@ def test_forged_account_claims_spend_only_their_own_addresss_budget(app, cloud):
     bridge, ticket = _signed_in_mac_and_phone(server, root, service, github)
 
     def claim(value, peer):
-        body = json.dumps({"ticket": value, "token": secrets.token_urlsafe(32)})
+        body = json.dumps({"ticket": value, "token": secrets.token_urlsafe(32), "commit": "0" * 64})
         return asyncio.run(
             bridge.dispatch("POST", "/v1/pair/account", {}, body.encode(), peer=peer)
         )[0]
@@ -285,3 +307,28 @@ def test_the_account_service_address_must_be_https(monkeypatch):
         account.cloud_url()
     monkeypatch.setenv("DUCKY_CLOUD_URL", "https://cloud.example/")
     assert account.cloud_url() == "https://cloud.example"
+
+
+def test_the_code_can_t_be_steered_by_choosing_the_token():
+    """A service in the middle fixes its token and commitment before it sees the
+    Mac's nonce, so trying tokens offline no longer finds a matching code."""
+    pin, phone_nonce = "c" * 64, "1" * 32
+    codes = {matching_code("t" * 43, pin, phone_nonce, secrets.token_hex(16)) for _ in range(200)}
+    # One token, fresh Mac nonces: the code is spread over the whole range.
+    assert len(codes) > 150
+    assert commitment(phone_nonce) != commitment("2" * 32)
+
+
+def test_the_cli_won_t_allow_an_account_phone(app, cloud, capsys):
+    import argparse
+
+    from duckterm.mobile.cli import run
+
+    server, root = app
+    service, github = cloud
+    bridge, ticket = _signed_in_mac_and_phone(server, root, service, github)
+    body = json.dumps({"ticket": ticket(), "token": secrets.token_urlsafe(32), "commit": "0" * 64})
+    _, pending = asyncio.run(bridge.dispatch("POST", "/v1/pair/account", {}, body.encode()))
+    assert run(argparse.Namespace(ducky_command="approve", device_id=pending["id"])) == 1
+    assert "Pair iPhone window" in capsys.readouterr().err
+    assert [d["status"] for d in bridge.grants.devices()] == ["pending"]
