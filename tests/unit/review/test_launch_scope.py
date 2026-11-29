@@ -112,3 +112,66 @@ def test_launch_roots_are_read_from_disk_and_never_the_home_folder(
     assert {sub.resolve(), worktree.resolve(), git_repo.resolve()} <= roots
     monkeypatch.setattr(Path, "home", lambda: git_repo)
     assert git_repo.resolve() not in git.launched_roots()
+
+
+def test_a_flow_steps_repository_keeps_its_pr_row(tmp_path: Path) -> None:
+    """Autopilot's flow runs its harness steps through the flow tracker, so
+    DuckTerm launched them and their repository stays readable."""
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+
+    from duckterm.server import Server, _FlowStepTracker
+
+    repo = tmp_path / "flow-repo"
+    repo.mkdir()
+    run(repo, "init", "-q", "-b", "main")
+    run(
+        repo,
+        "-c",
+        "user.email=a@b",
+        "-c",
+        "user.name=a",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "s",
+    )
+    run(repo, "checkout", "-q", "-b", "autopilot/fix-ci")
+    row = {"session_key": "step-1", "name": "step", "cwd": str(repo)}
+    assert lists._worktree_branch(row) is None
+
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    server = SimpleNamespace(
+        bus=SimpleNamespace(publish=lambda event: None),
+        history=SimpleNamespace(set_intention=lambda *a: None),
+        _session_env=lambda key: {},
+    )
+    server._remember_launch = Server._remember_launch.__get__(server)  # type: ignore[attr-defined]
+    try:
+        _FlowStepTracker(server, loop).begin(  # type: ignore[arg-type]
+            "step-1", {"cwd": str(repo), "flow": "autopilot/fix-ci", "step": "fix"}
+        )
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join()
+        loop.close()
+    root = str(repo.resolve())
+    assert lists._worktree_branch(row) == (root, "autopilot/fix-ci")
+    assert [r["path"] for r in lists.build([row])["repos"]] == [root]
+
+
+def test_a_restore_keeps_the_original_launch_record(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from duckterm.kits import api as kits_api
+    from duckterm.server import Server
+
+    server = SimpleNamespace()
+    first, moved = tmp_path / "first", tmp_path / "moved"
+    Server._remember_launch(server, "restored", str(first))  # type: ignore[arg-type]
+    Server._remember_launch(server, "restored", str(moved))  # type: ignore[arg-type]
+    assert kits_api.launch_folder("restored") == str(first)

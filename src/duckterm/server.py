@@ -216,6 +216,9 @@ class _FlowStepTracker:
     def begin(self, child_key: str, info: dict[str, Any]) -> dict[str, str]:
         cwd = str(info.get("cwd") or "")
         flow = str(info.get("flow") or "").split("/")[-1]
+        # DuckTerm runs the step in this folder, so its repository is launched
+        # and Autopilot's PRs keep their review rows.
+        self.server._remember_launch(child_key, cwd)
         self._publish(
             {
                 "event_type": events.SESSION_START,
@@ -3000,6 +3003,10 @@ class Server:
             return
         from duckterm.kits import api as kits_api
 
+        # The first launch is the record: a restore relaunches in the folder
+        # the session reports, which may have moved since.
+        if kits_api.launch_folder(key) is not None:
+            return
         try:
             kits_api.remember_launch(key, str(folder))
         except (OSError, kits_api.KitApiError) as exc:  # never fail a launch over it
@@ -7835,6 +7842,9 @@ class Server:
                 },
             )
             return
+        # DuckTerm relaunches it here: the original launch record stands, or
+        # this folder becomes it.
+        self._remember_launch(str(session["session_key"]), cwd)
         # `--resume` needs the harness's OWN conversation id, not Duckterm's
         # session_key. Resolve it (same as conversation-fork); if there's nothing
         # resumable, restore_command_for falls back to a fresh launch.
