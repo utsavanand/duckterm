@@ -54,11 +54,13 @@ final class AccountTests: XCTestCase {
     private var cloud = FakeCloud()
     private var accountStore = FakeAccountStore()
     private var macNonceReply = String(repeating: "2", count: 32)
+    /// Claim errors for the next transports, one each, before claimError applies.
+    private var claimErrorsByAttempt: [Error] = []
 
     private func models(claimError: Error? = nil) -> (AccountModel, SessionModel) {
         let devices = SessionModel(credentials: credentials, makeTransport: { [unowned self] host in
             let next = FakeTransport(host: host)
-            next.claimError = claimError
+            next.claimError = self.claimErrorsByAttempt.isEmpty ? claimError : self.claimErrorsByAttempt.removeFirst()
             next.macNonce = self.macNonceReply
             self.transports.append(next)
             return next
@@ -239,6 +241,21 @@ final class AccountTests: XCTestCase {
         await account.ask(studio, name: "Utsav's iPhone")
         XCTAssertEqual(devices.host, first)
         XCTAssertNotNil(account.error)
+    }
+
+    func testAPhoneWhoseRequestExpiredOnTheMacStartsOverWithANewCredentialAndNonce() async throws {
+        let (account, devices) = models()
+        try await signIn(account)
+        let first = try XCTUnwrap(devices.host)
+        // The Mac answers the retry with 410: the old request is gone.
+        claimErrorsByAttempt = [DuckyError.unavailable(410)]
+        await account.ask(studio, name: "Utsav's iPhone")
+        let fresh = try XCTUnwrap(devices.host)
+        XCTAssertNil(account.error)
+        XCTAssertNotEqual(fresh.token, first.token)
+        XCTAssertNotEqual(fresh.phoneNonce, first.phoneNonce, "A revealed nonce is never used again")
+        XCTAssertEqual(devices.phase, .awaitingApproval)
+        XCTAssertEqual(cloud.ticketsFor, [studio.hostID, studio.hostID, studio.hostID])
     }
 
     func testCancellingTheWaitForgetsThePendingMacAndShowsTheList() async throws {

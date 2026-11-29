@@ -100,6 +100,9 @@ final class DuckyAccountTests: XCTestCase {
         XCTAssertEqual(ApprovalSigner.parseAllow(challenge())?.reason, "allow Utsav’s iPhone to use your agents (code 4821)")
         XCTAssertEqual(ApprovalSigner.parseAllow(ApprovalSigner.allowPayload(challenge(), capabilities: ["status:read", "conversation:read"]))?.capabilities,
                        ["conversation:read", "status:read"])
+        // The Touch ID prompt names what is being allowed.
+        XCTAssertEqual(ApprovalSigner.parseAllow(ApprovalSigner.allowPayload(challenge(), capabilities: ["status:read", "conversation:read", "session:send"]))?.reason,
+                       "allow Utsav’s iPhone to view status and use conversations (code 4821)")
         XCTAssertNil(ApprovalSigner.parseAllow(challenge() + "\ncapabilities=root"))
         XCTAssertNil(ApprovalSigner.parseAllow(challenge() + "\ncapabilities="))
     }
