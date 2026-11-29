@@ -155,6 +155,8 @@ class FakeGitHub:
                 {"event": "labeled", "label": lb, "actor": {"login": self.labeled_by[n]}}
                 for lb in self.issues[n]["labels"]
             ]
+        if "/contents/.github/workflows" in path:  # no workflows in these repositories
+            return []
         if "/collaborators/" in path:
             login = path.split("/")[5]
             return {"permission": "write" if login in self.writers else "read"}
@@ -423,12 +425,18 @@ class FakeBranch:
         self.ci: dict[str, str] = {}
         self.looked: list[str] = []
         self.workflows: dict[str, str | None] = {}  # None: a file GitHub won't return
+        self.default = "read"  # the workflow token's default permissions
+        self.read_at: list[str] = []
 
     def __call__(self, path: str) -> Any:
         if path == "/repos/o/r/branches/main":
             return {"commit": {"sha": self.sha, "commit": {"message": "Bump kaho\n\nbody"}}}
-        if path == "/repos/o/r/contents/.github/workflows?ref=main":
+        listing, _, query = path.partition("?")
+        if listing == "/repos/o/r/contents/.github/workflows":
+            self.read_at.append(query.removeprefix("ref=") or "default branch")
             return [{"name": n} for n in self.workflows]
+        if path == "/repos/o/r/actions/permissions/workflow":
+            return {"default_workflow_permissions": self.default}
         if path.startswith("/repos/o/r/contents/.github/workflows/"):
             text = self.workflows[path.rsplit("/", 1)[1].split("?")[0]]
             return None if text is None else {"content": base64.b64encode(text.encode()).decode()}
@@ -510,7 +518,7 @@ DEPLOY = (
         ("on: push", True),
         ("on: [push, pull_request]", True),
         ('"on":\n  push:\n', True),
-        ("on:\n  pull_request:\n", False),
+        ("on:\n  workflow_dispatch:\n", False),
         ("on:\n  push:\n    branches: [main]\n", False),
         ("on:\n  push:\n    branches:\n      - main\n      - 'release/*'  # releases\n", False),
         ("on:\n  push:\n    branches: ['**']\n", True),
@@ -520,23 +528,60 @@ DEPLOY = (
         ("on:\n  push:\n    branches-ignore: [dependabot/**]\n", True),
         ("on:\n  push:\n    tags: ['v*']\n", False),
         ("on:\n  workflow_dispatch:\n  push:\n    paths: ['src/**']\n", True),
+        # the run's pull request goes into main; pull_request filters name the base
+        ("on:\n  pull_request:\n", True),
+        ("on:\n  pull_request:\n    branches: [main]\n", True),
+        ("on:\n  pull_request:\n    branches: [release]\n", False),
+        ("on:\n  pull_request:\n    types: [opened]\n", True),
+        # these run with the base repository's secrets whatever the branch
+        ("on:\n  pull_request_target:\n    branches: [release]\n", True),
+        ("on:\n  workflow_run:\n    workflows: [CI]\n", True),
         # a step's `push: true` is not a trigger
         (
-            "on:\n  pull_request:\njobs:\n  b:\n    steps:\n      - with:\n          push: true\n",
+            "on:\n  schedule:\n    - cron: '0 0 * * *'\njobs:\n  b:\n    steps:\n"
+            "      - with:\n          push: true\n",
             False,
         ),
         # anything it can't place reads as yes
         ("name: no trigger it can find\n", True),
         ("on:\n  push:\n    branches: &anchor [main]\n    <<: *x\n", True),
+        ("on: {push: {branches: [main]}}", True),
+        ("on:\n  push: {branches: [main]}\n", True),
     ],
 )
-def test_a_workflow_is_read_as_running_on_a_fix_push_unless_its_filters_rule_it_out(
+def test_a_workflow_is_read_as_running_for_a_run_unless_its_filters_rule_it_out(
     on: str, runs: bool
 ) -> None:
-    assert github_ci.runs_on_run_push(f"name: w\n{on}") is runs
+    assert github_ci.runs_for_a_run(f"name: w\n{on}", "main") is runs
 
 
-def test_workflows_that_use_secrets_on_a_fix_push_are_named(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("body", "default_write", "privileged"),
+    [
+        ("jobs:\n  t:\n    env:\n      K: ${{ secrets.NPM_TOKEN }}\n", False, True),
+        ("jobs:\n  s:\n    secrets: inherit\n", False, True),
+        ("jobs:\n  t:\n    env:\n      K: ${{ toJSON(secrets) }}\n", False, True),
+        # the workflow token alone counts only when it can write
+        ("jobs:\n  t:\n    env:\n      T: ${{ secrets.GITHUB_TOKEN }}\n", False, False),
+        ("permissions:\n  contents: write\njobs: {}\n", False, True),
+        ("permissions: write-all\njobs: {}\n", False, True),
+        ("permissions:\n  contents: read\n  id-token: write\njobs: {}\n", False, True),
+        ("jobs:\n  t:\n    permissions:\n      pull-requests: write\n", False, True),
+        # no permissions block: the repository's default decides
+        ("jobs:\n  t:\n    env:\n      T: ${{ github.token }}\n", True, True),
+        ("jobs:\n  t:\n    runs-on: ubuntu-latest\n", True, True),
+        ("permissions:\n  contents: read\njobs:\n  t:\n    runs-on: x\n", True, False),
+        ("jobs:\n  t:\n    runs-on: ubuntu-latest  # secrets.X in a comment\n", False, False),
+    ],
+)
+def test_a_workflow_is_privileged_when_it_holds_a_secret_or_a_token_that_can_write(
+    body: str, default_write: bool, privileged: bool
+) -> None:
+    found = github_ci.privileged_workflows({"w.yml": f"on: push\n{body}"}, "main", default_write)
+    assert (found == ["w.yml"]) is privileged
+
+
+def test_privileged_workflows_are_read_at_the_given_commit_and_named(tmp_path: Path) -> None:
     gh = FakeBranch()
     gh.workflows = {
         "deploy.yml": DEPLOY,
@@ -545,18 +590,15 @@ def test_workflows_that_use_secrets_on_a_fix_push_are_named(tmp_path: Path) -> N
             "on:\n  push:\n    branches: [main]\njobs:\n  r:\n    env:\n"
             "      K: ${{ secrets.KEY }}\n"
         ),
-        "shared.yml": (
-            "on: push\njobs:\n  s:\n    uses: o/r/.github/workflows/x.yml@main\n"
-            "    secrets: inherit\n"
-        ),
         "unreadable.yml": None,
         "README.md": None,
     }
-    assert github_ci.secret_workflows(gh, "o/r", "main") == [
-        "deploy.yml",
-        "shared.yml",
-        "unreadable.yml",
-    ]
+    found = github_ci.secret_workflows(gh, "o/r", "c" * 40, "main")
+    assert found == ["deploy.yml", "unreadable.yml"]
+    assert set(gh.read_at) == {"c" * 40}
+    # with a token that can write by default, the plain CI workflow counts too
+    gh.default = "write"
+    assert "ci.yml" in github_ci.secret_workflows(gh, "o/r", "main", "main")
 
 
 def test_a_ci_autopilot_on_a_branch_whose_workflows_would_leak_secrets_is_refused(
@@ -575,7 +617,7 @@ def test_a_ci_autopilot_on_a_branch_whose_workflows_would_leak_secrets_is_refuse
 
     monkeypatch.setattr(api, "_github", lambda: github)
     body = _body(flow=CI_FLOW, triggers={"github-ci": {"branch": "main"}})
-    with pytest.raises(ValueError, match="deploy.yml on main use secrets"):
+    with pytest.raises(ValueError, match="deploy.yml in o/r would run with secrets"):
         api.create(body)
     assert store.load() == []
     # workflows can change after setup: the trigger reads them again before a fix
@@ -591,10 +633,37 @@ def test_a_ci_autopilot_on_a_branch_whose_workflows_would_leak_secrets_is_refuse
     gh.ci[gh.sha] = "fail"
     api.tick()
     assert started == []
-    assert "deploy.yml on main use secrets" in api._watch[entry["id"]]["error"]
-    with pytest.raises(ValueError, match="deploy.yml on main use secrets"):
+    assert "deploy.yml in o/r would run with secrets" in api._watch[entry["id"]]["error"]
+    with pytest.raises(ValueError, match="deploy.yml in o/r would run with secrets"):
         api.run_once(entry["id"], {})
     assert started == []
+    assert gh.read_at[-1] == "b" * 40  # read at the failed commit, not the branch
+    # a refused failure isn't used up: once the workflow is fixed, it's fixed
+    gh.workflows = {}
+    api.tick()
+    assert [f["sha"] for f in started] == ["b" * 40]
+
+
+def test_an_issue_autopilot_is_checked_against_its_default_branch_workflows(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # issue runs push autopilot/** branches and open pull requests too
+    from duckterm.autopilot import api
+
+    gh, branch = FakeGitHub(), FakeBranch()
+    branch.workflows = {"deploy.yml": DEPLOY}
+
+    def github(path: str) -> Any:
+        if path == "/repos/o/r":
+            return {"permissions": {"push": True}, "default_branch": "main"}
+        if "/contents/" in path or "/actions/" in path:
+            return branch(path)
+        return gh(path)
+
+    monkeypatch.setattr(api, "_github", lambda: github)
+    with pytest.raises(ValueError, match="deploy.yml in o/r would run with secrets"):
+        api.create(_body(triggers={"github-issue": {"labels": ["autopilot"]}}))
+    assert store.load() == []
 
 
 def test_the_ci_trigger_waits_while_a_fix_is_open(

@@ -48,7 +48,7 @@ BACKLOG_ANSWERS = ("run", "new")
 def create(body: dict[str, Any]) -> dict[str, Any]:
     proposed = store.validated(body, {"id": "", "created_at": 0})
     github_watch.check_access(_github(), proposed["repo"], store.issue_repo(proposed))
-    _check_ci_workflows(_github(), proposed)
+    _check_workflows(_github(), proposed)
     return store.create(body)
 
 
@@ -61,7 +61,7 @@ def update(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
     if "repo" in body or "issue_repo" in body:
         github_watch.check_access(_github(), proposed["repo"], store.issue_repo(proposed))
     if "repo" in body or "triggers" in body:
-        _check_ci_workflows(_github(), proposed)
+        _check_workflows(_github(), proposed)
     answer = str(body.get("backlog")) if body.get("backlog") in BACKLOG_ANSWERS else "new"
     watch = _watched(proposed)
     skip: list[int] | None = None
@@ -131,7 +131,7 @@ def run_once(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
                 entry["triggers"]["github-ci"]["branch"],
                 _seen(entry["id"], "github-ci"),
             )
-            _check_ci_workflows(_github(), entry)
+            _check_failed_commit(_github(), entry, failure)
             return {"run_id": runs.start(entry, "github-ci", failure)}
     try:
         number = int(body.get("issue") or 0)
@@ -240,26 +240,40 @@ def _tick_ci(get: github_watch.Get, token: str, entry: dict[str, Any]) -> None:
             _seen(entry["id"], "github-ci"),
         )
         if failure:
-            # workflows can change after setup, so they are read again here
-            _check_ci_workflows(get, entry)
+            _check_failed_commit(get, entry, failure)
             runs.start(entry, "github-ci", failure)
 
 
 _CI_START = threading.Lock()
 
 
-def _check_ci_workflows(get: github_watch.Get, entry: dict[str, Any]) -> None:
-    """Refuse a CI autopilot whose branch has a workflow that uses secrets
-    and runs on a push to autopilot/** branches."""
-    if "github-ci" not in entry["triggers"]:
-        return
-    branch = entry["triggers"]["github-ci"]["branch"]
-    found = github_ci.secret_workflows(get, entry["repo"], branch)
+def _check_failed_commit(
+    get: github_watch.Get, entry: dict[str, Any], failure: dict[str, Any]
+) -> None:
+    """Workflows can change after setup, and a fix starts from the failed
+    commit, so its workflows are read there. A refused failure is forgotten,
+    so the trigger tries it again once the workflow is fixed."""
+    try:
+        _check_workflows(get, entry, failure["sha"])
+    except ValueError:
+        github_ci.forget(_seen(entry["id"], "github-ci"), failure["sha"])
+        raise
+
+
+def _check_workflows(get: github_watch.Get, entry: dict[str, Any], ref: str = "") -> None:
+    """Refuse an autopilot whose repository has a workflow that holds a
+    secret or a writing token and would run for a run's autopilot/** branch
+    or its pull request. The run checks its own clone again before pushing."""
+    ci = entry["triggers"].get("github-ci")
+    base = ci["branch"] if ci else ""  # an issue run's pull request goes to the default branch
+    found = github_ci.secret_workflows(get, entry["repo"], ref or base, base)
     if found:
         raise ValueError(
-            f"{', '.join(found)} on {branch} use secrets and would run when a fix pushes its "
-            "autopilot/** branch. Add autopilot/** to the workflow's branches-ignore, or keep "
-            "its secrets out of pushes to other branches."
+            f"{', '.join(found)} in {entry['repo']} would run with secrets or a token that can "
+            f"write when an autopilot pushes its branch or opens a pull request into "
+            f"{base or 'the default branch'}. "
+            "Keep those workflows from running for autopilot/** branches and their pull "
+            "requests, or give them read-only permissions and no secrets."
         )
 
 

@@ -25,7 +25,9 @@ from duckterm.autopilot import (
     catalog,
     delivery,
     executor,
+    github_ci,
     github_push,
+    github_watch,
     issue_status,
     sandbox,
     store,
@@ -436,6 +438,7 @@ def _publish(
         return
     try:
         token, _ = github_projects.local_token()
+        check_workflows(project, meta, base_sha, token)
         github_push.push(project, meta["repo"], meta["branch"], token, base_sha)
         _update(root, pushed=True)
         pr = github_push.open_pull_request(
@@ -452,6 +455,38 @@ def _publish(
         _update(root, pushed=False, pr_skipped=str(exc))
     except Exception as exc:  # noqa: BLE001 — the run succeeded; record why publishing did not
         _update(root, pr_error=str(exc)[:300])
+
+
+def check_workflows(project: Path, meta: dict[str, Any], base_sha: str, token: str) -> None:
+    """Refuse the push when a workflow in the run's own clone would run with a
+    secret or a writing token for its branch or pull request (see
+    github_ci.privileged_workflows). Setup and the triggers check through
+    GitHub; this covers every push, a rerun's and a CI fix's among them, at
+    the commit the branch grew from. The run's own changes are checked first:
+    one that touches a workflow is refused as such."""
+    github_push.check_changes(project, base_sha)
+    listed = _git_out(project, "ls-tree", "--name-only", base_sha, ".github/workflows/")
+    files: dict[str, str | None] = {}
+    for path in listed.splitlines():
+        name = path.rsplit("/", 1)[-1]
+        if not name.endswith((".yml", ".yaml")):
+            continue
+        try:
+            files[name] = _git_out(project, "show", f"{base_sha}:{path}")
+        except subprocess.CalledProcessError:
+            files[name] = None
+    if not files:
+        return
+    get = github_watch.api(token)
+    base = meta.get("base") or str(
+        (get(f"/repos/{meta['repo']}") or {}).get("default_branch") or ""
+    )
+    found = github_ci.privileged_workflows(files, base, github_ci.default_write(get, meta["repo"]))
+    if found or not base:
+        raise github_push.PushRefused(
+            f"not pushed: {', '.join(found) or 'the workflows'} in {meta['repo']} would run with "
+            "secrets or a token that can write for this branch or its pull request"
+        )
 
 
 def cancel(run_id: str, reason: str = "") -> dict[str, Any]:
@@ -654,6 +689,7 @@ def _deliver(root: Path) -> None:
         _fix_ci(root, meta, log)
         if _git_out(project, "rev-parse", "HEAD") == head:
             raise RuntimeError("fixing CI changed nothing; the pull request stays open")
+        check_workflows(project, meta, meta["base_sha"], token)
         github_push.push(project, meta["repo"], meta["branch"], token, meta["base_sha"])
     receipt = _receipt(root) or {}
     changed = (changes(project, meta["base_sha"]) or {}).get("files")

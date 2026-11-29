@@ -261,3 +261,40 @@ def test_a_run_that_committed_a_symlink_is_never_pushed(
 def test_a_ci_directory_name_without_its_slash_is_still_ci() -> None:
     names = [".github/workflows", ".github", ".circleci", ".buildkite", ".gitlab/ci", ".gitlab"]
     assert github_push.ci_paths([*names, "src/.github.md", ".githubx"]) == names
+
+
+def test_a_push_is_refused_when_the_clones_workflows_would_leak_a_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # every push is checked here: a first publish, a rerun's, a CI fix's
+    repo = tmp_path / "repo"
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    git += ["-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / ".github/workflows").mkdir(parents=True)
+    (repo / ".github/workflows/deploy.yml").write_text(
+        "on: push\njobs:\n  d:\n    env:\n      K: ${{ secrets.NPM_TOKEN }}\n"
+    )
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], check=True)
+    base = runs._git_out(repo, "rev-parse", "HEAD")
+    (repo / "fix.py").write_text("x = 1\n")
+    subprocess.run([*git, "add", "fix.py"], check=True)
+    subprocess.run([*git, "commit", "-qm", "step"], check=True)
+    pushed: list[Any] = []
+    monkeypatch.setattr(runs.github_projects, "local_token", lambda: ("tok", {}))
+    monkeypatch.setattr(github_push, "push", lambda *a: pushed.append(a))
+
+    def get(path: str) -> Any:
+        if path == "/repos/o/r":
+            return {"default_branch": "main"}
+        return {"default_workflow_permissions": "read"}
+
+    monkeypatch.setattr(runs.github_watch, "api", lambda token: get)
+    root = tmp_path / "run"
+    runs._write_meta(root, {"id": "r1"})
+    meta = {"id": "r1", "repo": "o/r", "branch": BRANCH, "item": {}}
+    runs._publish(root, meta, repo, base, {})
+    saved = json.loads((root / "autopilot.json").read_text())
+    assert saved["pushed"] is False and "not pushed: deploy.yml" in saved["pr_skipped"]
+    assert pushed == []

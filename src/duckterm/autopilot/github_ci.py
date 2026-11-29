@@ -97,85 +97,157 @@ def _write(path: Path, data: dict[str, Any]) -> None:
 RUN_BRANCH = "autopilot/20260101-000000-abcd"
 _SECRETS = re.compile(r"\bsecrets\b")
 _GITHUB_TOKEN = re.compile(r"\bsecrets\.GITHUB_TOKEN\b")
+_WRITE = re.compile(r"\bwrite-all\b|^\s*[\w-]+\s*:\s*write\b", re.M)
+# runs with the base repository's secrets whatever the branch or pull request
+_ALWAYS = ("pull_request_target", "workflow_run")
 
 
-def secret_workflows(get: Get, repo: str, branch: str) -> list[str]:
-    """Workflows on `branch` that use secrets and would run when a fix pushes
-    its autopilot/** branch, which is cut from `branch`. A CI log can steer
-    what a run pushes, so such a workflow could be made to leak its secrets.
-    A file that can't be read counts as one."""
-    ref = urllib.parse.quote(branch, safe="")
-    listing = get(f"/repos/{repo}/contents/.github/workflows?ref={ref}")
-    found = []
+def secret_workflows(get: Get, repo: str, ref: str, base: str) -> list[str]:
+    """Workflows at `ref` (the default branch when empty) that could be made
+    to leak a secret by a run: see privileged_workflows. `base` is where its
+    pull requests go, the default branch when empty. Read through the GitHub
+    API, for setup and the triggers; at push time the run reads its clone."""
+    quoted = urllib.parse.quote(ref, safe="")
+    query = f"?ref={quoted}" if ref else ""
+    listing = get(f"/repos/{repo}/contents/.github/workflows{query}")
+    files: dict[str, str | None] = {}
     for f in listing if isinstance(listing, list) else []:
         name = str(f.get("name") or "")
         if not name.endswith((".yml", ".yaml")):
             continue
-        file = get(f"/repos/{repo}/contents/.github/workflows/{urllib.parse.quote(name)}?ref={ref}")
+        file = get(f"/repos/{repo}/contents/.github/workflows/{urllib.parse.quote(name)}{query}")
         try:
-            text = base64.b64decode(str((file or {})["content"])).decode()
+            files[name] = base64.b64decode(str((file or {})["content"])).decode()
         except (KeyError, ValueError):
-            found.append(name)
-            continue
-        if _SECRETS.search(_GITHUB_TOKEN.sub("", text)) and runs_on_run_push(text):
-            found.append(name)
-    return found
+            files[name] = None
+    if not files:
+        return []
+    if not base:
+        base = str((get(f"/repos/{repo}") or {}).get("default_branch") or "")
+        if not base:
+            raise ValueError(f"Could not read the default branch of {repo}")
+    return privileged_workflows(files, base, default_write(get, repo))
 
 
-def runs_on_run_push(text: str) -> bool:
-    """Whether a workflow's `on:` runs it for a push to a run's branch. Read
-    without a YAML parser (the server is stdlib only), so anything it can't
-    place reads as yes."""
+def default_write(get: Get, repo: str) -> bool:
+    """Whether the repository's workflow token can write unless a workflow
+    says otherwise. Unreadable counts as yes."""
+    found = get(f"/repos/{repo}/actions/permissions/workflow")
+    return not isinstance(found, dict) or found.get("default_workflow_permissions") != "read"
+
+
+def privileged_workflows(files: dict[str, str | None], base: str, write: bool) -> list[str]:
+    """The workflows (name: text, None when unreadable) that hold a secret or
+    a token that can write and would run for a run's pushed autopilot/**
+    branch or its pull request into `base`. A CI log, or an issue, can steer
+    what a run pushes, so such a workflow could be made to leak. Read without
+    a YAML parser (the server is stdlib only): anything it can't place, and
+    any file it can't read, counts."""
+    return [
+        name
+        for name, text in files.items()
+        if text is None or (_privileged(text, write) and runs_for_a_run(text, base))
+    ]
+
+
+def _privileged(text: str, default_write: bool) -> bool:
+    text = "\n".join(
+        ln.split(" #", 1)[0] for ln in text.splitlines() if not ln.lstrip().startswith("#")
+    )
+    if _SECRETS.search(_GITHUB_TOKEN.sub("", text)):  # any secret but the workflow token
+        return True
+    if _WRITE.search(text):  # a token that can write, an OIDC id-token among them
+        return True
+    # without a top-level permissions block every job gets the repository's default
+    return default_write and not re.search(r"^permissions\s*:", text, re.M)
+
+
+def runs_for_a_run(text: str, base: str) -> bool:
+    """Whether a workflow runs when a run pushes its autopilot/** branch or
+    opens its pull request into `base`. Unreadable `on:` reads as yes."""
+    triggers = _triggers(text)
+    if triggers is None:
+        return True
+    for event, filters in triggers.items():
+        if event in _ALWAYS:
+            return True
+        if event == "push" and _branch_runs(filters, RUN_BRANCH, tags_only_skip=True):
+            return True
+        if event == "pull_request" and _branch_runs(filters, base, tags_only_skip=False):
+            return True
+    return False
+
+
+def _branch_runs(filters: dict[str, list[str]] | None, branch: str, tags_only_skip: bool) -> bool:
+    if not filters:
+        return True
+    if "branches" in filters:
+        return _filtered_in(filters["branches"], branch)
+    if "branches-ignore" in filters:
+        return not any(_glob(p).fullmatch(branch) for p in filters["branches-ignore"])
+    # a push filtered by tags alone never runs for a branch
+    return not (tags_only_skip and ("tags" in filters or "tags-ignore" in filters))
+
+
+def _triggers(text: str) -> dict[str, dict[str, list[str]] | None] | None:
+    """Each event under `on:` with its filters (None: none, or not a plain
+    block), or None when the `on:` can't be read."""
     lines = [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
     on = next(
         (i for i, ln in enumerate(lines) if re.match(r"""['"]?(on|true)['"]?\s*:""", ln)), None
     )
     if on is None:
-        return True
+        return None
     inline = lines[on].split(":", 1)[1].strip()
     if inline:
-        return bool(re.search(r"\bpush\b", inline))
+        if inline.startswith("{"):
+            return None
+        return {e.strip().strip("'\""): None for e in inline.strip("[]").split(",") if e.strip()}
     block = []
     for ln in lines[on + 1 :]:
         if not ln[0].isspace():
             break
         block.append(ln)
     if not block:
-        return True
+        return None
     indent = len(block[0]) - len(block[0].lstrip())
-    push = next((i for i, ln in enumerate(block) if re.match(rf"\s{{{indent}}}push\s*:", ln)), None)
-    if push is None:
-        return False
-    if block[push].split(":", 1)[1].strip() not in ("", "{}", "null", "~"):
-        return True
-    filters: dict[str, list[str]] = {}
+    triggers: dict[str, dict[str, list[str]] | None] = {}
+    event = ""
     key = ""
-    for ln in block[push + 1 :]:
-        if len(ln) - len(ln.lstrip()) <= indent:
-            break
+    for ln in block:
+        depth = len(ln) - len(ln.lstrip())
+        if depth == indent:
+            pair = re.match(r"\s*([\w-]+)\s*:\s*(.*)", ln)
+            if not pair:
+                return None
+            event, value = pair[1], pair[2].strip()
+            # a flow mapping on the event's own line is not read: no filters
+            triggers[event] = None if value not in ("", "null", "~") else {}
+            key = ""
+            continue
+        filters = triggers.get(event)
+        if filters is None or depth < indent:
+            continue
         item = re.match(r"\s*-\s*(.+)", ln)
-        if item and key:
-            filters[key].append(_unquote(item[1]))
+        if item:
+            if key:
+                filters[key].append(_unquote(item[1]))
+            # else an event that takes a list (schedule's crons): nothing to filter
             continue
         pair = re.match(r"\s*([\w-]+)\s*:\s*(.*)", ln)
         if not pair:
-            return True
+            return None
         key, value = pair[1], pair[2].strip()
         filters[key] = [_unquote(v) for v in value.strip("[]").split(",") if v.strip()]
-    if "branches" in filters:
-        return _filtered_in(filters["branches"])
-    if "branches-ignore" in filters:
-        return not any(_glob(p).fullmatch(RUN_BRANCH) for p in filters["branches-ignore"])
-    # a push filtered by tags alone never runs for a branch
-    return not ("tags" in filters or "tags-ignore" in filters)
+    return triggers
 
 
-def _filtered_in(patterns: list[str]) -> bool:
+def _filtered_in(patterns: list[str], branch: str) -> bool:
     matched = False
     for p in patterns:  # later patterns win; "!" excludes (GitHub's filter rules)
         if p.startswith("!"):
-            matched = matched and not _glob(p[1:]).fullmatch(RUN_BRANCH)
-        elif _glob(p).fullmatch(RUN_BRANCH):
+            matched = matched and not _glob(p[1:]).fullmatch(branch)
+        elif _glob(p).fullmatch(branch):
             matched = True
     return matched
 
@@ -189,3 +261,10 @@ def _glob(pattern: str) -> re.Pattern[str]:
 
 def _unquote(value: str) -> str:
     return value.strip().split(" #", 1)[0].strip().strip("'\"")
+
+
+def forget(seen_path: Path, sha: str) -> None:
+    """Un-record a commit, so the next poll looks at its CI again."""
+    state = _read(seen_path)
+    if sha in (state.get("seen") or []):
+        _write(seen_path, {**state, "seen": [s for s in state["seen"] if s != sha]})
