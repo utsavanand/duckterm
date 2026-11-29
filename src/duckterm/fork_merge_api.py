@@ -59,7 +59,9 @@ async def handle(
                     raise APIError(
                         409, "Finish or cancel the pending archive/restart before merging"
                     )
-                row = merges.prepare(key, request, server._can_pin)
+                from duckterm.agent_merges import saved_memory
+
+                row = merges.prepare(key, request, server._can_pin, await saved_memory(server, key))
                 close_state = None
                 if not row["keep_open"]:
                     from duckterm.merge_closing import finish

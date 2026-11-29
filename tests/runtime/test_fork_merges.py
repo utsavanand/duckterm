@@ -279,3 +279,63 @@ def test_fork_revision_reference_is_bound_to_preview_not_latest_at_send(rig):
     )
     assert code == 200 and receipt["summaryRevision"] == "newer"
     assert send(rig, unique="legacy-text", keep=True)[1]["summaryRevision"] is None
+
+
+def test_merge_back_carries_fork_memory_and_recent_conversation(rig, monkeypatch):
+    # The summary and a memory pointer answered 22% of a merge-back exam on a
+    # real fork; the parent did not follow the pointer (2026-11-28).
+    from duckterm import memory_reconcile
+    from duckterm.persistence.saved_state import memory_scope
+
+    h, server, auth = rig
+    items = [
+        {
+            "id": f"i{n}",
+            "kind": "decision",
+            "text": f"Decision {n}: " + "gate runs " * 40,
+            "refs": [],
+        }
+        for n in range(40)
+    ]
+    h._conn.execute(
+        "INSERT INTO digest_items (id,session_key,bucket,text,status,created_at,updated_at) "
+        "VALUES ('items','child',?,?,'active',1,1)",
+        (
+            memory_reconcile.BUCKET,
+            json.dumps(
+                {"format": "memory_items_v1", "scope_hash": memory_scope("child"), "items": items}
+            ),
+        ),
+    )
+    h._conn.commit()
+    server.digests.merge("child", [{"bucket": "learnings", "text": "Port 4391 is the test"}], [], 1)
+    transcript = [
+        {"role": "user", "text": "Duckterm session capability:\nRead the instruction file."},
+        {"role": "user", "text": "Build it later. Finish basic autopilot first."},
+        {"role": "assistant", "text": "Parked the console; building spec gates."},
+    ]
+    monkeypatch.setattr(server, "_progress_transcript", lambda source, sup: transcript)
+    summary = "Fork built spec gates."
+    h.set_progress("child", json.dumps({"summary": summary}), 3)
+    h.add_checkpoint(
+        checkpoint_id="c1",
+        session_key="child",
+        label="auto",
+        summary=summary,
+        record={},
+        markdown_path=None,
+        created_at=3,
+    )
+    preview = dispatch(server, "GET", "/sessions/child/merge", auth)[1]
+    assert preview["summary"].count(summary) == 1
+    code, record = send(rig, summary=preview["summary"], keep=True)
+    assert code == 200, record
+    packet = h._conn.execute(
+        "SELECT question FROM session_questions WHERE sender = 'owner'"
+    ).fetchone()[0]
+    assert all(item["text"] in packet for item in items)
+    assert "- [learnings] Port 4391 is the test" in packet
+    assert "Build it later. Finish basic autopilot first." in packet
+    assert "Duckterm session capability" not in packet
+    assert len(packet.encode()) > 16384
+    assert packet.index(summary) < packet.index("Decision 0") < packet.index("SOURCE MEMORY")
