@@ -5,6 +5,7 @@ model steps are fakes."""
 
 import hashlib
 import json
+import re
 import subprocess
 import threading
 from pathlib import Path
@@ -101,7 +102,9 @@ class _Steps(runner.Executor):
 
 
 def _diff_matches(prompt: str, project: Path) -> bool:
-    inputs = json.loads(prompt.split("root):\n", 1)[1].split("\nWrite each file", 1)[0])
+    fence = re.search(r"\n<(untrusted-[0-9a-f]+)>\n(.*)\n</\1>\n", prompt, re.S)
+    assert fence is not None
+    inputs = json.loads(fence[2])
     diff = inputs["diff"]
     data = (project / diff["path"]).read_bytes()
     return bool(data) and hashlib.sha256(data).hexdigest() == diff["sha256"]
