@@ -1,3 +1,14 @@
+## 2026-11-29 — Owner messages in the switch brief included DuckTerm's own deliveries
+
+The first cut of the owner-messages block counted every user turn as the
+owner's. DuckTerm itself types relayed answers, Oracle nudges and system
+prompts into the terminal, so those were labelled as owner rulings (security
+review of #594). Each delivery is already recorded as a PromptDelivery event
+with its source, so the brief now skips any turn that matches a non-owner
+delivery, and any Oracle nudge. Messages also lose obvious secrets before they
+reach another vendor's model. Lesson: "user role" is not "the owner"; check
+the provenance DuckTerm already records.
+
 ## 2026-11-29 — Two summaries of the same records scored 75% and 62%
 
 Two harness switches of the same Codex session, each summarizing the same 528

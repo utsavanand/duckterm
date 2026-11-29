@@ -41,6 +41,7 @@ NOT_OWNER = (
     "Caveat:",
     "<user_instructions>",
     "<turn_aborted>",
+    "Duckterm Oracle:",
 )
 
 
@@ -55,7 +56,7 @@ def assemble(
     evidence_sources: list[dict[str, Any]] | None = None,
     items: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any], list[dict[str, str]]]:
-    from duckterm import memory_lifecycle, memory_reconcile
+    from duckterm import memory_handoff, memory_lifecycle, memory_reconcile
     from duckterm.memory_handoff import TOOLS
 
     try:
@@ -128,6 +129,24 @@ def assemble(
             break
         recent.append(message)
     in_recent = {message["ref"] for message in recent}
+    # DuckTerm types relayed answers, Oracle nudges and system prompts into the
+    # terminal and records each as a PromptDelivery with its source. Only the
+    # owner's own words belong here (release-dev security review of #594).
+    delivered = set()
+    for event in memory_handoff.records(sources):
+        if event["kind"] != "event":
+            continue
+        try:
+            value = json.loads(event["text"])
+        except ValueError:
+            continue
+        if (
+            isinstance(value, dict)
+            and value.get("event_type") == "PromptDelivery"
+            and value.get("source") != "owner"
+            and isinstance(value.get("text"), str)
+        ):
+            delivered.add(value["text"].strip())
     owner: list[dict[str, str]] = []
     size = 0
     for row in reversed(original_rows):
@@ -137,9 +156,12 @@ def assemble(
             or row["role"] != "user"
             or not text
             or text.startswith(NOT_OWNER)
+            or text in delivered
             or memory_summary_input.is_routine_notice("user", text)
         ):
             continue
+        # Owner messages go to another vendor's model; a pasted token must not.
+        text = memory_summary_input.redact(text)
         name = handles.setdefault(row["source"] + ":" + row["version"], f"T{len(handles) + 1}")
         ref = f"{name}:{row['record']}"
         if ref in in_recent:
