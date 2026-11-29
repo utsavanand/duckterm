@@ -58,7 +58,8 @@ final class DuckyAccountTests: XCTestCase {
         XCTAssertEqual(model.state, .pending(claim))
         model.approve()
         await settle { transport.commands == ["approve:\(self.deviceID):signed:SIG"] }
-        XCTAssertEqual(signed, [challenge()])
+        // What Touch ID signs covers the permissions chosen in the window, not just the phone.
+        XCTAssertEqual(signed, [challenge() + "\ncapabilities=status:read"])
         transport.onEvent?(.approved(.init(id: deviceID, name: claim.name, expiresAt: nil, capabilities: ["status:read"])))
         XCTAssertEqual(model.state, .approved(.init(id: deviceID, name: claim.name, expiresAt: nil, capabilities: ["status:read"])))
 
@@ -106,6 +107,10 @@ final class DuckyAccountTests: XCTestCase {
             XCTAssertFalse(device.valid, wrong)
         }
         XCTAssertEqual(ApprovalSigner.parseAllow(challenge())?.reason, "allow Utsav’s iPhone to use your agents (code 4821)")
+        XCTAssertEqual(ApprovalSigner.parseAllow(ApprovalSigner.allowPayload(challenge(), capabilities: ["status:read", "conversation:read"]))?.capabilities,
+                       ["conversation:read", "status:read"])
+        XCTAssertNil(ApprovalSigner.parseAllow(challenge() + "\ncapabilities=root"))
+        XCTAssertNil(ApprovalSigner.parseAllow(challenge() + "\ncapabilities="))
     }
 
     @MainActor func testSignInOpensGitHubOnceAndEndsTheProcessWhenSignedIn() {

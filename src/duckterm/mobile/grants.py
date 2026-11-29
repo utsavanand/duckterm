@@ -18,6 +18,12 @@ from duckterm.helpers.private_files import private_read, private_write
 from duckterm.mobile.account import commitment, matching_code
 
 TOKEN = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
+# A real phone reveals its nonce right after claiming. One that doesn't was
+# probably checking a code it didn't like, so it counts as a strike; a few
+# strikes a day pause account claims, so those silent 1-in-10,000 guesses
+# stay a few a day.
+REVEAL_SECONDS = 30
+STRIKES_PER_DAY = 3
 CAPABILITIES = frozenset(
     {"status:read", "conversation:read", "session:send", "analysis:folder", "analysis:oracle"}
 )
@@ -336,6 +342,8 @@ class Grants:
         if not name.strip() or len(name) > 80 or any(ord(c) < 32 for c in name):
             raise ValueError("Device name must be 1–80 printable characters")
         with self.locked(write=True) as state:
+            # Before matching a retry, so a retry never finds a dead entry.
+            _settle_account_claims(state, now)
             token_hash = digest(token)
             for identifier, device in state["devices"].items():
                 if secrets.compare_digest(device["token_hash"], token_hash):
@@ -349,11 +357,8 @@ class Grants:
                         "host_id": state["host_id"],
                         **({"mac_nonce": device["mac_nonce"]} if device.get("mac_nonce") else {}),
                     }
-            state["devices"] = {
-                key: value
-                for key, value in state["devices"].items()
-                if value["status"] != "pending" or value["expires_at"] > now
-            }
+            if len(state["claim_strikes"]) >= STRIKES_PER_DAY:
+                raise Denied("Account pairing is paused after unfinished requests; try tomorrow")
             spent = {
                 nonce: expires_at
                 for nonce, expires_at in state.get("spent_tickets", {}).items()
@@ -401,10 +406,15 @@ class Grants:
                 "mac_nonce": state["devices"][identifier]["mac_nonce"],
             }
 
-    def reveal_account(self, token: str, phone_nonce: str, certificate_sha256: str) -> None:
+    def reveal_account(
+        self, token: str, phone_nonce: str, certificate_sha256: str, *, now: int | None = None
+    ) -> None:
         """The phone's nonce, checked against its commitment; only now is there a code."""
+        now = int(time.time()) if now is None else now
         token_hash = digest(token)
         with self.locked(write=True) as state:
+            # A reveal after REVEAL_SECONDS finds its claim already struck.
+            _settle_account_claims(state, now)
             for device in state["devices"].values():
                 if not secrets.compare_digest(device["token_hash"], token_hash):
                     continue
@@ -517,3 +527,23 @@ class Grants:
 
 def _approval_capabilities(value: list[str] | None) -> list[str]:
     return capabilities(value, strict=True)
+
+
+def _settle_account_claims(state: dict[str, Any], now: int) -> None:
+    """Drop expired pending devices; an account claim left unrevealed is a strike."""
+    strikes = [at for at in state.get("claim_strikes", []) if at > now - 86400]
+    kept = {}
+    for key, value in state["devices"].items():
+        if value["status"] == "pending" and value["expires_at"] <= now:
+            continue
+        if (
+            value["status"] == "pending"
+            and value.get("commit")
+            and not value.get("code")
+            and value["created_at"] + REVEAL_SECONDS <= now
+        ):
+            strikes.append(now)
+            continue
+        kept[key] = value
+    state["devices"] = kept
+    state["claim_strikes"] = strikes

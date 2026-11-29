@@ -59,11 +59,12 @@ final class FakeTransport: DuckyTransport {
         return try pairStatus("pending")
     }
     var tickets: [String] = []
+    var macNonce = String(repeating: "2", count: 32)
     func claimAccount(ticket: String) async throws -> PairStatus {
         tickets.append(ticket)
         if let claimError { throw claimError }
         return try JSONDecoder().decode(PairStatus.self, from: JSONSerialization.data(withJSONObject: [
-            "id": device, "status": "pending", "host_id": host.hostID, "mac_nonce": String(repeating: "2", count: 32),
+            "id": device, "status": "pending", "host_id": host.hostID, "mac_nonce": macNonce,
         ]))
     }
     var statusError: Error?

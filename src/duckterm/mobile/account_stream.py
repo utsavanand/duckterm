@@ -200,14 +200,19 @@ def claim_json(directory: Path, device_id: str) -> int:
                 grants.revoke(device_id)
                 emit("denied", device=identity)
                 return 0
+            # The owner signs the window's challenge plus the permissions chosen in it,
+            # so a command can't widen what Touch ID allowed.
+            scopes = sorted(command.get("capabilities") or [])
             try:
-                signed = approvals.verify(challenge, command.get("signature"))
+                signed = approvals.verify(
+                    f"{challenge}\ncapabilities={','.join(scopes)}", command.get("signature")
+                )
             except approvals.ApprovalError as exc:
                 raise CeremonyError("approval_unavailable") from exc
             if not signed:
                 raise CeremonyError("touch_id_required")
             try:
-                approved = capabilities(command.get("capabilities"), strict=True)
+                approved = capabilities(scopes, strict=True)
                 validate_analysis_scopes(directory, approved)
                 grants.approve(device_id, capabilities=approved)
             except Denied as exc:
