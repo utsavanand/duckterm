@@ -39,6 +39,15 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     ["a style after ;", "graph LR; A --> B; style A background-image:url(https://evil.example/aa)"],
     ["a classDef after ;", "graph LR; A:::x --> B; classDef x background-image:url(https://evil.example/ab)"],
     ["a click after ;", 'graph LR; A --> B; click A "https://evil.example/ac"'],
+    // Security on #590: block-beta starts a statement after a space, and
+    // stateDiagram-v2 after "}".
+    ["a block-beta classDef after a space", "block-beta\n  a b classDef y background-image:url(https://evil.example/ad)\n  class a y"],
+    ["a block-beta style after a no-break space", "block-beta\n  a b\u00a0style a fill:url(https://evil.example/ae)"],
+    ["a state classDef after }", "stateDiagram-v2\n  state X {\n    A\n  } classDef y background-image:url(https://evil.example/af)\n  class A y"],
+    ["a state style after }", "stateDiagram-v2\n  state X {\n    A\n  } style A fill:url(https://evil.example/ag)"],
+    ["a CSS escape for url(", "block-beta\n  a b style a fill:\\75rl(https://evil.example/ah)"],
+    ["an @import", "block-beta\n  a b style a x:y}@import 'https://evil.example/ai'"],
+    ["an image-set", "block-beta\n  a b style a fill:image-set('https://evil.example/aj' 1x)"],
     ["a class diagram HTML label", "classDiagram\n  class A[\"<img srcset='https://evil.example/q 1x'>\"]"],
     ["a closing tag", "graph LR\n  A[\"</text><img src='https://evil.example/x'>\"] --> B"],
     ["an HTML comment", "graph LR\n  A[\"<!-- x -->\"] --> B"],

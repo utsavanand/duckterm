@@ -30,7 +30,8 @@ test("patched diagram dependencies render while message HTML stays sanitized", a
             // Arrows and stereotypes are not HTML; these render (security LOW on #509/#557).
             "```mermaid\nclassDiagram\n  Animal <|-- Duck\n  class Shape{\n    <<interface>>\n    draw()\n  }\n```",
             "```mermaid\nstateDiagram-v2\n  state check <<choice>>\n  [*] --> check\n  check --> Done: x < 3\n```",
-            // A stereotype named like a tag stays text, so nothing after it is read as CSS.
+            // A stereotype named like a tag with CSS after it: the url( and @import keep it
+            // as source (security on #590), so it never reaches mermaid.
             "```mermaid\nclassDiagram\n  class Pond{\n    <<style>>\n    @import url(https://render.invalid/stereotype);\n  }\n```",
             "```mermaid\ngraph LR\n  A --> B -->\n```",
           ].join("\n\n"),
@@ -44,7 +45,8 @@ test("patched diagram dependencies render while message HTML stays sanitized", a
     expect(response?.headers()["cache-control"]).toBe("no-store");
     await page.locator(".rd-row-name", { hasText: "security-render" }).click();
     await page.locator(".rd-view-toggle button", { hasText: "Messages" }).click();
-    await expect(page.locator(".rd-mermaid-svg svg")).toHaveCount(5);
+    await expect(page.locator(".rd-mermaid-svg svg")).toHaveCount(4);
+    await expect(page.locator(".rd-msg-text")).toContainText("@import url(https://render.invalid/stereotype)");
     await expect(page.locator(".rd-mermaid-svg").nth(2)).toContainText("Duck");
     await expect(page.locator(".rd-mermaid-svg").nth(3)).toContainText("Done");
     await expect(page.locator(".rd-mermaid-svg").first()).toContainText("Safe");
