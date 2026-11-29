@@ -130,7 +130,8 @@ def relay_test(world, body):
     asyncio.run(run())
 
 
-def test_a_mac_links_to_the_relay_within_seconds_of_signing_in(world):
+@pytest.mark.parametrize("initial_account", ["missing", "refused"])
+def test_a_mac_links_to_the_relay_within_seconds_of_signing_in(world, initial_account):
     # Before, a Mac running signed out, or refused by the service, looked again only
     # after 30 s, so a phone that signed in right after it couldn't reach the Mac.
     service, mac, _, _, cloud_dir, mac_dir = world
@@ -153,7 +154,8 @@ def test_a_mac_links_to_the_relay_within_seconds_of_signing_in(world):
                 "session_token": "x" * 43,
                 "host_id": HOST,
             }
-            private_write(mac_dir / account.ACCOUNT_FILE, json.dumps(refused))
+            if initial_account == "refused":
+                private_write(mac_dir / account.ACCOUNT_FILE, json.dumps(refused))
             await asyncio.sleep(0.5)
             assert not service.relay.links
             signed_in = {

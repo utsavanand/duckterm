@@ -386,28 +386,35 @@ public final class AccountModel: ObservableObject {
     }
 
     /// Deletes the account for good: every Mac and iPhone signed in to it, their push
-    /// tokens, the app's Apple grant, and this iPhone's pairing with a Mac found through it. Unlike signing out, this waits for the service:
+    /// tokens, the app's Apple grant, and this iPhone's pairing with a Mac on it. Unlike signing out, this waits for the service:
     /// an account that's still there mustn't look deleted. Returns whether it's gone.
     @discardableResult
     public func deleteAccount() async -> Bool {
         guard let session, let transport else { return false }
         error = nil
-        let deleted: Bool
-        do { try await transport.deleteAccount(token: session.sessionToken); deleted = true }
+        // Which account a pairing came through can't be told from its login: every Apple
+        // account shows "Apple ID". Ask this account's Mac list while it still exists; if
+        // that fails, the pairing stays.
+        let paired = devices.host
+        let accountMacs = paired?.accountLogin == nil ? nil : try? await transport.macs(token: session.sessionToken)
+        let onAccount = accountMacs?.contains {
+            $0.hostID == paired?.hostID && $0.certificateSHA256 == paired?.certificateSHA256
+        } == true
+        do { try await transport.deleteAccount(token: session.sessionToken) }
         catch AccountError.signedOut {
-            // Already gone on the service, or only this session expired with the account
-            // still there: forget the session either way, but not the Mac.
-            deleted = false
+            // Says only that this session is gone, not the account: sign in again to delete it.
+            fail(AccountError.signedOut)
+            return false
         } catch {
             self.error = (error as? AccountError)?.errorDescription ?? AccountError.service.errorDescription
             return false
         }
         try? store.forget()
         self.session = nil; macs = nil; phase = .signedOut
-        // A Mac found through this account was reached through its relay, now gone: keeping
-        // it would leave its last agent list on screen, reconnecting for good. A Mac paired
-        // with an invitation, or through another account, stays.
-        if deleted, devices.host?.accountLogin == session.login { devices.forget() }
+        // A Mac on the deleted account was reached through its relay, now gone: keeping it
+        // would leave its last agent list on screen, reconnecting for good. An invited Mac,
+        // another account's, or one paired afresh during the request stays.
+        if onAccount, devices.host == paired { devices.forget() }
         return true
     }
 

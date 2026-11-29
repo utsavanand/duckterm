@@ -194,13 +194,14 @@ final class AccountTests: XCTestCase {
         XCTAssertNil(accountStore.saved); XCTAssertEqual(account.phase, .signedOut); XCTAssertNil(account.error)
         XCTAssertEqual(cloud.signOuts, 0, "Deleting is not signing out")
 
-        // A session the service no longer knows is already deleted.
+        // A session the service no longer knows proves nothing about the account.
         accountStore.saved = signedIn
         cloud.deleteError = AccountError.signedOut
         let (expired, _) = models()
         let gone = await expired.deleteAccount()
-        XCTAssertTrue(gone)
+        XCTAssertFalse(gone)
         XCTAssertNil(accountStore.saved)
+        XCTAssertEqual(expired.error, AccountError.signedOut.errorDescription)
     }
 
     func testDeletingTheAccountForgetsAMacFoundThroughItButNotAnInvitedOne() async throws {
@@ -222,19 +223,34 @@ final class AccountTests: XCTestCase {
         let (expired, stillPaired) = models()
         await stillPaired.restore()
         let gone = await expired.deleteAccount()
-        XCTAssertTrue(gone); XCTAssertNil(accountStore.saved)
+        XCTAssertFalse(gone); XCTAssertNil(accountStore.saved)
+        XCTAssertEqual(expired.error, AccountError.signedOut.errorDescription)
         XCTAssertEqual(stillPaired.host, found)
         cloud.deleteError = nil
 
-        // A Mac found through another account stays too.
-        let other = PairedHost(mac: studio, token: String(repeating: "t", count: 43), login: "someone-else",
+        // Every Apple account shows "Apple ID": a Mac paired through another one, not on
+        // the deleted account's list, stays.
+        let other = PairedHost(mac: studio, token: String(repeating: "t", count: 43), login: AccountSession.appleLogin,
                                phoneNonce: String(repeating: "1", count: 32))
-        credentials = FakeStore(other); accountStore.saved = signedIn
+        credentials = FakeStore(other)
+        accountStore.saved = AccountSession(accountID: String(repeating: "b", count: 32), login: AccountSession.appleLogin,
+                                            deviceID: signedIn.deviceID, sessionToken: signedIn.sessionToken)
+        cloud.macs = .success([air])
         let (third, otherPaired) = models()
         await otherPaired.restore()
         let removedThird = await third.deleteAccount()
         XCTAssertTrue(removedThird)
-        XCTAssertEqual(otherPaired.host, other)
+        XCTAssertEqual(otherPaired.host, other); XCTAssertEqual(credentials.saved, other)
+
+        // Unknown whether the Mac is on the account: it stays.
+        credentials = FakeStore(found); accountStore.saved = signedIn
+        cloud.macs = .failure(AccountError.service)
+        let (fourth, unknown) = models()
+        await unknown.restore()
+        let removedFourth = await fourth.deleteAccount()
+        XCTAssertTrue(removedFourth); XCTAssertNil(accountStore.saved)
+        XCTAssertEqual(unknown.host, found)
+        cloud.macs = .success([studio])
 
         let invitation = Invitation(version: 1, hostID: studio.hostID, invite: String(repeating: "x", count: 43),
             expiresAt: 4_102_444_800, url: studio.url, certificateSHA256: studio.certificateSHA256)
