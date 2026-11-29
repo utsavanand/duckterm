@@ -445,6 +445,7 @@ def _autopilot(**over: Any) -> dict[str, Any]:
             "flow": "autopilot/issue-to-merge",
             "repo": "o/r",
             "triggers": {"github-issue": {"labels": ["autopilot"]}},
+            "test_command": "true",  # the tests step runs it for real
             **over,
         }
     )
@@ -501,6 +502,19 @@ def test_a_push_after_approval_stops_the_merge_and_starts_the_count_over(
     run = runs.get(run_id)
     assert run["state"] == "failed" and "moved" in run["error"]
     assert merging.merged == []
+    assert store.get(entry["id"])["shadow_done"] == 0
+
+
+def test_approving_a_run_started_before_a_repo_change_does_not_count_for_the_new_repo(
+    merging: _GitHub,
+) -> None:
+    entry = _autopilot()
+    store.set_shadow(entry["id"], 2)
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    store.update(entry["id"], {"repo": "o/other"})
+    assert store.get(entry["id"])["shadow_done"] == 0
+    _approve(run_id)
+    assert runs.get(run_id)["state"] == "merged"
     assert store.get(entry["id"])["shadow_done"] == 0
 
 
