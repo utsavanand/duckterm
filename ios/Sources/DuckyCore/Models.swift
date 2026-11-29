@@ -69,17 +69,30 @@ public struct PairedHost: Codable, Equatable {
     /// Set when the Mac was found through a signed-in account rather than an invitation.
     public let macName: String?
     public let accountLogin: String?
+    /// Account pairing: the nonce this phone committed to, and the Mac's answer to the commitment.
+    public let phoneNonce: String?
+    public let macNonce: String?
     public init(invitation: Invitation, token: String) {
         url = invitation.url; hostID = invitation.hostID
         certificateSHA256 = invitation.certificateSHA256; self.token = token; tlsName = invitation.tlsName
-        macName = nil; accountLogin = nil
+        macName = nil; accountLogin = nil; phoneNonce = nil; macNonce = nil
     }
-    public init(mac: AccountMac, token: String, login: String) {
+    public init(mac: AccountMac, token: String, login: String, phoneNonce: String) {
         url = mac.url; hostID = mac.hostID; certificateSHA256 = mac.certificateSHA256
         self.token = token; tlsName = mac.tlsName; macName = mac.name; accountLogin = login
+        self.phoneNonce = phoneNonce; macNonce = nil
     }
-    /// The four digits the owner compares with the Mac's approval window.
-    public var matchingCode: String { AccountPairing.matchingCode(token: token, certificateSHA256: certificateSHA256) }
+    private init(_ host: PairedHost, macNonce: String) {
+        url = host.url; hostID = host.hostID; certificateSHA256 = host.certificateSHA256; token = host.token
+        tlsName = host.tlsName; macName = host.macName; accountLogin = host.accountLogin
+        phoneNonce = host.phoneNonce; self.macNonce = macNonce
+    }
+    public func with(macNonce: String) -> PairedHost { PairedHost(self, macNonce: macNonce) }
+    /// The four digits the owner compares with the Mac's approval window, once both nonces are known.
+    public var matchingCode: String? {
+        guard let phoneNonce, let macNonce else { return nil }
+        return AccountPairing.matchingCode(token: token, certificateSHA256: certificateSHA256, phoneNonce: phoneNonce, macNonce: macNonce)
+    }
 }
 public struct PairStatus: Decodable {
     public let id: String
@@ -89,7 +102,9 @@ public struct PairStatus: Decodable {
     public let apiVersion: Int?
     public let rePair: Bool?
     public let authorizationRevision: Int?
-    enum CodingKeys: String, CodingKey { case id, status, capabilities; case hostID = "host_id", apiVersion = "api_version", rePair = "re_pair", authorizationRevision = "authorization_revision" }
+    /// Account claims: the Mac's nonce, answering the phone's commitment.
+    public let macNonce: String?
+    enum CodingKeys: String, CodingKey { case id, status, capabilities; case hostID = "host_id", apiVersion = "api_version", rePair = "re_pair", authorizationRevision = "authorization_revision", macNonce = "mac_nonce" }
 }
 public struct AgentStatus: Decodable, Identifiable, Equatable {
     public let id: String

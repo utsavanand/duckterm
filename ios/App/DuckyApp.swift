@@ -227,7 +227,8 @@ private enum AccountUIFixture {
 
     @MainActor static func models() -> (SessionModel, AccountModel) {
         let paired = ["waiting", "denied"].contains(mode)
-            ? PairedHost(mac: studio, token: String(repeating: "t", count: 43), login: "octo") : nil
+            ? PairedHost(mac: studio, token: String(repeating: "t", count: 43), login: "octo", phoneNonce: String(repeating: "1", count: 32))
+                .with(macNonce: String(repeating: "2", count: 32)) : nil
         let domain = "com.rubberduckhq.ducky.account-ui-fixture"
         let defaults = UserDefaults(suiteName: domain)!
         defaults.removePersistentDomain(forName: domain)

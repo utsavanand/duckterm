@@ -186,10 +186,12 @@ public final class SessionModel: ObservableObject {
         do {
             let status = try await candidate.claimAccount(ticket: ticket)
             guard mine == pairingAttempt else { candidate.close(); return }
-            try credentials.save(paired)
+            // The Mac's nonce makes the code; an allowed phone (a retry) may not get one again.
+            let saved = status.macNonce.map { paired.with(macNonce: $0) } ?? paired
+            try credentials.save(saved)
             reset(to: .awaitingApproval)
             transport = candidate
-            host = paired
+            host = saved
             deviceID = status.id
             if status.status == "active" { await refresh() }
         } catch {
