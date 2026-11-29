@@ -135,7 +135,8 @@ export function diagramSvgSafe(svg: string): boolean {
 export const MERMAID_SAFE = {
   securityLevel: "strict" as const,
   htmlLabels: false,
+  suppressErrorRendering: true,
   flowchart: { htmlLabels: false },
   class: { htmlLabels: false },
-  secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "themeCSS", "themeVariables", "fontFamily", "htmlLabels", "flowchart", "class"],
+  secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "themeCSS", "themeVariables", "fontFamily", "htmlLabels", "flowchart", "class", "suppressErrorRendering"],
 };
