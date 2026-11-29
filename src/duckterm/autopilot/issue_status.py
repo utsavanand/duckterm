@@ -35,9 +35,7 @@ def message(meta: dict[str, Any], kind: str, detail: str = "") -> str | None:
             + (
                 " (every merge is approved during the first runs)"
                 if gate.get("shadow")
-                else f" ({gate.get('why')})"
-                if gate.get("why")
-                else ""
+                else f" ({gate.get('why')})" if gate.get("why") else ""
             )
             + ". Approvals are given in DuckTerm, not in comments."
         ),
