@@ -160,7 +160,14 @@ def test_a_one_time_code_needs_the_starting_apps_verifier_and_works_once(cloud):
     # A state can't be finished twice.
     _, _, headers = call(service, "GET", f"/v1/auth/github/callback?code=c&state={state}")
     assert parse_qs(urlsplit(headers["Location"]).query) == {"error": ["expired"]}
+    # A spent state stops before GitHub; a live one with a bad code reaches it and fails.
     _, _, headers = call(service, "GET", "/v1/auth/github/callback?code=bad&state=" + state)
+    assert parse_qs(urlsplit(headers["Location"]).query) == {"error": ["expired"]}
+    _, _, headers = call(
+        service, "GET", "/v1/auth/github/start?challenge=" + challenge_for(verifier + "x")
+    )
+    fresh = parse_qs(urlsplit(headers["Location"]).query)["state"][0]
+    _, _, headers = call(service, "GET", "/v1/auth/github/callback?code=bad&state=" + fresh)
     assert parse_qs(urlsplit(headers["Location"]).query) == {"error": ["github_unavailable"]}
     assert call(service, "GET", "/v1/auth/github/start?challenge=short")[0] == 400
 
@@ -498,3 +505,14 @@ def test_the_rate_table_stops_growing_and_frees_expired_addresses(cloud, monkeyp
     now[0] += 61
     assert not service.limited("d", "all", 10)
     assert set(service.recent) == {("d", "all")}
+
+
+def test_a_dead_github_state_never_reaches_github(cloud):
+    service, github = cloud
+    github.codes["web-code"] = "web-token"
+    github.users["web-token"] = GitHubUser(7, "octo")
+    status, _, headers = call(service, "GET", "/v1/auth/github/callback?code=web-code&state=gone")
+    assert status == 302 and headers["Location"].endswith("error=expired")
+    # GitHub was never asked: no token to revoke, and no account exists.
+    assert github.revoked == []
+    assert service.store.db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0

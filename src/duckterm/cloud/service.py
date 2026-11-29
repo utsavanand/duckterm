@@ -228,6 +228,9 @@ class AccountService:
         code, state = query.get("code", ""), query.get("state", "")
         if not code or not state:
             return back(error="cancelled")
+        # A dead state never reaches GitHub, so it creates no account.
+        if not self.store.sign_in_open(state):
+            return back(error="expired")
         redirect_uri = self.public_url + "/v1/auth/github/callback"
         try:
             token = await asyncio.to_thread(self.github.exchange, code, redirect_uri)
