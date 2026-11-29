@@ -311,6 +311,11 @@ class AccountService:
             return 200, {"removed": True}, {}
         raise Refused(404, "not_found")
 
+    def release(self, address: str) -> None:
+        self.open[address] -= 1
+        if not self.open[address]:
+            del self.open[address]
+
     async def handle(
         self,
         reader: asyncio.StreamReader,
@@ -329,6 +334,7 @@ class AccountService:
             writer.close()
             return
         self.open[address] += 1
+        counted = True
         try:
             async with asyncio.timeout(HEADER_SECONDS):
                 # The handshake runs here, after the caps and inside the header
@@ -342,7 +348,10 @@ class AccountService:
                 relayed = method == "CONNECT" or target.startswith("/v1/relay/")
                 body = b"" if relayed else await read_body(reader, headers, max_bytes=8192)
             if relayed:
-                # A relayed connection stays counted in self.open for as long as it lasts.
+                # Long-lived, so it leaves the API's caps (which guard sign-in) for the
+                # relay's own budget, which it joins once authenticated.
+                self.release(address)
+                counted = False
                 await self.relay.serve(method, target, headers, reader, writer)
                 return
             async with asyncio.timeout(REQUEST_SECONDS):
@@ -357,9 +366,8 @@ class AccountService:
         except (TimeoutError, ValueError, asyncio.IncompleteReadError, ConnectionError, OSError):
             pass
         finally:
-            self.open[address] -= 1
-            if not self.open[address]:
-                del self.open[address]
+            if counted:
+                self.release(address)
             writer.close()
             with contextlib.suppress(ConnectionError, OSError):
                 await writer.wait_closed()
