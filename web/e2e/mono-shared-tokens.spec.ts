@@ -58,6 +58,27 @@ for(const theme of ['dark','light']) for(const width of [1440,900]) {
    await page.route(`**/sessions/${id}/messages`,route=>route.fulfill({json:{messages:texts.map((text,i)=>({id:i,message_key:`preview-${i}`,role:i?'assistant':'user',blocks:[{type:'text',text}]}))}}));
    await page.getByRole('button',{name:'Messages',exact:true}).click();
    await expect(page.getByRole('heading',{name:'Agent search is ready'})).toBeVisible();
+   const tabs=page.locator('.rd-view-toggle');
+   for(const label of ['Terminal','Messages','Timeline','Inbox','Code explorer','Artifacts','PRs','Flows']) {
+    const button=tabs.getByRole('button',{name:label,exact:true});
+    await expect(button.locator('svg')).toHaveCount(1);
+    await button.hover();
+    await expect(page.getByRole('tooltip',{name:label,exact:true})).toBeVisible();
+    await button.focus();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await button.blur();
+    await button.focus();
+    await expect(page.getByRole('tooltip',{name:label,exact:true})).toBeVisible();
+   }
+   await tabs.getByRole('button',{name:'Messages',exact:true}).click();
+   await expect(tabs.getByRole('button',{name:'Messages',exact:true})).toHaveAttribute('aria-pressed','true');
+   await expect(page.getByRole('tooltip')).toHaveCount(0);
+   // UI surfaces are neutral; state indicators and document content may retain color.
+   for(const token of ['--bg','--panel','--raise','--fg']) {
+    const value=await page.evaluate(token=>getComputedStyle(document.documentElement).getPropertyValue(token).trim(),token);
+    expect(value).toMatch(/^#([a-f0-9]{2})\1\1$/i);
+   }
    await shot('sessions');
    await page.getByRole('button',{name:'Settings',exact:true}).click();
    await expect(page.getByRole('region',{name:'Settings',exact:true})).toBeVisible();

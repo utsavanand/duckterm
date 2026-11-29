@@ -63,7 +63,7 @@ h.close()
     await page.emulateMedia({ colorScheme: "light" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     await expect(saved.getByRole("button", { name: "Retry checkpoint", exact: true })).toHaveCSS("background-color", "rgb(242, 242, 242)");
-    await expect(saved.getByRole("button", { name: "Retry checkpoint", exact: true })).toHaveCSS("color", "rgb(17, 17, 17)");
+    await expect(saved.getByRole("button", { name: "Retry checkpoint", exact: true })).toHaveCSS("color", "rgb(23, 23, 23)");
     await page.screenshot({ path: "/tmp/duckterm-session-panel-e2e-light.png" });
     expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   } finally { await apiDelete(`/sessions/${key}`); }

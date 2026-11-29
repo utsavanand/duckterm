@@ -261,7 +261,11 @@ test("an unavailable edition keeps only the core instead of assuming Full", asyn
   await withSession("unknown-agent", async folder => {
     await open(page, folder, "unknown-agent");
     await expect(page.getByText(/Feature list unavailable/)).toBeVisible();
-    await expect(page.locator(".rd-view-toggle").getByRole("button")).toHaveText(["Terminal", "Messages", /Shell/]);
+    const tabs = page.locator(".rd-view-toggle").getByRole("button");
+    await expect(tabs).toHaveCount(3);
+    await expect(tabs.nth(0)).toHaveAccessibleName("Terminal");
+    await expect(tabs.nth(1)).toHaveAccessibleName("Messages");
+    await expect(tabs.nth(2)).toHaveAccessibleName(/Shell/);
   });
   expect(requests.filter(path => ADVANCED.some(pattern => pattern.test(path)))).toEqual([]);
 });

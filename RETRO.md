@@ -1,3 +1,7 @@
+## 2026-11-28 — Icon navigation must preserve names and separate depth from tint
+
+A neutral palette can flatten every region into one surface; adding green everywhere does not fix the hierarchy. Use shared neutral surface and elevation tokens, reserving color for status. For icon-only tabs, retain accessible names and counts, show hover/focus labels outside clipped panes, and support Escape without activating navigation. Verify real populated screens in both themes and narrow layouts; do not infer acceptance of tint from acceptance of icons.
+
 ## 2026-11-28 — Shared typography and palettes must include defaults and portals
 
 Home, workspace and review styling diverged because each page carried its own palette. Centralize the approved values and font faces, keep old names as aliases, and reject local literals in a guard test. Check the appearance hook as well: its stored default was overriding the bundled font. Preserve explicit font choices, terminal palettes and status colors. Replacing a shadow must preserve meaningful focus and selection indicators as borders or outlines; inspect populated wide and narrow screens in both themes.

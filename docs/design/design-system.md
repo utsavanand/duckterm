@@ -20,14 +20,14 @@ Dark is the reference. The light values are the ones Home shipped in #501. The o
 | Token | Dark | Light | Use |
 |---|---|---|---|
 | `--bg` | `#0e0e0e` | `#fafafa` | page |
-| `--panel` | `#141415` | `#f2f2f2` | hover row, side panels |
-| `--raise` | `#1b1b1c` | `#ebebeb` | selected row, popovers |
+| `--panel` | `#191919` | `#f2f2f2` | hover row, side panels |
+| `--raise` | `#262626` | `#e8e8e8` | selected row, popovers |
 | `--line` | `rgba(255,255,255,.12)` | `rgba(0,0,0,.12)` | hairlines, grid gaps |
 | `--line-soft` | `rgba(255,255,255,.07)` | `rgba(0,0,0,.07)` | row separators |
-| `--fg` | `#f4f4f4` | `#111111` | primary text, primary button fill |
-| `--body` | `rgba(255,255,255,.74)` | `rgba(0,0,0,.74)` | running text |
-| `--muted` | `rgba(255,255,255,.56)` | `rgba(0,0,0,.58)` | labels, secondary |
-| `--faint` | `rgba(255,255,255,.34)` | `rgba(0,0,0,.5)` | meta, timestamps |
+| `--fg` | `#ededed` | `#171717` | primary text, primary button fill |
+| `--body` | `rgba(255,255,255,.83)` | `rgba(0,0,0,.82)` | running text |
+| `--muted` | `rgba(255,255,255,.64)` | `rgba(0,0,0,.64)` | labels, secondary |
+| `--faint` | `rgba(255,255,255,.46)` | `rgba(0,0,0,.5)` | meta, timestamps |
 | `--ok` | `#8fd19e` | `#2f7d43` | merged, added lines |
 | `--danger` | `#f07167` | `#c8423a` | conflict, failed, blocking |
 | `--warn` | `#e0b45c` | `#9a6700` | needs you, partial |
@@ -41,7 +41,7 @@ Terminal palettes, duck poses and the inbox/attention indicators are outside thi
 ## Rules
 
 1. Corners are square: `--radius` everywhere, buttons, inputs and tags included.
-2. No cards. Regions are separated by 1px `--line` hairlines. Grids use `gap: 1px` over a `--line` background. No shadows.
+2. No cards. Regions are separated by 1px `--line` hairlines. Grids use `gap: 1px` over a `--line` background. Depth uses root-defined hairline, selected-control and floating-menu shadows; no page-local shadow values.
 3. Colour carries meaning or isn't used. Amber means waiting on the owner, red means conflict, failure or blocking, green means merged or added. Greys are neutral and never tinted.
 4. Duck yellow appears only on the Live dot and the logo.
 5. Labels: `--mono`, 11px, 500, uppercase, letter-spacing .08em, `--muted`.
@@ -51,7 +51,7 @@ Terminal palettes, duck poses and the inbox/attention indicators are outside thi
 9. Selection: tabs and nav get a 1px `--fg` underline. A selected row gets `--raise` and a 2px `--fg` left edge.
 10. Lists are rows divided by `--line-soft`, with meta right-aligned in `--mono` `--faint`.
 11. Focus: 1px `--fg` outline, 2px offset.
-12. One icon set at one stroke width, or no icons. No emoji as UI.
+12. One icon set at one stroke width, or no icons. Keep the existing ducks; use consistent authored line icons for session navigation, with accessible names and labels on hover or keyboard focus.
 
 ## Migration audit on 2026-11-27 (before consolidation)
 
@@ -70,7 +70,7 @@ Two names collide: `--bg` and `--muted` exist in both vocabularies. Mono lab's m
 
 ## Guard
 
-Add a test that fails when any `web/src/**/*.css` other than `theme.css` contains a hex colour, `rgb(`/`rgba(`, a non-zero `border-radius` or a `box-shadow` that isn't `none`, with a short allowlist for terminal palettes and ducks. Without it, the next page brings its own palette again.
+Add a test that fails when any `web/src/**/*.css` other than `theme.css` contains a hex colour, `rgb(`/`rgba(`, a non-zero `border-radius` or a `box-shadow` that is neither `none` nor one of the approved root shadow tokens, with a short allowlist for terminal palettes and ducks. Without it, the next page brings its own palette again.
 
 
 ## Implementation notes
@@ -78,5 +78,11 @@ Add a test that fails when any `web/src/**/*.css` other than `theme.css` contain
 - Legacy names resolve to the shared tokens; Home uses the canonical names directly. Review v2 compatibility aliases (`--m-soft` and `--m-bad` included) are provided at the root for its separately owned PR. Its local definitions must be removed when integrated.
 - Circular status dots and loading indicators use `--radius-round`; UI corners use `--radius`. Pinned names retain the owner-approved condensed stack through `--ui-condensed`.
 - Code syntax, PDF paper, chart series, session status and attention colors have named tokens at the root. These convey content or state and are not separate page palettes.
-- The muted-alpha audit covered text, borders, SVG fills and status dots. Popovers and reading surfaces stay opaque. Meaningful selection/focus rings are borders or outlines, not shadows.
+- The muted-alpha audit covered text, borders, SVG fills and status dots. Popovers and reading surfaces stay opaque. Meaningful selection/focus rings remain borders or outlines; depth shadows supplement them.
 - Optional native Glass remains a separate accepted change. Its surface overrides must update the shared tokens during integration; do not reintroduce a page-local palette.
+
+## Owner refinement, 2026-11-28
+
+The owner approved the symbols-and-depth preview, then explicitly removed the green hue: black, white and greys supply depth; color is reserved for meaning. The current Home screenshot is the reference for compact structure, thin dividers and restrained status color. Keep its layout; do not add tinted widget backgrounds or decorative gradients.
+
+Sessions use 19px icons in 40×34px controls for Terminal, Messages, Timeline, Inbox, Code explorer, Artifacts, PRs and Flows. Accessible names retain unread counts; tooltip labels work on hover and focus, dismiss with Escape, and stay outside the clipped terminal pane. Neutral gradients and canonical shadows distinguish navigation, selections and floating menus. Terminal palettes and the separately accepted Glass effect remain independent.

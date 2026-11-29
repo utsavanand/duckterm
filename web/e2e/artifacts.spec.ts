@@ -31,7 +31,7 @@ test("registered artifacts persist, preview safely, refresh, download, and prese
     await expect(page.locator(".rd-terminal-slot:visible .xterm-rows")).toContainText("ARTIFACT_DRAFT_NOT_SUBMITTED");
     await page.getByRole("button", { name: "Artifacts", exact: true }).click();
     await expect(page.getByText("No matching artifacts.")).toBeVisible();
-    const tabs = await page.locator(".rd-view-toggle button").allTextContents();
+    const tabs = await page.locator(".rd-view-toggle button").evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label") || button.textContent || ""));
     expect(tabs.indexOf("Artifacts")).toBe(tabs.findIndex((text) => text.startsWith("Inbox")) + 2);
     await register(join(cwd, "release-review.md"), "Release review", "# Ready for the next release\n\nSaved locally.\n\n- Verified restore\n- Preserved terminal drafts");
     await page.getByRole("button", { name: "Refresh", exact: true }).click();

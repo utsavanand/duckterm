@@ -16,7 +16,7 @@ function violations(source: string): string[] {
   if (/#[\da-f]{3,8}\b|\brgba?\(/i.test(css)) problems.push("local color");
   for (const match of css.matchAll(/(?:^|[;{])\s*(border(?:-(?:top|bottom)-(?:left|right))?-radius|box-shadow)\s*:\s*([^;}]+)/g)) {
     const value = match[2].trim();
-    if (match[1] === "box-shadow" ? value !== "none" : !/^(?:0|var\(--radius(?:-round)?\))$/.test(value)) problems.push(match[1]);
+    if (match[1] === "box-shadow" ? !/^(?:none|var\(--shadow-(?:hairline|lift|selected|floating)\))$/.test(value) : !/^(?:0|var\(--radius(?:-round)?\))$/.test(value)) problems.push(match[1]);
   }
   if (/@font-face/.test(css)) problems.push("local font face");
   return problems;
@@ -26,9 +26,11 @@ describe("shared visual vocabulary", () => {
   it("rejects local palettes and shapes, including minified CSS", () => {
     expect(violations(".x{color:#abc;border-radius:3px;box-shadow:0 0 3px black}")).toEqual(["local color", "border-radius", "box-shadow"]);
     expect(violations(".x{color:rgba(0,0,0,.5);border-top-left-radius:4px}")).toEqual(["local color", "border-top-left-radius"]);
+    expect(violations(".x{box-shadow:var(--shadow-selected)}")).toEqual([]);
+    expect(violations(".x{box-shadow:var(--anything)}")).toEqual(["box-shadow"]);
     expect(violations("/* #abcdef */ .x{color:var(--fg);border-radius:var(--radius);box-shadow:none}")).toEqual([]);
   });
-  it("keeps page CSS free of palettes, rounded corners, shadows and font faces", () => {
+  it("keeps page CSS free of palettes, rounded corners, local shadows and font faces", () => {
     const errors = styles(root).filter(path => path !== join(root, "theme.css"))
       .flatMap(path => violations(readFileSync(path, "utf8")).map(issue => `${relative(root, path)}: ${issue}`));
     expect(errors).toEqual([]);

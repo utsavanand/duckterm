@@ -3,15 +3,25 @@
 @font-face { font-family:"Geist Mono"; src:url("./fonts/GeistMono-Variable.woff2") format("woff2"); font-weight:100 900; font-display:swap }
 :root {
   color-scheme: light;
+  /* Owner-approved neutral depth. Color remains semantic, never a surface tint. */
+  --depth-top: rgba(255,255,255,.82);
+  --depth-bottom: rgba(0,0,0,.035);
+  --button-light: rgba(255,255,255,.055);
+  --icon-muted: #666;
+  --shadow-hairline: inset 0 1px rgba(255,255,255,.9);
+  --shadow-lift: 0 2px 5px rgba(0,0,0,.09);
+  --shadow-selected: inset 0 1px rgba(255,255,255,.9), 0 2px 5px rgba(0,0,0,.09);
+  --shadow-floating: 0 10px 28px rgba(0,0,0,.14);
+
   font-size: calc(16px * var(--ui-scale, 1));
   --bg: #fafafa;
   --panel: #f2f2f2;
-  --raise: #ebebeb;
+  --raise: #e8e8e8;
   --line: rgba(0,0,0,.12);
   --line-soft: rgba(0,0,0,.07);
-  --fg: #111111;
-  --body: rgba(0,0,0,.74);
-  --muted: rgba(0,0,0,.58);
+  --fg: #171717;
+  --body: rgba(0,0,0,.82);
+  --muted: rgba(0,0,0,.64);
   --faint: rgba(0,0,0,.5);
   --ok: #2f7d43;
   --danger: #c8423a;
@@ -78,15 +88,23 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --depth-top: rgba(255,255,255,.035);
+  --depth-bottom: rgba(0,0,0,.07);
+  --icon-muted: #a5a5a5;
+  --shadow-hairline: inset 0 1px rgba(255,255,255,.085);
+  --shadow-lift: 0 2px 5px rgba(0,0,0,.22);
+  --shadow-selected: inset 0 1px rgba(255,255,255,.085), 0 2px 5px rgba(0,0,0,.22);
+  --shadow-floating: 0 10px 28px rgba(0,0,0,.38);
+
   --bg: #0e0e0e;
-  --panel: #141415;
-  --raise: #1b1b1c;
+  --panel: #191919;
+  --raise: #262626;
   --line: rgba(255,255,255,.12);
   --line-soft: rgba(255,255,255,.07);
-  --fg: #f4f4f4;
-  --body: rgba(255,255,255,.74);
-  --muted: rgba(255,255,255,.56);
-  --faint: rgba(255,255,255,.34);
+  --fg: #ededed;
+  --body: rgba(255,255,255,.83);
+  --muted: rgba(255,255,255,.64);
+  --faint: rgba(255,255,255,.46);
   --ok: #8fd19e;
   --danger: #f07167;
   --warn: #e0b45c;
