@@ -1,6 +1,7 @@
 import DuckyCore
 import SwiftUI
 import UIKit
+import UserNotifications
 
 @main
 @MainActor
@@ -8,6 +9,7 @@ struct DuckyApp: App {
     @StateObject private var model: SessionModel
     @StateObject private var account: AccountModel
     @Environment(\.scenePhase) private var scene
+    @UIApplicationDelegateAdaptor(PushDelegate.self) private var push
 
     init() {
         #if DEBUG
@@ -53,7 +55,22 @@ struct DuckyApp: App {
                 .preferredColorScheme(.dark)
                 .task {
                     account.restore()
+                    PushDelegate.onToken = { token in
+                        #if DEBUG
+                        let environment = "development"
+                        #else
+                        let environment = "production"
+                        #endif
+                        Task { await account.registerPush(deviceToken: token, environment: environment) }
+                    }
                     await model.restore()
+                    await PushDelegate.register(asking: false)
+                }
+                .onChange(of: model.phase) { phase in
+                    // Asked once the Mac has allowed this phone through the account, the first
+                    // moment a push could arrive; QR pairings have no account to push through.
+                    guard phase == .live, model.host?.accountLogin != nil, account.session != nil else { return }
+                    Task { await PushDelegate.register(asking: true) }
                 }
                 .onOpenURL { url in
                     // Sign-in callbacks belong to the web sheet that started them, never to pairing.
@@ -72,6 +89,37 @@ struct DuckyApp: App {
                     else { model.enterBackground() }
                 }
         }
+    }
+}
+
+/// APNs registration and how a push behaves while Ducky is open.
+final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    @MainActor static var onToken: ((Data) -> Void)?
+
+    /// Registers for pushes when allowed; `asking` shows iOS's permission prompt if it never has.
+    @MainActor static func register(asking: Bool) async {
+        let center = UNUserNotificationCenter.current()
+        var status = await center.notificationSettings().authorizationStatus
+        if status == .notDetermined && asking {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+            status = await center.notificationSettings().authorizationStatus
+        }
+        guard status == .authorized else { return }
+        UIApplication.shared.registerForRemoteNotifications()
+    }
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        Task { @MainActor in Self.onToken?(token) }
+    }
+    // Open, Ducky already shows the agent live; a banner on top would only repeat it.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([])
     }
 }
 
@@ -259,6 +307,7 @@ private final class AccountUIFixtureCloud: AccountTransport {
     func redeem(code: String, verifier: String, name: String) async throws -> AccountSession { throw AccountError.github }
     func macs(token: String) async throws -> [AccountMac] { [AccountUIFixture.studio, AccountUIFixture.air] }
     func ticket(hostID: String, token: String) async throws -> String { throw AccountError.service }
+    func registerPush(deviceToken: String, environment: String, token: String) async throws {}
     func signOut(token: String) async throws {}
 }
 

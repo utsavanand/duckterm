@@ -41,6 +41,7 @@
 				"INFOPLIST_FILE" = "App/Info.plist";
 				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
 				"PRODUCT_BUNDLE_IDENTIFIER" = "com.rubberduckhq.ducky";
+				"CODE_SIGN_ENTITLEMENTS" = "App/Ducky-Release.entitlements";
 				"CODE_SIGN_STYLE" = "Automatic";
 				"SWIFT_EMIT_LOC_STRINGS" = "YES";
 				"ENABLE_PREVIEWS" = "YES";
@@ -165,6 +166,7 @@
 				"INFOPLIST_FILE" = "App/Info.plist";
 				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
 				"PRODUCT_BUNDLE_IDENTIFIER" = "com.rubberduckhq.ducky";
+				"CODE_SIGN_ENTITLEMENTS" = "App/Ducky.entitlements";
 				"CODE_SIGN_STYLE" = "Automatic";
 				"SWIFT_EMIT_LOC_STRINGS" = "YES";
 				"ENABLE_PREVIEWS" = "YES";

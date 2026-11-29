@@ -17,6 +17,7 @@ final class FakeCloud: AccountTransport {
     var ticketsFor: [String] = []
     var signOuts = 0
     var signOutError: Error?
+    var pushes: [(deviceToken: String, environment: String, token: String)] = []
     func redeem(code: String, verifier: String, name: String) async throws -> AccountSession {
         redeemed = (code, verifier, name)
         return signedIn
@@ -28,6 +29,9 @@ final class FakeCloud: AccountTransport {
     func ticket(hostID: String, token: String) async throws -> String {
         ticketsFor.append(hostID)
         return issuedTicket
+    }
+    func registerPush(deviceToken: String, environment: String, token: String) async throws {
+        pushes.append((deviceToken, environment, token))
     }
     func signOut(token: String) async throws {
         signOuts += 1
@@ -156,7 +160,7 @@ final class AccountTests: XCTestCase {
         XCTAssertTrue(cloud.ticketsFor.isEmpty)
     }
 
-    func testAnUnreachableMacSaysItNeedsTheSameNetworkAndSavesNothing() async throws {
+    func testAnUnreachableMacSaysToCheckItAndSavesNothing() async throws {
         let (account, devices) = models(claimError: URLError(.cannotConnectToHost))
         try await signIn(account)
         XCTAssertEqual(account.error, "Can’t reach Studio Mac. Check that it’s awake and DuckTerm is open.")
@@ -194,6 +198,20 @@ final class AccountTests: XCTestCase {
         XCTAssertEqual(account.phase, .signedOut)
         XCTAssertNil(accountStore.saved)
         XCTAssertEqual(account.error, AccountError.signedOut.errorDescription)
+    }
+
+    func testPushRegistrationSendsTheHexTokenOnlyWhileSignedIn() async {
+        let (account, _) = models()
+        account.restore()
+        await account.registerPush(deviceToken: Data([0x0a, 0xff]), environment: "production")
+        XCTAssertTrue(cloud.pushes.isEmpty, "Signed out: nothing to attach the token to")
+        accountStore.saved = signedIn
+        account.restore()
+        await account.registerPush(deviceToken: Data([0x0a, 0xff]), environment: "development")
+        await account.registerPush(deviceToken: Data([0x0a, 0xff]), environment: "staging")
+        XCTAssertEqual(cloud.pushes.map(\.deviceToken), ["0aff"])
+        XCTAssertEqual(cloud.pushes.map(\.environment), ["development"])
+        XCTAssertEqual(cloud.pushes.map(\.token), [signedIn.sessionToken])
     }
 
     func testSignOutForgetsTheSessionEvenWhenTheServiceIsUnreachable() async {

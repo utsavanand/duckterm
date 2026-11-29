@@ -1,4 +1,4 @@
-"""SQLite storage for accounts, signed-in devices and registered Macs.
+"""SQLite storage for accounts, signed-in devices, registered Macs and push tokens.
 
 Session tokens and one-time sign-in codes are stored only as SHA-256 hashes.
 """
@@ -42,6 +42,15 @@ CREATE TABLE IF NOT EXISTS macs (
     url TEXT NOT NULL,
     ticket_secret BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS push_tokens (
+    device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+    token TEXT NOT NULL,
+    environment TEXT NOT NULL CHECK (environment IN ('development', 'production'))
+);
+-- One phone install has one APNs token; when it signs in again as a new device,
+-- the newest registration wins so the phone isn't pushed twice.
+DELETE FROM push_tokens WHERE rowid NOT IN (SELECT MAX(rowid) FROM push_tokens GROUP BY token);
+CREATE UNIQUE INDEX IF NOT EXISTS push_tokens_token ON push_tokens (token);
 CREATE TABLE IF NOT EXISTS sign_ins (
     state TEXT PRIMARY KEY,
     challenge TEXT NOT NULL,
@@ -183,6 +192,33 @@ class Store:
             "SELECT host_id FROM macs WHERE device_id = ?", (device_id,)
         ).fetchone()
         return dict(row) if row else None
+
+    def set_push_token(self, device_id: str, token: str, environment: str) -> None:
+        self.db.execute(
+            "DELETE FROM push_tokens WHERE token = ? AND device_id != ?", (token, device_id)
+        )
+        self.db.execute(
+            "INSERT INTO push_tokens (device_id, token, environment) VALUES (?, ?, ?)"
+            " ON CONFLICT (device_id) DO UPDATE SET"
+            " token = excluded.token, environment = excluded.environment",
+            (device_id, token, environment),
+        )
+
+    def push_tokens(self, account_id: str, phone_ids: list[str]) -> list[dict[str, Any]]:
+        """Push tokens of the named phones, only those on this account."""
+        marks = ",".join("?" * len(phone_ids))
+        rows = self.db.execute(
+            "SELECT p.device_id, p.token, p.environment FROM push_tokens p"
+            " JOIN devices d ON d.id = p.device_id"
+            f" WHERE d.account_id = ? AND d.kind = 'phone' AND d.id IN ({marks})",
+            (account_id, *phone_ids),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def forget_push_token(self, device_id: str, token: str) -> None:
+        self.db.execute(
+            "DELETE FROM push_tokens WHERE device_id = ? AND token = ?", (device_id, token)
+        )
 
     def ticket_secret(self, account_id: str, host_id: str) -> bytes | None:
         row = self.db.execute(

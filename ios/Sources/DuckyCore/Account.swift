@@ -122,11 +122,12 @@ public enum AccountError: LocalizedError, Equatable {
     }
 }
 
-/// The four sign-in service routes the phone uses; AccountClient is the real one.
+/// The sign-in service routes the phone uses; AccountClient is the real one.
 public protocol AccountTransport: AnyObject {
     func redeem(code: String, verifier: String, name: String) async throws -> AccountSession
     func macs(token: String) async throws -> [AccountMac]
     func ticket(hostID: String, token: String) async throws -> String
+    func registerPush(deviceToken: String, environment: String, token: String) async throws
     func signOut(token: String) async throws
 }
 
@@ -154,6 +155,10 @@ public final class AccountClient: AccountTransport {
         struct Issued: Decodable { let ticket: String }
         let issued: Issued = try await call("POST", "/v1/tickets", body: ["host_id": hostID], token: token)
         return issued.ticket
+    }
+    public func registerPush(deviceToken: String, environment: String, token: String) async throws {
+        struct Registered: Decodable { let registered: Bool }
+        let _: Registered = try await call("PUT", "/v1/push", body: ["token": deviceToken, "environment": environment], token: token)
     }
     public func signOut(token: String) async throws {
         struct Removed: Decodable { let removed: Bool }
@@ -323,6 +328,16 @@ public final class AccountModel: ObservableObject {
         if macs == nil { await loadMacs(name: name) }
         guard let mac = macs?.first(where: { $0.hostID == refused.hostID }) else { return }
         await ask(mac, name: name)
+    }
+
+    /// Where the Mac's "an agent needs you" pushes reach this iPhone. The service keeps
+    /// the APNs token only while this phone stays signed in; iOS hands one over each launch.
+    /// `environment` is APNs' sandbox ("development") for Xcode builds, "production" otherwise.
+    public func registerPush(deviceToken: Data, environment: String) async {
+        guard let session, let transport, ["development", "production"].contains(environment) else { return }
+        let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+        // A missed registration only costs pushes until the next launch registers again.
+        try? await transport.registerPush(deviceToken: hex, environment: environment, token: session.sessionToken)
     }
 
     /// Signs this iPhone out of the account. A Mac it already pairs with keeps working until removed there.
