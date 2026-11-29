@@ -190,7 +190,8 @@ class AccountService:
         if not BASE64URL.fullmatch(challenge) or len(challenge) != 43:
             raise Refused(400, "invalid_challenge")
         state = secrets.token_urlsafe(32)
-        self.store.start_sign_in(state, challenge)
+        if not self.store.start_sign_in(state, challenge):
+            raise Refused(409, "challenge_in_use")
         redirect = self.github.authorize_url(self.public_url + "/v1/auth/github/callback", state)
         return 302, {}, {"Location": redirect}
 
@@ -236,12 +237,14 @@ class AccountService:
             if not BASE64URL.fullmatch(challenge) or len(challenge) != 43:
                 raise Refused(400, "invalid_challenge")
             state = secrets.token_urlsafe(32)
-            self.store.start_sign_in(state, challenge)
+            if not self.store.start_sign_in(state, challenge):
+                raise Refused(409, "challenge_in_use")
             return 302, {}, {"Location": apple.authorize_url(redirect_uri, state)}
         if (method, path) == ("GET", "/v1/auth/apple/callback"):
             code, state = query.get("code", ""), query.get("state", "")
             failed = _page("Sign-in didn’t finish", "Go back to DuckTerm and try again.")
-            if not code or not state or len(code) > 512:
+            # A dead state never reaches Apple, so it creates no account.
+            if not code or not state or len(code) > 512 or not self.store.sign_in_open(state):
                 return 200, failed, PAGE_HEADERS
             try:
                 user = await asyncio.to_thread(apple.redeem, code, apple.services_id, redirect_uri)

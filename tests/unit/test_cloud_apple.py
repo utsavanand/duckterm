@@ -253,3 +253,59 @@ def test_deleting_the_account_removes_every_device_and_revokes_apples_grants(app
     again = apple_phone(service)
     assert again["account_id"] != phone["account_id"]
     assert call(service, "GET", "/v1/macs", token=again["session_token"])[1] == {"macs": []}
+
+
+PHASE_4_SCHEMA = """
+CREATE TABLE accounts (id TEXT PRIMARY KEY, github_id INTEGER NOT NULL UNIQUE,
+    login TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE devices (id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('mac', 'phone')), name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL);
+CREATE TABLE sign_ins (state TEXT PRIMARY KEY, challenge TEXT NOT NULL, code_hash TEXT UNIQUE,
+    account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
+INSERT INTO accounts VALUES ('acct', 7, 'octo', 1);
+INSERT INTO devices VALUES ('dev', 'acct', 'mac', 'Studio Mac', 'hash', 1, 4000000000);
+INSERT INTO sign_ins VALUES ('s1', 'same', NULL, NULL, 4000000000);
+INSERT INTO sign_ins VALUES ('s2', 'same', NULL, NULL, 4000000000);
+"""
+
+
+def test_a_github_only_database_gains_apple_accounts_and_keeps_its_devices(tmp_path):
+    import sqlite3
+
+    from duckterm.cloud.store import Store
+
+    path = tmp_path / "accounts.sqlite"
+    old = sqlite3.connect(path)
+    old.executescript(PHASE_4_SCHEMA)
+    old.close()
+    store = Store(path)
+    try:
+        assert store.account(7, "octo") == "acct"
+        assert [row["name"] for row in store.devices("acct")] == ["Studio Mac"]
+        apple_id = store.apple_account("001.owner", BUNDLE, "r1")
+        assert store.login(apple_id) == APPLE_LOGIN
+        # The rebuilt table still cascades: removing the account removes its device.
+        store.remove_account("acct")
+        assert store.devices("acct") == []
+        assert store.db.execute("SELECT COUNT(*) FROM sign_ins").fetchone()[0] == 1
+    finally:
+        store.close()
+    # Opening it again finds nothing left to migrate.
+    Store(path).close()
+
+
+def test_a_live_challenge_starts_one_sign_in_and_a_dead_state_never_reaches_apple(apple_cloud):
+    service, _ = apple_cloud
+    challenge = challenge_for(secrets.token_urlsafe(48))
+    assert call(service, "GET", "/v1/auth/apple/start?challenge=" + challenge)[0] == 302
+    # Someone who learned the Mac's challenge can't start a sign-in the Mac would collect.
+    assert call(service, "GET", "/v1/auth/apple/start?challenge=" + challenge)[:2] == (
+        409,
+        {"error": "challenge_in_use"},
+    )
+    service.apple.codes["web-code"] = ("001.owner", SERVICES)
+    status, page, _ = call(service, "GET", "/v1/auth/apple/callback?code=web-code&state=gone")
+    assert "didn’t finish" in page and "web-code" in service.apple.codes
+    assert service.store.db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0
