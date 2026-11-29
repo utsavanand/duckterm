@@ -1,3 +1,34 @@
+## 2026-11-29 — Probe the cache with the real reader
+
+#566's tests replaced the whole reader with a stub, so they never saw what a
+real read does when GitHub fails: it returned an empty pull list, and that
+replaced a good copy. A branch asked for on a cache hit was never recorded,
+and a read that threw past the ceiling reached the caller (main-qa-2). Security
+found the default branch no longer filtered against origin's heads. Test a
+cache through its real reader with each provider failing in turn. Keep what
+failed from the last copy, and refresh what didn't: keeping the whole copy
+would freeze a repository with no GitHub token at its first read.
+
+## 2026-11-28 — A cache needs a ceiling and a memory
+
+#566 served a repository's last copy at once and refreshed it behind the page.
+It had no maximum age, so after hours idle a review opened against an
+origin/main that hadn't been fetched, showing commits that had already merged.
+And whichever caller set off a refresh decided which branches it fetched, so
+review tabs (which ask for none) stopped the PR list's branches being fetched
+(release-dev). A stale-while-revalidate cache needs an age past which it waits,
+and the refresh must carry what every caller needed, not only the latest one.
+
+## 2026-11-28 — A cache that expires makes every visit a first visit
+
+Opening a pull request for review read the repository's GitHub pulls and
+fetched from origin before showing anything, about 3 s. The page sends its
+first requests in parallel, each found the cache empty and read again (9.5 s
+on the owner's server), and the copy expired after 60 s, so opening any PR a
+minute later paid it all again (owner: "once a pr loads once it should not have
+to load again"). Reads now run once per repository, and an old copy is served
+at once while a thread refreshes it.
+
 ## 2026-11-29 — Close the class at the page, not the route at the parser
 
 Model text reached the page through mermaid, which puts a diagram into the
