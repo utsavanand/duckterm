@@ -1,8 +1,12 @@
-## 2026-11-29 — Neutral gradients still create an unwanted raised sidebar
+## 2026-11-29 — Compact sidebars need stable click targets
+
+Making the sidebar narrower exposed hover actions that covered workspace names or moved the session below the pointer. Reserve a stable action row instead of changing header height on hover. Check normal workspace and session clicks after resizing, in addition to screenshots.
 
 ## 2026-11-29 — Match component density, not just the palette
 
 A neutral palette did not make Sessions or AGENTS.md match Home: legacy heading sizes, control borders and padding remained oversized. Use Home’s actual typography and spacing in the components, verify populated desktop renders, and retain adjustable interface sizes. Mock approval is not native acceptance.
+
+## 2026-11-29 — Neutral gradients still create an unwanted raised sidebar
 
 Removing hue did not fix the rejected 3D treatment: grayscale gradients, inset highlights and selected-control shadows still made the sidebar look beveled. Follow the approved Home reference with flat shared surfaces, hairline boundaries, plain grey row selection and underlined tabs. Validate computed backgrounds and shadows in populated dark/light screens, not just whether palette channels are neutral. Keep symbol labels and keyboard behavior independent from surface styling.
 
