@@ -1,13 +1,17 @@
 """The GitHub issues trigger: which open issues should start a run.
 
 Polled by the server (spec: every 2 minutes; a webhook needs a public
-endpoint). An issue starts a run once. The first poll after a flow is put on
-autopilot, or after its labels or issue repository change, only records what
-is already there, so turning a flow on never starts runs for old issues.
+endpoint). An issue starts a run once. The first poll of an issue repository
+only records what is already there, so turning a flow on never starts runs for
+old issues. The record is kept per issue repository, so moving the autopilot
+to another repository and back does not start the first one's issues again.
+Changing the labels or the issue repository keeps it; the person editing
+chooses whether open issues that now match should run (`waiting`, `relabel`).
 
-Only people with write access start runs: with labels, whoever added the
-matching label; without labels, the issue's author. Issues that fail that
-check are looked at again next time, so a maintainer can label one later.
+Only people with write access to both the issue and the code repository start
+runs: with labels, whoever added the matching label; without labels, the
+issue's author. Issues that fail that check are looked at again next time, so
+a maintainer can label one later.
 """
 
 import json
@@ -43,16 +47,24 @@ def api(token: str) -> Get:
 
 
 def poll(
-    get: Get, repo: str, labels: list[str], seen_path: Path, limit: int
+    get: Get,
+    repo: str,
+    labels: list[str],
+    seen_path: Path,
+    limit: int,
+    code_repo: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Up to `limit` issues that should start a run now, each recorded as
-    started. The rest wait for a later poll."""
-    state = _read(seen_path)
+    """Up to `limit` issues in repo that should start a run now, each
+    recorded as started. The rest wait for a later poll. code_repo is where
+    the run pushes, when the issues live elsewhere."""
+    records = _records(seen_path, repo)
     found = _open_issues(get, repo, labels)
-    if state.get("labels") != labels or state.get("repo", repo) != repo:
-        _write(seen_path, {"repo": repo, "labels": labels, "started": sorted(found)})
+    record = records.get(repo.lower())
+    if record is None:
+        records[repo.lower()] = {"labels": labels, "started": sorted(found)}
+        _write(seen_path, {"repos": records})
         return []
-    started = set(state.get("started") or [])
+    started = set(record.get("started") or [])
     ready: list[dict[str, Any]] = []
     for number, issue in sorted(found.items()):
         if len(ready) >= limit:
@@ -60,12 +72,83 @@ def poll(
         if number in started:
             continue
         who = _starter(get, repo, issue, labels)
-        if who and _can_write(get, repo, who):
+        if who and all(_can_write(get, r, who) for r in {repo, code_repo or repo}):
             ready.append(_summary(issue, who))
             started.add(number)
-    if ready:
-        _write(seen_path, {"repo": repo, "labels": labels, "started": sorted(started)})
+    if ready or record.get("labels") != labels:
+        records[repo.lower()] = {**record, "labels": labels, "started": sorted(started)}
+        _write(seen_path, {"repos": records})
     return ready
+
+
+def waiting(get: Get, repo: str, labels: list[str], seen_path: Path) -> list[int]:
+    """Open issues in repo with any of labels that have not started a run:
+    what watching them would pick up, before the labeller check."""
+    started = set((_records(seen_path, repo).get(repo.lower()) or {}).get("started") or [])
+    return sorted(set(_open_issues(get, repo, labels)) - started)
+
+
+def relabel(seen_path: Path, repo: str, labels: list[str], skip: list[int], answer: str) -> None:
+    """Record a change of labels or issue repository. Issues already started
+    stay started; those in skip are marked started too, so only issues
+    labelled from now on run. answer is what the person chose, kept for the
+    record."""
+    records = _records(seen_path, repo)
+    started = set((records.get(repo.lower()) or {}).get("started") or [])
+    records[repo.lower()] = {
+        "labels": labels,
+        "started": sorted(started | set(skip)),
+        "on_change": answer,
+    }
+    _write(seen_path, {"repos": records})
+
+
+def _records(seen_path: Path, repo: str) -> dict[str, dict[str, Any]]:
+    """Each issue repository's record, keyed by its lowercased name: GitHub
+    names are case-insensitive, so Acme/Reports and acme/reports are one
+    repository. Files from before per-repository records hold one, for
+    `repo` in the file or, older still, for the repository being polled."""
+    data = _read(seen_path)
+    if "repos" in data:
+        found = dict(data["repos"])
+    elif data:
+        found = {str(data.get("repo") or repo): {k: v for k, v in data.items() if k != "repo"}}
+    else:
+        return {}
+    records: dict[str, dict[str, Any]] = {}
+    for name, record in found.items():
+        same = records.get(name.lower())
+        if same is not None:  # written under two spellings before keys were lowercased
+            record = {
+                **record,
+                "started": sorted(
+                    set(same.get("started") or []) | set(record.get("started") or [])
+                ),
+            }
+        records[name.lower()] = record
+    return records
+
+
+def check_access(get: Get, repo: str, issue_repo: str) -> None:
+    """Raises ValueError unless the token can push to repo and to issue_repo,
+    so a setup that cannot work is refused when it is saved."""
+    code = get(f"/repos/{repo}")
+    if not code:
+        raise ValueError(f"The GitHub token can't reach {repo}")
+    if not (code.get("permissions") or {}).get("push"):
+        raise ValueError(f"The GitHub token can't push to {repo}")
+    if issue_repo != repo:
+        issues = get(f"/repos/{issue_repo}")
+        if not issues:
+            raise ValueError(f"The GitHub token can't reach {issue_repo}")
+        # who labelled an issue is checked through the collaborators API,
+        # which needs push access to the issue repository too
+        if not (issues.get("permissions") or {}).get("push"):
+            raise ValueError(f"The GitHub token can't push to {issue_repo}")
+    # push on the repository does not imply reading its issues: a fine-grained
+    # token can have Contents without Issues, and then nothing would ever start
+    if not isinstance(get(f"/repos/{issue_repo}/issues?state=open&per_page=1"), list):
+        raise ValueError(f"The GitHub token can't read the issues in {issue_repo}")
 
 
 def issue(get: Get, repo: str, number: int) -> dict[str, Any]:
