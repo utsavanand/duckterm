@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import { diagramSourceSafe, diagramSvgSafe } from "./render";
+
+describe("diagrams in model text load nothing remote (security on #509)", () => {
+  it("renders the diagrams the review writes", () => {
+    expect(diagramSourceSafe('graph LR\n  n0["readinessRows"]\n  n2["Boards.tsx"] --> n0')).toBe(true);
+    expect(diagramSourceSafe("graph LR\n  subgraph web\n    A[ReviewV2] --> B(readiness.ts)\n  end\n  B -->|CI, gate| C{status}")).toBe(true);
+    // Agents break labels with <br>; that alone is not HTML worth refusing.
+    expect(diagramSourceSafe('graph TD\n  A["Gate<br/>passed"] --> B["CI<br>green"]')).toBe(true);
+    expect(diagramSourceSafe('graph TD\n  A["<br><img src=x>"] --> B')).toBe(false);
+  });
+
+  // Security LOW on #509/#557: refusing every < kept ordinary class, state and
+  // sequence diagrams as source.
+  it.each([
+    ["a class inheritance arrow", "classDiagram\n  Animal <|-- Duck\n  Animal <|.. Pond"],
+    ["a class stereotype", "classDiagram\n  class Shape{\n    <<interface>>\n    draw()\n  }"],
+    ["a state choice", "stateDiagram-v2\n  state check <<choice>>\n  [*] --> check\n  check --> ok: x < 3"],
+    ["a two-way flowchart arrow", "graph LR\n  A <--> B\n  C <-- D"],
+    ["a two-way sequence arrow", "sequenceDiagram\n  A <<->> B: sync"],
+  ])("renders %s", (_, source) => {
+    expect(diagramSourceSafe(source)).toBe(true);
+  });
+
+  it.each([
+    ["an init directive", '%%{init: {"themeCSS": ".node span{background-image:url(https://evil.example/a)}"}}%%\ngraph LR\n  A --> B'],
+    ["frontmatter config", '---\nconfig:\n  themeCSS: ".node{background:url(https://evil.example/d)}"\n---\ngraph LR\n  A --> B'],
+    ["a classDef", "graph LR\n  A --> B\n  classDef x background-image:url(https://evil.example/b)"],
+    ["a style line", "graph LR\n  A --> B\n  style A background-image:url(https://evil.example/c)"],
+    ["a linkStyle", "graph LR\n  A --> B\n  linkStyle 0 stroke:red"],
+    // mermaid fetches these while rendering, before the SVG can be checked.
+    ["an <img srcset> label", "graph LR\n  A[\"<img srcset='https://evil.example/k 1x'>\"] --> B"],
+    ["an <img src> label", "graph LR\n  A[\"<img src='https://evil.example/l'>\"] --> B"],
+    ["an entity-coded label", "graph LR\n  A[\"#lt;img src='https://evil.example/m'#gt;\"] --> B"],
+    ["an HTML-entity label", "graph LR\n  A[\"&lt;img src='https://evil.example/n'&gt;\"] --> B"],
+    ["a node image", 'graph LR\n  A@{ img: "https://evil.example/o", h: 60 } --> B'],
+    ["a click link", 'graph LR\n  A --> B\n  click A "https://evil.example/p"'],
+    ["a class diagram HTML label", "classDiagram\n  class A[\"<img srcset='https://evil.example/q 1x'>\"]"],
+    ["a closing tag", "graph LR\n  A[\"</text><img src='https://evil.example/x'>\"] --> B"],
+    ["an HTML comment", "graph LR\n  A[\"<!-- x -->\"] --> B"],
+    ["a tag hidden behind a stereotype", "classDiagram\n  class A{\n    <<interface>><img src='https://evil.example/y'>\n  }"],
+  ])("keeps a diagram with %s as source", (_, source) => {
+    expect(diagramSourceSafe(source)).toBe(false);
+  });
+
+  // Shaped like mermaid 12.2's flowchart output: namespaces, marker refs, its own CSS.
+  const real = '<svg id="rdr-1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><style>#rdr-1{font-family:"trebuchet ms",verdana,arial,sans-serif;}</style>'
+    + '<path marker-end="url(#rdr-1_flowchart-v2-pointEnd)" style="fill:none;"/></svg>';
+  it("accepts mermaid's own markup", () => {
+    expect(diagramSvgSafe(real)).toBe(true);
+  });
+
+  it.each([
+    ["a CSS url", real.replace("</style>", ".node{background:url(https://evil.example/e)}</style>")],
+    ["an @import", real.replace("</style>", '@import "https://evil.example/f";</style>')],
+    ["an image-set", real.replace("</style>", ".n{background:image-set('x.png' 1x)}</style>")],
+    ["a CSS escape in a style block", real.replace("</style>", ".n{background:u\\72l(//evil.example/g)}</style>")],
+    ["a CSS escape in a style attribute", real.replace('style="fill:none;"', 'style="background:u\\72l(//evil.example/h)"')],
+    ["an outside href", real.replace("</svg>", '<image href="https://evil.example/i"/></svg>')],
+    ["an outside xlink:href", real.replace("</svg>", '<use xlink:href="//evil.example/j#x"/></svg>')],
+    ["an uppercase URL()", real.replace('style="fill:none;"', 'style="fill:URL(https://evil.example/r)"')],
+    ["an entity-coded url(", real.replace('style="fill:none;"', 'style="fill:url&#40;https://evil.example/s)"')],
+    ["a url() in a presentation attribute", real.replace('style="fill:none;"', 'fill="url(https://evil.example/t)"')],
+    ["an HTML label with <img srcset>", real.replace("</svg>", '<foreignObject><div xmlns="http://www.w3.org/1999/xhtml"><img srcset="https://evil.example/u 1x"/></div></foreignObject></svg>')],
+    ["a <video poster>", real.replace("</svg>", '<foreignObject><video xmlns="http://www.w3.org/1999/xhtml" poster="https://evil.example/v"/></foreignObject></svg>')],
+    ["a <table background>", real.replace("</svg>", '<foreignObject><table xmlns="http://www.w3.org/1999/xhtml" background="https://evil.example/w"/></foreignObject></svg>')],
+    ["an <image>", real.replace("</svg>", '<image width="1" height="1"/></svg>')],
+    ["an event handler", real.replace('style="fill:none;"', 'onload="fetch(1)"')],
+    ["markup that does not parse", "<svg><g></svg>"],
+  ])("refuses an SVG with %s", (_, svg) => {
+    expect(diagramSvgSafe(svg)).toBe(false);
+  });
+});
