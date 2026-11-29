@@ -17,9 +17,9 @@ from duckterm.persistence.history import HistoryStore
 from duckterm.runtimes.claude_code import project_slug
 
 
-async def prepare(server, target="claude-code", model="", key="a"):
+async def prepare(server, target="claude-code", model="", key="a", selection=None):
     """The proof the switch dialog obtains before it may request a switch."""
-    body = {
+    body: dict = {
         "request_key": "prepare-" + target,
         "binding": {
             "session_key": key,
@@ -30,6 +30,8 @@ async def prepare(server, target="claude-code", model="", key="a"):
             },
         },
     }
+    if selection is not None:
+        body["selection"] = selection
     view = await server.memory_preparation.start(key, body)
     await server.memory_preparation.tasks[view["preparation_id"]]
     view = server.memory_preparation.status(key, view["preparation_id"])
@@ -636,5 +638,42 @@ def test_cancelled_partial_launch_drains_owned_supervisor(rig, monkeypatch):
             await task
         assert completed == ["final output"]
         assert "a" not in orchestrator._supervisors
+
+    asyncio.run(run())
+
+
+def test_switch_after_preparation_summarized_unprocessed_records(rig, monkeypatch):
+    """The dialog sends the checkpoint plan's selection when records are unprocessed.
+    That preparation stores a capture with a memory hash; the switch used to compare
+    it with a plain capture and refuse every such switch as changed sources."""
+    from duckterm import checkpoint_plan
+
+    server, _, _, calls = rig
+
+    async def launch(**kwargs):
+        await hook(
+            server,
+            event_type="SessionStart",
+            runtime="claude-code",
+            session_id="new-native-id",
+            launch_generation=kwargs["env"]["DUCKTERM_HARNESS_GENERATION"],
+        )
+        return "a"
+
+    monkeypatch.setattr(server.orchestrator, "launch", launch)
+
+    async def run():
+        plan = await checkpoint_plan.preview(server, "a")
+        assert plan["pending_records"] > 0
+        selection = {"plan": plan["selection_plan"], "records": plan["default_records"]}
+        proof = await prepare(server, "claude-code", "", selection=selection)
+        await server.restarts.request(
+            "a", "", "claude-code", memory=proof, interrupt=True, request_key="switch"
+        )
+        await drain(server)
+        state = server.restarts.read("a")
+        assert state["status"] == "completed", state
+        assert calls == [("stop", "a")]
+        assert server.history.session_id_for("a") == "new-native-id"
 
     asyncio.run(run())

@@ -1,3 +1,15 @@
+## 2026-11-28 — Every harness switch that had to summarize first was refused
+
+Preparing a switch with unprocessed records goes through the checkpoint freeze,
+which stamps a memory_hash on the stored capture. The final check compared that
+capture with a plain one, which never has the field, so the switch always
+failed as "Handoff sources changed". Tests prepared without a record selection,
+so they took the path with no stamp. The app sends a selection whenever records
+are pending, so it took the stamped path. Earlier probes stopped at "ready" and
+never ran the switch itself. The bug showed only when a real conversation went
+all the way to Codex. Test with the request the app actually sends, and run a
+flow to its last step.
+
 ## 2026-11-28 — Transparent HTML over an opaque window still looks opaque
 
 The initial Glass review checked WebKit alpha but missed the native material's
