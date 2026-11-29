@@ -99,6 +99,8 @@ for(const theme of ['dark','light']) for(const width of [1440,900]) {
     expect((await page.locator('.rd-context-pane').boundingBox())!.width).toBe(36);
     await page.getByRole('button',{name:'Show Context panel'}).click();
    }
+   await page.mouse.move(1,999);
+   expect((await page.locator('.rd-group-head').first().boundingBox())!.height).toBeLessThan(65);
    await shot('sessions');
    await page.getByRole('button',{name:'Settings',exact:true}).click();
    await expect(page.getByRole('region',{name:'Settings',exact:true})).toBeVisible();

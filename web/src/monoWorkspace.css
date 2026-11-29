@@ -177,3 +177,7 @@
 .rd-workspace-panes .rd-group-head { flex-wrap:wrap; gap:6px; }
 .rd-workspace-panes .rd-group-name { flex:1 0 120px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rd-workspace-panes .rd-side-collapsed > .rd-panel-head { padding:6px 4px; justify-content:center; }
+/* A stable action row prevents hover from moving names or session targets. */
+.rd-workspace-panes .rd-workspace-actions { display:flex; flex:1 0 100%; align-items:center; justify-content:flex-end; gap:4px; min-width:0; flex-wrap:wrap; }
+.rd-workspace-panes .rd-workspace-actions > button { display:inline-flex; align-items:center; justify-content:center; opacity:1; color:var(--muted); min-width:22px; height:22px; padding:2px; margin:0; }
+.rd-workspace-panes .rd-workspace-actions > button:hover { color:var(--fg); background:var(--panel); }
