@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -27,7 +28,7 @@ from duckterm.mobile.conversation import (
     conversation_available,
     read_conversation,
 )
-from duckterm.mobile.grants import Denied, Grants
+from duckterm.mobile.grants import ClaimGone, Denied, Grants
 from duckterm.mobile.message_store import MessageError
 from duckterm.mobile.messages import Messages
 from duckterm.mobile.snapshot import snapshot
@@ -197,8 +198,11 @@ class Bridge:
                 request = json.loads(body)
                 if (
                     not isinstance(request, dict)
-                    or set(request) != {"ticket", "token", "commit"}
-                    or not all(isinstance(value, str) for value in request.values())
+                    or set(request) - {"retry"} != {"ticket", "token", "commit"}
+                    or request.get("retry", True) is not True
+                    or not all(
+                        isinstance(request[key], str) for key in ("ticket", "token", "commit")
+                    )
                     or not HEX64.fullmatch(request["commit"])
                 ):
                     raise ValueError("Expected account ticket, device credential and commitment")
@@ -206,7 +210,13 @@ class Bridge:
                 if _spent(self.account_claims, 20):
                     return 429, {"error": "Too many pairing attempts; try again shortly"}
                 return 202, await asyncio.to_thread(
-                    self.grants.claim_account, request["token"], claims, request["commit"]
+                    functools.partial(
+                        self.grants.claim_account,
+                        request["token"],
+                        claims,
+                        request["commit"],
+                        retry="retry" in request,
+                    )
                 )
             if method == "POST" and target == "/v1/pair/account/reveal":
                 if not self.server.edition.includes("ducky_remote"):
@@ -390,6 +400,8 @@ class Bridge:
             return exc.status, {"error": exc.reason}
         except TimeoutError:
             return 503, {"error": "Ducky access temporarily unavailable"}
+        except ClaimGone as exc:
+            return 410, {"error": str(exc)}
         except Denied as exc:
             return 403, {"error": str(exc)}
         except (ValueError, TypeError):

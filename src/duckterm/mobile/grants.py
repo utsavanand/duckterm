@@ -33,6 +33,10 @@ class Denied(ValueError):
     pass
 
 
+class ClaimGone(Denied):
+    """A retried account claim whose entry expired or was struck; ask again from scratch."""
+
+
 def digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -327,9 +331,13 @@ class Grants:
         claims: dict[str, Any],
         commit: str,
         *,
+        retry: bool = False,
         now: int | None = None,
     ) -> dict[str, Any]:
         """A phone that proved it is on this Mac's account waits here for the owner.
+
+        `retry` comes from a phone that already has this Mac's nonce: if its entry
+        is gone it gets ClaimGone instead of a new, unrevealed claim (a strike).
 
         The ticket only proves the account; the owner still approves on the Mac,
         comparing the code with the one the phone shows. The code exists only
@@ -360,6 +368,8 @@ class Grants:
                         "host_id": state["host_id"],
                         **({"mac_nonce": device["mac_nonce"]} if device.get("mac_nonce") else {}),
                     }
+            if retry:
+                raise ClaimGone("This request expired; ask the Mac again")
             if len(state["claim_strikes"]) >= STRIKES_PER_DAY:
                 raise Denied("Account pairing is paused after unfinished requests; try tomorrow")
             # One unrevealed claim at a time: a real phone reveals at once, and a burst
