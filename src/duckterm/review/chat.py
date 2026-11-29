@@ -51,9 +51,10 @@ def transcript(target: Target) -> list[dict[str, Any]]:
 
 def _append(target: Target, entry: dict[str, Any]) -> None:
     with store._lock:
+        state = store.load(target.directory, FILE)
         messages = transcript(target)
         messages.append(entry)
-        store.save(target.directory, FILE, {"messages": messages[-200:]})
+        store.save(target.directory, FILE, {**state, "messages": messages[-200:]})
 
 
 def _file_text(target: Target, path: str) -> str | None:
@@ -191,13 +192,39 @@ def draft_review(target: Target) -> str:
     return "\n".join(lines).strip()
 
 
-def record_sent(target: Target, card: str, session: str, message_id: str) -> None:
+def record_sent(
+    target: Target,
+    card: str,
+    *,
+    to: str,
+    text: str,
+    row: str | None = None,
+    session: str | None = None,
+    message_id: str | None = None,
+    url: str | None = None,
+) -> dict[str, Any]:
+    """A fix request sent from the review, kept with the chat so the readiness
+    row and the chat log still show it after a reload or a regenerate. `to` is
+    "inbox" (the authoring session) or "github" (a PR comment)."""
+    record = {
+        "head": target.head_sha,
+        "card": card,
+        "row": row,
+        "to": to,
+        "session": session,
+        "message_id": message_id,
+        "url": url,
+        "text": text[:4000],
+        "at": int(time.time()),
+    }
     with store._lock:
-        state = store.load(target.directory, cards.FILE)
-        entry = (state.get("cards") or {}).get(card)
-        if not entry:
-            return
-        entry.setdefault("sent", []).append(
-            {"session": session, "message_id": message_id, "at": int(time.time())}
-        )
-        store.save(target.directory, cards.FILE, state)
+        state = store.load(target.directory, FILE)
+        records = [r for r in state.get("sent") or [] if isinstance(r, dict)]
+        store.save(target.directory, FILE, {**state, "sent": [*records, record][-200:]})
+    return record
+
+
+def sent(target: Target) -> list[dict[str, Any]]:
+    """Fix requests sent for this head; a new head starts with none."""
+    records = store.load(target.directory, FILE).get("sent")
+    return [r for r in records or [] if isinstance(r, dict) and r.get("head") == target.head_sha]

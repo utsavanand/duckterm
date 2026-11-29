@@ -8,7 +8,7 @@ import pytest
 
 from duckterm.core.session_api import APIError
 from duckterm.llm import backend
-from duckterm.review import cards, chat, lists, store, workspace
+from duckterm.review import cards, chat, lists, workspace
 
 NO_SIGNING = ["-c", "tag.gpgsign=false", "-c", "commit.gpgsign=false"]
 
@@ -425,11 +425,6 @@ def test_draft_review_groups_open_questions_by_kind(
     assert body.startswith(f"Review of duckterm/feature at {target.head_sha[:7]} from DuckTerm.")
     assert "**Not shown in the diff**\n- Where are the tests? (src/duckterm/server.py)" in body
     assert "**Needs a hand test**\n- Run it" in body
-    chat.record_sent(target, "questions", "s1", "m1")
-    saved = store.load(target.directory, cards.FILE)
-    assert saved["cards"]["questions"]["sent"] == [
-        {**saved["cards"]["questions"]["sent"][0], "session": "s1", "message_id": "m1"}
-    ]
 
 
 def test_planted_trailer_and_truthy_matcher_are_caught(
