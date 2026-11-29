@@ -64,6 +64,8 @@ export function OracleChat({
   const [approving, setApproving] = useState<Extract<OracleAction, { kind: "approve" }>["pr"] | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  // Aborted on leaving Oracle, so a question still waiting for its answer stops.
+  const leaving = useRef<AbortController | null>(null);
 
   // Grow with the text up to the CSS max-height, then scroll.
   useEffect(() => {
@@ -75,12 +77,16 @@ export function OracleChat({
 
   useEffect(() => {
     let stale = false;
+    const left = (leaving.current = new AbortController());
     api
       .oracleChat()
       .then((r) => { if (!stale) setLog(r.messages); })
       .catch((e: Error) => { if (!stale) setError(`Could not load the conversation: ${e.message}`); })
       .finally(() => { if (!stale) setLoaded(true); });
-    return () => { stale = true; };
+    return () => {
+      stale = true;
+      left.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -204,8 +210,9 @@ export function OracleChat({
     setError("");
     try {
       if (!messaging) {
-        const r = await api.fleetAsk(question);
-        setLog((l) => [...l, r.exchange]);
+        const r = await api.fleetAsk(question, undefined, undefined, leaving.current?.signal);
+        // A late answer may already be in the log from another refresh.
+        setLog((l) => (l.some((x) => x.at === r.exchange.at && x.q === r.exchange.q) ? l : [...l, r.exchange]));
         return;
       }
       const r = await api.fleetAsk(question, undefined, requestKey());

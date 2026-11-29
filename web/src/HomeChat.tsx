@@ -36,10 +36,13 @@ export function HomeChat({ sessions, onOpenTerminal }: { sessions: ChatSession[]
   // The session the owner picked from the @ list. Names repeat across folders
   // and may hold spaces, so a pick is held by key, never looked up by name.
   const [picked, setPicked] = useState<ChatSession | null>(null);
+  // Aborted on leaving Home, so a question still waiting for its answer stops.
+  const leaving = useRef<AbortController | null>(null);
   useEffect(() => {
     let stale = false;
+    const left = leaving.current = new AbortController();
     api.oracleChat().then(r => { if (!stale) setLog(r.messages); }, (e: Error) => { if (!stale) setError(`Could not load the conversation: ${e.message}`); });
-    return () => { stale = true; };
+    return () => { stale = true; left.abort(); };
   }, []);
   useEffect(() => { const el = logRef.current; if (el) el.scrollTop = el.scrollHeight; }, [log, pending, error]);
   // "/" jumps to the chat, unless the owner is typing somewhere (a terminal is a
@@ -93,8 +96,9 @@ export function HomeChat({ sessions, onOpenTerminal }: { sessions: ChatSession[]
         const { exchange } = await api.messageSession(to.key, body, "inbox", requestKey(), question);
         if (exchange) setLog(l => [...l, exchange]);
       } else {
-        const r = await api.fleetAsk(question);
-        setLog(l => [...l, r.exchange]);
+        const r = await api.fleetAsk(question, undefined, undefined, leaving.current?.signal);
+        // A late answer may already be in the log from the reply poll.
+        setLog(l => l.some(x => x.at === r.exchange.at && x.q === r.exchange.q) ? l : [...l, r.exchange]);
       }
     } catch (e) { setError(`${to ? `Could not send to ${to.name}` : "DuckTerm could not answer"}: ${(e as Error).message}`); setQ(question); }
     finally { setPending(null); }

@@ -577,6 +577,7 @@ export interface KitEntry {
 export interface KitWorkspace { name: string; repositories: string[] }
 export interface KitCatalog { kits: KitEntry[]; workspaces: KitWorkspace[]; harnesses: string[]; harnesses_present: Record<string, boolean> }
 
+const ASK_DROPPED_MS = 50_000;
 const ASK_WAIT_MS = 240_000;
 const ASK_POLL_MS = 5_000;
 
@@ -729,7 +730,7 @@ export const api = {
     post<{ exchange: OracleExchange }>(`/folders/${encodeURIComponent(folder)}/dispatch`, request),
   folderChat: (folder: string) => artifactRequest<{ messages: OracleExchange[] }>(`/folders/${encodeURIComponent(folder)}/chat`),
   // Only a request with a request key can come back as a message plan.
-  fleetAsk: (async (question: string, folder?: string, requestKey?: string) => {
+  fleetAsk: (async (question: string, folder?: string, requestKey?: string, signal?: AbortSignal) => {
     const sent = Date.now();
     try {
       return await post<FleetAnswer | { plan: FolderMessagePlan }>(
@@ -740,18 +741,25 @@ export const api = {
       // The Mac app's web view drops a request that has had no reply for 60 s
       // ("Load failed"), but a deep answer can take up to the server's 180 s
       // model limit, and the server still saves it to the Oracle chat. So a
-      // dropped fleet question waits for its exchange there.
-      if (!(e instanceof TypeError) || folder !== undefined) throw e;
+      // plain fleet question dropped that late waits for its exchange there;
+      // an earlier network failure is the server being down. A routed
+      // question (request key) can come back as a plan, which is not saved.
+      const dropped = e instanceof TypeError && Date.now() - sent >= ASK_DROPPED_MS;
+      if (!dropped || folder !== undefined || requestKey !== undefined) throw e;
       while (Date.now() - sent < ASK_WAIT_MS) {
-        await new Promise(resolve => setTimeout(resolve, ASK_POLL_MS));
-        const saved = await get<{ messages: OracleExchange[] }>("/oracle/chat").catch(() => null);
-        const exchange = saved?.messages.find(x => x.q === question && x.at >= sent && !x.key);
+        await new Promise<void>((resolve, reject) => {
+          signal?.throwIfAborted();
+          const timer = setTimeout(resolve, ASK_POLL_MS);
+          signal?.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+        });
+        const { messages } = await get<{ messages: OracleExchange[] }>("/oracle/chat", undefined, { signal });
+        const exchange = messages.find(x => x.q === question && x.at >= sent && !x.key);
         if (exchange) return { answer: exchange.a, exchange, sessions: [] };
       }
       throw e;
     }
   }) as {
-    (question: string): Promise<FleetAnswer>;
+    (question: string, folder?: undefined, requestKey?: undefined, signal?: AbortSignal): Promise<FleetAnswer>;
     (question: string, folder: undefined, requestKey: string): Promise<OracleRouted>;
     (question: string, folder: string, requestKey?: string): Promise<FleetAnswer | { plan: FolderMessagePlan }>;
   },

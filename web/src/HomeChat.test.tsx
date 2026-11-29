@@ -91,3 +91,15 @@ it("renders a hostile title in a saved answer without fetching or styling", asyn
   expect(view.container.querySelector(".rd-home-a img")).toBeNull();
   expect(view.container.querySelector(".rd-home-a style")).toBeNull();
 });
+
+// #574: a dropped question's answer can reach the log through another
+// refresh before the ask returns it.
+it("shows a late answer once when the log already has it", async () => {
+  const late = { q: "What is ongoing?", a: "The 0.4.226 release is in progress.", at: 70_000 };
+  vi.mocked(api.oracleChat).mockResolvedValue({ messages: [late] });
+  vi.mocked(api.fleetAsk).mockResolvedValue({ answer: late.a, exchange: late, sessions: [] });
+  const { type, send } = await chat();
+  type("What is ongoing?");
+  await send();
+  expect(screen.getAllByText("The 0.4.226 release is in progress.")).toHaveLength(1);
+});
