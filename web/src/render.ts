@@ -85,5 +85,60 @@ export function modelHtml(md: string): string {
   return DOMPurify.sanitize(marked.parse(md, { async: false }) as string, {
     ALLOWED_TAGS: MODEL_TAGS,
     ALLOWED_ATTR: MODEL_ATTRS,
+    ALLOW_DATA_ATTR: false,
   });
 }
+
+// Diagrams in model and agent text (review cards, transcripts) can carry a
+// prompt injection. mermaid.render() puts the diagram into the live page to
+// measure it, so anything that fetches has fetched before the SVG can be
+// checked (security on #509). The decision is made on the source: no styling
+// (init directives, frontmatter, classDef, style, linkStyle copy CSS with url()
+// into the SVG), no HTML in labels (a tag start: < before a letter, /, ! or ?;
+// or mermaid's #name; and &name; entity codes for it), no node images or icons
+// (@{ … }) and no click links. Arrows and stereotypes are not tags: A <|-- B,
+// A <--> B, <<interface>> and <<choice>> render. <br> alone is kept: agents use
+// it for line breaks, and with HTML labels off mermaid draws it as one. A
+// refused diagram stays as readable source.
+const UNSAFE_SOURCE = /%%\{|^\s*---|^\s*(classDef|style|linkStyle|click)\s|<[a-z/!?]|@\{|[#&]#?\w+;/im;
+export function diagramSourceSafe(source: string): boolean {
+  return !UNSAFE_SOURCE.test(source.replace(/<br\s*\/?>|<<\w+>>/gi, ""));
+}
+
+// The rendered SVG is checked again before it goes into the page: only
+// drawing elements (no foreignObject, so no HTML, and no image), no event
+// handlers, hrefs only to the SVG's own #ids, url() only to #ids in any
+// attribute or <style>, and no @import, image-set or CSS escapes.
+const SVG_ELEMENTS = new Set([
+  "svg", "g", "defs", "style", "title", "desc", "marker", "symbol", "use", "clipPath", "mask",
+  "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan", "textPath",
+  "linearGradient", "radialGradient", "stop", "filter", "feDropShadow", "feGaussianBlur", "feOffset",
+  "feFlood", "feComposite", "feMerge", "feMergeNode", "feBlend", "feColorMatrix",
+]);
+const URL_REF = /url\(\s*(['"]?)\s*([^'")\s]*)/gi;
+function cssSafe(css: string): boolean {
+  if (/@import|image-set|\\/i.test(css)) return false;
+  return [...css.matchAll(URL_REF)].every(match => match[2].startsWith("#"));
+}
+export function diagramSvgSafe(svg: string): boolean {
+  const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+  if (doc.getElementsByTagName("parsererror").length || doc.documentElement.localName !== "svg") return false;
+  return [doc.documentElement, ...doc.documentElement.querySelectorAll("*")].every(el =>
+    SVG_ELEMENTS.has(el.localName)
+    && (el.localName !== "style" || cssSafe(el.textContent ?? ""))
+    && [...el.attributes].every(a =>
+      !a.localName.toLowerCase().startsWith("on")
+      && (a.localName.toLowerCase() !== "href" || a.value.trim().startsWith("#"))
+      && cssSafe(a.value)));
+}
+
+// Mermaid settings for every diagram: labels as SVG text, not HTML, and the
+// config keys diagram text may not set (the ones copied into CSS, and these).
+export const MERMAID_SAFE = {
+  securityLevel: "strict" as const,
+  htmlLabels: false,
+  suppressErrorRendering: true,
+  flowchart: { htmlLabels: false },
+  class: { htmlLabels: false },
+  secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "themeCSS", "themeVariables", "fontFamily", "htmlLabels", "flowchart", "class", "suppressErrorRendering"],
+};
