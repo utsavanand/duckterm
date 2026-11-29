@@ -232,6 +232,11 @@ def answer(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError("What this gate shows changed since you read it; read it again")
             if gate["too_large"] and choice == "approve":
                 raise ValueError("The spec is too large to review here, so it can't be approved")
+            if gate["changed"]:
+                raise ValueError(
+                    "The spec was rewritten after the run asked, so it can't be answered; "
+                    "cancel the run or rerun it from the spec"
+                )
         # Only the owner reaches this API today; `by` is where a person's
         # name goes once runs are shared (people-and-projects spec).
         meta.setdefault("answers", []).append(
@@ -661,6 +666,10 @@ def _deliver(root: Path) -> None:
         entry = store.get(meta["autopilot"])
     except KeyError:
         entry = {}
+    if entry.get("repo") != meta["repo"]:
+        # the autopilot now points at another repository: its rules and
+        # auto-merge were set for that one, so this merge asks
+        entry = {}
     hits = delivery.path_hits(files, entry.get("rules") or {})
     spec_class = classification(project, receipt, step="spec")
     diff_class = classification(project, receipt, step="security")
@@ -860,18 +869,23 @@ def auto_merge_approve(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any
         signed = approvals.verify(payload, body.get("signature"))
     except approvals.ApprovalError as exc:
         raise ValueError(str(exc)) from None
-    entry = store.get(autopilot_id)
-    expected = (autopilot_id, "auto-merge", entry["repo"], _setup_digest(entry), "autopilot")
-    if (fields["release"], fields["pr"], fields["github"], fields["head"], fields["folder"]) != (
-        expected
+    if (fields["release"], fields["pr"], fields["folder"]) != (
+        autopilot_id,
+        "auto-merge",
+        "autopilot",
     ):
         raise ValueError("That approval was for another setup; approve again")
     if not signed:
         raise ValueError("The signature does not match this Mac's Touch ID key")
-    if int(entry.get("shadow_done") or 0) < store.SHADOW_RUNS:
-        raise ValueError("Auto-merge is not earned yet")
-    store.set_shadow(autopilot_id, int(entry["shadow_done"]), mode="on")
-    return store.get(autopilot_id)
+
+    def refuse(entry: dict[str, Any]) -> str | None:
+        if (fields["github"], fields["head"]) != (entry["repo"], _setup_digest(entry)):
+            return "That approval was for another setup; approve again"
+        if int(entry.get("shadow_done") or 0) < store.SHADOW_RUNS:
+            return "Auto-merge is not earned yet"
+        return None
+
+    return store.turn_on_auto_merge(autopilot_id, refuse)
 
 
 def _setup_digest(entry: dict[str, Any]) -> str:
@@ -1025,9 +1039,11 @@ def changes(project: Path, base: str) -> dict[str, Any] | None:
     """The run's change against the commit it started from: each file's line
     counts and the patch, cut at DIFF_CAP bytes."""
     try:
-        numstat, _ = _git_capped(project, DIFF_CAP, "--numstat", base)
+        # -z: without it git quotes a path with non-ASCII, a quote, a tab or a
+        # backslash ("migrations/0042_\303\251.py"), and the risk checks miss it
+        numstat, _ = _git_capped(project, DIFF_CAP, "--numstat", "-z", base)
         files = []
-        for line in numstat.splitlines():
+        for line in filter(None, numstat.split("\0")):
             added, removed, path = line.split("\t", 2)
             binary = added == "-"
             files.append(
@@ -1228,6 +1244,9 @@ def pending_gate(root: Path, receipt: dict[str, Any] | None = None) -> dict[str,
         # reads, not only the part shown here.
         "shown_sha256": hashlib.sha256(data).hexdigest(),
         "too_large": len(data) > SPEC_CAP,
+        # rewritten since the run asked: the runner would refuse any answer
+        "changed": len(data) <= SPEC_CAP
+        and hashlib.sha256(data).hexdigest() != g.get("shown_sha256"),
         "why": str(policy[-1].get("reason") or "") if policy else "",
         "asked_at": int(g.get("asked_at") or 0) * 1000,
     }

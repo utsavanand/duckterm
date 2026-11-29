@@ -221,7 +221,8 @@ def _tick_issues(get: github_watch.Get, entry: dict[str, Any]) -> None:
         runs.start(entry, "github-issue", item)
     if labels:
         still = github_watch.labelled(get, store.issue_repo(entry), labels)
-        runs.cancel_unlabelled(entry["id"], still)
+        if still is not None:
+            runs.cancel_unlabelled(entry["id"], still)
 
 
 def _tick_ci(get: github_watch.Get, token: str, entry: dict[str, Any]) -> None:
