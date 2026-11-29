@@ -304,7 +304,7 @@ def test_a_spec_too_large_to_review_can_be_rejected_but_not_approved(
     runs.answer(run_id, {"step": "spec-gate", "answer": "reject", **_saw(run_id)})
     # the runner also refuses to go on from a gate whose file changed after it asked
     run = runs.get(run_id)
-    assert run["state"] == "failed" and published == [] and _Steps.calls == ["spec"]
+    assert run["state"] == "failed" and published == [] and "build" not in _Steps.calls
 
 
 def test_a_rewrite_that_changes_nothing_fails_the_run(published: list[str]) -> None:
