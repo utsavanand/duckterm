@@ -35,6 +35,10 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     ["an HTML-entity label", "graph LR\n  A[\"&lt;img src='https://evil.example/n'&gt;\"] --> B"],
     ["a node image", 'graph LR\n  A@{ img: "https://evil.example/o", h: 60 } --> B'],
     ["a click link", 'graph LR\n  A --> B\n  click A "https://evil.example/p"'],
+    // mermaid starts a new statement after ";", so these aren't at a line start.
+    ["a style after ;", "graph LR; A --> B; style A background-image:url(https://evil.example/aa)"],
+    ["a classDef after ;", "graph LR; A:::x --> B; classDef x background-image:url(https://evil.example/ab)"],
+    ["a click after ;", 'graph LR; A --> B; click A "https://evil.example/ac"'],
     ["a class diagram HTML label", "classDiagram\n  class A[\"<img srcset='https://evil.example/q 1x'>\"]"],
     ["a closing tag", "graph LR\n  A[\"</text><img src='https://evil.example/x'>\"] --> B"],
     ["an HTML comment", "graph LR\n  A[\"<!-- x -->\"] --> B"],

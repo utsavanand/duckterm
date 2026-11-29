@@ -32,7 +32,7 @@ test("patched diagram dependencies render while message HTML stays sanitized", a
             "```mermaid\nstateDiagram-v2\n  state check <<choice>>\n  [*] --> check\n  check --> Done: x < 3\n```",
             // A stereotype named like a tag stays text, so nothing after it is read as CSS.
             "```mermaid\nclassDiagram\n  class Pond{\n    <<style>>\n    @import url(https://render.invalid/stereotype);\n  }\n```",
-            "```mermaid\ngraph LR; A --> B; style A background-image:url(https://render.invalid/inline-style)\n```",
+            "```mermaid\ngraph LR\n  A --> B -->\n```",
           ].join("\n\n"),
         }],
       }],
