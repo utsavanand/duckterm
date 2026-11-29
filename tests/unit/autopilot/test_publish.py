@@ -1,6 +1,7 @@
 """A successful run's branch is pushed from the host and gets a pull
 request; nothing else is pushed, and the token never reaches argv."""
 
+import base64
 import json
 import subprocess
 import urllib.error
@@ -217,11 +218,46 @@ def test_a_run_that_changed_ci_configuration_is_never_pushed(
     assert sent == []
 
 
+def _github(workflows: dict[str, str]) -> Any:
+    """GitHub for o/r, whose main branch holds `workflows` now."""
+
+    def get(path: str) -> Any:
+        listing = "/repos/o/r/contents/.github/workflows"
+        if path == "/repos/o/r":
+            return {"default_branch": "main"}
+        if path == "/repos/o/r/actions/permissions/workflow":
+            return {"default_workflow_permissions": "read"}
+        if path == f"{listing}?ref=main":
+            return [{"name": n} for n in workflows]
+        name = path.removeprefix(f"{listing}/").removesuffix("?ref=main")
+        if name in workflows:
+            return {"content": base64.b64encode(workflows[name].encode()).decode()}
+        return None
+
+    return get
+
+
+def test_a_push_is_refused_when_the_base_branch_gained_a_leaky_workflow_since(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the clone's base commit has no workflows; main has one now, and the
+    # pull request would run with it
+    repo, base = _repo_with_change(tmp_path, "src/fix.py")
+    deploy = "on: create\njobs:\n  d:\n    env:\n      K: ${{ secrets.NPM_TOKEN }}\n"
+    monkeypatch.setattr(runs.github_projects, "local_token", lambda: ("tok", {}))
+    monkeypatch.setattr(runs.github_watch, "api", lambda token: _github({"deploy.yml": deploy}))
+    with pytest.raises(github_push.PushRefused, match="deploy.yml in o/r would run"):
+        runs.check_workflows(repo, {"repo": "o/r"}, base, "tok")
+    monkeypatch.setattr(runs.github_watch, "api", lambda token: _github({}))
+    runs.check_workflows(repo, {"repo": "o/r"}, base, "tok")
+
+
 def test_an_ordinary_push_failure_is_recorded_and_the_run_stays_succeeded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo, base = _repo_with_change(tmp_path, "src/fix.py")
     monkeypatch.setattr(runs.github_projects, "local_token", lambda: ("tok", {}))
+    monkeypatch.setattr(runs.github_watch, "api", lambda token: _github({}))
 
     def fail(*a: Any) -> None:
         raise RuntimeError("push to o/r failed: network")

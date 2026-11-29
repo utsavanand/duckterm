@@ -551,6 +551,27 @@ DEPLOY = (
         ("on:\n  push:\n    branches: &anchor [main]\n    <<: *x\n", True),
         ("on: {push: {branches: [main]}}", True),
         ("on:\n  push: {branches: [main]}\n", True),
+        ("on: &t\n  push:\n", True),
+        ("on:\n  push:\n    branches: *main_only\n", True),
+        # a comment after on: or a trigger hides nothing
+        ("on: push # ci", True),
+        ("on: # yamllint disable-line rule:truthy\n  push:\n", True),
+        ("on: [push, pull_request] # ci", True),
+        ("on:\n  push:\n    branches: [main] # only main\n", False),
+        ("---\non:\n  push:\n", True),
+        ("on:\r\n  push:\r\n    branches: [main]\r\n", False),
+        # every event but a schedule or a manual or reusable call counts
+        ("on: create", True),
+        ("on:\n  merge_group:\n", True),
+        ("on: [pull_request_review]", True),
+        ("on:\n  check_suite:\n    types: [completed]\n", True),
+        ("on:\n  workflow_call:\n  workflow_dispatch:\n", False),
+        # GitHub's patterns: [set], + and ?, and "!" inside branches-ignore
+        ("on:\n  push:\n    branches: ['[a]utopilot/**']\n", True),
+        ("on:\n  push:\n    branches: ['autopilot/2+*']\n", True),
+        ("on:\n  push:\n    branches: ['autopilots?/**']\n", True),
+        ("on:\n  push:\n    branches: ['[b]utopilot/**']\n", False),
+        ("on:\n  push:\n    branches-ignore: ['autopilot/**', '!autopilot/2026*']\n", True),
     ],
 )
 def test_a_workflow_is_read_as_running_for_a_run_unless_its_filters_rule_it_out(
@@ -575,7 +596,19 @@ def test_a_workflow_is_read_as_running_for_a_run_unless_its_filters_rule_it_out(
         ("jobs:\n  t:\n    env:\n      T: ${{ github.token }}\n", True, True),
         ("jobs:\n  t:\n    runs-on: ubuntu-latest\n", True, True),
         ("permissions:\n  contents: read\njobs:\n  t:\n    runs-on: x\n", True, False),
-        ("jobs:\n  t:\n    runs-on: ubuntu-latest  # secrets.X in a comment\n", False, False),
+        # comments are read too: telling one from a `#` inside a run script
+        # needs a YAML parser, and a false alarm only stops a push
+        ("jobs:\n  t:\n    runs-on: ubuntu-latest  # secrets.X in a comment\n", False, True),
+        # a " #" inside a string doesn't end the line's reading
+        ('jobs:\n  t:\n    steps:\n      - run: echo "step #1" ${{ secrets.K }}\n', False, True),
+        # escapes in a double-quoted string are decoded first
+        ('jobs:\n  t:\n    steps:\n      - run: "echo ${{ \\x73ecrets.K }}"\n', False, True),
+        ('jobs:\n  t:\n    steps:\n      - run: "${{ sec\\\n          rets.K }}"\n', False, True),
+        # write access however it is written
+        ("permissions: { contents: write }\njobs: {}\n", False, True),
+        ("permissions:\n  contents: 'write'\njobs: {}\n", False, True),
+        ("perms: &p\n  contents: write\npermissions: *p\njobs: {}\n", False, True),
+        ("permissions: read-all\njobs:\n  t:\n    env:\n      X: ${{ vars.X }}\n", True, False),
     ],
 )
 def test_a_workflow_is_privileged_when_it_holds_a_secret_or_a_token_that_can_write(

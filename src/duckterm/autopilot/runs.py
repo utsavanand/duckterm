@@ -466,8 +466,9 @@ def check_workflows(project: Path, meta: dict[str, Any], base_sha: str, token: s
     secret or a writing token for its branch or pull request (see
     github_ci.privileged_workflows). Setup and the triggers check through
     GitHub; this covers every push, a rerun's and a CI fix's among them, at
-    the commit the branch grew from. The run's own changes are checked first:
-    one that touches a workflow is refused as such."""
+    the commit the branch grew from and at the base branch's head now, whose
+    workflows the pull request runs with. The run's own changes are checked
+    first: one that touches a workflow is refused as such."""
     github_push.check_changes(project, base_sha)
     listed = _git_out(project, "ls-tree", "--name-only", base_sha, ".github/workflows/")
     files: dict[str, str | None] = {}
@@ -479,13 +480,14 @@ def check_workflows(project: Path, meta: dict[str, Any], base_sha: str, token: s
             files[name] = _git_out(project, "show", f"{base_sha}:{path}")
         except subprocess.CalledProcessError:
             files[name] = None
-    if not files:
-        return
     get = github_watch.api(token)
     base = meta.get("base") or str(
         (get(f"/repos/{meta['repo']}") or {}).get("default_branch") or ""
     )
     found = github_ci.privileged_workflows(files, base, github_ci.default_write(get, meta["repo"]))
+    if base:
+        current = github_ci.secret_workflows(get, meta["repo"], base, base)
+        found += [name for name in current if name not in found]
     if found or not base:
         raise github_push.PushRefused(
             f"not pushed: {', '.join(found) or 'the workflows'} in {meta['repo']} would run with "

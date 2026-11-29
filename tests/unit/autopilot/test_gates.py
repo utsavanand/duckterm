@@ -160,9 +160,19 @@ class _NowThread:
         self.target(*self.args)
 
 
+def _no_workflows(path: str) -> Any:
+    """GitHub for a repository whose base branch holds no workflows."""
+    if path.startswith("/repos/o/r/contents/.github/workflows"):
+        return []
+    if path == "/repos/o/r/actions/permissions/workflow":
+        return {"default_workflow_permissions": "read"}
+    return {"default_branch": "main"} if path == "/repos/o/r" else None
+
+
 @pytest.fixture
 def published(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setenv("DUCKTERM_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(runs.github_watch, "api", lambda token: _no_workflows)
     source = tmp_path / "source"
     source.mkdir()
     git = ["git", "-C", str(source), "-c", "commit.gpgsign=false"]
