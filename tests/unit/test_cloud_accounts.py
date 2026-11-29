@@ -160,7 +160,14 @@ def test_a_one_time_code_needs_the_starting_apps_verifier_and_works_once(cloud):
     # A state can't be finished twice.
     _, _, headers = call(service, "GET", f"/v1/auth/github/callback?code=c&state={state}")
     assert parse_qs(urlsplit(headers["Location"]).query) == {"error": ["expired"]}
+    # A spent state stops before GitHub; a live one with a bad code reaches it and fails.
     _, _, headers = call(service, "GET", "/v1/auth/github/callback?code=bad&state=" + state)
+    assert parse_qs(urlsplit(headers["Location"]).query) == {"error": ["expired"]}
+    _, _, headers = call(
+        service, "GET", "/v1/auth/github/start?challenge=" + challenge_for(verifier + "x")
+    )
+    fresh = parse_qs(urlsplit(headers["Location"]).query)["state"][0]
+    _, _, headers = call(service, "GET", "/v1/auth/github/callback?code=bad&state=" + fresh)
     assert parse_qs(urlsplit(headers["Location"]).query) == {"error": ["github_unavailable"]}
     assert call(service, "GET", "/v1/auth/github/start?challenge=short")[0] == 400
 
@@ -472,3 +479,40 @@ def test_silent_tcp_is_capped_and_dropped_before_any_tls_handshake(cloud, tmp_pa
             await listener.wait_closed()
 
     asyncio.run(run())
+
+
+def test_ipv6_clients_share_a_budget_per_64_and_ipv4_per_address():
+    from duckterm.cloud.service import client
+
+    assert client("2001:db8:1:2:aaaa::1") == client("2001:db8:1:2:ffff::9") == "2001:db8:1:2::/64"
+    assert client("2001:db8:1:3::1") != client("2001:db8:1:2::1")
+    assert client("198.51.100.7") == "198.51.100.7"
+    assert client("::ffff:198.51.100.7") == "198.51.100.7"
+
+
+def test_the_rate_table_stops_growing_and_frees_expired_addresses(cloud, monkeypatch):
+    service, _ = cloud
+    monkeypatch.setattr(service_module, "RECENT_KEYS", 3)
+    now = [1000.0]
+    monkeypatch.setattr(service_module.time, "monotonic", lambda: now[0])
+    for peer in ("a", "b", "c"):
+        assert not service.limited(peer, "all", 10)
+    # Full of live windows: a new address is refused rather than stored.
+    assert service.limited("d", "all", 10)
+    assert len(service.recent) == 3
+    # Known addresses keep their own budgets meanwhile.
+    assert not service.limited("a", "all", 10)
+    now[0] += 61
+    assert not service.limited("d", "all", 10)
+    assert set(service.recent) == {("d", "all")}
+
+
+def test_a_dead_github_state_never_reaches_github(cloud):
+    service, github = cloud
+    github.codes["web-code"] = "web-token"
+    github.users["web-token"] = GitHubUser(7, "octo")
+    status, _, headers = call(service, "GET", "/v1/auth/github/callback?code=web-code&state=gone")
+    assert status == 302 and headers["Location"].endswith("error=expired")
+    # GitHub was never asked: no token to revoke, and no account exists.
+    assert github.revoked == []
+    assert service.store.db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0
