@@ -2995,22 +2995,36 @@ class Server:
             )
         return flags
 
-    def _remember_launch(self, key: str, folder: object) -> None:
+    def _remember_launch(self, key: str, folder: object, repo: object = None) -> None:
         """The launcher is the only writer of where a session lives. Kits
         install only there, and the review platform runs git only in launched
-        repositories, so it is recorded in every edition."""
+        repositories, so it is recorded in every edition. `repo` is the main
+        repository when DuckTerm made `folder` as its worktree."""
         if not folder:
             return
         from duckterm.kits import api as kits_api
 
-        # The first launch is the record: a restore relaunches in the folder
-        # the session reports, which may have moved since.
+        # The first launch is the record.
         if kits_api.launch_folder(key) is not None:
             return
         try:
-            kits_api.remember_launch(key, str(folder))
+            kits_api.remember_launch(key, str(folder), str(repo) if repo else None)
         except (OSError, kits_api.KitApiError) as exc:  # never fail a launch over it
             print(f"[duckterm] launch record for {key}: {exc}", file=sys.stderr)
+
+    def _remember_fork(self, parent_key: str, key: str, worktree: object, repo: Path) -> None:
+        """A fork's worktree counts as launched only when its parent was
+        launched in that repository: a hook-only parent's repo_path is
+        whatever its hooks reported (security on #591)."""
+        from duckterm.kits import api as kits_api
+        from duckterm.review import git as review_git
+
+        parent = kits_api.launch_record(parent_key)
+        if parent is None or not worktree:
+            return
+        roots = review_git._roots_of(Path(parent["folder"]), parent.get("repo"))
+        if review_git.launched(repo, list(roots)):
+            self._remember_launch(key, worktree, repo)
 
     def _apply_kit_policies(self, event: dict[str, Any], before: dict[str, Any] | None) -> None:
         """A session started: kits enabled for its workspace (or for all) are
@@ -3177,7 +3191,8 @@ class Server:
                     key, name=name, notes=req.get("notes"), group=req.get("group")
                 )
             launched = self.history.session(key) or {}
-            self._remember_launch(key, launched.get("worktree_path") or repo_path or cwd)
+            made = launched.get("worktree_path")
+            self._remember_launch(key, made or repo_path or cwd, repo_path if made else None)
             await _write_json(writer, 200, {"session_key": key, "opened_in_terminal": False})
             return
 
@@ -3243,7 +3258,7 @@ class Server:
                 "command": command,
             }
         )
-        self._remember_launch(key, run_cwd)
+        self._remember_launch(key, run_cwd, repo_path if worktree_path else None)
         opened = open_in_terminal(
             str(run_cwd),
             argv,
@@ -3308,6 +3323,8 @@ class Server:
             except (GitError, ValueError) as e:
                 await _write_json(writer, 400, {"error": str(e)})
                 return
+            made = (self.history.session(key) or {}).get("worktree_path")
+            self._remember_fork(parent_key, key, made, repo)
             self._inherit_group(parent, key)
             await _write_json(
                 writer,
@@ -3373,7 +3390,7 @@ class Server:
                 "command": shlex.join(argv),
             }
         )
-        self._remember_launch(child_key, str(worktree.path))
+        self._remember_fork(parent_key, child_key, worktree.path, repo)
         opened = open_in_terminal(
             str(worktree.path),
             argv,
@@ -4118,6 +4135,12 @@ class Server:
                 await asyncio.to_thread(tmux.kill_session, tmux.target_for(session_key))
             self._remove_worktree(row)
             deleted = self.history.delete_session(session_key, now=int(time.time() * 1000))
+            if deleted:
+                from duckterm.kits import api as kits_api
+
+                # Its folder no longer counts as launched (security on #591).
+                with contextlib.suppress(OSError):
+                    kits_api.forget_launch(session_key)
             self.approvals.drop_session(session_key)
             self.digests.delete_session(session_key)
             return deleted
@@ -7842,9 +7865,9 @@ class Server:
                 },
             )
             return
-        # DuckTerm relaunches it here: the original launch record stands, or
-        # this folder becomes it.
-        self._remember_launch(str(session["session_key"]), cwd)
+        # No launch record here: the original one stands, and a session that
+        # had none (hook-only) was never launched by DuckTerm, so its reported
+        # folder isn't made a launched repository (security on #591).
         # `--resume` needs the harness's OWN conversation id, not Duckterm's
         # session_key. Resolve it (same as conversation-fork); if there's nothing
         # resumable, restore_command_for falls back to a fresh launch.

@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 from duckterm.helpers import paths
@@ -74,10 +75,13 @@ def _git(
     timeout: float,
     pairs: list[tuple[str, str]],
     protocols: tuple[str, ...] = (),
+    scope: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run git with the given config as GIT_CONFIG_* variables, so a key
-    crafted to contain "=" can't be misparsed as it can with -c."""
-    env = _env()
+    crafted to contain "=" can't be misparsed as it can with -c. `scope`
+    pins the repository _scope checked (GIT_DIR and friends), so git can't
+    find a different one under the same path."""
+    env = _env() | (scope or {})
     env["GIT_CONFIG_COUNT"] = str(len(pairs))
     for i, (key, value) in enumerate(pairs):
         env[f"GIT_CONFIG_KEY_{i}"] = key
@@ -98,11 +102,17 @@ def _git(
         raise ReviewGitError(str(exc)) from exc
 
 
-def _config_pairs(path: str | Path, timeout: float) -> list[tuple[str, str]]:
+def _config_pairs(
+    path: str | Path, timeout: float, pinned: dict[str, str]
+) -> list[tuple[str, str]]:
     """Blanks for the repository's own filters and merge drivers, read with
     one `git config` call (which runs nothing). The owner's are kept."""
     result = _git(
-        path, ["config", "--show-scope", "-z", "--get-regexp", _REPO_DRIVERS.pattern], timeout, []
+        path,
+        ["config", "--show-scope", "-z", "--get-regexp", _REPO_DRIVERS.pattern],
+        timeout,
+        [],
+        scope=pinned,
     )
     # exit 1: nothing matched
     fields = result.stdout.split("\0") if result.returncode == 0 else []
@@ -127,12 +137,77 @@ def _env() -> dict[str, str]:
     return env
 
 
-def run(path: str | Path, *args: str, timeout: float = 15, local_folder: bool = False) -> str:
-    """git in a repository a session may control: none of its programs run
-    and nothing leaves this machine. local_folder lets fetch and ls-remote
-    read another repository on disk."""
-    pairs = _config_pairs(path, timeout) + (_LOCAL_FOLDER if local_folder else [])
-    result = _git(path, list(args), timeout, pairs, ("file",) if local_folder else ())
+_SCOPE_SECONDS = 2.0
+_scopes: dict[str, tuple[float, dict[str, str]]] = {}
+
+
+def scope(path: str | Path, timeout: float = 15) -> dict[str, str]:
+    """The repository git would use at `path`, refused unless its git dir,
+    common dir and work tree are all inside launched repositories. Checking
+    the path alone isn't enough: a .git file ("gitdir: /elsewhere") or a
+    nested repository inside a launched folder leads git somewhere else
+    (security on #591). The answer is the environment that pins git to those
+    three directories, kept for _SCOPE_SECONDS: a review page makes dozens of
+    calls, and a pinned call can't wander even if .git changes meanwhile."""
+    key = str(path)
+    now = time.monotonic()
+    cached = _scopes.get(key)
+    if cached and now - cached[0] < _SCOPE_SECONDS:
+        return cached[1]
+    roots = launched_roots()
+    refused = ReviewGitError("Review runs git only in repositories DuckTerm launched sessions in")
+    if not launched(path, roots):
+        raise refused
+    probe = _git(
+        path,
+        [
+            "rev-parse",
+            "--path-format=absolute",
+            "--absolute-git-dir",
+            "--git-common-dir",
+            "--show-toplevel",
+        ],
+        timeout,
+        [],
+    )
+    found = probe.stdout.splitlines() if probe.returncode == 0 else []
+    if len(found) != 3:
+        raise refused
+    # Being under a launched folder isn't enough: a repository nested inside
+    # one is under it too. The work tree must be a launched checkout itself,
+    # its common dir that checkout's or the main repository's .git, and its
+    # git dir that, or one of the main repository's worktrees.
+    gitdir, common, top = (Path(p).resolve() for p in found)
+    exact = set(roots)
+    if not (
+        top in exact
+        and common.parent in exact
+        and common.name == ".git"
+        and (gitdir == common or gitdir.parent == common / "worktrees")
+    ):
+        raise refused
+    pinned = {"GIT_DIR": found[0], "GIT_COMMON_DIR": found[1], "GIT_WORK_TREE": found[2]}
+    _scopes[key] = (now, pinned)
+    return pinned
+
+
+def run(
+    path: str | Path,
+    *args: str,
+    timeout: float = 15,
+    local_folder: bool = False,
+    launched_only: bool = True,
+) -> str:
+    """git in a repository a session may control: only a launched one (see
+    scope), none of its programs run and nothing leaves this machine.
+    local_folder lets fetch and ls-remote read another repository on disk.
+    launched_only=False is for callers outside review that pick their own
+    folders: the worktree manager (the owner's chosen repository, before any
+    launch record), spotlight, checkpoints and the MetaHarness page's
+    repository list. They run with no repository programs, as before."""
+    pinned = scope(path, timeout) if launched_only else {}
+    pairs = _config_pairs(path, timeout, pinned) + (_LOCAL_FOLDER if local_folder else [])
+    result = _git(path, list(args), timeout, pairs, ("file",) if local_folder else (), scope=pinned)
     if result.returncode:
         raise ReviewGitError(result.stderr.strip() or f"git {args[0]} failed")
     return result.stdout
@@ -148,14 +223,21 @@ def launched_roots() -> list[Path]:
     from duckterm.kits import api as kits_api
 
     home = Path.home().resolve()
-    roots = {root for folder in kits_api.launch_folders() for root in _roots_of(Path(folder))}
+    roots = {
+        root
+        for record in kits_api.launch_records()
+        for root in _roots_of(Path(record["folder"]), record.get("repo"))
+    }
     return [r for r in roots if not (r == home or home.is_relative_to(r))]
 
 
-def _roots_of(folder: Path) -> tuple[Path, ...]:
-    """The launch folder, its checkout root and its main repository, read
-    from .git on disk: no git runs, so nothing a repository's config names
-    can, and no call outlasts a caller's deadline."""
+def _roots_of(folder: Path, repo: str | None = None) -> tuple[Path, ...]:
+    """The launch folder, its checkout root and its main repository. No git
+    runs, so nothing a repository's config names can, and no call outlasts a
+    caller's deadline. For a worktree DuckTerm made, the main repository is
+    the one the launcher recorded. Older records have none, so it is read
+    from .git → gitdir → commondir, which the agent can rewrite, and kept only
+    when the main repository lists this worktree back (security on #591)."""
     try:
         folder = folder.resolve()
         top = next((d for d in (folder, *folder.parents) if (d / ".git").exists()), None)
@@ -164,15 +246,18 @@ def _roots_of(folder: Path) -> tuple[Path, ...]:
         dot = top / ".git"
         if dot.is_dir():
             return (folder, top)
-        # A worktree: ".git" names its git dir, whose "commondir" leads to the
-        # main repository's .git.
+        if repo:
+            return (folder, top, Path(repo).resolve())
         text = dot.read_text(errors="replace").strip()
         if not text.startswith("gitdir:"):
             return (folder, top)
         gitdir = (top / text[len("gitdir:") :].strip()).resolve()
         common = (gitdir / (gitdir / "commondir").read_text().strip()).resolve()
+        back = (gitdir / "gitdir").read_text().strip()
     except OSError:
         return ()
+    if gitdir.parent != common / "worktrees" or Path(back).resolve() != dot.resolve():
+        return (folder, top)
     return (folder, top, common.parent)
 
 
@@ -195,9 +280,15 @@ def is_repo(path: str | Path) -> bool:
         return False
 
 
-def repo_root(path: str | Path) -> str:
+def repo_root(path: str | Path, launched_only: bool = True) -> str:
     """The main repository of a worktree (or the repository itself)."""
-    common = run(path, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    common = run(
+        path,
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+        launched_only=launched_only,
+    ).strip()
     return str(Path(common).resolve().parent)
 
 
@@ -289,11 +380,13 @@ def conflicts(repo: str | Path, base: str, head: str) -> bool | None:
     if resolve(repo, base) is None or resolve(repo, head) is None:
         return None
     try:
+        pinned = scope(repo, 30)
         result = _git(
             repo,
             ["merge-tree", "--write-tree", "--name-only", "--end-of-options", base, head],
             30,
-            _config_pairs(repo, 30),
+            _config_pairs(repo, 30, pinned),
+            scope=pinned,
         )
     except ReviewGitError:
         return None
@@ -375,7 +468,7 @@ def _recorded_origin(root: str, seen: str) -> str:
         return repos.get(root, "")
 
 
-def _mirror(repo: str | Path) -> tuple[Path, str] | None:
+def _mirror(repo: str | Path, launched_only: bool = True) -> tuple[Path, str] | None:
     """A bare mirror DuckTerm owns, and the origin URL it fetches from.
 
     Only the mirror reaches the remote, with the owner's credentials, ssh
@@ -383,10 +476,12 @@ def _mirror(repo: str | Path) -> tuple[Path, str] | None:
     (a proxy, a rewrite, a helper, a new origin) but none of it is read on
     that call; the session's repository is then fetched from the mirror."""
     try:
-        root = repo_root(repo)
+        root = repo_root(repo, launched_only)
         # The raw setting: `remote get-url` would apply the repository's
         # url.<x>.insteadOf.
-        seen = run(repo, "config", "--get", "remote.origin.url").strip()
+        seen = run(
+            repo, "config", "--get", "remote.origin.url", launched_only=launched_only
+        ).strip()
     except ReviewGitError:
         return None
     url = _recorded_origin(root, seen)
@@ -441,12 +536,14 @@ def remote_heads(repo: str | Path) -> dict[str, str] | None:
     return heads
 
 
-def fetch(repo: str | Path, refs: list[str], *, tags: bool = True) -> str | None:
+def fetch(
+    repo: str | Path, refs: list[str], *, tags: bool = True, launched_only: bool = True
+) -> str | None:
     """Bring the named remote branches ("*" for all) and the tags up to date,
     into the mirror and from there into the repository. Every named ref must
     exist on origin (see remote_heads). Bounded and non-fatal: returns the
     error text when the network is unavailable."""
-    mirror = _mirror(repo)
+    mirror = _mirror(repo, launched_only)
     if mirror is None:
         return "no origin"
     tag_args = ["--tags"] if tags else []
@@ -475,6 +572,7 @@ def fetch(repo: str | Path, refs: list[str], *, tags: bool = True) -> str | None
             *[f"+refs/heads/{ref}:refs/remotes/origin/{ref}" for ref in refs],
             timeout=25,
             local_folder=True,
+            launched_only=launched_only,
         )
     except ReviewGitError as exc:
         return str(exc) or "fetch failed"
