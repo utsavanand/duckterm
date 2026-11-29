@@ -1,3 +1,19 @@
+## 2026-11-29 — A line start isn't the only statement start
+
+The diagram source check refused style, classDef and click only at the start
+of a line. Mermaid also starts a statement after ";", so `graph LR; A --> B;
+style A …` reached render (QA saw it as stray error graphics on #509; security
+listed `click` after ";"). Match the grammar's statement boundary, not the
+line: when a check names a language's statements, read how that language
+separates them.
+
+That fix failed security the same day: mermaid has more than one grammar.
+block-beta starts a statement after a space and stateDiagram-v2 after "}", so
+both still fetched. Chasing statement boundaries across every diagram type
+loses; the check now also refuses what a fetch needs in any position (url(,
+a CSS escape, @import, image-set). Block the capability, not each way of
+reaching it.
+
 ## 2026-11-27 — Parallel reviewers raced for one diff file
 
 The first real run of the review stage (kaho-reports#8) failed after three
