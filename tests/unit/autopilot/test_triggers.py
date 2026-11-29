@@ -527,7 +527,14 @@ DEPLOY = (
         ("on: [workflow_dispatch, push]", True),
         # branch filters aren't read: a filtered push still counts
         ("on:\n  push:\n    branches: [main]\n", True),
-        ("on:\n  workflow_dispatch:\n", True),
+        # or a block of only those: Kaho's download stats
+        ('on:\n  schedule:\n    - cron: "15 6 * * *"\n  workflow_dispatch:\n\njobs: {}\n', False),
+        ("on:  # nightly\n# and by hand\n  schedule:\n    - cron: '0 0 * * 1-5'\n", False),
+        ("on:\n  workflow_dispatch:\n    inputs:\n      x:\n", True),
+        ('on:\n  schedule:\n    - cron: "0 0 * * *"\n  push:\n', True),
+        ('on:\n  schedule:\n    - cron: "0 0\n  push: *"\n', True),
+        ("on:\n  workflow_dispatch:\r  push:\n", True),
+        ("on:\n", True),
         ("name: no trigger it can find\n", True),
         # release-dev's probes: a safe first line that doesn't hold the whole `on`
         ("on: [workflow_dispatch,\n  push]\n", True),
@@ -556,7 +563,7 @@ def test_a_workflow_runs_for_a_run_unless_its_whole_on_is_one_line_of_safe_event
         # the workflow token alone counts only when it can write
         ("jobs:\n  t:\n    env:\n      T: ${{ secrets.GITHUB_TOKEN }}\n", False, False),
         ("jobs:\n  t:\n    env:\n      T: ${{ Secrets.github_token }}\n", False, False),
-        ("permissions: read-all\njobs:\n  t:\n    runs-on: x\n", False, False),
+        ("permissions: read-all\njobs:\n  t:\n    runs-on: ubuntu-latest\n", False, False),
         # `write` anywhere counts, however the permissions are written
         ("permissions: write-all\njobs: {}\n", False, True),
         ("jobs:\n  b: {runs-on: x, permissions: write-all}\n", False, True),
@@ -565,7 +572,19 @@ def test_a_workflow_runs_for_a_run_unless_its_whole_on_is_one_line_of_safe_event
         ("jobs:\n  b:\n    !!str permissions: write-all\n", False, True),
         ("jobs:\n  b:\n    permissions: WRITE-ALL\n", False, True),
         # a repository whose token writes by default makes every workflow count
-        ("permissions:\n  contents: read\njobs:\n  t:\n    runs-on: x\n", True, True),
+        ("permissions:\n  contents: read\njobs:\n  t:\n    runs-on: ubuntu-latest\n", True, True),
+        # a runner that may be self-hosted runs the branch with that machine's access
+        ("jobs:\n  t:\n    runs-on: 'macos-15'  # mac\n", False, False),
+        ("jobs: {t: {runs-on: windows-2025, steps: []}}\n", False, False),
+        ("jobs:\n  t:\n    runs-on: self-hosted\n", False, True),
+        ("jobs:\n  t:\n    runs-on: [self-hosted, linux]\n", False, True),
+        ("jobs:\n  t:\n    runs-on: my-mac\n", False, True),
+        ("jobs:\n  t:\n    runs-on: ${{ matrix.os }}\n", False, True),
+        ("jobs:\n  t:\n    runs-on:\n      group: builders\n", False, True),
+        ("jobs:\n  t:\n    ? runs-on\n    : ubuntu-latest\n", False, True),
+        ("jobs:\n  t:\n    uses: ./.github/workflows/build.yml\n", False, True),
+        ("jobs:\n  t:\n    uses: o/r/.github/workflows/build.yml@v1\n", False, True),
+        ("on:\n  push:\n    paths: ['.github/workflows/w.yml']\n", False, False),
         # hidden: escapes in a double-quoted string, a tag, an odd line break
         ('jobs:\n  t:\n    steps:\n      - run: "echo ${{ \\x73ecrets.K }}"\n', False, True),
         ('jobs:\n  t:\n    steps:\n      - run: "${{ sec\\\n          rets.K }}"\n', False, True),
@@ -587,6 +606,22 @@ def test_a_one_line_safe_on_clears_a_secret_but_an_odd_line_break_never_does() -
         "lone-cr.yml": "on: workflow_dispatch\r  push:\njobs: {}\n",
     }
     assert github_ci.privileged_workflows(files, False) == ["lone-cr.yml"]
+
+
+def test_a_workflows_folder_github_lists_as_something_else_counts_and_case_is_ignored() -> None:
+    def get(path: str) -> Any:
+        if path.endswith("/contents/.github/workflows"):
+            return listing
+        if path.endswith("/ci.YML"):
+            return {"content": base64.b64encode(DEPLOY.encode()).decode()}
+        return {"default_workflow_permissions": "read"}
+
+    listing: Any = {"type": "symlink", "target": "ci"}
+    assert github_ci.secret_workflows(get, "o/r", "") == [github_ci.UNREADABLE]
+    listing = None  # no folder at all
+    assert github_ci.secret_workflows(get, "o/r", "") == []
+    listing = [{"name": "ci.YML"}]
+    assert github_ci.secret_workflows(get, "o/r", "") == ["ci.YML"]
 
 
 def test_privileged_workflows_are_read_at_the_given_commit_and_named(tmp_path: Path) -> None:

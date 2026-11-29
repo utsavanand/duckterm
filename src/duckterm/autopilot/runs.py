@@ -470,14 +470,22 @@ def check_workflows(project: Path, meta: dict[str, Any], base_sha: str, token: s
     workflows the pull request runs with. The run's own changes are checked
     first: one that touches a workflow is refused as such."""
     github_push.check_changes(project, base_sha)
-    listed = _git_out(project, "ls-tree", "--name-only", base_sha, ".github/workflows/")
+    listed = _git_out(project, "ls-tree", base_sha, ".github/workflows/")
     files: dict[str, str | None] = {}
-    for path in listed.splitlines():
+    for folder in (".github", ".github/workflows"):
+        entry = _git_out(project, "ls-tree", base_sha, folder)
+        if entry and entry.split()[1] != "tree":  # a symlink or a file in its place
+            files[github_ci.UNREADABLE] = None
+    for entry in listed.splitlines():
+        mode, path = entry.split(" ", 1)[0], entry.split("\t", 1)[1]
         name = path.rsplit("/", 1)[-1]
-        if not name.endswith((".yml", ".yaml")):
+        if not name.lower().endswith((".yml", ".yaml")):
             continue
         try:
-            files[name] = _git_out(project, "show", f"{base_sha}:{path}")
+            # a symlink's blob is its target's path, not the workflow
+            files[name] = (
+                None if mode == "120000" else _git_out(project, "show", f"{base_sha}:{path}")
+            )
         except subprocess.CalledProcessError:
             files[name] = None
     get = github_watch.api(token)

@@ -299,18 +299,40 @@ def test_a_ci_directory_name_without_its_slash_is_still_ci() -> None:
     assert github_push.ci_paths([*names, "src/.github.md", ".githubx"]) == names
 
 
+LEAKY = "on: push\njobs:\n  d:\n    env:\n      K: ${{ secrets.NPM_TOKEN }}\n"
+
+
+@pytest.mark.parametrize(
+    ("layout", "named"),
+    [
+        ({".github/workflows/deploy.yml": LEAKY}, "deploy.yml"),
+        ({".github/workflows/deploy.YML": LEAKY}, "deploy.YML"),
+        # a symlink in place of a folder, or of a workflow, isn't read through
+        (
+            {"ci/deploy.yml": LEAKY, ".github/workflows": "../ci"},
+            "(the workflows folder, unreadable)",
+        ),
+        ({"gh/workflows/deploy.yml": LEAKY, ".github": "gh"}, "(the workflows folder, unreadable)"),
+        (
+            {"ci/deploy.yml": LEAKY, ".github/workflows/deploy.yml": "../../ci/deploy.yml"},
+            "deploy.yml",
+        ),
+    ],
+)
 def test_a_push_is_refused_when_the_clones_workflows_would_leak_a_secret(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: dict[str, str], named: str
 ) -> None:
     # every push is checked here: a first publish, a rerun's, a CI fix's
     repo = tmp_path / "repo"
     git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
     git += ["-c", "commit.gpgsign=false"]
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    (repo / ".github/workflows").mkdir(parents=True)
-    (repo / ".github/workflows/deploy.yml").write_text(
-        "on: push\njobs:\n  d:\n    env:\n      K: ${{ secrets.NPM_TOKEN }}\n"
-    )
+    for path, text in layout.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        if text == LEAKY:
+            (repo / path).write_text(text)
+        else:
+            (repo / path).symlink_to(text)
     subprocess.run([*git, "add", "-A"], check=True)
     subprocess.run([*git, "commit", "-qm", "base"], check=True)
     base = runs._git_out(repo, "rev-parse", "HEAD")
@@ -332,5 +354,5 @@ def test_a_push_is_refused_when_the_clones_workflows_would_leak_a_secret(
     meta = {"id": "r1", "repo": "o/r", "branch": BRANCH, "item": {}}
     runs._publish(root, meta, repo, base, {})
     saved = json.loads((root / "autopilot.json").read_text())
-    assert saved["pushed"] is False and "not pushed: deploy.yml" in saved["pr_skipped"]
+    assert saved["pushed"] is False and f"not pushed: {named}" in saved["pr_skipped"]
     assert pushed == []
