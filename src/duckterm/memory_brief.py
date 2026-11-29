@@ -21,6 +21,23 @@ INJECTED = (
     "# AGENTS.md instructions for ",
     "<environment_context>",
 )
+# The owner's own messages carry the rules and rulings a sampled summary keeps
+# only some of the time: two summaries of the same 528 records scored 75% and
+# 62% on a resume exam, and with the owner's messages both scored 72%
+# (2026-11-29). The largest session's owner messages clip to about 20 KB.
+OWNER_BYTES = 20000
+MAX_OWNER_MESSAGE_CHARS = 600
+# Harness text recorded as user turns, beyond what INJECTED already covers.
+NOT_OWNER = (
+    *INJECTED,
+    "This session is being continued from a previous conversation",
+    "[Request interrupted",
+    "<task-notification>",
+    "<command-",
+    "Caveat:",
+    "<user_instructions>",
+    "<turn_aborted>",
+)
 
 
 def assemble(
@@ -105,6 +122,33 @@ def assemble(
         if size > RECENT_BYTES:
             break
         recent.append(message)
+    in_recent = {message["ref"] for message in recent}
+    owner: list[dict[str, str]] = []
+    size = 0
+    for row in reversed(original_rows):
+        text = row["text"].strip()
+        if (
+            row["kind"] != "conversation"
+            or row["role"] != "user"
+            or not text
+            or text.startswith(NOT_OWNER)
+            or memory_summary_input.is_routine_notice("user", text)
+        ):
+            continue
+        name = handles.setdefault(row["source"] + ":" + row["version"], f"T{len(handles) + 1}")
+        ref = f"{name}:{row['record']}"
+        if ref in in_recent:
+            continue
+        if len(text) > MAX_OWNER_MESSAGE_CHARS:
+            half = MAX_OWNER_MESSAGE_CHARS // 2
+            text = text[:half] + " [... middle omitted ...] " + text[-half:]
+        if owner and owner[-1]["text"] == text:
+            continue
+        message = {"ref": ref, "text": text}
+        size += len(json.dumps(message, ensure_ascii=False).encode()) + 4
+        if size > OWNER_BYTES:
+            break
+        owner.append(message)
     protected["ref_sources"] = {
         "usage": "T1:3282 is record 3282 of source handle T1: "
         "duckterm memory read <handle> --record 3282",
@@ -188,5 +232,6 @@ def assemble(
         ],
         tools=TOOLS,
         recent=list(reversed(recent)),
+        owner=list(reversed(owner)),
     )
     return text, handoff, []

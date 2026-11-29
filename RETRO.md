@@ -1,3 +1,17 @@
+## 2026-11-29 — Two summaries of the same records scored 75% and 62%
+
+Two harness switches of the same Codex session, each summarizing the same 528
+records from scratch, scored 75% and 62% on a resume exam. The span plan was
+identical; the writer was not. Every span hit the 8-item cap while 11-12 items
+qualified, and about 30% of a span's items changed between runs of the same
+input. A fixed keep-order in the prompt did not help. The questions that swung
+were owner rulings that never became items (a one-off "why didn't you commit?
+deploy it") and survived only when the summary happened to mention them. The
+brief now carries the owner's earlier messages verbatim, which no sampling can
+drop. Two fresh runs then scored 84/75% and 75/75%, with nothing wrong. Lesson:
+when a sampled step decides what survives, carry the small original evidence
+it is choosing from instead of tuning the prompt.
+
 ## 2026-11-29 — The switch brief replayed the latest messages as plain lines
 
 A harness switch put the source's latest messages into the new agent's
