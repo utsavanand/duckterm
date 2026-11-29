@@ -263,6 +263,10 @@ def run(args: argparse.Namespace) -> int:
         elif args.ducky_command == "devices":
             print(json.dumps(grants.devices(), indent=2))
         elif args.ducky_command == "approve":
+            # A signed-in phone can ask from anywhere, so allowing one needs the
+            # owner at the Mac: the Pair iPhone window asks for Touch ID.
+            if any(d["id"] == args.device_id and d.get("account") for d in grants.devices()):
+                raise ValueError("Allow phones from your account in DuckTerm's Pair iPhone window")
             grants.approve(args.device_id)
             print("Read-only folder and session status access approved.")
         elif args.ducky_command == "revoke":
