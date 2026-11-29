@@ -6,6 +6,7 @@ runner's own receipt is `repo/.duckterm/runs/<runner-id>/run.json`. The list
 reads those files; there is no table (spec §7.3).
 """
 
+import hashlib
 import json
 import os
 import stat
@@ -13,12 +14,13 @@ import subprocess
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from duckterm import github_projects
 from duckterm.autopilot import catalog, executor, github_push, sandbox, store
-from duckterm.autopilot.executor import AutopilotExecutor, prepare_github
+from duckterm.autopilot.executor import AutopilotExecutor, RunDirs, prepare_github
 from duckterm.autopilot.sandbox import Gateway, Sandbox
 from duckterm.kits import install, plan, runner
 from duckterm.kits import manifest as kit_manifest
@@ -27,6 +29,9 @@ KEYCHAIN_SERVICE = "duckterm-autopilot-claude"
 HARNESS = "claude-code"
 ACTIVE = frozenset({"starting", "running"})
 TOKEN_TTL = 6 * 3600
+LIMITS = runner.Limits(yolo=True)
+# What a gate shows the owner is a step's output; this much of it is plenty.
+SHOWN_CHARS = 20000
 
 
 def runs_root() -> Path:
@@ -49,6 +54,39 @@ def subscription_token() -> str | None:
         timeout=10,
     )
     return proc.stdout.strip() or None if proc.returncode == 0 else None
+
+
+AUTH_CAP = 64_000
+
+
+def chatgpt_login() -> tuple[str, str] | None:
+    """Codex's ChatGPT sign-in on this Mac (access token, account id), which
+    the gateway uses for Codex steps. Codex refreshes it whenever it runs
+    here; None when Codex is not signed in with ChatGPT."""
+    path = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "auth.json"
+    # only the owner's own regular file: not a link to something else, not one
+    # another user could have written
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as f:
+        info = os.fstat(f.fileno())
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+        ):
+            return None
+        raw = f.read(AUTH_CAP + 1)
+    if len(raw) > AUTH_CAP:
+        return None
+    try:
+        tokens = json.loads(raw).get("tokens") or {}
+    except (ValueError, AttributeError):
+        return None
+    token, account = tokens.get("access_token"), tokens.get("account_id")
+    return (str(token), str(account)) if token and account else None
 
 
 def readiness() -> list[str]:
@@ -74,6 +112,9 @@ def start(autopilot: dict[str, Any], trigger: str, item: dict[str, Any]) -> str:
         "flow": autopilot["flow"],
         "repo": autopilot["repo"],
         "issue_repo": store.issue_repo(autopilot),
+        "budget_m": autopilot["budget_m"],
+        "approvals": autopilot.get("approvals") or {},
+        "test_command": autopilot.get("test_command") or "",
         "trigger": trigger,
         "item": {k: item.get(k) for k in ("number", "title", "url", "started_by")},
         "branch": f"autopilot/{run_id}",
@@ -82,71 +123,197 @@ def start(autopilot: dict[str, Any], trigger: str, item: dict[str, Any]) -> str:
     }
     _write_meta(runs_root() / run_id, meta)
     threading.Thread(
-        target=_execute, args=(autopilot, meta, item), name=f"autopilot-{run_id}", daemon=True
+        target=_execute, args=(meta, item), name=f"autopilot-{run_id}", daemon=True
     ).start()
     return run_id
 
 
-def _execute(autopilot: dict[str, Any], meta: dict[str, Any], item: dict[str, Any]) -> None:
+def _execute(meta: dict[str, Any], item: dict[str, Any]) -> None:
     root = runs_root() / meta["id"]
-    box: Sandbox | None = None
-    gateway = Gateway(secret_path=store.root() / "gateway-secret")
-    token = None
     try:
         problems = readiness()
         if problems:
             raise RuntimeError("; ".join(problems))
-        flow = catalog.find(autopilot["flow"])
-        dirs = prepare_github(autopilot["repo"], "", meta["branch"], root)
-        base_sha = _git_out(dirs.project, "rev-parse", "HEAD")
-        _update(root, base_sha=base_sha)
+        flow = catalog.find(meta["flow"])
+        dirs = prepare_github(meta["repo"], "", meta["branch"], root)
+        _update(root, base_sha=_git_out(dirs.project, "rev-parse", "HEAD"))
         kit = kit_manifest.load(flow.kit_path)
-        install.apply(plan.build(kit, dirs.project, [HARNESS]))
+        # Codex reviews what Claude Code builds, so the kit goes in for both.
+        install.apply(plan.build(kit, dirs.project, [HARNESS, "codex"]))
         executor.hide_install(dirs)
-        gateway.ensure(
-            anthropic_key=None, openai_key=None, anthropic_oauth_token=subscription_token()
-        )
-        box = Sandbox.create(meta["id"], gateway=gateway.name, mounts=dirs.mounts())
-        box.trust(str(dirs.project))
-        token = gateway.mint(meta["id"], budget=autopilot["budget_m"] * 1_000_000, ttl=TOKEN_TTL)
-        _update(root, state="running", sandbox=box.name)
         inputs = (
             {flow.triggers[meta["trigger"]]: json.dumps(item)}
             if flow.triggers.get(meta["trigger"])
             else {}
         )
-        run = runner.start(
-            dirs.project,
-            flow.id,
-            harness=HARNESS,
-            inputs=inputs,
-            executor=AutopilotExecutor(box, dirs, token, meta["branch"]),
-            limits=runner.Limits(yolo=True),
-            executor_state={"run_host": "mac", "branch": meta["branch"], "sandbox_id": box.name},
+        if "settings" in flow.inputs:
+            approvals = meta.get("approvals") or {}
+            inputs["settings"] = json.dumps(
+                {
+                    "spec_on_visible": bool(approvals.get("spec_on_visible")),
+                    "test_command": meta.get("test_command") or "",
+                }
+            )
+        _in_sandbox(
+            root,
+            dirs,
+            lambda ex: runner.start(
+                dirs.project,
+                flow.id,
+                harness=HARNESS,
+                inputs=inputs,
+                executor=ex,
+                limits=LIMITS,
+                executor_state={
+                    "run_host": "mac",
+                    "branch": meta["branch"],
+                    "sandbox_id": ex.box.name,
+                },
+            ),
         )
-        _update(root, state=run.state["state"], runner_run=run.id)
-        if run.state["state"] == "succeeded":
-            _publish(root, autopilot, meta, item, dirs.project, base_sha, run.state)
     except Exception as exc:  # noqa: BLE001 — any failure ends the run with its reason
         _update(root, state="failed", error=str(exc)[:500])
+    _settle(root)
+
+
+def answer(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Answer the gate a run waits at, then carry the run on from it in a new
+    sandbox. The sandbox it asked from was removed when it stopped to wait."""
+    root = runs_root() / run_id
+    if "/" in run_id or not (root / "autopilot.json").is_file():
+        raise KeyError(run_id)
+    step, choice = str(body.get("step") or ""), str(body.get("answer") or "")
+    note = str(body.get("note") or "").strip()[:4000] or None
+    with _META_LOCK:
+        meta = json.loads((root / "autopilot.json").read_text())
+        gate = pending_gate(root)
+        if meta["state"] != "waiting_gate" or gate is None:
+            raise ValueError("This run is not waiting for an answer")
+        if step != gate["step"] or choice not in gate["choices"]:
+            raise ValueError(
+                f"The run waits at {gate['step']} for one of: {', '.join(gate['choices'])}"
+            )
+        # compared even when nothing is shown, so emptying or deleting the
+        # spec while the run waits cannot keep an earlier approval
+        if body.get("shown_sha256") != gate["shown_sha256"]:
+            raise ValueError("What this gate shows changed since you read it; read it again")
+        if gate["too_large"] and choice == "approve":
+            raise ValueError("The spec is too large to review here, so it can't be approved")
+        # Only the owner reaches this API today; `by` is where a person's
+        # name goes once runs are shared (people-and-projects spec).
+        meta.setdefault("answers", []).append(
+            {
+                "step": step,
+                "answer": choice,
+                "note": note,
+                "by": "owner",
+                "at": int(time.time() * 1000),
+            }
+        )
+        meta["state"] = "running"
+        _write_meta(root, meta)
+    threading.Thread(
+        target=_continue, args=(meta, step, choice, note), name=f"autopilot-{run_id}", daemon=True
+    ).start()
+    return {"ok": True}
+
+
+def _continue(meta: dict[str, Any], step: str, choice: str, note: str | None) -> None:
+    root = runs_root() / meta["id"]
+    dirs = RunDirs(root)
+    rejected = choice == "reject"
+    try:
+        run = _in_sandbox(
+            root,
+            dirs,
+            lambda ex: runner.resume(
+                dirs.project,
+                meta["runner_run"],
+                gate=(step, choice),
+                note=note,
+                executor=ex,
+                limits=LIMITS,
+            ),
+            publish=not rejected,
+        )
+        if rejected and run.state["state"] == "succeeded":
+            _update(root, state="rejected")
+    except Exception as exc:  # noqa: BLE001 — any failure ends the run with its reason
+        _update(root, state="failed", error=str(exc)[:500])
+    _settle(root)
+
+
+def _in_sandbox(
+    root: Path,
+    dirs: RunDirs,
+    drive: Callable[[AutopilotExecutor], runner.Run],
+    *,
+    publish: bool = True,
+) -> runner.Run:
+    """Give the run a sandbox and a model token for as long as `drive` takes:
+    to the end, a failure or a gate. Tokens a run used before a gate count
+    against its budget after it. A run that succeeds is published unless the
+    owner rejected it: rejecting routes the flow to its end, which the runner
+    records as success."""
+    meta = json.loads((root / "autopilot.json").read_text())
+    used = float(meta.get("tokens") or 0)  # the gateway weighs tokens, so a float
+    left = int(meta["budget_m"] * 1_000_000 - used)
+    if left <= 0:
+        raise RuntimeError("the run has used its token budget")
+    gateway = Gateway(secret_path=store.root() / "gateway-secret")
+    box: Sandbox | None = None
+    token = None
+    try:
+        gateway.ensure(
+            anthropic_key=None,
+            openai_key=None,
+            anthropic_oauth_token=subscription_token(),
+            chatgpt=chatgpt_login(),
+        )
+        box = Sandbox.create(meta["id"], gateway=gateway.name, mounts=dirs.mounts())
+        box.trust(str(dirs.project))
+        token = gateway.mint(meta["id"], budget=left, ttl=TOKEN_TTL)
+        _update(root, state="running", sandbox=box.name)
+        run = drive(AutopilotExecutor(box, dirs, token, meta["branch"]))
+        _update(root, state=run.state["state"], runner_run=run.id)
+        triaged = _triage(run.state)
+        if triaged:
+            # the issue cannot be fixed as written: nothing was built to publish
+            _update(root, state=triaged[0], outcome=triaged[1])
+        elif publish and run.state["state"] == "succeeded":
+            _publish(root, meta, dirs.project, meta["base_sha"], run.state)
+        return run
     finally:
         if token:
-            used = gateway.usage(token).get("used")
+            spent = gateway.usage(token).get("used")
+            used += spent if isinstance(spent, int | float) else 0
             gateway.revoke(token)
             _update(root, tokens=used)
         if box:
             box.destroy()
+
+
+def _triage(state: dict[str, Any]) -> tuple[str, str] | None:
+    """("needs_info" | "declined", why) when a finished run stopped at
+    triage, else None."""
+    if state.get("state") != "succeeded":
+        return None
+    triage = [a for a in state.get("attempts") or [] if a.get("step") == "triage"]
+    choice = triage[-1].get("choice") if triage else None
+    if choice in ("needs_info", "decline"):
+        named = "needs_info" if choice == "needs_info" else "declined"
+        return named, str(triage[-1].get("reason") or "")
+    return None
+
+
+def _settle(root: Path) -> None:
+    """A run waiting at a gate has not ended; anything else has."""
+    if json.loads((root / "autopilot.json").read_text())["state"] != "waiting_gate":
         _update(root, ended_at=int(time.time() * 1000))
 
 
 def _publish(
-    root: Path,
-    autopilot: dict[str, Any],
-    meta: dict[str, Any],
-    item: dict[str, Any],
-    project: Path,
-    base_sha: str,
-    state: dict[str, Any],
+    root: Path, meta: dict[str, Any], project: Path, base_sha: str, state: dict[str, Any]
 ) -> None:
     """Push the run branch and open a draft pull request for it. A run that
     changed nothing opens nothing. A failure here is recorded on the run; the
@@ -156,13 +323,13 @@ def _publish(
         return
     try:
         token, _ = github_projects.local_token()
-        github_push.push(project, autopilot["repo"], meta["branch"], token, base_sha)
+        github_push.push(project, meta["repo"], meta["branch"], token, base_sha)
         _update(root, pushed=True)
         pr = github_push.open_pull_request(
-            autopilot["repo"],
+            meta["repo"],
             meta["branch"],
-            pr_title(meta, item),
-            pr_body(meta, item, project, state),
+            pr_title(meta, meta["item"]),
+            pr_body(meta, meta["item"], project, state),
             token,
         )
         _update(root, pr=pr)
@@ -203,20 +370,40 @@ def pr_body(
 
 
 def spec_text(project: Path, state: dict[str, Any]) -> str | None:
-    """The newest spec the run wrote. The path comes from the run's receipt,
-    which the sandbox could write, so a link or a path outside the clone is
-    not read."""
-    found = None
-    for attempt in state.get("attempts") or []:
-        spec = (attempt.get("outputs") or {}).get("spec")
-        if isinstance(spec, dict) and spec.get("path"):
-            found = str(spec["path"])
-    if not found or Path(found).is_absolute() or ".." in Path(found).parts:
-        return None
-    data = _read_capped(project, found, SPEC_CAP)
+    """The newest spec the run wrote."""
+    data = _newest_output(project, state, "spec", SPEC_CAP)
     return None if data is None else data.decode(errors="replace")
 
 
+def classification(project: Path, state: dict[str, Any]) -> dict[str, Any] | None:
+    """The newest classification the spec step wrote (surfaces, user_visible,
+    regression, security, ai, data, size), keeping only those fields."""
+    data = _newest_output(project, state, "classification", CLASS_CAP)
+    try:
+        found = json.loads(data) if data is not None else None
+    except ValueError:
+        return None
+    if not isinstance(found, dict):
+        return None
+    return {k: found[k] for k in CLASS_FIELDS if k in found}
+
+
+def _newest_output(project: Path, state: dict[str, Any], name: str, cap: int) -> bytes | None:
+    """The newest file a step wrote as output `name`. The path comes from the
+    run's receipt, which the sandbox could write, so a link or a path outside
+    the clone is not read."""
+    found = None
+    for attempt in state.get("attempts") or []:
+        out = (attempt.get("outputs") or {}).get(name)
+        if isinstance(out, dict) and out.get("path"):
+            found = str(out["path"])
+    if not found or Path(found).is_absolute() or ".." in Path(found).parts:
+        return None
+    return _read_capped(project, found, cap)
+
+
+CLASS_CAP = 20_000
+CLASS_FIELDS = ("surfaces", "user_visible", "regression", "security", "ai", "data", "size")
 SPEC_CAP = 1_000_000
 RECEIPT_CAP = 1_000_000
 DIFF_CAP = 400_000
@@ -336,6 +523,9 @@ def list_runs() -> list[dict[str, Any]]:
                 meta["runner_state"] = receipt.get("state")
             if receipt.get("failure"):
                 meta["failure"] = receipt["failure"]
+            if meta["state"] == "waiting_gate":
+                meta["gate"] = pending_gate(meta_path.parent, receipt)
+            meta["classification"] = classification(meta_path.parent / "repo", receipt)
         out.append(meta)
     return sorted(out, key=lambda m: m["started_at"], reverse=True)
 
@@ -368,6 +558,7 @@ def detail(run_id: str) -> dict[str, Any]:
                 "reason",
                 "started_at",
                 "finished_at",
+                "harness",
             )
         }
         for a in receipt.get("attempts") or []
@@ -409,6 +600,38 @@ def summary() -> dict[str, Any]:
         "waiting_gate": sum(1 for m in runs if m["state"] == "waiting_gate"),
         "done_today": sum(1 for m in today if m["state"] == "succeeded"),
         "failed_today": sum(1 for m in today if m["state"] == "failed"),
+    }
+
+
+def pending_gate(root: Path, receipt: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """The gate the run waits at: its question, the answers it takes, the
+    text of what it shows (a step's output file) and why the policy step
+    before it asked, when one did."""
+    receipt = receipt if receipt is not None else _receipt(root)
+    pending = [g for g in (receipt or {}).get("gates") or [] if g.get("response") is None]
+    if not pending:
+        return None
+    g = pending[-1]
+    data = b""
+    path = g["show"].get("path") if isinstance(g.get("show"), dict) else None
+    if path and not Path(str(path)).is_absolute() and ".." not in Path(str(path)).parts:
+        data = _read_capped(root / "repo", str(path), SPEC_CAP + 1) or b""
+    shown = data.decode(errors="replace")[:SHOWN_CHARS]
+    # the flow names a gate's policy step after it: spec-gate ← spec-policy
+    asked_by = g["step"].removesuffix("-gate") + "-policy"
+    policy = [a for a in (receipt or {}).get("attempts") or [] if a.get("step") == asked_by]
+    return {
+        "step": g["step"],
+        "question": g.get("question") or "",
+        "choices": g["choices"],
+        "shown": shown,
+        # an answer echoes this, so one given to an earlier spec cannot
+        # approve a rewritten one. It covers the whole file the Spec tab
+        # reads, not only the part shown here.
+        "shown_sha256": hashlib.sha256(data).hexdigest(),
+        "too_large": len(data) > SPEC_CAP,
+        "why": str(policy[-1].get("reason") or "") if policy else "",
+        "asked_at": int(g.get("asked_at") or 0) * 1000,
     }
 
 

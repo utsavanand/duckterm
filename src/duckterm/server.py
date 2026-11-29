@@ -376,6 +376,12 @@ _ROUTES: list[Route] = [
           **_mid("/sessions/", "/checkpoints")),
     Route("GET", "", lambda s, r, w, h, b, seg: s._session_digest(w, seg),
           **_mid("/sessions/", "/digest")),
+    Route("GET", "", lambda s, r, w, h, b, seg: s._idle_stop_settings(w, seg),
+          **_mid("/sessions/", "/idle-stop")),
+    Route("POST", "", lambda s, r, w, h, b, seg: s._idle_stop_settings(w, seg, b),
+          **_mid("/sessions/", "/idle-stop")),
+    Route("POST", "", lambda s, r, w, h, b, seg: s._resume_idle_stop(w, seg, b),
+          **_mid("/sessions/", "/idle-stop/resume")),
     # ── control ──
     Route("GET", "/runtimes/discovery", lambda s, r, w, h, b, seg: s._runtime_discovery(w)),
     Route("GET", "/runtimes/opencode/launch-options",
@@ -455,10 +461,14 @@ _ROUTES: list[Route] = [
           lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.create, body=b)),
     Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.run_once, seg, body=b),
           **_mid("/api/autopilot/autopilots/", "/run")),
+    Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.backlog, seg, body=b),
+          **_mid("/api/autopilot/autopilots/", "/backlog")),
     Route("PATCH", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.update, seg, body=b),
           prefix="/api/autopilot/autopilots/"),
     Route("DELETE", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.delete, seg),
           prefix="/api/autopilot/autopilots/"),
+    Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.answer, seg, body=b),
+          **_mid("/api/autopilot/runs/", "/gate")),
     Route("GET", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.run, seg),
           prefix="/api/autopilot/runs/"),
     # ── connectors (GitHub, Railway, … — credentials + MCP install) ──
@@ -636,6 +646,9 @@ class Server:
         from duckterm.archives import Archives
 
         self.archives = Archives(self)
+        from duckterm.idle_stops import IdleStops
+
+        self.idle_stops = IdleStops(self)
         self._connector_status_task: asyncio.Task[list[dict[str, object]]] | None = None
 
     # Activity that means a session moved past an *earlier* permission prompt:
@@ -665,6 +678,8 @@ class Server:
         ):
             event["auto_reviewed"] = True
         self.history.record(event)
+        if hasattr(self, "idle_stops"):
+            self.idle_stops.observe(event)
         self.approvals.from_event(event)
         if event.get("event_type") == events.STOP:
             key = event.get("session_key") or event.get("session_id")
@@ -2283,7 +2298,14 @@ class Server:
                 session=None,
                 local=True,
             )
-            await cards.generate_all(target, diff, row, only=only, author_facts=author_facts)
+            await cards.generate_all(
+                target,
+                diff,
+                row,
+                only=only,
+                author_facts=author_facts,
+                design=self.edition.includes("review_v2"),
+            )
 
         self._review_tasks[str(target.directory)] = asyncio.get_running_loop().create_task(run())
 
@@ -3611,6 +3633,12 @@ class Server:
         if self.restarts.running(session_key):
             await _write_json(writer, 409, {"error": "Restart is already in progress"})
             return
+        stopped = await self._stop_supervised(session_key)
+        status = 200 if stopped else 404
+        await _write_json(writer, status, {"stopped": stopped, "session_key": session_key})
+
+    async def _stop_supervised(self, session_key: str) -> bool:
+        """Shared Stop semantics; caller holds the session lifecycle lock."""
         self.restarts.cancel(session_key)
         # An in-process supervised session has a PTY we can terminate directly.
         # A session running in the user's own terminal (duckterm run / a tab we
@@ -3626,8 +3654,38 @@ class Server:
         if stopped:
             self._set_lifecycle(session_key, "stopped")
             self.approvals.drop_session(session_key)
-        status = 200 if stopped else 404
-        await _write_json(writer, status, {"stopped": stopped, "session_key": session_key})
+        return stopped
+
+    async def _idle_stop_settings(
+        self, writer: asyncio.StreamWriter, key: str, body: bytes | None = None
+    ) -> None:
+        try:
+            if self.history.session(key) is None:
+                raise APIError(404, "Session not found")
+            result = (
+                self.idle_stops.describe(key)
+                if body is None
+                else self.idle_stops.configure(key, json.loads(body or b"{}"))
+            )
+        except APIError as exc:
+            await _write_json(writer, exc.status, {"error": str(exc)})
+            return
+        await _write_json(writer, 200, result)
+
+    async def _resume_idle_stop(self, writer: asyncio.StreamWriter, key: str, body: bytes) -> None:
+        try:
+            request = json.loads(body or b"{}")
+            if not isinstance(request, dict) or set(request) != {"notice_id"}:
+                raise APIError(400, "An idle-stop update is required")
+            async with self._lifecycle_locks.setdefault(key, asyncio.Lock()):
+                self.idle_stops.validate_resume(key, request["notice_id"])
+                if self.archives.pending(key) or self.restarts.pending(key):
+                    raise APIError(409, "Another session operation is pending")
+                status, result = await self._resume_session_locked(key, exact=True)
+        except APIError as exc:
+            await _write_json(writer, exc.status, {"error": str(exc)})
+            return
+        await _write_json(writer, status, result)
 
     def _set_lifecycle(self, session_key: str, lifecycle: str) -> None:
         """Publish a lifecycle event (stopped/archived) for a session. The bus
@@ -3754,7 +3812,14 @@ class Server:
         # Stop publishes its paused state before awaiting child exit. Serialize
         # Resume through the final Stop write so the new launch stays busy.
         async with self._lifecycle_locks.setdefault(session_key, asyncio.Lock()):
-            return await self._resume_session_locked(session_key, exact=exact)
+            return await self._resume_session_locked(
+                session_key,
+                exact=(
+                    exact
+                    or self.idle_stops.preferences.error
+                    or session_key in self.idle_stops.preferences.values
+                ),
+            )
 
     async def _resume_session_locked(
         self, session_key: str, *, exact: bool = False
@@ -4432,6 +4497,16 @@ class Server:
             return await self._ask_action(question, kind, intent, by_id, chat_path)
         if kind in ("act.message", "clarify") and messages:
             certain, candidates = ask_intents.agents_named(intent, ask_intents.ACT_THRESHOLD)
+            # The roster keeps agents that finished in the last day so they can
+            # be asked about; a message goes only to one that is running.
+            resting = [c for c in candidates if by_id[c]["state"] in AT_REST_STATES]
+            if resting and len(resting) == len(candidates):
+                who = ", ".join(ask_intents.label(by_id[c]) for c in resting)
+                answer = f"{who} isn't running, so nothing was sent."
+                exchange = oracle.append_chat(chat_path, question, answer, int(time.time() * 1000))
+                return {"answer": answer, "exchange": exchange, "sessions": resting, "intent": kind}
+            certain = [c for c in certain if c not in resting]
+            candidates = [c for c in candidates if c not in resting]
             text = intent["text"] or ""
             if kind == "act.message" and len(candidates) == 1 and certain and text:
                 plan: dict[str, Any] = {**self._oracle_agent(by_id[certain[0]]), "text": text}
@@ -4534,6 +4609,18 @@ class Server:
         )
         return contextlib.closing(conn)
 
+    async def _session_rows(self) -> list[dict[str, Any]]:
+        """Non-test session rows, read in a worker: history.sessions() adds
+        metrics per row on the loop's connection, and searches need only names
+        and checkouts."""
+
+        def rows() -> list[dict[str, Any]]:
+            with self._read_only() as conn:
+                conn.row_factory = sqlite3.Row
+                return [dict(r) for r in conn.execute("SELECT * FROM sessions WHERE NOT test")]
+
+        return await asyncio.to_thread(rows)
+
     async def _ask_history(
         self,
         question: str,
@@ -4550,7 +4637,7 @@ class Server:
         span = ask_intents.time_range(intent)
         words = ask_intents.word_sets(intent)
         keys, _ = ask_intents.agents_named(intent, ask_intents.ASK_THRESHOLD)
-        sessions = self.history.sessions()
+        sessions = await self._session_rows()
         names = {
             str(r["session_key"]): (
                 str(r.get("name") or r["session_key"][:8]),
@@ -4579,21 +4666,31 @@ class Server:
             if total > ask_intents.WIDE_BYTES:
 
                 async def one(workspace: str, group: list[str]) -> tuple[str, str]:
-                    text = fleet_questions.clip("\n".join(group), fleet_questions.MAX_PROMPT_BYTES)
+                    kept = ask_intents.newest_within(group, ask_intents.WIDE_PASS_BYTES)
                     result = await asyncio.to_thread(
                         summarize,
-                        ask_intents.workspace_pass_prompt(question, workspace, [text]),
+                        ask_intents.workspace_pass_prompt(question, workspace, kept),
                         tier="deep",
                     )
                     return workspace, result.text
 
-                passes = await asyncio.gather(*(one(w, g) for w, g in grouped.items()))
+                by_size = sorted(
+                    grouped.items(), key=lambda item: -sum(len(c.encode()) for c in item[1])
+                )
+                summarised = by_size[: ask_intents.WIDE_PASSES]
+                left = by_size[ask_intents.WIDE_PASSES :]
+                passes = await asyncio.gather(*(one(w, g) for w, g in summarised))
                 sections += [(f"Workspace {w} (summarised first)", t) for w, t in passes]
                 note = (
                     f"The {sum(len(g) for g in grouped.values())} summary chunks in this period "
                     f"were too many to read at once, so each workspace was summarised first. "
                     "Say so in the answer."
                 )
+                if left:
+                    note += (
+                        f" Only the {len(summarised)} workspaces with the most recorded were read; "
+                        f"say that these were not: {', '.join(w for w, _ in left)}."
+                    )
             else:
                 sections += [
                     (f"Summary chunks, workspace {w}", "\n".join(g)) for w, g in grouped.items()
@@ -4713,12 +4810,13 @@ class Server:
         """Records that already answer a question the owner is about to send,
         or "" (design rule 10: check the records before asking an agent)."""
         now = int(time.time() * 1000)
+        sessions = await self._session_rows()
         names = {
             str(r["session_key"]): (
                 str(r.get("name") or r["session_key"][:8]),
                 str(r.get("grp") or ""),
             )
-            for r in self.history.sessions()
+            for r in sessions
         }
         words = ask_intents.word_sets(intent)
 
@@ -4729,29 +4827,18 @@ class Server:
                 )
 
         hits = (await asyncio.to_thread(search))[: ask_intents.RERANK_POOL]
-        sessions = self.history.sessions()
         events, _ = await asyncio.to_thread(
             ask_intents.repo_history, sessions, [], (now - 7 * 86_400_000, now), {}
         )
-        sections = [
-            ("Records", "\n".join(ask_intents.hit_line(h) for h in hits)),
-            ("Merges and releases in the local clones", ask_intents.repo_lines(events)),
+        merges = [line[2:] for line in ask_intents.repo_lines(events).splitlines()]
+        records = [ask_intents.hit_line(h)[2:] for h in hits] + merges
+        sources = [ask_intents.hit_source(h) for h in hits] + [
+            "local clone: " + line for line in merges
         ]
         result = await asyncio.to_thread(
-            summarize, ask_intents.records_prompt(text, sections), tier="deep"
+            summarize, ask_intents.records_prompt(text, records), tier="deep"
         )
-        answer = result.text.strip()
-        return "" if not answer or ask_intents.NOT_RECORDED in answer else answer
-
-    async def _pr_copy_if_ready(self) -> tuple[int, dict[str, Any]] | None:
-        """The PR copy without waiting for GitHub: a checklist mustn't take
-        30 s. Starts a build when there's none or it's stale."""
-        copy: tuple[int, dict[str, Any]] | None = getattr(self, "_pr_list_copy", None)
-        if copy is None:
-            self._pr_copy_kick = asyncio.ensure_future(self._pr_copy())
-            return None
-        await self._pr_copy()
-        return copy
+        return ask_intents.cited(result.text.strip(), sources)
 
     async def _pr_copy(self) -> tuple[dict[str, Any] | None, int, bool]:
         """The PR list for every agent, as last built, with its time and
@@ -4765,7 +4852,18 @@ class Server:
         task: asyncio.Future[None] | None = getattr(self, "_pr_list_refresh", None)
         idle = task is None or task.done()
         if idle and (copy is None or now - copy[0] >= ask_intents.PR_COPY_MS):
-            members = [r for r in self.history.sessions() if not r.get("test")]
+            # Agents that are running or were updated in the last week: every
+            # session ever would read repositories nobody works in any more.
+            members = [
+                r
+                for r in self.history.sessions()
+                if not r.get("test")
+                and r.get("state") not in ("archived", "merged")
+                and (
+                    r.get("state") not in AT_REST_STATES
+                    or (r.get("updated_at") or 0) >= now - ask_intents.PR_MEMBER_MS
+                )
+            ]
 
             # Assigned before its first await, so concurrent questions share
             # one build (six cold callers once started six).
@@ -4779,7 +4877,8 @@ class Server:
                 except Exception as error:  # git, GitHub and the filesystem
                     # Kept as the copy, so questions say what failed and the
                     # next build waits PR_COPY_MS instead of running per question.
-                    result = {"rows": [], "repos": [], "error": f"{type(error).__name__}: {error}"}
+                    first = (str(error).splitlines() or [""])[0]
+                    result = {"rows": [], "repos": [], "error": f"{type(error).__name__}: {first}"}
                 self._pr_list_copy = (int(time.time() * 1000), result)
 
             task = self._pr_list_refresh = asyncio.ensure_future(rebuild())
@@ -4829,7 +4928,9 @@ class Server:
                 len(self.relay.needs_you()),
                 interrupted,
                 {str(r["session_key"]): str(r.get("grp") or "") for r in sessions},
-                ask_intents.pr_health(await self._pr_copy_if_ready()),
+                # The copy as it is, never a build: a checklist mustn't wait
+                # 30 s or read every recent agent's repositories from GitHub.
+                ask_intents.pr_health(getattr(self, "_pr_list_copy", None)),
                 now,
             )
         start, end = span or (now - 7 * 86_400_000, now)
@@ -5801,7 +5902,11 @@ class Server:
                 )
             # A dropped poll must not cancel the refresh other polls share.
             cached = self._pulse_cache = (now, await asyncio.shield(refresh))
-        await _write_json(writer, 200, {"events": cached[1]})
+        # Idle-stop updates are local and fresh even while the repository feed
+        # is cached. They never trigger more Git work or invalidate its refresh.
+        pulse = [*cached[1], *self.idle_stops.pulse(now)]
+        pulse.sort(key=lambda event: event["at"], reverse=True)
+        await _write_json(writer, 200, {"events": pulse[: fleet_pulse.LIMIT]})
 
     _FLEET_MAIL_MS = 10 * 60_000
 
@@ -7350,6 +7455,27 @@ class Server:
         await _write_json(writer, 200, {"synced_files": files})
 
     async def _input(self, writer: asyncio.StreamWriter, session_key: str, body: bytes) -> None:
+        # Invalidate a pending idle probe BEFORE waiting on its lifecycle lock.
+        self.idle_stops.observe({"session_key": session_key, "event_type": events.ATTENDED})
+        supervisor = self.orchestrator.get(session_key)
+        if getattr(supervisor, "_idle_stopping", False):
+            await _write_json(
+                writer,
+                409,
+                {"error": "Session is stopping after inactivity. Resume before sending."},
+            )
+            return
+        async with self._lifecycle_locks.setdefault(session_key, asyncio.Lock()):
+            if supervisor is not None and self.orchestrator.get(session_key) is not supervisor:
+                await _write_json(
+                    writer, 409, {"error": "Session changed. Check it before sending again."}
+                )
+                return
+            await self._input_locked(writer, session_key, body)
+
+    async def _input_locked(
+        self, writer: asyncio.StreamWriter, session_key: str, body: bytes
+    ) -> None:
         supervisor = self.orchestrator.get(session_key)
         if supervisor is None:
             await _write_json(writer, 404, {"error": "no live session (not launched by Duckterm)"})
@@ -7910,6 +8036,7 @@ class Server:
                 on_listening(host, port)
             self.archives.recover()
             sweeper = asyncio.create_task(self._sweep_dead_loop())
+            idle_stops = asyncio.create_task(self.idle_stops.loop())
             auto_checkpoints = (
                 asyncio.create_task(self.auto_checkpoints.loop())
                 if self.edition.includes("checkpoints")
@@ -7940,7 +8067,7 @@ class Server:
                     self._mobile_messages = None
                     # Cancel producers together; a hung optional service must not
                     # keep SSH tunnels or terminal viewers alive behind it.
-                    workers = [mobile_manager, sweeper]
+                    workers = [mobile_manager, sweeper, idle_stops]
                     if auto_checkpoints is not None:
                         workers.append(auto_checkpoints)
                     if autopilot_worker is not None:

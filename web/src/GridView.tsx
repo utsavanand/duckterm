@@ -1,5 +1,8 @@
+import { FocusSearch } from "./FocusSearch";
+import { SessionActivityBadge } from "./SessionActivityBadge";
+import { useTerminalCache } from "./terminalCache";
 import { sessionStateLabel } from "./sessions";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Edge,
   LayoutNode,
@@ -29,9 +32,13 @@ export function GridView({
   onClose,
   focus = false,
   storageKey,
-  onPin,
+  onPin, searchSessions, focusTarget, onFocusSession, navigationButtons,
 }: {
   title: string;
+  searchSessions?: SessionView[];
+  focusTarget?: { key: string; revision: number } | null;
+  onFocusSession?: (key: string) => void;
+  navigationButtons?: ReactNode;
   focus?: boolean;
   storageKey?: string;
   onPin?: (session: SessionView) => Promise<void>;
@@ -41,13 +48,21 @@ export function GridView({
   onSwitchFolder: (folder: string) => void;
   onClose: () => void;
 }) {
-  const byKey = useMemo(() => new Map(agents.map((a) => [a.key, a])), [agents]);
+  const available = searchSessions ?? agents;
+  const byKey = useMemo(() => new Map(available.map((a) => [a.key, a])), [available]);
+  const [spotlight, setSpotlight] = useState<string | null>(null);
+  useEffect(() => { setSpotlight(focusTarget?.key ?? null); }, [focusTarget]);
+  const focused = focus && spotlight && byKey.has(spotlight) ? spotlight : null;
   const [initial] = useState(() => loadGrid(storageKey, agents.map(a => a.key)));
   const [tree, setTree] = useState<LayoutNode | null>(initial.tree);
   const [docked, setDocked] = useState<Set<string>>(() => new Set(initial.docked));
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [drop, setDrop] = useState<{ key: string; edge: Edge } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const visibleKeys = tree ? leaves(tree) : [];
+  // Search may reveal an unpinned or docked session without modifying the saved grid.
+  const extraKeys = useTerminalCache(available.map(s => s.key).filter(key => !visibleKeys.includes(key)),
+    focused && !visibleKeys.includes(focused) ? focused : null);
   const agentKeys = JSON.stringify(agents.map(a => a.key).sort());
   useEffect(() => {
     const next = reconcileGrid({ tree, docked: [...docked] }, JSON.parse(agentKeys));
@@ -160,27 +175,29 @@ export function GridView({
           {isDrop && <div className={`rd-grid-dropzone ${drop!.edge}`} />}
           <div
             className="rd-grid-tile-head"
-            draggable
-            title="Drag onto another tile's edge — left/right sits beside it, top/bottom stacks"
+            draggable={!focused}
+            title={focused ? undefined : "Drag onto another tile's edge — left/right sits beside it, top/bottom stacks"}
             onDragStart={() => setDragKey(node.key)}
             onDragEnd={() => {
               setDragKey(null);
               setDrop(null);
             }}
           >
-            <span className={`rd-state st-${s.state}`}>
-              <span className="dot" />
-            </span>
+            {focus ? <SessionActivityBadge session={s} initials={s.label.split(/[\s_-]+/).slice(0, 2).map(p => Array.from(p)[0]).join("").toLocaleUpperCase()} /> :
+              <span className={`rd-state st-${s.state}`}><span className="dot" /></span>}
             <span className="rd-grid-tile-name">{s.label}</span>
             {s.branch && (
               <span className="rd-grid-tile-branch">⎇ {s.branch}</span>
             )}
             <span className="rd-spacer" />
+            {focus && onFocusSession && <button className="rd-grid-tile-collapse" title={focused ? "Restore grid" : `Focus ${s.label}`}
+              aria-label={focused ? "Restore grid" : `Focus ${s.label}`}
+              onClick={() => focused ? setSpotlight(null) : onFocusSession(s.key)}>{focused ? "▦" : "⤢"}</button>}
             {focus && onPin && <SessionPin session={s} onToggle={onPin} />}
             <button
               className="rd-grid-tile-collapse"
               title="Collapse to the dock"
-              onClick={() => collapse(node.key)}
+              onClick={() => { setSpotlight(null); if (agents.some(a => a.key === node.key)) collapse(node.key); }}
             >
               ▾
             </button>
@@ -190,7 +207,7 @@ export function GridView({
               <p className="rd-focus-at-rest">{["stopped", "archived", "terminated", "interrupted"].includes(s.state)
                 ? `${s.label} is ${sessionStateLabel(s.state)}. Its pin is saved.`
                 : "This session has no terminal in DuckTerm."}</p>
-            ) : <Terminal sessionKey={node.key} folder={s.group} theme={themeFor(s)} />}
+            ) : <Terminal sessionKey={node.key} folder={s.group} theme={themeFor(s)} active={(!focused && visibleKeys.includes(node.key)) || focused === node.key} focusRequest={focused === node.key ? focusTarget?.revision ?? 0 : 0} />}
           </div>
         </div>
       );
@@ -202,10 +219,10 @@ export function GridView({
           <div
             key={child.type === "leaf" ? child.key : `s${i}`}
             className="rd-grid-cell"
-            style={{ flexGrow: node.weights[i] / total }}
+            style={{ flexGrow: node.weights[i] / total, display: focused && !leaves(child).includes(focused) ? "none" : undefined }}
           >
             {renderNode(child, [...path, i])}
-            {i < node.children.length - 1 && (
+            {!focused && i < node.children.length - 1 && (
               <div
                 className={
                   node.dir === "row" ? "rd-grid-split-v" : "rd-grid-split-h"
@@ -226,6 +243,7 @@ export function GridView({
   return (
     <div className="rd-grid">
       <div className="rd-grid-bar">
+        {focus && navigationButtons}
         <span className="rd-grid-title">
           {focus ? `Focus · ${agents.length} pinned` : `${shown + dockedList.length} running`}
         </span>
@@ -256,25 +274,30 @@ export function GridView({
           <option value={3}>3 columns</option>
           {!focus && <option value={4}>4 columns</option>}
         </select>
+        {focus && <button className="rd-btn rd-btn-sm rd-btn-ghost" onClick={() => setSpotlight(null)} title="Restore the Focus grid">▦ Grid</button>}
         <span className="rd-grid-hint">
           drag a title bar onto a tile's edge to split
         </span>
         <span className="rd-spacer" />
+        {focus && onFocusSession && <FocusSearch sessions={available} onSelect={onFocusSession} />}
         <button className="rd-btn rd-btn-sm rd-btn-ghost" onClick={onClose}>
           {focus ? "← Sessions (esc)" : "Exit grid (esc)"}
         </button>
       </div>
       {!tree ? (
-        <p className="rd-panel-empty">
+        <p className="rd-panel-empty" hidden={!!focused}>
           {dockedList.length > 0
             ? "Every session is collapsed — click a chip below to expand it."
             : focus ? "No pinned sessions. Return to Sessions to pin one." : "No running terminals in this workspace."}
         </p>
       ) : (
-        <div ref={rootRef} className="rd-grid-tiles-tree">
+        <div ref={rootRef} className="rd-grid-tiles-tree" style={focused && !visibleKeys.includes(focused) ? { display: "none" } : undefined}>
           {renderNode(tree, [])}
         </div>
       )}
+      {extraKeys.map(key => <div key={key} className="rd-grid-tiles-tree" style={focused === key ? undefined : { display: "none" }}>
+        {renderNode({ type: "leaf", key }, [])}
+      </div>)}
       {dockedList.length > 0 && (
         <div className="rd-grid-dock">
           {dockedList.map((s) => (
@@ -282,7 +305,7 @@ export function GridView({
               key={s.key}
               className="rd-grid-dock-chip"
               title="Bring back into the grid"
-              onClick={() => expand(s.key)}
+              onClick={() => { setSpotlight(null); expand(s.key); }}
             >
               <span className={`rd-state st-${s.state}`}>
                 <span className="dot" />
