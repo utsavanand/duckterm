@@ -171,11 +171,34 @@ class FolderTasks:
                 and set(req) == {"session"}
             ):
                 target = api._peer(member["session_key"], _text(req["session"], "session", 200))
-                if not within(target["folder"], row["folder"]):
-                    raise APIError(400, "Choose an owner in the task folder or a subfolder")
+                # Signed approvals bind a particular recipient; ordinary task
+                # reassignment must never transfer that authority.
+                if row["id"].startswith("approval-"):
+                    raise APIError(
+                        403, "Approval tasks cannot be handed off; request a new approval"
+                    )
+                note = row["note"]
+                if target["folder"] != row["folder"]:
+                    sender = member.get("name") or member["session_key"]
+                    trail = f"Handed off from {row['folder']} by {sender}."
+                    note = _text(
+                        note + ("\n" if note else "") + trail,
+                        "Task note including handoff history",
+                        16384,
+                    )
+                # _peer validates both memberships and enforces the shared-root
+                # boundary. Keep the task in its new owner's folder and preserve
+                # the note atomically; a full note must never be silently cut.
                 self.conn.execute(
-                    "UPDATE folder_tasks SET owner_session = ?, updated_at = ? WHERE id = ?",
-                    (target["session_key"], int(time.time() * 1000), row["id"]),
+                    "UPDATE folder_tasks SET owner_session = ?, folder = ?, note = ?, "
+                    "updated_at = ? WHERE id = ?",
+                    (
+                        target["session_key"],
+                        target["folder"],
+                        note,
+                        int(time.time() * 1000),
+                        row["id"],
+                    ),
                 )
                 return {"task": self.get(row["id"])}
         raise APIError(404, "Task operation not found")

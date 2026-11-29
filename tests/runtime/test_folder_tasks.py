@@ -204,3 +204,77 @@ def test_default_list_follows_owned_open_tasks_after_folder_move(rig):
     # The discovered historical row is still actionable through the same API.
     task(h, creds["a"], "PATCH", f"/tasks/{active['id']}", {"status": "done"})
     assert [row["id"] for row in task(h, creds["a"], "GET")["tasks"]] == [parked["id"]]
+
+
+@pytest.mark.parametrize(
+    "source_folder,target_folder",
+    [("work/core", "work/release"), ("work/core", "work"), ("work", "work/release")],
+)
+def test_handoff_moves_task_and_preserves_history_and_discovery(rig, source_folder, target_folder):
+    h, creds = rig
+    h.set_meta("a", group=source_folder, name="main-dev")
+    h.set_meta("b", group=target_folder, name="release-dev")
+    row = task(h, creds["a"], body={"title": "Review release"})["task"]
+    path = f"/tasks/{row['id']}"
+    note = "Keep this evidence.\nDo not publish yet."
+    task(h, creds["a"], "PATCH", path, {"status": "parked", "note": note})
+    handed = task(h, creds["a"], path=path + "/handoff", body={"session": "b"})["task"]
+    assert handed["owner_session"] == "b" and handed["folder"] == target_folder
+    assert handed["note"] == note + f"\nHanded off from {source_folder} by main-dev."
+    for key in ("id", "title", "created_at"):
+        assert handed[key] == row[key]
+    assert handed["status"] == "parked"
+    assert task(h, creds["a"], "GET")["tasks"] == []
+    assert [r["id"] for r in task(h, creds["b"], "GET")["tasks"]] == [row["id"]]
+    assert row["id"] in h.folder_tasks.handoff_context("b")
+    # Retrying an already completed handoff does not duplicate the trail.
+    repeated = task(h, creds["a"], path=path + "/handoff", body={"session": "b"})["task"]
+    assert repeated["note"] == handed["note"]
+    returned = task(h, creds["b"], path=path + "/handoff", body={"session": "a"})["task"]
+    assert returned["note"] == handed["note"] + f"\nHanded off from {target_folder} by release-dev."
+    assert returned["folder"] == source_folder
+
+
+def test_handoff_outside_shared_root_never_changes_task(rig):
+    h, creds = rig
+    h.set_meta("a", group="work/core")
+    row = task(h, creds["a"], body={"title": "Private task"})["task"]
+    for folder in ("other", "work-unrelated/release"):
+        h.set_meta("c", group=folder)
+        with pytest.raises(APIError) as exc:
+            task(h, creds["a"], path=f"/tasks/{row['id']}/handoff", body={"session": "c"})
+        assert exc.value.status == 404
+        assert h.folder_tasks.get(row["id"]) == row
+    with pytest.raises(APIError) as exc:
+        task(h, creds["c"], path=f"/tasks/{row['id']}/handoff", body={"session": "b"})
+    assert exc.value.status == 403
+    assert h.folder_tasks.get(row["id"]) == row
+
+
+def test_handoff_full_note_fails_atomically_without_losing_evidence(rig):
+    h, creds = rig
+    h.set_meta("a", group="work/core")
+    h.set_meta("b", group="work/release")
+    row = task(h, creds["a"], body={"title": "Keep the full note"})["task"]
+    path = f"/tasks/{row['id']}"
+    before = task(h, creds["a"], "PATCH", path, {"note": "é" * 8192})["task"]
+    with pytest.raises(APIError) as exc:
+        task(h, creds["a"], path=path + "/handoff", body={"session": "b"})
+    assert exc.value.status == 413
+    assert h.folder_tasks.get(row["id"]) == before
+    # Same-folder handoff does not add text or reject an existing full note.
+    h.set_meta("b", group="work/core")
+    handed = task(h, creds["a"], path=path + "/handoff", body={"session": "b"})["task"]
+    assert handed["owner_session"] == "b" and handed["note"] == before["note"]
+
+
+@pytest.mark.parametrize("target_folder", ["work", "work/release"])
+def test_signed_approval_task_cannot_be_reassigned(rig, target_folder):
+    h, creds = rig
+    h.set_meta("b", group=target_folder)
+    with h._conn:
+        row = h.folder_tasks.start("work", "a", "Merge approved head", identity="approval-test")
+    with pytest.raises(APIError) as exc:
+        task(h, creds["a"], path=f"/tasks/{row['id']}/handoff", body={"session": "b"})
+    assert exc.value.status == 403
+    assert h.folder_tasks.get(row["id"]) == row
