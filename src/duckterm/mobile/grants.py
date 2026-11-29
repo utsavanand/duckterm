@@ -33,6 +33,10 @@ class Denied(ValueError):
     pass
 
 
+class ClaimGone(Denied):
+    """A retried account claim whose entry expired or was struck; ask again from scratch."""
+
+
 def digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -327,9 +331,13 @@ class Grants:
         claims: dict[str, Any],
         commit: str,
         *,
+        retry: bool = False,
         now: int | None = None,
     ) -> dict[str, Any]:
         """A phone that proved it is on this Mac's account waits here for the owner.
+
+        `retry` comes from a phone that already has this Mac's nonce: if its entry
+        is gone it gets ClaimGone instead of a new, unrevealed claim (a strike).
 
         The ticket only proves the account; the owner still approves on the Mac,
         comparing the code with the one the phone shows. The code exists only
@@ -341,8 +349,11 @@ class Grants:
             raise Denied("Invalid pairing credential")
         if not name.strip() or len(name) > 80 or any(ord(c) < 32 for c in name):
             raise ValueError("Device name must be 1–80 printable characters")
+        # Settled in its own write, so strikes are kept even when this claim is refused.
         with self.locked(write=True) as state:
-            # Before matching a retry, so a retry never finds a dead entry.
+            _settle_account_claims(state, now)
+        with self.locked(write=True) as state:
+            # Again inside this write, so a retry never finds a dead entry.
             _settle_account_claims(state, now)
             token_hash = digest(token)
             for identifier, device in state["devices"].items():
@@ -357,8 +368,14 @@ class Grants:
                         "host_id": state["host_id"],
                         **({"mac_nonce": device["mac_nonce"]} if device.get("mac_nonce") else {}),
                     }
+            if retry:
+                raise ClaimGone("This request expired; ask the Mac again")
             if len(state["claim_strikes"]) >= STRIKES_PER_DAY:
                 raise Denied("Account pairing is paused after unfinished requests; try tomorrow")
+            # One unrevealed claim at a time: a real phone reveals at once, and a burst
+            # can't fit extra guesses in before their strikes land.
+            if any(_unrevealed(value) for value in state["devices"].values()):
+                raise Denied("Another phone is finishing its request; try again shortly")
             spent = {
                 nonce: expires_at
                 for nonce, expires_at in state.get("spent_tickets", {}).items()
@@ -412,9 +429,11 @@ class Grants:
         """The phone's nonce, checked against its commitment; only now is there a code."""
         now = int(time.time()) if now is None else now
         token_hash = digest(token)
+        # A reveal after REVEAL_SECONDS finds its claim already struck; the strike is
+        # written before the refusal below can discard it.
         with self.locked(write=True) as state:
-            # A reveal after REVEAL_SECONDS finds its claim already struck.
             _settle_account_claims(state, now)
+        with self.locked(write=True) as state:
             for device in state["devices"].values():
                 if not secrets.compare_digest(device["token_hash"], token_hash):
                     continue
@@ -529,20 +548,20 @@ def _approval_capabilities(value: list[str] | None) -> list[str]:
     return capabilities(value, strict=True)
 
 
+def _unrevealed(device: dict[str, Any]) -> bool:
+    return bool(device["status"] == "pending" and device.get("commit") and not device.get("code"))
+
+
 def _settle_account_claims(state: dict[str, Any], now: int) -> None:
-    """Drop expired pending devices; an account claim left unrevealed is a strike."""
+    """Drop expired pending devices; an account claim left unrevealed is a strike,
+    checked first so waiting out the expiry doesn't erase it."""
     strikes = [at for at in state.get("claim_strikes", []) if at > now - 86400]
     kept = {}
     for key, value in state["devices"].items():
-        if value["status"] == "pending" and value["expires_at"] <= now:
-            continue
-        if (
-            value["status"] == "pending"
-            and value.get("commit")
-            and not value.get("code")
-            and value["created_at"] + REVEAL_SECONDS <= now
-        ):
+        if _unrevealed(value) and value["created_at"] + REVEAL_SECONDS <= now:
             strikes.append(now)
+            continue
+        if value["status"] == "pending" and value["expires_at"] <= now:
             continue
         kept[key] = value
     state["devices"] = kept

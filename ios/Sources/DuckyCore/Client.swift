@@ -70,13 +70,17 @@ public final class DuckyClient {
     public func claimAccount(ticket: String) async throws -> PairStatus {
         guard AccountPairing.validTicket(ticket), let phoneNonce = host.phoneNonce, AccountPairing.validNonce(phoneNonce)
         else { throw DuckyError.invalidResponse }
-        let body = try JSONSerialization.data(withJSONObject: [
-            "ticket": ticket, "token": host.token, "commit": AccountPairing.commitment(phoneNonce: phoneNonce),
-        ])
+        var fields: [String: Any] = ["ticket": ticket, "token": host.token, "commit": AccountPairing.commitment(phoneNonce: phoneNonce)]
+        // Holding the Mac's nonce means this is a retry: the Mac answers 410 rather than
+        // starting a new claim if the old one is gone.
+        if host.macNonce != nil { fields["retry"] = true }
+        let body = try JSONSerialization.data(withJSONObject: fields)
         let status: PairStatus = try await request(path: "/v1/pair/account", body: body)
         guard status.hostID == host.hostID else { throw DuckyError.invalidResponse }
         if status.status == "pending" {
             guard AccountPairing.validNonce(status.macNonce) else { throw DuckyError.invalidResponse }
+            // Checked before the reveal, so the phone nonce never goes out against a new Mac nonce.
+            if let saved = host.macNonce, status.macNonce != saved { throw DuckyError.macNonceChanged }
             struct Revealed: Decodable { let status: String }
             let reveal = try JSONSerialization.data(withJSONObject: ["token": host.token, "nonce": phoneNonce])
             let _: Revealed = try await request(path: "/v1/pair/account/reveal", body: reveal)
