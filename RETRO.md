@@ -1,3 +1,22 @@
+## 2026-11-28 — Transparent HTML over an opaque window still looks opaque
+
+The initial Glass review checked WebKit alpha but missed the native material's
+own fill and opaque terminal/covered-page layers. The slider must adjust the
+native backing as well as web surfaces. Hide covered, inert pages without
+unmounting terminals; keep glyphs opaque while changing only their default
+background. A WebKit snapshot cannot prove desktop visibility: verify the final
+composited window, and do not count wallpaper-only captures from a process
+without Screen Recording access as evidence. Fixed approved tint needs no slider.
+
+## 2026-11-28 — Glass needs a native material and an opaque fallback
+
+CSS backdrop blur cannot reveal windows behind a WKWebView. The optional Glass
+effect now uses a native behind-window material, with opaque menus and denser
+reading surfaces. Keep the color mode separate from the effect, default it off,
+and restore both native and web backgrounds when disabled. Test macOS Reduce
+transparency as well as persistence and switching light/dark; clearing the
+overscroll background alone does not make the web view transparent.
+
 ## 2026-11-28 — Verify Focus toolbar controls at narrow widths
 
 Adding navigation and search made the fixed-width Focus toolbar overflow at 390px, hiding Search and the return action. Laptop-only checks missed it. Wrap the toolbar below 600px, remove its spacer, and let an open search use a full row. Browser regressions must require the complete search and return buttons, input, and results panel to stay in the viewport in both themes, then exercise returning to Sessions.
