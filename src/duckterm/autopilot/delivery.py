@@ -73,10 +73,13 @@ RISKY_NAMES = {
     "dependencies": ("package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml",
                      "requirements*.txt", "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile*",
                      "go.mod", "go.sum", "Cargo.toml", "Cargo.lock", "Gemfile*", "*.gradle*",
-                     "pom.xml"),
+                     "pom.xml", "setup.py", "Package.swift", "Package.resolved", "*.csproj",
+                     "composer.json", "composer.lock", "bun.lockb", "bun.lock"),
     "CI or test config": ("conftest.py", "Makefile", "*.mk", "tox.ini", "noxfile.py",
                           "pytest.ini", "setup.cfg", "jest.config*", "vitest.config*",
-                          "playwright.config*", ".gitlab-ci.yml", "Dockerfile*"),
+                          "playwright.config*", ".gitlab-ci.yml", "Dockerfile*",
+                          ".pre-commit-config.yaml", ".travis.yml", "Jenkinsfile",
+                          "azure-pipelines.yml"),
 }  # fmt: skip
 RISKY_DIRS = {
     "security": ("auth", "security"),
