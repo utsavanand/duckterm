@@ -562,13 +562,15 @@ def fake_reads(monkeypatch: pytest.MonkeyPatch, seconds: float) -> list[float]:
     reads: list[float] = []
 
     def read(repo: str, branches: list[str]) -> dict[str, Any]:
+        started = time.time()
         time.sleep(seconds)
         n = len(reads) + 1
         pulls = [
             {"number": i, "head": "feature", "head_sha": "", "base": "main"}
             for i in range(1, n + 1)
         ]
-        entry = {"at": time.time(), "slug": None, "default": "main", "heads": None, "pulls": pulls}
+        entry = {"started": started, "at": time.time(), "missing": set(), "error": None}
+        entry |= {"slug": None, "default": "main", "heads": None, "pulls": pulls}
         entry["read"] = n
         reads.append(entry["at"])
         with lists._lock:
@@ -614,4 +616,80 @@ def test_a_pull_request_opened_after_the_copy_was_read_still_opens(
     lists._repo_state(str(git_repo), [], refresh=False)  # lists only #1
     target = workspace.resolve(str(git_repo), "2")
     assert target.pr is not None and target.pr["number"] == 2
+    assert len(reads) == 2
+
+
+def wait_for(condition: Any) -> None:
+    deadline = time.time() + 5
+    while not condition() and time.time() < deadline:
+        time.sleep(0.02)
+
+
+def test_a_copy_past_the_ceiling_is_read_again_before_it_is_served(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reads = fake_reads(monkeypatch, 0)
+    lists._repo_state("/r", [], refresh=False)
+    lists._cache["/r"]["at"] -= lists.STALE_SECONDS + 1
+    assert lists._repo_state("/r", [], refresh=False)["read"] == 2
+    assert len(reads) == 2
+
+
+def test_a_refresh_waits_for_a_read_that_starts_after_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = fake_reads(monkeypatch, 0.3)
+    with ThreadPoolExecutor(1) as pool:
+        cold = pool.submit(lists._repo_state, "/r", [], refresh=False)
+        wait_for(lambda: lists._repo_lock("/r").locked())
+        # The cold read began before the owner pressed Refresh, so it can't answer it.
+        assert lists._repo_state("/r", [], refresh=True)["read"] == 2
+        assert cold.result()["read"] == 1
+    assert len(reads) == 2
+
+
+def test_a_failed_refresh_keeps_the_copy_names_the_error_and_waits_to_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reads = fake_reads(monkeypatch, 0)
+    lists._repo_state("/r", [], refresh=False)
+    tries: list[float] = []
+
+    def offline(repo: str, branches: list[str]) -> dict[str, Any]:
+        tries.append(time.time())
+        raise RuntimeError("origin unreachable")
+
+    monkeypatch.setattr(lists, "_read_repo_state", offline)
+    lists._cache["/r"]["at"] -= lists.CACHE_SECONDS + 1
+    lists._repo_state("/r", [], refresh=False)
+    wait_for(lambda: "failed_at" in lists._cache["/r"])
+    for _ in range(3):
+        state = lists._repo_state("/r", [], refresh=False)
+    time.sleep(0.1)
+    assert state["read"] == 1 and len(reads) == 1
+    assert state["error"] == "Couldn't refresh from origin: origin unreachable"
+    assert len(tries) == 1
+
+
+def test_every_branch_a_caller_asked_about_is_fetched_on_later_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fetched: list[list[str]] = []
+    monkeypatch.setattr(lists.git, "github_slug", lambda repo: None)
+    monkeypatch.setattr(lists.git, "default_branch", lambda repo: "main")
+    monkeypatch.setattr(lists.git, "remote_heads", lambda repo: {"main": "a", "pushed": "b"})
+    monkeypatch.setattr(lists.git, "fetch", lambda repo, wanted: fetched.append(wanted))
+    lists._cache.clear()
+    lists._read_repo_state("/r", ["pushed", "gone"])
+    # A review asks for no branches; the PR list's pushed branch is still fetched.
+    lists._read_repo_state("/r", [])
+    assert fetched == [["main", "pushed"], ["main", "pushed"]]
+
+
+def test_an_unknown_pull_request_number_re_reads_once_per_copy(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = fake_reads(monkeypatch, 0)
+    lists._repo_state(str(git_repo), [], refresh=False)
+    for _ in range(3):
+        with pytest.raises(workspace.ReviewError):
+            workspace.resolve(str(git_repo), "99")
     assert len(reads) == 2

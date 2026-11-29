@@ -29,6 +29,10 @@ from duckterm.persistence.folder_chats import within
 from duckterm.review import git, github, status
 
 CACHE_SECONDS = 60
+# A copy older than this is read again before it is served: by then origin's
+# default branch and the PR heads may have moved, and a review would diff
+# against commits that already merged (release-dev on #566).
+STALE_SECONDS = 600
 PUSH_DAYS = 14
 
 _BRANCH = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._/-]*")
@@ -391,15 +395,17 @@ def _repo_state(repo: str, branches: list[str], *, refresh: bool) -> dict[str, A
     asked = time.time()
     with _lock:
         entry = _cache.get(repo)
-    if entry is not None and not refresh:
-        if asked - entry["at"] >= CACHE_SECONDS and not _repo_lock(repo).locked():
+    if entry is not None and not refresh and asked - entry["at"] < STALE_SECONDS:
+        tried = max(entry["at"], entry.get("failed_at", 0))
+        if asked - tried >= CACHE_SECONDS and not _repo_lock(repo).locked():
             threading.Thread(target=_refresh_behind, args=(repo, branches), daemon=True).start()
         return entry
     with _repo_lock(repo):
         with _lock:
             entry = _cache.get(repo)
-        # Another caller read it while this one waited.
-        if entry is not None and entry["at"] >= asked:
+        # Another caller read it while this one waited. A refresh only takes a
+        # read that started after it was asked for.
+        if entry is not None and (entry["started"] if refresh else entry["at"]) >= asked:
             return entry
         return _read_repo_state(repo, branches)
 
@@ -410,20 +416,34 @@ def _refresh_behind(repo: str, branches: list[str]) -> None:
         return
     try:
         _read_repo_state(repo, branches)
-    except Exception:  # noqa: BLE001 - keep serving the last copy; the next caller retries
-        pass
+    except Exception as exc:  # noqa: BLE001 - keep serving the last copy, and say why it's old
+        with _lock:
+            entry = _cache.get(repo)
+            if entry is not None:
+                _cache[repo] = {
+                    **entry,
+                    "failed_at": time.time(),
+                    "error": entry["error"] or f"Couldn't refresh from origin: {exc}",
+                }
     finally:
         lock.release()
 
 
 def _read_repo_state(repo: str, branches: list[str]) -> dict[str, Any]:
+    started = time.time()
+    with _lock:
+        last = _cache.get(repo)
+    # A refresh fetches every branch a caller has asked about, not only the
+    # current caller's: a review asks for none, and the PR list's pushed
+    # branches would stop being fetched while review tabs did the refreshing.
+    branches = list(dict.fromkeys([*(last["branches"] if last else []), *branches]))
     slug = git.github_slug(repo)
     default = git.default_branch(repo)
     heads = git.remote_heads(repo)
     fetch_error = None
     if heads is not None:
-        wanted = [b for b in dict.fromkeys([default, *branches]) if b in heads]
-        fetch_error = git.fetch(repo, wanted)
+        branches = [b for b in branches if b in heads]
+        fetch_error = git.fetch(repo, list(dict.fromkeys([default, *branches])))
     pulls: list[dict[str, Any]] = []
     error: str | None = None
     token: str | None = None
@@ -439,7 +459,10 @@ def _read_repo_state(repo: str, branches: list[str]) -> dict[str, Any]:
     elif heads is None:
         error = "The remote is unreachable"
     entry = {
+        "started": started,
         "at": time.time(),
+        "branches": branches,
+        "missing": set(),
         "slug": slug,
         "default": default,
         "heads": heads,

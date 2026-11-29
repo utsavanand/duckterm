@@ -1,3 +1,13 @@
+## 2026-11-28 — A cache needs a ceiling and a memory
+
+#566 served a repository's last copy at once and refreshed it behind the page.
+It had no maximum age, so after hours idle a review opened against an
+origin/main that hadn't been fetched, showing commits that had already merged.
+And whichever caller set off a refresh decided which branches it fetched, so
+review tabs (which ask for none) stopped the PR list's branches being fetched
+(release-dev). A stale-while-revalidate cache needs an age past which it waits,
+and the refresh must carry what every caller needed, not only the latest one.
+
 ## 2026-11-28 — A cache that expires makes every visit a first visit
 
 Opening a pull request for review read the repository's GitHub pulls and
