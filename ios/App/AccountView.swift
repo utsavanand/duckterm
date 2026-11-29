@@ -123,10 +123,10 @@ struct AccountWaitingView: View {
             Text("Allow this iPhone on your Mac").font(.title2.bold())
             Text("Your Mac shows a request. Check it shows this code, then click Allow.")
                 .foregroundStyle(Palette.muted)
-            Text(host.matchingCode)
+            Text(host.matchingCode ?? "····")
                 .font(.system(size: 44, weight: .semibold, design: .monospaced)).tracking(12)
                 .frame(maxWidth: .infinity).padding(.vertical, 24).panel()
-                .accessibilityLabel("Matching code " + host.matchingCode.map(String.init).joined(separator: " "))
+                .accessibilityLabel("Matching code " + (host.matchingCode ?? "").map(String.init).joined(separator: " "))
                 .accessibilityIdentifier("account-matching-code")
             HStack(spacing: 10) {
                 ProgressView().tint(Palette.green)

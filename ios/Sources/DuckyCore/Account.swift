@@ -45,13 +45,31 @@ public struct AccountMac: Decodable, Identifiable, Equatable {
 }
 
 public enum AccountPairing {
-    /// Four digits both screens show. The sign-in service never sees the phone's token, so a
-    /// service that swapped in another Mac's certificate would produce a different code.
-    /// Must match duckterm.mobile.account.matching_code.
-    public static func matchingCode(token: String, certificateSHA256: String) -> String {
-        let digest = Array(SHA256.hash(data: Data("ducky-match:\(certificateSHA256):\(token)".utf8)))
+    /// Four digits both screens show. Each side adds a nonce, and the phone commits to its own
+    /// before it sees the Mac's, so a sign-in service in the middle can't search for a token or
+    /// nonce that makes the codes agree. Must match duckterm.mobile.account.matching_code.
+    public static func matchingCode(token: String, certificateSHA256: String, phoneNonce: String, macNonce: String) -> String {
+        let text = "ducky-match-v2:\(certificateSHA256):\(token):\(phoneNonce):\(macNonce)"
+        let digest = Array(SHA256.hash(data: Data(text.utf8)))
         let value = digest.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
         return String(format: "%04d", value % 10000)
+    }
+
+    /// What the phone sends with its claim, before the Mac's nonce exists. Must match
+    /// duckterm.mobile.account.commitment.
+    public static func commitment(phoneNonce: String) -> String {
+        SHA256.hash(data: Data("ducky-commit:\(phoneNonce)".utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func newNonce() throws -> String {
+        var bytes = [UInt8](repeating: 0, count: 16)
+        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        guard status == errSecSuccess else { throw DuckyError.credentialStorage(status) }
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func validNonce(_ nonce: String?) -> Bool {
+        nonce?.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil
     }
 
     public static func validTicket(_ ticket: String) -> Bool {
@@ -267,8 +285,10 @@ public final class AccountModel: ObservableObject {
         defer { askingHostID = nil }
         do {
             let existing = devices.host
-            let reuse = existing?.hostID == mac.hostID && existing?.certificateSHA256 == mac.certificateSHA256
-            let paired = PairedHost(mac: mac, token: reuse ? existing!.token : try DuckyClient.newCredential(), login: session.login)
+            // Asking the same Mac again keeps the credential and the commitment it was sent with.
+            let reuse = existing?.hostID == mac.hostID && existing?.certificateSHA256 == mac.certificateSHA256 && existing?.phoneNonce != nil
+            let paired = PairedHost(mac: mac, token: reuse ? existing!.token : try DuckyClient.newCredential(), login: session.login,
+                                    phoneNonce: reuse ? existing!.phoneNonce! : try AccountPairing.newNonce())
             let ticket = try await transport.ticket(hostID: mac.hostID, token: session.sessionToken)
             guard AccountPairing.validTicket(ticket) else { throw AccountError.service }
             do { try await devices.pair(account: paired, ticket: ticket) }

@@ -62,7 +62,9 @@ final class FakeTransport: DuckyTransport {
     func claimAccount(ticket: String) async throws -> PairStatus {
         tickets.append(ticket)
         if let claimError { throw claimError }
-        return try pairStatus("pending")
+        return try JSONDecoder().decode(PairStatus.self, from: JSONSerialization.data(withJSONObject: [
+            "id": device, "status": "pending", "host_id": host.hostID, "mac_nonce": String(repeating: "2", count: 32),
+        ]))
     }
     var statusError: Error?
     func pairingStatus() async throws -> PairStatus {

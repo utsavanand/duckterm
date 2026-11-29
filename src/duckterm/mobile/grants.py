@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from duckterm.helpers.private_files import private_read, private_write
+from duckterm.mobile.account import commitment, matching_code
 
 TOKEN = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
 CAPABILITIES = frozenset(
@@ -318,14 +319,15 @@ class Grants:
         self,
         token: str,
         claims: dict[str, Any],
-        code: str,
+        commit: str,
         *,
         now: int | None = None,
     ) -> dict[str, Any]:
         """A phone that proved it is on this Mac's account waits here for the owner.
 
         The ticket only proves the account; the owner still approves on the Mac,
-        comparing `code` with the one the phone shows.
+        comparing the code with the one the phone shows. The code exists only
+        once the phone reveals the nonce behind `commit` (reveal_account).
         """
         now = int(time.time()) if now is None else now
         name = claims["phone_name"]
@@ -337,11 +339,15 @@ class Grants:
             token_hash = digest(token)
             for identifier, device in state["devices"].items():
                 if secrets.compare_digest(device["token_hash"], token_hash):
-                    # A retried claim, or a phone that is already allowed.
+                    # A retried claim, or a phone that is already allowed. A retry
+                    # must keep its commitment, or the nonce exchange could restart.
+                    if device.get("commit") not in (None, commit):
+                        raise Denied("Account claim already made with another commitment")
                     return {
                         "id": identifier,
                         "status": device["status"],
                         "host_id": state["host_id"],
+                        **({"mac_nonce": device["mac_nonce"]} if device.get("mac_nonce") else {}),
                     }
             state["devices"] = {
                 key: value
@@ -383,11 +389,34 @@ class Grants:
                 "expires_at": now + 600,
                 "last_seen_at": None,
                 "account": {"login": claims["login"], "phone_id": claims["phone_id"]},
-                "code": code,
+                "commit": commit,
+                "mac_nonce": secrets.token_hex(16),
             }
             spent[claims["nonce"]] = claims["expires_at"]
             state["spent_tickets"] = spent
-            return {"id": identifier, "status": "pending", "host_id": state["host_id"]}
+            return {
+                "id": identifier,
+                "status": "pending",
+                "host_id": state["host_id"],
+                "mac_nonce": state["devices"][identifier]["mac_nonce"],
+            }
+
+    def reveal_account(self, token: str, phone_nonce: str, certificate_sha256: str) -> None:
+        """The phone's nonce, checked against its commitment; only now is there a code."""
+        token_hash = digest(token)
+        with self.locked(write=True) as state:
+            for device in state["devices"].values():
+                if not secrets.compare_digest(device["token_hash"], token_hash):
+                    continue
+                if device["status"] != "pending" or not device.get("commit"):
+                    raise Denied("No account claim is waiting for this phone")
+                if not secrets.compare_digest(device["commit"], commitment(phone_nonce)):
+                    raise Denied("The nonce doesn't match this phone's commitment")
+                device["code"] = matching_code(
+                    token, certificate_sha256, phone_nonce, device["mac_nonce"]
+                )
+                return
+        raise Denied("No account claim is waiting for this phone")
 
     def devices(self) -> list[dict[str, Any]]:
         with self.locked() as state:

@@ -85,7 +85,7 @@ final class DuckyPairingProcess: DuckyPairingTransport {
         }
     }
 
-    func send(action: String, deviceID: String?, capabilities: [String]? = nil) throws {
+    func send(action: String, deviceID: String?, capabilities: [String]?, signature: String?) throws {
         guard !cancelled, !terminal, process?.isRunning == true, let input else { throw DuckyPairingEvent.Failure.invalid }
         var body: [String: Any] = ["action": action]
         if let deviceID { body["device_id"] = deviceID }
@@ -94,6 +94,10 @@ final class DuckyPairingProcess: DuckyPairingTransport {
             guard action == "approve", Set(capabilities).count == capabilities.count,
                   Set(capabilities).isSubset(of: DuckyPairingModel.knownCapabilities) else { throw DuckyPairingEvent.Failure.invalid }
             body["capabilities"] = capabilities
+        }
+        if let signature {
+            guard action == "approve", signature.utf8.count <= 200 else { throw DuckyPairingEvent.Failure.invalid }
+            body["signature"] = signature
         }
         var data = try JSONSerialization.data(withJSONObject: body)
         data.append(10)

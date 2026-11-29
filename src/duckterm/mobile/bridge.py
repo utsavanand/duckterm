@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import secrets
 import ssl
 import stat
@@ -53,6 +54,8 @@ EVENTS_PER_DEVICE = 2
 CONNECTIONS = 32
 # Before authentication a client gets this long for its request line, headers and body.
 HEADER_SECONDS = 5
+HEX32 = re.compile(r"[0-9a-f]{32}")
+HEX64 = re.compile(r"[0-9a-f]{64}")
 CONNECTIONS_PER_PEER = 8
 # Revocation runs in the CLI's process, so open connections notice it by polling.
 REVOCATION_CHECK_SECONDS = 2.0
@@ -62,6 +65,7 @@ LOGGED_ROUTES = frozenset(
     {
         "/v1/pair",
         "/v1/pair/account",
+        "/v1/pair/account/reveal",
         "/v1/pair/status",
         "/v1/snapshot",
         "/v2/snapshot",
@@ -195,14 +199,32 @@ class Bridge:
                 request = json.loads(body)
                 if (
                     not isinstance(request, dict)
-                    or set(request) != {"ticket", "token"}
+                    or set(request) != {"ticket", "token", "commit"}
                     or not all(isinstance(value, str) for value in request.values())
+                    or not HEX64.fullmatch(request["commit"])
                 ):
-                    raise ValueError("Expected account ticket and device credential")
+                    raise ValueError("Expected account ticket, device credential and commitment")
                 claims = await asyncio.to_thread(self.verify_ticket, request["ticket"])
                 if _spent(self.account_claims, 20):
                     return 429, {"error": "Too many pairing attempts; try again shortly"}
-                return 202, await asyncio.to_thread(self.claim_account, claims, request["token"])
+                return 202, await asyncio.to_thread(
+                    self.grants.claim_account, request["token"], claims, request["commit"]
+                )
+            if method == "POST" and target == "/v1/pair/account/reveal":
+                if not self.server.edition.includes("ducky_remote"):
+                    return 404, {"error": "Endpoint unavailable"}
+                if _spent(self.account_claims_by_peer[peer], ACCOUNT_CLAIMS_PER_PEER):
+                    return 429, {"error": "Too many pairing attempts; try again shortly"}
+                request = json.loads(body)
+                if (
+                    not isinstance(request, dict)
+                    or set(request) != {"token", "nonce"}
+                    or not all(isinstance(value, str) for value in request.values())
+                    or not HEX32.fullmatch(request["nonce"])
+                ):
+                    raise ValueError("Expected device credential and nonce")
+                await asyncio.to_thread(self.reveal_account, request["token"], request["nonce"])
+                return 200, {"status": "pending"}
             if method == "POST" and target == "/v1/pair":
                 if _spent(self.claims, 20):
                     return 429, {"error": "Too many pairing attempts; try again shortly"}
@@ -383,10 +405,9 @@ class Bridge:
         except ValueError as exc:
             raise Denied(str(exc)) from exc
 
-    def claim_account(self, claims: dict[str, Any], token: str) -> dict[str, Any]:
+    def reveal_account(self, token: str, nonce: str) -> None:
         certificate = ssl.PEM_cert_to_DER_cert((self.directory / "ducky-cert.pem").read_text())
-        code = account.matching_code(token, hashlib.sha256(certificate).hexdigest())
-        return self.grants.claim_account(token, claims, code)
+        self.grants.reveal_account(token, nonce, hashlib.sha256(certificate).hexdigest())
 
     def latest_cursor(self) -> str:
         recent = self.server.bus.recent(1)
@@ -486,7 +507,7 @@ class Bridge:
             # Only an authenticated /v2/events request may outlast HEADER_SECONDS.
             async with asyncio.timeout(HEADER_SECONDS):
                 headers = await read_headers(reader)
-                if method == "POST" and target == "/v1/pair/account":
+                if method == "POST" and target in {"/v1/pair/account", "/v1/pair/account/reveal"}:
                     limit = 4096
                 elif method == "POST" and target in {
                     "/v2/messages",
