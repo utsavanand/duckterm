@@ -1,3 +1,7 @@
+## 2026-11-29 — Density overrides must preserve short-window navigation
+
+Compact shared row padding overrode the existing short-window one-line navigation. Reapply its height-specific spacing after shared rules, and check narrow sidebar wrapping and workspace-header interactions across the full browser suite. Read the final summary: a running test index is not a pass count.
+
 ## 2026-11-29 — Compact sidebars need stable click targets
 
 Making the sidebar narrower exposed hover actions that covered workspace names or moved the session below the pointer. Reserve a stable action row instead of changing header height on hover. Check normal workspace and session clicks after resizing, in addition to screenshots.

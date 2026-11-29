@@ -181,3 +181,8 @@
 .rd-workspace-panes .rd-workspace-actions { display:flex; flex:1 0 100%; align-items:center; justify-content:flex-end; gap:4px; min-width:0; flex-wrap:wrap; }
 .rd-workspace-panes .rd-workspace-actions > button { display:inline-flex; align-items:center; justify-content:center; opacity:1; color:var(--muted); min-width:22px; height:22px; padding:2px; margin:0; }
 .rd-workspace-panes .rd-workspace-actions > button:hover { color:var(--fg); background:var(--panel); }
+
+/* Preserve the existing one-line navigation in short desktop windows. */
+@media (max-height: 820px) {
+  .rd-workspace-panes :is(.rd-oracle-row,.rd-autopilot-row,.rd-support-row) { padding:7px 14px; }
+}
