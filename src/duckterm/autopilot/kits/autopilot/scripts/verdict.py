@@ -1,6 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """Flow exec step: combine the review and QA verdicts into one routing choice.
 Reads the step's inputs as JSON on stdin, prints one JSON line. No model."""
+
 import json
 import sys
 
