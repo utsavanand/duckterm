@@ -17,7 +17,9 @@ MAX_BODY = 8 * 1024 * 1024
 
 
 class GitHubError(RuntimeError):
-    pass
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def token() -> tuple[str | None, str | None]:
@@ -60,7 +62,7 @@ def request(
             detail = str(json.loads(exc.read(4096)).get("message") or "")
         if exc.code == 403 and "rate limit" in detail.lower():
             raise GitHubError("GitHub rate limit reached; status will refresh later") from exc
-        raise GitHubError(detail or f"GitHub returned {exc.code}") from exc
+        raise GitHubError(detail or f"GitHub returned {exc.code}", exc.code) from exc
     except (OSError, urllib.error.URLError) as exc:
         raise GitHubError("GitHub is unreachable") from exc
     if len(raw) > MAX_BODY:
@@ -131,13 +133,76 @@ def review_state(slug: str, number: int, token: str) -> str:
     return "none"
 
 
-def post_review(slug: str, number: int, event: str, body: str, token: str) -> dict[str, Any]:
+def review_notes(value: Any) -> list[dict[str, Any]]:
+    """Line notes from a request body: [{path, from, to, text, side?}]. Raises
+    ValueError for anything else."""
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > 100:
+        raise ValueError("notes must be a list of at most 100 line notes")
+    notes = []
+    for note in value:
+        if not isinstance(note, dict):
+            raise ValueError("each note must be an object")
+        start, end, side = note.get("from"), note.get("to"), note.get("side", "RIGHT")
+        lines = [
+            n for n in (start, end) if isinstance(n, int) and not isinstance(n, bool) and n > 0
+        ]
+        text, path = note.get("text"), note.get("path")
+        if not (isinstance(path, str) and path and isinstance(text, str) and text.strip()):
+            raise ValueError("each note needs a path and text")
+        if len(lines) != 2 or lines[0] > lines[1] or side not in ("LEFT", "RIGHT"):
+            raise ValueError("each note needs lines from <= to and a side of LEFT or RIGHT")
+        notes.append({"path": path, "from": start, "to": end, "text": text, "side": side})
+    return notes
+
+
+def _note_text(note: dict[str, Any]) -> str:
+    lines = f"{note['from']}" if note["from"] == note["to"] else f"{note['from']}-{note['to']}"
+    return f"**{note['path']}:{lines}**\n{note['text']}"
+
+
+def post_review(
+    slug: str,
+    number: int,
+    event: str,
+    body: str,
+    token: str,
+    notes: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """One review. Line notes ({path, from, to, side, text}) go as comments on
+    their lines. GitHub refuses the whole review with 422 when any comment's
+    line is outside the diff, so the review is posted again with the notes in
+    its body, and `folded` counts them; a second refusal (such as requesting
+    changes on your own PR) is raised with GitHub's message."""
     if event not in ("APPROVE", "REQUEST_CHANGES", "COMMENT"):
         raise GitHubError("Unknown review event")
-    result = request(
-        f"/repos/{slug}/pulls/{number}/reviews",
-        token,
-        method="POST",
-        body={"event": event, "body": body},
-    )
-    return {"id": result.get("id"), "url": result.get("html_url"), "state": result.get("state")}
+    path = f"/repos/{slug}/pulls/{number}/reviews"
+    comments = []
+    for note in notes or []:
+        side = note.get("side") or "RIGHT"
+        comment = {"path": note["path"], "line": note["to"], "side": side, "body": note["text"]}
+        if note["from"] < note["to"]:
+            comment |= {"start_line": note["from"], "start_side": side}
+        comments.append(comment)
+    folded = 0
+    try:
+        result = request(
+            path,
+            token,
+            method="POST",
+            body={"event": event, "body": body, **({"comments": comments} if comments else {})},
+        )
+    except GitHubError as exc:
+        if exc.status != 422 or not comments:
+            raise
+        text = "\n\n".join([body, *(_note_text(note) for note in notes or [])])
+        result = request(path, token, method="POST", body={"event": event, "body": text})
+        folded = len(comments)
+    return {
+        "id": result.get("id"),
+        "url": result.get("html_url"),
+        "state": result.get("state"),
+        "comments": len(comments) - folded,
+        "folded": folded,
+    }
