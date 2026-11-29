@@ -78,6 +78,8 @@ DEVELOPMENT = frozenset(
         "oracle_messages",
         "fleet_monitor",
         "support",
+        "ask_intents",
+        "idle_stopping",
     }
 )
 
@@ -241,6 +243,7 @@ def _path_feature(method: str, path: str, body: bytes) -> str | None:
             return capability
     exact = {
         "/control-tower": "overview",
+        "/home/pulse": "home",
         "/checkpoint-settings": "checkpoints",
         "/agents-md/suggest": "rule_suggestions",
         "/session-inbox-counts": "inbox",
@@ -278,6 +281,7 @@ def _path_feature(method: str, path: str, body: bytes) -> str | None:
         return None
     operation = session[1].split("/", 1)[0]
     feature = {
+        "idle-stop": "idle_stopping",
         "mobile-messages": "messages",
         "files": "explorer",
         "file-content": "explorer",

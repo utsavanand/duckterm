@@ -1,6 +1,7 @@
+import { sessionRef } from "./hostTransport";
 import { requestCheckpoint } from "./checkpointRequests";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { SessionActions } from "./SessionActions";
 import { CODE, edition, FULL, LITE } from "./test/editions";
@@ -9,12 +10,13 @@ import { beginRecoveryUndo, finishRecoveryUndo, setRecoveryResumeAllowed, useRec
 import { destinationRequest } from "./desktop";
 const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
 vi.mock("./checkpointSelection", () => ({ chooseCheckpoint: (key: string) => requestCheckpoint(key) }));
-vi.mock("./api", () => ({ api: { checkpointAttempt: vi.fn(), checkpoint: vi.fn() } }));
+vi.mock("./api", () => ({ api: { idleStop: vi.fn().mockResolvedValue({ enabled: false, minutes: 30 }), setIdleStop: vi.fn(), checkpointAttempt: vi.fn(), checkpoint: vi.fn() } }));
 vi.mock("./ui", () => ({ useToast: () => toast }));
 vi.mock("./useResumeSession", () => ({ useResumeSession: (key: string) => ({ resuming: false, recoveryBlocked: useRecoveryResumeBlocked(key), resumeSession: vi.fn() }) }));
 vi.mock("./desktop", () => ({ desktop: () => ({ currentTarget: "local" }), destinationRequest: vi.fn() }));
 vi.mock("./RestartControls", () => ({ RestartControls: () => null }));
 vi.mock("./ForkMergeDialog", () => ({ ForkMergeDialog: () => null }));
+beforeEach(() => { vi.mocked(api.idleStop).mockResolvedValue({ enabled: false, minutes: 30 }); });
 afterEach(() => { cleanup(); vi.resetAllMocks(); vi.restoreAllMocks(); });
 it("checkpoint closes the menu immediately and reports an uncertain transport result honestly", async () => {
   const close = vi.fn();
@@ -73,4 +75,25 @@ it.each([["Lite", LITE, 1], ["Code", CODE, 1], ["Full", FULL, 1], ["disabled con
   render(<SessionActions session={s} anchor={{ key: s.key, x: 10, y: 10, trigger: document.body }} onClose={vi.fn()} onFork={vi.fn()} onRename={vi.fn()} onDelete={vi.fn()} onNotes={vi.fn()} />, { wrapper: edition(features) });
   for (const name of ["Merge back", "Merge with agent", "Checkpoint"]) expect(screen.queryAllByRole("menuitem", { name })).toHaveLength(count);
   expect(screen.getByRole("menuitem", { name: "Rename" })).toBeInTheDocument();
+});
+
+
+it("does not enable remote idle stopping when this dashboard cannot show its Pulse updates", () => {
+  const s = { key: sessionRef("another-mac", "agent"), label: "Remote", state: "idle", startedAt: 1, runtime: "codex", launched: true } as SessionView;
+  render(<SessionActions session={s} anchor={{ key: s.key, x: 10, y: 10, trigger: document.body }} onClose={vi.fn()} onFork={vi.fn()} onRename={vi.fn()} onDelete={vi.fn()} onNotes={vi.fn()} />, { wrapper: edition([...FULL, "idle_stopping"]) });
+  expect(screen.queryByRole("menuitemcheckbox", { name: "Stop after 30 minutes idle" })).toBeNull();
+  expect(api.idleStop).not.toHaveBeenCalled();
+});
+
+
+it.each([false, true])("gates the idle-stop menu and request on the development flag (%s)", async enabled => {
+  const s = { key: "agent", label: "Agent", state: "idle", startedAt: 1, runtime: "codex", launched: true } as SessionView;
+  render(<SessionActions session={s} anchor={{ key: s.key, x: 10, y: 10, trigger: document.body }} onClose={vi.fn()} onFork={vi.fn()} onRename={vi.fn()} onDelete={vi.fn()} onNotes={vi.fn()} />, { wrapper: edition(enabled ? [...FULL, "idle_stopping"] : FULL) });
+  if (enabled) {
+    expect(await screen.findByRole("menuitemcheckbox", { name: "Stop after 30 minutes idle" })).toBeInTheDocument();
+    expect(api.idleStop).toHaveBeenCalledWith("agent");
+  } else {
+    expect(screen.queryByRole("menuitemcheckbox", { name: "Stop after 30 minutes idle" })).toBeNull();
+    expect(api.idleStop).not.toHaveBeenCalled();
+  }
 });

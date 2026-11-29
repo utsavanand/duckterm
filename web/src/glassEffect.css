@@ -1,0 +1,78 @@
+/* Optional material only. Normal light/dark themes retain their original tokens.
+   Floating menus stay opaque; only named window surfaces reveal native blur. */
+:root[data-glass="true"] {
+  background: var(--bg);
+  --bg: #f7f8f7;
+  --bg-soft: #f0f2f0;
+  --card: #f0f2f0;
+  --bg-code: #f7f8f7;
+  --text: #202622;
+  --text-soft: #343b36;
+  --muted: #58625b;
+  --border: #222b2526;
+  --border-strong: #929b95;
+  --brand-green: #486d55;
+  --brand-green-strong: #32503c;
+  --glass-panel-rgb: 247, 248, 247;
+  --glass-reading-rgb: 249, 249, 249;
+  --glass-selected: #e5e9e6;
+  --glass-chrome: rgb(var(--glass-chrome-rgb));
+  --glass-panel: rgb(var(--glass-panel-rgb));
+  --glass-reading: rgb(var(--glass-reading-rgb));
+}
+:root[data-glass="true"][data-theme="dark"] {
+  --bg: #121413;
+  --bg-soft: #1a1d1b;
+  --card: #1a1d1b;
+  --bg-code: #111211;
+  --text: #eceeed;
+  --text-soft: #c8ceca;
+  --muted: #a3aaa5;
+  --border: #e5ebe526;
+  --border-strong: #58615b;
+  --brand-green: #9bbaa5;
+  --brand-green-strong: #c1cdc4;
+  --glass-panel-rgb: 20, 21, 20;
+  --glass-reading-rgb: 17, 18, 17;
+  --glass-selected: #292e2b;
+}
+:root[data-glass="true"][data-native-glass="true"] {
+  --glass-terminal-host: transparent;
+  --glass-chrome: rgba(var(--glass-chrome-rgb), var(--glass-chrome-opacity));
+  --glass-panel: rgba(var(--glass-panel-rgb), var(--glass-panel-opacity));
+  --glass-reading: rgba(var(--glass-reading-rgb), var(--glass-reading-opacity));
+  background: transparent;
+}
+:root[data-glass="true"] body,
+:root[data-glass="true"] :is(#root, .rd-app, .rd-workspace, .rd-workspace-panes, .rd-panels-3, .rd-workspace-content, .rd-terminal-pane, .rd-grid, .rd-grid-tile) { background: transparent; }
+:root[data-glass="true"] :is(.rd-topbar, .rd-agents, .rd-context-pane, .rd-grid-bar, .rd-grid-tile-head) { background: var(--glass-chrome); }
+:root[data-glass="true"] :is(.rd-tower-layer, .rd-folder-page, .ar-page, .rd-message-reader, .rd-timeline, .rd-panel-empty) { background: var(--glass-panel); }
+:root[data-glass="true"] :is(.rd-tower-bar, .ar-header) { background: var(--bg); }
+:root[data-glass="true"] :is(.rd-oracle-chat, .rd-tower-oracle) { background: var(--glass-reading); }
+:root[data-glass="true"] :is(.rd-row.selected, .rd-row.selected:hover, .rd-tab.active) { background: var(--glass-selected); }
+/* Pages already using Mono lab tokens inherit the same material and text. */
+:root[data-glass="true"] :is(.rd-home-layer, .rd-home-backdrop, .rv2) {
+  --m-bg: var(--bg); --m-panel: var(--card); --m-raise: var(--bg-soft);
+  --m-fg: var(--text); --m-body: var(--text-soft); --m-muted: var(--muted); --m-faint: var(--muted);
+  --m-line: var(--border); --m-soft: var(--border); --m-sel: var(--glass-selected);
+}
+:root[data-glass="true"] .rd-home-layer { background: var(--glass-panel); }
+:root[data-glass="true"] .rd-home-grid { background: transparent; }
+:root[data-glass="true"] .rd-home-widget { background: var(--glass-reading); }
+.rd-glass-settings input { accent-color: var(--brand-green); }
+.rd-glass-options { display: grid; gap: 10px; padding: 0 10px 10px; font-size: .8125rem; }
+.rd-glass-options label { display: grid; grid-template-columns: 1fr auto; gap: 4px; }
+.rd-glass-options input { grid-column: 1 / -1; width: 100%; margin: 0; }
+.rd-glass-options output { font-variant-numeric: tabular-nums; color: var(--text-soft); }
+.rd-glass-options p { margin: 0; font-size: .6875rem; color: var(--text-soft); }
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-glass="true"] { --glass-chrome: rgb(var(--glass-chrome-rgb)); --glass-panel: rgb(var(--glass-panel-rgb)); --glass-reading: rgb(var(--glass-reading-rgb)); }
+}
+/* Filled actions need the matching foreground in either color mode. */
+:root[data-glass="true"] .rd-btn-primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+
+/* A translucent page must see the desktop, not the still-mounted page below.
+   Visibility keeps terminal sizing and sessions intact while suppressing paint. */
+:root[data-glass="true"] :is(.rd-workspace-panes, .rd-workspace-content)[inert] { visibility: hidden; }
+:root[data-glass="true"] .rd-view-toggle { background: var(--glass-chrome); }
+:root[data-glass="true"] .rd-home-layer { background: transparent; }

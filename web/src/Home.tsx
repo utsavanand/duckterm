@@ -1,7 +1,8 @@
+import { IdleStopResume } from "./IdleStopControls";
 import { createContext, PointerEvent as ReactPointerEvent, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnalyticsTab, fillDays, groupTokens, loadAnalytics, sumValues, TokenAnalytics, windowStart } from "./analyticsData";
-import { api, DiffFile, PrRow, RelayNote, ReviewDiff } from "./api";
+import { api, DiffFile, PrRow, PulseEvent, RelayNote, ReviewDiff } from "./api";
 import { AutopilotSummary } from "./autopilotApi";
 import { useEdition } from "./edition";
 import { adjust, appended, Box, boxOf, COLUMNS, homeDefaults, inReadingOrder, MIN_ROW, ROWS } from "./homeGrid";
@@ -32,6 +33,7 @@ const CATALOG: Record<string, { group: string; description: string }> = {
   prs: { group: "Pulse", description: "Open pull requests with a risk level, GitHub and DuckTerm review links, and Merge for safe ones." },
   spend: { group: "Pulse", description: "Today, the last 7 days, and the split between Teams and Autopilot." },
   "needs-you": { group: "Pulse", description: "Approvals and questions waiting on you." },
+  pulse: { group: "Pulse", description: "What your teams merged, released and made in the last 7 days." },
   usage: { group: "Pulse", description: "Tokens over the last 7 days, by harness." },
   agents: { group: "Teams", description: "Every session by state, across teams." },
   mail: { group: "Teams", description: "Messages agents sent each other in the last day." },
@@ -87,6 +89,7 @@ function homeWidgets({ oracle, remote, prs, onAnalytics }: { oracle: boolean; re
     ...(oracle ? [
       { type: "chat", title: "Ask DuckTerm", slots: ["home" as const], streams: [], render: ChatWidget },
       { type: "needs-you", title: "Needs you", slots: ["home" as const], streams: [], render: NeedsYouList },
+      { type: "pulse", title: "Pulse · 7 days", slots: ["home" as const], streams: [], render: PulseWidget },
     ] : []),
     ...(prs ? [{ type: "prs", title: "Pull requests", slots: ["home" as const], streams: [], render: PrsWidget }] : []),
     { type: "spend", title: "Spend", slots: ["home"], streams: [], render: SpendWidget },
@@ -363,9 +366,6 @@ export function prRisk(row: PrRow, counts: Counts | undefined): Risk | null {
   return { level: "safe", why: "CI passing · only docs, images or version bumps" };
 }
 const RISK_LABEL = { safe: "Safe", medium: "Medium", high: "High" };
-// Merged pull requests stay listed for a day, so the owner sees what landed
-// and, once a release contains it, which one.
-const MERGED_SHOWN_MS = 24 * 3600_000;
 
 // Needs attention is what the author must fix before anyone reviews: the
 // server's needs_you is true for every open PR, so it can't tell these apart.
@@ -373,6 +373,11 @@ const BLOCKED = ["conflict", "ci_failing", "changes_requested"];
 // Commits the PR doesn't have yet, said only when nothing worse is wrong.
 const unpushed = (r: PrRow) => !BLOCKED.includes(r.status) && r.unpushed_commits > 0
   ? `${r.unpushed_commits} ${r.unpushed_commits === 1 ? "commit" : "commits"} not pushed` : null;
+
+// Merged pull requests stay listed for a day, so the owner sees what landed
+// and, once a release contains it, which one. Pulse also lists merges, but
+// the owner asked for them here too (2026-11-28).
+const MERGED_SHOWN_MS = 24 * 3600_000;
 
 export function prGroups(rows: PrRow[], now: number): [string, PrRow[]][] {
   const attention = (r: PrRow) => BLOCKED.includes(r.status) || r.unpushed_commits > 0;
@@ -418,7 +423,7 @@ function PrsWidget() {
           const high = diff.files.find(f => f.bucket === "high");
           riskCache.set(riskKey(row), { ...diff.counts, unsure: diff.files.filter(f => f.bucket === "skim" && !safeFile(f)).length, head: diff.head_sha, reason: high ? `${high.path.split("/").pop()}: ${high.rules.find(rule => rule.bucket === "high")?.reason ?? "high risk"}` : "" });
           if (!stopped) setRisks(n => n + 1);
-        } catch { /* The row keeps "checking"; Review in DuckTerm shows the error. */ }
+        } catch { /* The row keeps "checking"; Review shows the error. */ }
       }
       if (!stopped) timer = setTimeout(() => void load(), PR_POLL_MS);
     };
@@ -452,10 +457,8 @@ function PrsWidget() {
           <small>{[row.pr && `#${row.pr.number}`, unpushed(row) ?? (row.needs_you ? row.label : risk?.why ?? row.label), row.repo_name].filter(Boolean).join(" · ")}</small>
           <span className="rd-home-pr-acts">
             {row.pr && <a href={row.pr.url} target="_blank" rel="noreferrer">GitHub</a>}
-            <button className="rd-home-link" onClick={() => onReview(row)}>Review in DuckTerm</button>
-            {risk?.level === "safe" && row.pr
-              ? <button className="rd-home-mini go" onClick={() => setApproving(row)}>Merge</button>
-              : <button className="rd-home-mini" onClick={() => onReview(row)}>Look closer</button>}
+            <button className="rd-home-mini" onClick={() => onReview(row)}>Review</button>
+            {risk?.level === "safe" && row.pr && <button className="rd-home-mini go" onClick={() => setApproving(row)}>Merge</button>}
           </span>
         </span>
       </li>;
@@ -465,6 +468,39 @@ function PrsWidget() {
       ratedHead={riskCache.get(riskKey(approving))?.head}
       onClose={() => setApproving(null)} onApproved={() => setReload(n => n + 1)} />}
   </>;
+}
+
+const PULSE_POLL_MS = 30_000;
+const PULSE_KIND = { pr: "Merged", release: "Release", artifact: "Made", needs: "", idle_stop: "Stopped" };
+
+// The Fleet monitor's Pulse feed (served to Home as /home/pulse), minus its
+// needs-you items: Home has its own Needs you widget.
+function PulseWidget() {
+  const { now, onOpenTerminal } = useContext(HomeActions);
+  const [events, setEvents] = useState<PulseEvent[] | null>(null), [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    const load = () => api.homePulse().then(r => r.events.filter(e => e.kind !== "needs"))
+      .then(shown => { if (live) { setEvents(shown); setError(""); } }, (e: Error) => { if (live) setError(e.message); });
+    void load();
+    const timer = setInterval(load, PULSE_POLL_MS);
+    return () => { live = false; clearInterval(timer); };
+  }, []);
+  if (error && !events) return <div className="rd-widget-unavailable"><strong>Unavailable</strong><p>{error}</p></div>;
+  if (!events) return <div className="rd-widget-unavailable" role="status">Loading…</div>;
+  if (!events.length) return <p className="rd-home-empty">Nothing merged, released or made in the last 7 days.</p>;
+  return <ol className="rd-home-rows rd-home-pulse">{events.map((e, i) => {
+    const who = e.session_key ? <button className="rd-home-row-link" title={`Open ${e.name}'s terminal`} onClick={() => onOpenTerminal(e.session_key!)}>{e.name}</button> : <span>{e.name ?? e.repo}</span>;
+    return <li key={`${e.kind}-${e.at}-${i}`} className={e.kind}>
+      <span className="rd-home-pulse-kind">{PULSE_KIND[e.kind]}</span>
+      <span className="rd-home-pulse-what">
+        <span className="rd-home-pulse-title" title={e.title}>{e.kind === "release" ? `${e.repo} ${e.title}` : e.kind === "artifact" && (e.count ?? 1) > 1 ? `${e.count} artifacts` : e.title}</span>
+        <small>{e.kind === "release" ? e.detail || "Tagged" : <>{who}{e.kind === "pr" && e.repo && e.name ? ` · ${e.repo}` : null}</>}</small>
+        {e.kind === "idle_stop" && <IdleStopResume event={e} onResumed={onOpenTerminal} />}
+      </span>
+      <span className="rd-home-pulse-age">{ago(now - e.at)}</span>
+    </li>;
+  })}</ol>;
 }
 
 // origin is the layout when the drag began, so passing over a widget and back leaves it in place.
