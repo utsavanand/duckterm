@@ -43,15 +43,14 @@ def resolve(repo: str, ref: str, *, refresh: bool = False) -> Target:
     pr: dict[str, Any] | None
     if ref.isdigit():
         pr = next((p for p in state["pulls"] if p["number"] == int(ref)), None)
-        if pr is None and not refresh and int(ref) not in state["missing"]:
+        unknown = lists.missing_pulls.setdefault(repo, set())
+        if pr is None and not refresh and int(ref) not in unknown:
             # The copy may predate a pull request opened since it was read.
-            # Re-read once per copy, so an unknown number isn't a full read
-            # on every request.
             state = lists._repo_state(repo, [], refresh=True)
             pr = next((p for p in state["pulls"] if p["number"] == int(ref)), None)
             if pr is None:
                 with lists._lock:
-                    state["missing"].add(int(ref))
+                    unknown.add(int(ref))
         if pr is None:
             raise ReviewError(404, f"Pull request #{ref} is not in this repository's recent pulls")
         branch = pr["head"]

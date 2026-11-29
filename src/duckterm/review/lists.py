@@ -47,6 +47,13 @@ _lock = threading.Lock()
 _cache: dict[str, dict[str, Any]] = {}
 # One lock per repository, held while its state is read from git and GitHub.
 _reading: dict[str, threading.Lock] = {}
+# Every branch a caller has asked about, per repository. Each read fetches all
+# of them that origin still has: a review asks for none, and the PR list's
+# pushed branches would stop being fetched while review tabs did the refreshing.
+_wanted: dict[str, list[str]] = {}
+# PR numbers that one re-read didn't find, per repository, so an unknown number
+# costs one blocking read rather than one per request (release-dev on #566).
+missing_pulls: dict[str, set[int]] = {}
 # Rows that can no longer change, by (repo, PR number, head sha): closed PRs,
 # and merged ones once a release tag contains them. A folder lists dozens of
 # these from its push history, and rebuilding them each poll cost seconds.
@@ -389,16 +396,22 @@ def _repo_state(repo: str, branches: list[str], *, refresh: bool) -> dict[str, A
     """GitHub pulls and remote heads for one repository. Reading them takes
     seconds, so once a repository has been read every caller gets that copy at
     once, and a copy older than CACHE_SECONDS is refreshed on a thread behind
-    them. Only the first read, and a refresh the owner asked for, wait. One read
-    per repository runs at a time: a review page's parallel requests used to
-    each read it, which took a cold open from 3 s to 9 s (owner, 2026-11-28)."""
+    them. The first read, a copy past STALE_SECONDS and a refresh the owner
+    asked for wait. A read that fails keeps the last copy with its error, and
+    the next try waits CACHE_SECONDS. One read per repository runs at a time: a
+    review page's parallel requests used to each read it, which took a cold
+    open from 3 s to 9 s (owner, 2026-11-28)."""
     asked = time.time()
     with _lock:
         entry = _cache.get(repo)
+        _wanted[repo] = list(dict.fromkeys([*_wanted.get(repo, []), *branches]))
+    failed_recently = entry is not None and asked - entry.get("failed_at", 0) < CACHE_SECONDS
+    if entry is not None and not refresh and failed_recently:
+        return entry
     if entry is not None and not refresh and asked - entry["at"] < STALE_SECONDS:
         tried = max(entry["at"], entry.get("failed_at", 0))
         if asked - tried >= CACHE_SECONDS and not _repo_lock(repo).locked():
-            threading.Thread(target=_refresh_behind, args=(repo, branches), daemon=True).start()
+            threading.Thread(target=_refresh_behind, args=(repo,), daemon=True).start()
         return entry
     with _repo_lock(repo):
         with _lock:
@@ -407,43 +420,51 @@ def _repo_state(repo: str, branches: list[str], *, refresh: bool) -> dict[str, A
         # read that started after it was asked for.
         if entry is not None and (entry["started"] if refresh else entry["at"]) >= asked:
             return entry
-        return _read_repo_state(repo, branches)
+        return _read_or_keep(repo)
 
 
-def _refresh_behind(repo: str, branches: list[str]) -> None:
+def _refresh_behind(repo: str) -> None:
     lock = _repo_lock(repo)
     if not lock.acquire(blocking=False):
         return
     try:
-        _read_repo_state(repo, branches)
-    except Exception as exc:  # noqa: BLE001 - keep serving the last copy, and say why it's old
-        with _lock:
-            entry = _cache.get(repo)
-            if entry is not None:
-                _cache[repo] = {
-                    **entry,
-                    "failed_at": time.time(),
-                    "error": entry["error"] or f"Couldn't refresh from origin: {exc}",
-                }
+        _read_or_keep(repo)
     finally:
         lock.release()
 
 
-def _read_repo_state(repo: str, branches: list[str]) -> dict[str, Any]:
+def _read_or_keep(repo: str) -> dict[str, Any]:
+    try:
+        return _read_repo_state(repo)
+    except Exception as exc:  # noqa: BLE001 - keep serving the last copy, and say why it's old
+        with _lock:
+            entry = _cache.get(repo)
+            if entry is None:
+                raise
+            kept = {
+                **entry,
+                "failed_at": time.time(),
+                "error": f"Couldn't refresh from origin: {exc}",
+            }
+            _cache[repo] = kept
+            return kept
+
+
+def _read_repo_state(repo: str) -> dict[str, Any]:
     started = time.time()
     with _lock:
         last = _cache.get(repo)
-    # A refresh fetches every branch a caller has asked about, not only the
-    # current caller's: a review asks for none, and the PR list's pushed
-    # branches would stop being fetched while review tabs did the refreshing.
-    branches = list(dict.fromkeys([*(last["branches"] if last else []), *branches]))
+        branches = list(_wanted.get(repo, []))
     slug = git.github_slug(repo)
     default = git.default_branch(repo)
     heads = git.remote_heads(repo)
     fetch_error = None
     if heads is not None:
-        branches = [b for b in branches if b in heads]
-        fetch_error = git.fetch(repo, list(dict.fromkeys([default, *branches])))
+        wanted = [b for b in dict.fromkeys([default, *branches]) if b in heads]
+        fetch_error = git.fetch(repo, wanted)
+    elif last is not None:
+        # Origin unreachable this time: the last heads are still the best known.
+        heads = last["heads"]
     pulls: list[dict[str, Any]] = []
     error: str | None = None
     token: str | None = None
@@ -454,6 +475,9 @@ def _read_repo_state(repo: str, branches: list[str]) -> dict[str, Any]:
                 pulls = github.pulls(slug, token)
             except github.GitHubError as exc:
                 error = str(exc)
+        if error and last is not None:
+            # GitHub failed this time; an empty list would close every PR row.
+            pulls = last["pulls"]
     elif heads is None and git.origin_unsupported(repo):
         error = "The origin isn't an https or ssh URL, so review can't fetch it"
     elif heads is None:
@@ -461,8 +485,6 @@ def _read_repo_state(repo: str, branches: list[str]) -> dict[str, Any]:
     entry = {
         "started": started,
         "at": time.time(),
-        "branches": branches,
-        "missing": set(),
         "slug": slug,
         "default": default,
         "heads": heads,

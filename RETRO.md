@@ -1,3 +1,14 @@
+## 2026-11-29 — Probe the cache with the real reader
+
+#566's tests replaced the whole reader with a stub, so they never saw what a
+real read does when GitHub fails: it returned an empty pull list, and that
+replaced a good copy. A branch asked for on a cache hit was never recorded,
+and a read that threw past the ceiling reached the caller (main-qa-2). Security
+found the default branch no longer filtered against origin's heads. Test a
+cache through its real reader with each provider failing in turn. Keep what
+failed from the last copy, and refresh what didn't: keeping the whole copy
+would freeze a repository with no GitHub token at its first read.
+
 ## 2026-11-28 — A cache needs a ceiling and a memory
 
 #566 served a repository's last copy at once and refreshed it behind the page.
