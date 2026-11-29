@@ -1,3 +1,13 @@
+## 2026-11-28 — Switch preparation adopted memory edits made during summarization
+
+Selected-record summarization keeps a frozen input, but preparation refreshed its
+memory catalog only afterwards. An owned task note edited during the provider
+call became the new validation baseline, letting the switch complete. Compare
+original non-conversation source versions before and after summarization;
+keep the existing native transcript and policy guards. Exercise mutations during
+the provider await as well as after a ready proof, with real transcript reads
+and database writes on the server thread.
+
 ## 2026-11-28 — Every harness switch that had to summarize first was refused
 
 Preparing a switch with unprocessed records goes through the checkpoint freeze,

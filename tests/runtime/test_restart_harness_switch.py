@@ -677,3 +677,95 @@ def test_switch_after_preparation_summarized_unprocessed_records(rig, monkeypatc
         assert server.history.session_id_for("a") == "new-native-id"
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("change", ["append", "memory_note", "policy"])
+def test_change_while_preparation_summarizes_refuses_the_switch(rig, monkeypatch, change):
+    """main-qa-2, #576: a task note edited during the summary call became the new
+    baseline, because preparation read a fresh catalog afterwards, and the switch
+    completed. Notes are not work pointers, so only the catalog comparison sees it."""
+    from types import SimpleNamespace
+
+    from tests.runtime.test_session_api import enroll
+
+    import duckterm.server as server_module
+    from duckterm import checkpoint_plan
+
+    server, sup, _, calls = rig
+    sup.runtime = SimpleNamespace(name="codex")
+    monkeypatch.setattr(server, "_progress_transcript", type(server)._progress_transcript)
+    server.history.set_meta("a", group="Tests")
+    enroll(server.history, "a", "Tests")
+    own = server.history.folder_tasks.start("Tests", "a", "Keep current constraints")
+    server.history._conn.commit()
+    native = next(Path.home().glob(".codex/sessions/**/*c2a8.jsonl"))
+    original = server_module.summarize
+    mutated: list[str] = []
+    loops: list[asyncio.AbstractEventLoop] = []
+
+    async def mutate():
+        mutated.append(change)
+        if change == "append":
+            line = {
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": "A new instruction"}],
+                },
+            }
+            with native.open("a") as stream:
+                stream.write(json.dumps(line) + "\n")
+        elif change == "memory_note":
+            server.history.folder_tasks.update(own["id"], {"note": "New constraint"})
+            server.history._conn.commit()
+        else:
+            monkeypatch.setenv("DUCKTERM_SUMMARIZER_CMD", "policy-change-not-executed")
+
+    def summarize(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if not mutated:
+            # Change state on the server loop while the provider call is in flight.
+            asyncio.run_coroutine_threadsafe(mutate(), loops[0]).result(timeout=5)
+        return result
+
+    monkeypatch.setattr(server_module, "summarize", summarize)
+
+    async def run():
+        loops.append(asyncio.get_running_loop())
+        plan = await checkpoint_plan.preview(server, "a")
+        manager = server.memory_preparation
+        binding = {
+            "session_key": "a",
+            "source_generation": generation(server, "a"),
+            "target": {"harness": "claude-code", "model": {"mode": "default"}},
+        }
+        view = await manager.start(
+            "a",
+            {
+                "request_key": "during-summary",
+                "binding": binding,
+                "selection": {"plan": plan["selection_plan"], "records": plan["default_records"]},
+            },
+        )
+        await manager.tasks[view["preparation_id"]]
+        state = manager.status("a", view["preparation_id"])
+        assert mutated
+        proof = {
+            "version": 1,
+            "preparation_id": view["preparation_id"],
+            "snapshot_id": state.get("proof", {}).get("snapshot_id", "no-proof"),
+            "source_generation": binding["source_generation"],
+        }
+        try:
+            await server.restarts.request(
+                "a", "", "claude-code", interrupt=True, memory=proof, request_key="stale"
+            )
+            await drain(server)
+            assert server.restarts.read("a")["status"] == "failed", server.restarts.read("a")
+        except APIError as error:
+            assert error.status == 409
+        assert calls == [] and server.orchestrator.get("a") is sup and sup.running
+        assert server.history.session("a")["runtime"] == "codex"
+
+    asyncio.run(run())
