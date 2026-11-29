@@ -92,6 +92,7 @@
 .ap-ic { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; background: var(--brand-green); }
 .ap-ic-now { background: var(--busy); }
 .ap-ic-fail { background: var(--danger); }
+.ap-ic-skipped { background: transparent; border: 1px dashed var(--muted); }
 .ap-att-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ap-att-name { font-size: 0.8125rem; font-weight: 500; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
 .ap-att-n, .ap-att-kind { font-size: 0.6875rem; font-weight: 400; color: var(--text-soft); }

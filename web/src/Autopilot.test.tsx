@@ -264,7 +264,7 @@ it("a run's steps name what ran each one: Claude Code, Codex, a script or you", 
   const at = { status: "completed", exit: 0, choice: null, reason: "", started_at: 1, finished_at: 2 };
   const attempts = [
     { ...at, step: "spec", attempt: 1, kind: "run", harness: "claude-code", reason: "Raised `CLOSE_TIMEOUT` in **audio_capture.py**." },
-    { ...at, step: "tests", attempt: 1, kind: "exec", harness: null },
+    { ...at, step: "tests", attempt: 1, kind: "exec", harness: null, choice: "skipped", reason: "no test command set" },
     { ...at, step: "qa", attempt: 1, kind: "decide", harness: "codex" },
     { ...at, step: "spec-gate", attempt: 1, kind: "gate", harness: null },
     { ...at, step: "checks", attempt: 1, kind: "parallel", harness: null },
@@ -276,6 +276,9 @@ it("a run's steps name what ran each one: Claude Code, Codex, a script or you", 
   const labels = Array.from(document.querySelectorAll(".ap-attempts .ap-att-kind")).map(e => e.textContent);
   expect(labels).toEqual(["Claude Code", "script", "Codex · decides", "your approval", "runs the reviews together"]);
   expect(screen.getByText("Raised CLOSE_TIMEOUT in audio_capture.py.")).toBeInTheDocument();
+  // tests with no test command ran nothing: a dashed dot, not a pass
+  const dots = Array.from(document.querySelectorAll(".ap-attempts .ap-ic")).map(e => e.className);
+  expect(dots).toEqual(["ap-ic ap-ic-done", "ap-ic ap-ic-skipped", "ap-ic ap-ic-done", "ap-ic ap-ic-done", "ap-ic ap-ic-done"]);
 });
 
 function mergeWaiting(shadow: boolean) {

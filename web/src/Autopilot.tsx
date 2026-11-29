@@ -431,9 +431,11 @@ function kindLabel(a: AutopilotAttempt): string {
   return a.kind === "decide" ? `${who} · decides` : who;
 }
 
-function attemptStatus(a: AutopilotAttempt): "done" | "now" | "fail" {
+function attemptStatus(a: AutopilotAttempt): "done" | "now" | "fail" | "skipped" {
   if (a.status === "started") return "now";
-  return a.exit ? "fail" : "done";
+  if (a.exit) return "fail";
+  // a step that ran nothing (tests with no test command) is not a pass
+  return a.choice === "skipped" ? "skipped" : "done";
 }
 
 type RunTab = "steps" | "spec" | "changes" | "gates" | "issue";

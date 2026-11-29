@@ -6,6 +6,6 @@
     { "id": "fix-ci", "run": "fix-ci", "with": { "log": "inputs.log" } },
     { "id": "tests", "exec": "scripts/tests.py", "timeout": "15m",
       "with": { "settings": "inputs.settings?" },
-      "routes": { "pass": "end", "fail": "fix-ci" }, "default": "fail", "max_loops": 2 }
+      "routes": { "pass": "end", "skipped": "end", "fail": "fix-ci" }, "default": "fail", "max_loops": 2 }
   ]
 }
