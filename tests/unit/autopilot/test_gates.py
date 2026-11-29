@@ -546,6 +546,25 @@ def test_a_failed_ci_is_fixed_in_a_sandbox_pushed_and_checked_again(merging: _Gi
     assert [a["step"] for a in runs.detail(run["id"])["attempts"]][-2:] == ["fix-ci", "tests"]
 
 
+def test_the_flows_own_receipt_comes_first_even_when_a_fix_sorts_before_it(
+    tmp_path: Path,
+) -> None:
+    # runner ids end in a random suffix; both started in the same second
+    root = tmp_path / "run"
+    for run_id, step in (
+        ("r-20260101-000000-aaaa", "fix-ci"),
+        ("r-20260101-000000-ffff", "triage"),
+    ):
+        folder = root / "repo" / runner.RUNS / run_id
+        folder.mkdir(parents=True)
+        (folder / "run.json").write_text(
+            json.dumps({"run_id": run_id, "started_at": 5, "attempts": [{"step": step}]})
+        )
+    (root / "autopilot.json").write_text(json.dumps({"runner_run": "r-20260101-000000-ffff"}))
+    receipt = runs._receipt(root) or {}
+    assert [a["step"] for a in receipt["attempts"]] == ["triage", "fix-ci"]
+
+
 def test_ci_that_keeps_failing_ends_the_run_after_three_fixes(merging: _GitHub) -> None:
     merging.ci = [("fail", "boom")] * 4
     entry = _autopilot()
