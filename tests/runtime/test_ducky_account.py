@@ -405,3 +405,26 @@ def test_a_retry_after_its_claim_expired_never_gets_a_dead_pending_entry(tmp_pat
     # 600 s later the entry is gone; the same token and ticket can't revive it.
     with pytest.raises(Denied, match="ticket already used"):
         grants.claim_account(token, claims, commitment(nonce), now=now + 601)
+
+
+def test_a_retry_from_a_phone_whose_claim_is_gone_gets_410_not_a_new_strike(app, cloud):
+    server, root = app
+    service, github = cloud
+    bridge, ticket = _signed_in_mac_and_phone(server, root, service, github)
+    token, nonce = secrets.token_urlsafe(32), secrets.token_hex(16)
+
+    def claim(**extra):
+        body = {"ticket": ticket(), "token": token, "commit": commitment(nonce), **extra}
+        return asyncio.run(
+            bridge.dispatch("POST", "/v1/pair/account", {}, json.dumps(body).encode())
+        )
+
+    status, first = claim()
+    assert status == 202
+    # While the entry exists, a retry is the same claim with the same Mac nonce.
+    assert claim(retry=True)[1]["mac_nonce"] == first["mac_nonce"]
+    bridge.grants.revoke(first["id"])
+    # Gone: the retry creates nothing, so the phone can start over cleanly.
+    assert claim(retry=True)[0] == 410
+    assert bridge.grants.devices() == []
+    assert claim(retry=False)[0] == 400
