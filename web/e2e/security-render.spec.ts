@@ -25,6 +25,7 @@ test("patched diagram dependencies render while message HTML stays sanitized", a
             '<script>document.body.dataset.compromised=1</script>',
             "```mermaid\nflowchart LR\nA[Safe] --> B[Diagram]\n```",
             "```mermaid\nmindmap\n  root((Safe))\n    Diagram\n```",
+            "```mermaid\ngraph LR; A --> B; style A background-image:url(https://render.invalid/inline-style)\n```",
           ].join("\n\n"),
         }],
       }],
@@ -40,6 +41,8 @@ test("patched diagram dependencies render while message HTML stays sanitized", a
     await expect(page.locator(".rd-mermaid-svg").first()).toContainText("Safe");
     expect(await page.locator("body").getAttribute("data-compromised")).toBeNull();
     await expect(page.locator(".rd-msg-text script, .rd-msg-text [onerror]")).toHaveCount(0);
+    // QA on #557: a diagram mermaid can't parse used to leave its "Syntax error" graphic on the page.
+    await expect(page.locator(".error-icon, .error-text")).toHaveCount(0);
   } finally {
     await apiPost(`/sessions/${key}/stop`);
   }
