@@ -192,6 +192,18 @@ def original_context(plan: dict[str, Any]) -> list[dict[str, Any]]:
     return context
 
 
+def carries_summary(row: dict[str, Any]) -> bool:
+    """Claude Code's compaction summary, which restates the earlier standing rules.
+
+    Written alongside a span's own work, the writer kept almost none of them
+    (bugs-dev, 2026-11-29: 0-1 of 6 rules per run); written alone, 5 of 6 in
+    each of 3 runs. So it is always a span of its own.
+    """
+    return row["role"] == "user" and str(row["text"]).startswith(
+        "This session is being continued from a previous conversation"
+    )
+
+
 def plan(captured: dict[str, Any], lower: dict[str, Any]) -> dict[str, Any]:
     """Select one contiguous, byte-bounded subrange of a frozen capture.
 
@@ -235,12 +247,18 @@ def plan(captured: dict[str, Any], lower: dict[str, Any]) -> dict[str, Any]:
                 pending.append(row)
             continue
         if not row["reference_only"]:
+            carried = carries_summary(row)
+            if carried and result["selected"]:
+                stopped = True
+                pending.append(row)
+                continue
             candidate = {**result, "selected": [*result["selected"], row]}
             if len(prompt(candidate).encode()) > MAX_GENERATION_BYTES:
                 stopped = True
                 pending.append(row)
                 continue
             result["selected"].append(row)
+            stopped = carried
         consumed.append(row)
         next_counts[row["source"]] = row["position"] + 1
     result.update(

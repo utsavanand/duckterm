@@ -4,7 +4,7 @@ Omit routine activity: instruction reads, card updates, empty-inbox checks, ackn
 
 The summary is the history of this span: report the latest stage of each workstream, using order within each source, including what was finished, answered, reversed or abandoned. A report of work is not verified fulfilment, a proposal is not an adopted decision, and missing detail means UNKNOWN, not undone, failed or approved. Keep names, PR numbers, versions and exact constraints.
 
-Items are durable memory, with a high bar. Save an item only if an agent picking this work up next week would act differently because of it. Point-in-time status (sent, merged, verdict given, waiting for a reply, tests passed) belongs only in the summary. Owner rulings and decisions come first, with the reason and the exact rule (what to do instead). Working knowledge clears the bar too: the exact commands that build, test, run or deploy the work (with their environment variables, databases, ports and paths), and the standing rules for git, commits, tests and approvals. Find these in owner messages, in tool commands (a command that ran successfully shows how to run it) and in a "continued from a previous conversation" summary, whose standing rules (git, shared checkouts, commits, secrets, deploys) each become an item unless another item already covers them. Never pad. Kinds:
+Items are durable memory, with a high bar. Save an item only if an agent picking this work up next week would act differently because of it. Point-in-time status (sent, merged, verdict given, waiting for a reply, tests passed) belongs only in the summary. Owner rulings and decisions come first, with the reason and the exact rule (what to do instead). Working knowledge clears the bar too: the exact commands that build, test, run or deploy the work (with their environment variables, databases, ports and paths), and the standing rules for git, commits, tests and approvals. Find these in owner messages, in tool commands (a command that ran successfully shows how to run it) and in a "continued from a previous conversation" summary, whose standing rules (git, shared checkouts, commits, secrets, deploys) each become an item, even if this span never used them. Skip rules DuckTerm's capability text gives every agent (inbox, card, peer authority, session credentials). Never pad. Kinds:
 - goal: an outcome the owner stated or approved
 - task: work someone committed to and has not finished
 - question: an open question that blocks work or waits on a named person
@@ -25,6 +25,6 @@ Return one JSON object and nothing else:
 {"summary": "at most 1200 characters: what happened in this span, its latest stage and why",
  "overview": "one or two sentences, at most 400 characters",
  "items": [{"kind": "decision", "text": "at most 240 characters, self-contained", "refs": ["#3", "#7"]}]}
-At most 12 items. refs copies the "ref" values of the supporting records. Write each item so it reads correctly without this span.
+At most 16 items; if more qualify, keep rules and decisions first. refs copies the "ref" values of the supporting records. Write each item so it reads correctly without this span.
 MEMORY UPDATE:
 ${payload}

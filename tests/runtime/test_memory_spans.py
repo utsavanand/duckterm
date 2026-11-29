@@ -153,6 +153,26 @@ def test_frozen_large_span_splits_in_bytes_without_holes():
     assert len(batch["selected"]) == 51 and batch["pending_records"] == 0
 
 
+def test_compaction_summary_is_written_as_a_span_of_its_own():
+    summary = (
+        "This session is being continued from a previous conversation that ran out of "
+        "context. Shared stash: never bare `git stash`."
+    )
+    quoted = "As the summary said: " + summary
+    captured = snapshot(["Fix the invite bug", "Done", summary, "Next bug", quoted])
+    lower = memory_spans.boundary(captured, empty=True)
+    spans = []
+    for _ in range(5):
+        batch = memory_spans.plan(captured, lower)
+        spans.append([r["record"] for r in batch["selected"]])
+        lower = batch["next_boundary"]
+        if not batch["pending_records"]:
+            break
+    # A message that only quotes a summary is ordinary conversation.
+    assert spans == [["0", "1"], ["2"], ["3", "4"]]
+    assert lower == memory_spans.boundary(captured)
+
+
 def test_long_record_is_clipped_into_the_span_instead_of_failing_as_oversized():
     middle = "MIDDLE-OF-LOG"
     log = "head " + "a" * 30000 + middle + "b" * 30000 + " tail"

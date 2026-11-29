@@ -1,3 +1,18 @@
+## 2026-11-29 — Standing rules in a compaction summary lost to the span's own work
+
+After the test-command fix, merges still lost the git rules: the stash and
+shared-checkout rules and commit attribution. Claude Code restates them in
+its compaction summary, and the checkpoint wrote that summary in the same
+call as the 50-odd messages around it. Asked which rules it skipped and why,
+the writer said "not exercised in this span" and "no room in the item cap".
+Rewording alone moved little (0-1 of 6 rules per run). Written as a span of
+its own, the summary kept 5 of 6 in each of 5 runs. The planner now gives a
+compaction summary its own batch. The writer also keeps rules first when its
+cap (now 16) binds, and skips only the rules DuckTerm already gives every
+agent. bugs-dev merge exam: 66% / 59% → 78% / 72%, level with a fork. Lesson:
+asking the model why it left something out found the cause in one run, after
+three rounds of guessing at wording.
+
 ## 2026-11-29 — Checkpoints read the test command and never saved it
 
 Every handoff except a fork lost how to run the tests and the git rules. On
