@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 from tests.unit.test_cloud_accounts import HOST, FakeGitHub, mac_session, phone_session, register
 
+import duckterm.cloud.relay as relay_module
+import duckterm.cloud.service as service_module
 from duckterm.cloud.__main__ import tls_context
 from duckterm.cloud.github import GitHubUser
 from duckterm.cloud.service import AccountService, serve
@@ -197,6 +199,96 @@ def test_removing_the_phone_on_the_account_page_cuts_its_open_relay_connection(w
             "198.51.100.1",
         )
         assert status == 200
+        async with asyncio.timeout(2):
+            with contextlib.suppress(ConnectionError, ssl.SSLError):
+                assert await reader.read() == b""
+        assert not service.relay.phones
+        writer.close()
+
+    relay_test(world, body)
+
+
+async def raw_mac_link(port, cloud_dir, token):
+    """A second control link for the same Mac, as after a network change."""
+    reader, writer = await asyncio.open_connection(
+        "127.0.0.1", port, ssl=trusting(cloud_dir), server_hostname="127.0.0.1"
+    )
+    writer.write(f"GET /v1/relay/mac HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n".encode())
+    assert (await reader.readuntil(b"\r\n\r\n")).startswith(b"HTTP/1.1 200 ")
+    return reader, writer
+
+
+def test_a_reconnected_mac_keeps_its_splices_capped_and_removable(world, monkeypatch):
+    service, mac, phone, _, cloud_dir, mac_dir = world
+    monkeypatch.setattr(relay_module, "SPLICES_PER_MAC", 1)
+
+    async def body(port, bridge):
+        _, reader, writer = await connect(port, cloud_dir, phone)
+        await writer.start_tls(trusting(mac_dir), server_hostname="127.0.0.1")
+        assert (await ask(reader, writer, "/v2/snapshot"))["peer"].startswith("relay:")
+        # The Mac reconnects: its old splice still counts against its cap.
+        _, control = await raw_mac_link(port, cloud_dir, mac["session_token"])
+        head, _, second = await connect(port, cloud_dir, phone)
+        assert head.startswith(b"HTTP/1.1 429 ")
+        second.close()
+        # Removing the Mac cuts the splice that began on its earlier link.
+        status, _, _ = await service.dispatch(
+            "DELETE",
+            f"/v1/devices/{mac['device_id']}",
+            {"authorization": "Bearer " + phone["session_token"]},
+            b"",
+            "198.51.100.1",
+        )
+        assert status == 200
+        async with asyncio.timeout(2):
+            with contextlib.suppress(ConnectionError, ssl.SSLError):
+                assert await reader.read() == b""
+        assert not service.relay.macs
+        control.close()
+        writer.close()
+
+    relay_test(world, body)
+
+
+def test_relay_connections_have_their_own_budget_apart_from_sign_in(world, monkeypatch):
+    service, mac, phone, _, cloud_dir, mac_dir = world
+    # Two API connections per address, but the relay holds three sockets from it.
+    monkeypatch.setattr(service_module, "CONNECTIONS_PER_PEER", 2)
+    monkeypatch.setattr(relay_module, "RELAY_PER_ACCOUNT", 3)
+
+    async def body(port, bridge):
+        _, reader, writer = await connect(port, cloud_dir, phone)
+        await writer.start_tls(trusting(mac_dir), server_hostname="127.0.0.1")
+        await ask(reader, writer, "/v2/snapshot")
+        # Control link (1) + splice (2): the account's relay budget is full.
+        assert service.relay.accounts[mac["account_id"]] == 3
+        head, _, extra = await connect(port, cloud_dir, phone)
+        assert head.startswith(b"HTTP/1.1 429 ") and b"busy" in head
+        extra.close()
+        # Sign-in and the API still answer from the same address.
+        api_reader, api_writer = await asyncio.open_connection(
+            "127.0.0.1", port, ssl=trusting(cloud_dir), server_hostname="127.0.0.1"
+        )
+        api_writer.write(b"GET /v1/me HTTP/1.1\r\nHost: x\r\n\r\n")
+        assert (await api_reader.readline()).startswith(b"HTTP/1.1 401 ")
+        api_writer.close()
+        writer.close()
+
+    relay_test(world, body)
+
+
+def test_a_silent_splice_is_closed_but_a_busy_one_is_not(world, monkeypatch):
+    service, _, phone, _, cloud_dir, mac_dir = world
+    monkeypatch.setattr(relay_module, "SPLICE_IDLE_SECONDS", 0.5)
+
+    async def body(port, bridge):
+        _, reader, writer = await connect(port, cloud_dir, phone)
+        await writer.start_tls(trusting(mac_dir), server_hostname="127.0.0.1")
+        # Traffic every 0.2 s for 1.2 s keeps it open past the idle limit.
+        for _ in range(6):
+            await ask(reader, writer, "/v2/snapshot")
+            await asyncio.sleep(0.2)
+        # Then silence: the relay closes it.
         async with asyncio.timeout(2):
             with contextlib.suppress(ConnectionError, ssl.SSLError):
                 assert await reader.read() == b""
