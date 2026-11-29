@@ -272,6 +272,21 @@ def _not_low(**over: Any) -> list[str]:
             "changes dependencies: web/package-lock.json",
         ),
         ({"files": [_file("pyproject.toml")]}, "changes dependencies: pyproject.toml"),
+        ({"files": [_file("setup.py")]}, "changes dependencies: setup.py"),
+        ({"files": [_file("mac/Package.swift")]}, "changes dependencies: mac/Package.swift"),
+        ({"files": [_file("app/App.csproj")]}, "changes dependencies: app/App.csproj"),
+        ({"files": [_file("composer.json")]}, "changes dependencies: composer.json"),
+        ({"files": [_file("bun.lockb")]}, "changes dependencies: bun.lockb"),
+        (
+            {"files": [_file(".pre-commit-config.yaml")]},
+            "changes CI or test config: .pre-commit-config.yaml",
+        ),
+        ({"files": [_file(".travis.yml")]}, "changes CI or test config: .travis.yml"),
+        ({"files": [_file("Jenkinsfile")]}, "changes CI or test config: Jenkinsfile"),
+        (
+            {"files": [_file("azure-pipelines.yml")]},
+            "changes CI or test config: azure-pipelines.yml",
+        ),
         (
             {"files": [_file(".github/workflows/ci.yml")]},
             "changes CI or test config: .github/workflows/ci.yml",

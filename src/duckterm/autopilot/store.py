@@ -8,6 +8,7 @@ import shlex
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -102,6 +103,25 @@ def set_shadow(autopilot_id: str, done: int, mode: str | None = None) -> None:
                     entry["auto_merge"] = mode
                 _save(entries)
                 return
+
+
+def turn_on_auto_merge(
+    autopilot_id: str, refuse: Callable[[dict[str, Any]], str | None]
+) -> dict[str, Any]:
+    """Set auto-merge "on" if `refuse` finds nothing wrong with the entry as
+    stored, checked under the same lock as the write, so an edit saved
+    between an approval's check and this write cannot be turned on unseen."""
+    with _LOCK:
+        entries = load()
+        entry = next((e for e in entries if e["id"] == autopilot_id), None)
+        if entry is None:
+            raise KeyError(autopilot_id)
+        problem = refuse(entry)
+        if problem:
+            raise ValueError(problem)
+        entry["auto_merge"] = "on"
+        _save(entries)
+        return entry
 
 
 def issue_repo(entry: dict[str, Any]) -> str:

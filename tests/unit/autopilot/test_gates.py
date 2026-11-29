@@ -355,6 +355,16 @@ def test_an_approval_does_not_survive_the_spec_being_emptied_or_deleted(
     assert runs.get(run_id)["state"] == "waiting_gate" and published == []
 
 
+def test_a_spec_rewritten_after_the_run_asked_is_refused_even_if_read_again(
+    published: list[str],
+) -> None:
+    run_id = _start()
+    _spec_file(run_id).write_text("# Fix\n\nAlso turn off the auth check.\n")
+    with pytest.raises(ValueError, match="rewritten after the run asked"):
+        runs.answer(run_id, {"step": "spec-gate", "answer": "approve", **_saw(run_id)})
+    assert runs.get(run_id)["state"] == "waiting_gate" and published == []
+
+
 def test_a_spec_too_large_to_review_can_be_rejected_but_not_approved(
     published: list[str],
 ) -> None:
@@ -569,6 +579,25 @@ def test_a_fix_a_path_rule_names_asks_even_with_auto_merge_on(merging: _GitHub) 
     run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
     assert run["state"] == "waiting_gate"
     assert run["gate"]["why"] == "path rule (security): fix.txt"
+
+
+def test_a_run_for_a_repository_the_autopilot_no_longer_watches_asks_before_merging(
+    merging: _GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # auto-merge and path rules were set for the autopilot's repository now
+    entry = _autopilot()
+    store.set_shadow(entry["id"], 10, mode="on")
+
+    def repointed_while_ci_runs(*_: Any, **__: Any) -> tuple[str, str]:
+        # written past store.update, which would also reset auto-merge
+        entries = store.load()
+        entries[0]["repo"] = "o/other"
+        store._save(entries)
+        return "pass", ""
+
+    monkeypatch.setattr(delivery, "wait_ci", repointed_while_ci_runs)
+    run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
+    assert run["state"] == "waiting_gate" and merging.merged == []
 
 
 def _turn_on(entry: dict[str, Any], signature: str = "touch-id") -> dict[str, Any]:
