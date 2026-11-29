@@ -208,3 +208,25 @@ def test_signing_out_a_phone_drops_its_push_token(cloud):  # noqa: F811
     assert call(service, "POST", "/v1/session/sign-out", {}, phone["session_token"])[0] == 200
     body = {"phones": [phone["device_id"]], "kind": "attention"}
     assert call(service, "POST", "/v1/notify", body, mac["session_token"])[1] == {"sent": 0}
+
+
+def test_one_apns_token_belongs_to_its_newest_registration_only(cloud):  # noqa: F811
+    service, github = cloud
+    service.apns = FakeAPNs()
+    mac = mac_session(service, github)
+    old = phone_session(service, github)
+    new = phone_session(service, github, name="Utsav's iPhone (again)")
+    register = {"token": TOKEN, "environment": "production"}
+    for session in (old, new):
+        assert call(service, "PUT", "/v1/push", register, session["session_token"])[0] == 200
+    body = {"phones": [old["device_id"], new["device_id"]], "kind": "attention"}
+    # The same phone signed in twice gets one push, through its newest registration.
+    assert call(service, "POST", "/v1/notify", body, mac["session_token"])[1] == {"sent": 1}
+    assert service.store.push_tokens(mac["account_id"], body["phones"]) == [
+        {"device_id": new["device_id"], "token": TOKEN, "environment": "production"}
+    ]
+
+
+def test_a_missing_key_fails_the_push_without_raising(tmp_path):
+    sender = APNs(tmp_path / "missing.p8", "KEY123", "TEAM45", "com.rubberduckhq.ducky")
+    assert sender.send(TOKEN, "production", "attention") == "failed"
