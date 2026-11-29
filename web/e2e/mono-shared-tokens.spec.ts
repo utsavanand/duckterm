@@ -45,7 +45,7 @@ for(const theme of ['dark','light']) for(const width of [1440,900]) {
       font:getComputedStyle(document.body).fontFamily,
       corners:[...document.querySelectorAll('button,input,textarea,select')].filter(el=>el.getBoundingClientRect().width>0).map(el=>getComputedStyle(el).borderTopLeftRadius),
     }));
-    expect(result.background).toBe(theme==='dark'?'rgb(14, 14, 14)':'rgb(250, 250, 250)');
+    expect(result.background).toBe(theme==='dark'?'rgb(16, 16, 16)':'rgb(250, 250, 250)');
     expect(result.font).toContain('Geist');
     expect(result.corners.every(value=>value==='0px')).toBe(true);
     await page.screenshot({path:`${output}/${name}-${theme}-${width}.jpg`,type:'jpeg',quality:78});
@@ -79,6 +79,15 @@ for(const theme of ['dark','light']) for(const width of [1440,900]) {
     const value=await page.evaluate(token=>getComputedStyle(document.documentElement).getPropertyValue(token).trim(),token);
     expect(value).toMatch(/^#([a-f0-9]{2})\1\1$/i);
    }
+   // A grayscale gradient still reads as a bevel: inspect rendered chrome,
+   // not only neutral token values, so the rejected 3D sidebar cannot return.
+   const chrome = page.locator('.rd-topbar, .rd-agents, .rd-context-pane, .rd-panel-head, .rd-view-toggle, .rd-row.selected, .rd-session-tab.active');
+   const surfaces = await chrome.evaluateAll(elements => elements.map(el => {
+    const style = getComputedStyle(el);
+    return { image: style.backgroundImage, shadow: style.boxShadow };
+   }));
+   expect(surfaces.length).toBeGreaterThan(5);
+   expect(surfaces.every(style => style.image === 'none' && style.shadow === 'none')).toBe(true);
    await shot('sessions');
    await page.getByRole('button',{name:'Settings',exact:true}).click();
    await expect(page.getByRole('region',{name:'Settings',exact:true})).toBeVisible();

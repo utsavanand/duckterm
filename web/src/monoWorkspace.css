@@ -49,7 +49,7 @@
 }
 .rd-workspace-panes .rd-view-toggle > button:hover { background: var(--mono-hover); color: var(--text); }
 :root .rd-workspace-panes .rd-view-toggle > button.active {
-  background: var(--mono-selected);
+  background: transparent;
   color: var(--text);
   border-bottom-color: var(--text-soft);
 }
@@ -83,7 +83,7 @@
    canvas and the inline SVG duck poses retain their own appearance. */
 
 :root .rd-workspace-panes .rd-context-tabs > button[aria-selected="true"] {
-  background: var(--mono-selected);
+  background: transparent;
   color: var(--text);
   border-bottom: 1px solid var(--fg);
   box-shadow: none;
@@ -91,48 +91,32 @@
 }
 
 .rd-workspace-panes .rd-folder-tabs button { border-radius:var(--radius); border-bottom:1px solid transparent; }
-.rd-workspace-panes .rd-folder-tabs button[aria-selected="true"] { background:var(--mono-selected); color:var(--text); border-bottom-color:var(--fg); }
+.rd-workspace-panes .rd-folder-tabs button[aria-selected="true"] { background:transparent; color:var(--text); border-bottom-color:var(--fg); }
 .rd-workspace-panes .rd-group-head.selected { background:var(--mono-selected); border-left:2px solid var(--fg); box-shadow:none; }
 
-/* Neutral depth: same compact structure as Home, no tinted reading surfaces. */
-.rd-topbar {
-  background: linear-gradient(var(--depth-top), transparent), var(--panel);
-  box-shadow: var(--shadow-hairline);
-}
-.rd-workspace-panes :is(.rd-agents, .rd-context-pane, .rd-folder-details) {
-  background: linear-gradient(135deg, var(--depth-top), var(--depth-bottom)), var(--panel);
-}
-.rd-workspace-panes :is(.rd-panel-head, .rd-view-toggle) {
-  background: linear-gradient(var(--depth-top), transparent), var(--panel);
-  box-shadow: var(--shadow-hairline);
-}
+/* Flat Home-aligned navigation; selection is an underline, not a raised tile. */
 .rd-workspace-panes .rd-view-toggle { gap: 6px; padding: 8px 14px; flex-wrap: wrap; }
 :root .rd-workspace-panes .rd-view-toggle > .rd-session-tab {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   width: 40px; height: 34px; padding: 0; flex: none;
-  color: var(--icon-muted); border: 1px solid transparent;
+  color: var(--icon-muted); border: 0; border-bottom: 2px solid transparent;
 }
 .rd-session-tab svg { width: 19px; height: 19px; display: block; }
 :root .rd-workspace-panes .rd-view-toggle > .rd-session-tab.active {
-  color: var(--fg); border: 1px solid var(--border-strong);
-  background: linear-gradient(var(--depth-top), transparent), var(--raise);
-  box-shadow: var(--shadow-selected);
+  color: var(--fg); border-bottom-color: var(--fg);
+  background: transparent;
 }
-:root .rd-workspace-panes .rd-view-toggle > .rd-session-tab:hover { color: var(--fg); background: var(--raise); }
+:root .rd-workspace-panes .rd-view-toggle > .rd-session-tab:hover { color: var(--fg); background: var(--mono-hover); }
 .rd-session-tab-count {
   position: absolute; top: -4px; right: -4px; min-width: 14px; line-height: 14px; padding: 0 2px;
-  background: var(--warn); color: var(--on-warn); font-family: var(--mono); font-size: 10px;
+  background: transparent; color: var(--warn); font-family: var(--mono); font-size: 10px;
 }
 .rd-session-tab-tooltip {
   position: fixed; z-index: 120; max-width: calc(100vw - 16px); overflow-wrap: anywhere;
-  background: var(--raise); color: var(--fg); border: 1px solid var(--line);
-  padding: 5px 8px; font: 12px/1.5 var(--ui); box-shadow: var(--shadow-floating);
-}
-.rd-topbar .rd-btn-primary, .rd-workspace-panes .rd-btn-primary:not(:disabled) {
-  background: linear-gradient(var(--button-light), transparent), var(--accent);
-  box-shadow: var(--shadow-lift);
+  background: var(--fg); color: var(--bg); border: 1px solid var(--fg);
+  padding: 5px 8px; font: 12px/1.5 var(--ui);
 }
 .rd-settings-popup {
-  background: linear-gradient(140deg, var(--depth-top), transparent 55%), var(--panel);
-  box-shadow: var(--shadow-floating); border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: none; border: 1px solid var(--line);
 }
