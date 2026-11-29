@@ -266,14 +266,15 @@ def _check_workflows(get: github_watch.Get, entry: dict[str, Any], ref: str = ""
     or its pull request. The run checks its own clone again before pushing."""
     ci = entry["triggers"].get("github-ci")
     base = ci["branch"] if ci else ""  # an issue run's pull request goes to the default branch
-    found = github_ci.secret_workflows(get, entry["repo"], ref or base, base)
+    found = github_ci.secret_workflows(get, entry["repo"], ref or base)
     if found:
         raise ValueError(
             f"{', '.join(found)} in {entry['repo']} would run with secrets or a token that can "
             f"write when an autopilot pushes its branch or opens a pull request into "
             f"{base or 'the default branch'}. "
-            "Keep those workflows from running for autopilot/** branches and their pull "
-            "requests, or give them read-only permissions and no secrets."
+            "Give them no secrets and read-only permissions (and set the repository's default "
+            "workflow permissions to read), or start them only with a one-line "
+            "`on: workflow_dispatch`, `schedule` or `workflow_call`."
         )
 
 

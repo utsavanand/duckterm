@@ -484,9 +484,9 @@ def check_workflows(project: Path, meta: dict[str, Any], base_sha: str, token: s
     base = meta.get("base") or str(
         (get(f"/repos/{meta['repo']}") or {}).get("default_branch") or ""
     )
-    found = github_ci.privileged_workflows(files, base, github_ci.default_write(get, meta["repo"]))
+    found = github_ci.privileged_workflows(files, github_ci.default_write(get, meta["repo"]))
     if base:
-        current = github_ci.secret_workflows(get, meta["repo"], base, base)
+        current = github_ci.secret_workflows(get, meta["repo"], base)
         found += [name for name in current if name not in found]
     if found or not base:
         raise github_push.PushRefused(

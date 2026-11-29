@@ -519,103 +519,74 @@ DEPLOY = (
 @pytest.mark.parametrize(
     ("on", "runs"),
     [
+        ("on: workflow_dispatch", False),
+        ("on: [workflow_dispatch, schedule]  # manual and nightly", False),
+        ("on: workflow_call\njobs:\n  b:\n    runs-on: x\n", False),
         ("on: push", True),
-        ("on: [push, pull_request]", True),
-        ('"on":\n  push:\n', True),
-        ("on:\n  workflow_dispatch:\n", False),
-        ("on:\n  push:\n    branches: [main]\n", False),
-        ("on:\n  push:\n    branches:\n      - main\n      - 'release/*'  # releases\n", False),
-        ("on:\n  push:\n    branches: ['**']\n", True),
-        ("on:\n  push:\n    branches: [autopilot/*]\n", True),
-        ("on:\n  push:\n    branches: ['**', '!autopilot/**']\n", False),
-        ("on:\n  push:\n    branches-ignore: [autopilot/**]\n", False),
-        ("on:\n  push:\n    branches-ignore: [dependabot/**]\n", True),
-        ("on:\n  push:\n    tags: ['v*']\n", False),
-        ("on:\n  workflow_dispatch:\n  push:\n    paths: ['src/**']\n", True),
-        # the run's pull request goes into main; pull_request filters name the base
-        ("on:\n  pull_request:\n", True),
-        ("on:\n  pull_request:\n    branches: [main]\n", True),
-        ("on:\n  pull_request:\n    branches: [release]\n", False),
-        ("on:\n  pull_request:\n    types: [opened]\n", True),
-        # these run with the base repository's secrets whatever the branch
-        ("on:\n  pull_request_target:\n    branches: [release]\n", True),
-        ("on:\n  workflow_run:\n    workflows: [CI]\n", True),
-        # a step's `push: true` is not a trigger
-        (
-            "on:\n  schedule:\n    - cron: '0 0 * * *'\njobs:\n  b:\n    steps:\n"
-            "      - with:\n          push: true\n",
-            False,
-        ),
-        # anything it can't place reads as yes
-        ("name: no trigger it can find\n", True),
-        ("on:\n  push:\n    branches: &anchor [main]\n    <<: *x\n", True),
-        ("on: {push: {branches: [main]}}", True),
-        ("on:\n  push: {branches: [main]}\n", True),
-        ("on: &t\n  push:\n", True),
-        ("on:\n  push:\n    branches: *main_only\n", True),
-        # a comment after on: or a trigger hides nothing
-        ("on: push # ci", True),
-        ("on: # yamllint disable-line rule:truthy\n  push:\n", True),
-        ("on: [push, pull_request] # ci", True),
-        ("on:\n  push:\n    branches: [main] # only main\n", False),
-        ("---\non:\n  push:\n", True),
-        ("on:\r\n  push:\r\n    branches: [main]\r\n", False),
-        # every event but a schedule or a manual or reusable call counts
         ("on: create", True),
-        ("on:\n  merge_group:\n", True),
-        ("on: [pull_request_review]", True),
-        ("on:\n  check_suite:\n    types: [completed]\n", True),
-        ("on:\n  workflow_call:\n  workflow_dispatch:\n", False),
-        # GitHub's patterns: [set], + and ?, and "!" inside branches-ignore
-        ("on:\n  push:\n    branches: ['[a]utopilot/**']\n", True),
-        ("on:\n  push:\n    branches: ['autopilot/2+*']\n", True),
-        ("on:\n  push:\n    branches: ['autopilots?/**']\n", True),
-        ("on:\n  push:\n    branches: ['[b]utopilot/**']\n", False),
-        ("on:\n  push:\n    branches-ignore: ['autopilot/**', '!autopilot/2026*']\n", True),
+        ("on: [workflow_dispatch, push]", True),
+        # branch filters aren't read: a filtered push still counts
+        ("on:\n  push:\n    branches: [main]\n", True),
+        ("on:\n  workflow_dispatch:\n", True),
+        ("name: no trigger it can find\n", True),
+        # release-dev's probes: a safe first line that doesn't hold the whole `on`
+        ("on: [workflow_dispatch,\n  push]\n", True),
+        ("on: workflow_dispatch\n  push\n", True),
+        ("on: workflow_dispatch\njobs: {}\n---\non: push\n", True),
+        ("on: workflow_dispatch\non: push\n", True),
+        ('on: workflow_dispatch\n"on": push\n', True),
+        ("on: workflow_dispatch\n? on\n: push\n", True),
+        ("on: workflow_dispatch\n!!str on: push\n", True),
+        ("on: workflow_dispatch\ntrue: push\n", True),
+        ('on: workflow_dispatch\nrun-name: "a\non: push"\n', True),
     ],
 )
-def test_a_workflow_is_read_as_running_for_a_run_unless_its_filters_rule_it_out(
+def test_a_workflow_runs_for_a_run_unless_its_whole_on_is_one_line_of_safe_events(
     on: str, runs: bool
 ) -> None:
-    assert github_ci.runs_for_a_run(f"name: w\n{on}", "main") is runs
+    assert github_ci.runs_for_a_run(f"name: w\n{on}") is runs
 
 
 @pytest.mark.parametrize(
     ("body", "default_write", "privileged"),
     [
         ("jobs:\n  t:\n    env:\n      K: ${{ secrets.NPM_TOKEN }}\n", False, True),
+        ("jobs:\n  t:\n    env:\n      K: ${{ SECRETS.NPM }}\n", False, True),
         ("jobs:\n  s:\n    secrets: inherit\n", False, True),
-        ("jobs:\n  t:\n    env:\n      K: ${{ toJSON(secrets) }}\n", False, True),
         # the workflow token alone counts only when it can write
         ("jobs:\n  t:\n    env:\n      T: ${{ secrets.GITHUB_TOKEN }}\n", False, False),
-        ("permissions:\n  contents: write\njobs: {}\n", False, True),
+        ("jobs:\n  t:\n    env:\n      T: ${{ Secrets.github_token }}\n", False, False),
+        ("permissions: read-all\njobs:\n  t:\n    runs-on: x\n", False, False),
+        # `write` anywhere counts, however the permissions are written
         ("permissions: write-all\njobs: {}\n", False, True),
-        ("permissions:\n  contents: read\n  id-token: write\njobs: {}\n", False, True),
-        ("jobs:\n  t:\n    permissions:\n      pull-requests: write\n", False, True),
-        # no permissions block: the repository's default decides
-        ("jobs:\n  t:\n    env:\n      T: ${{ github.token }}\n", True, True),
-        ("jobs:\n  t:\n    runs-on: ubuntu-latest\n", True, True),
-        ("permissions:\n  contents: read\njobs:\n  t:\n    runs-on: x\n", True, False),
-        # comments are read too: telling one from a `#` inside a run script
-        # needs a YAML parser, and a false alarm only stops a push
-        ("jobs:\n  t:\n    runs-on: ubuntu-latest  # secrets.X in a comment\n", False, True),
-        # a " #" inside a string doesn't end the line's reading
-        ('jobs:\n  t:\n    steps:\n      - run: echo "step #1" ${{ secrets.K }}\n', False, True),
-        # escapes in a double-quoted string are decoded first
+        ("jobs:\n  b: {runs-on: x, permissions: write-all}\n", False, True),
+        ("jobs: {b: {permissions: {id-token: write}}}\n", False, True),
+        ("jobs:\n  b:\n    ? permissions\n    : write-all\n", False, True),
+        ("jobs:\n  b:\n    !!str permissions: write-all\n", False, True),
+        ("jobs:\n  b:\n    permissions: WRITE-ALL\n", False, True),
+        # a repository whose token writes by default makes every workflow count
+        ("permissions:\n  contents: read\njobs:\n  t:\n    runs-on: x\n", True, True),
+        # hidden: escapes in a double-quoted string, a tag, an odd line break
         ('jobs:\n  t:\n    steps:\n      - run: "echo ${{ \\x73ecrets.K }}"\n', False, True),
         ('jobs:\n  t:\n    steps:\n      - run: "${{ sec\\\n          rets.K }}"\n', False, True),
-        # write access however it is written
-        ("permissions: { contents: write }\njobs: {}\n", False, True),
-        ("permissions:\n  contents: 'write'\njobs: {}\n", False, True),
-        ("perms: &p\n  contents: write\npermissions: *p\njobs: {}\n", False, True),
-        ("permissions: read-all\njobs:\n  t:\n    env:\n      X: ${{ vars.X }}\n", True, False),
+        ("jobs:\n  t:\n    env:\n      K: !!binary c2VjcmV0cw==\n", False, True),
+        ("jobs:\n  t:\n    runs-on: x\r    permissions: x\n", False, True),
+        ("jobs:\n  t:\n    runs-on: x\u2028\n", False, True),
     ],
 )
-def test_a_workflow_is_privileged_when_it_holds_a_secret_or_a_token_that_can_write(
+def test_a_workflow_is_privileged_when_it_mentions_a_secret_or_write(
     body: str, default_write: bool, privileged: bool
 ) -> None:
-    found = github_ci.privileged_workflows({"w.yml": f"on: push\n{body}"}, "main", default_write)
+    found = github_ci.privileged_workflows({"w.yml": f"on: push\n{body}"}, default_write)
     assert (found == ["w.yml"]) is privileged
+
+
+def test_a_one_line_safe_on_clears_a_secret_but_an_odd_line_break_never_does() -> None:
+    files = {
+        "release.yml": "on: workflow_dispatch\njobs:\n  r:\n    env:\n      K: ${{ secrets.K }}\n",
+        "lone-cr.yml": "on: workflow_dispatch\r  push:\njobs: {}\n",
+    }
+    assert github_ci.privileged_workflows(files, False) == ["lone-cr.yml"]
 
 
 def test_privileged_workflows_are_read_at_the_given_commit_and_named(tmp_path: Path) -> None:
@@ -624,18 +595,17 @@ def test_privileged_workflows_are_read_at_the_given_commit_and_named(tmp_path: P
         "deploy.yml": DEPLOY,
         "ci.yml": "on: push\njobs:\n  t:\n    env:\n      T: ${{ secrets.GITHUB_TOKEN }}\n",
         "release.yaml": (
-            "on:\n  push:\n    branches: [main]\njobs:\n  r:\n    env:\n"
-            "      K: ${{ secrets.KEY }}\n"
+            "on: workflow_dispatch\njobs:\n  r:\n    env:\n      K: ${{ secrets.KEY }}\n"
         ),
         "unreadable.yml": None,
         "README.md": None,
     }
-    found = github_ci.secret_workflows(gh, "o/r", "c" * 40, "main")
+    found = github_ci.secret_workflows(gh, "o/r", "c" * 40)
     assert found == ["deploy.yml", "unreadable.yml"]
     assert set(gh.read_at) == {"c" * 40}
     # with a token that can write by default, the plain CI workflow counts too
     gh.default = "write"
-    assert "ci.yml" in github_ci.secret_workflows(gh, "o/r", "main", "main")
+    assert "ci.yml" in github_ci.secret_workflows(gh, "o/r", "main")
 
 
 def test_a_ci_autopilot_on_a_branch_whose_workflows_would_leak_secrets_is_refused(
