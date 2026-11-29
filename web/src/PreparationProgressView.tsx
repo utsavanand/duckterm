@@ -3,7 +3,7 @@ import { useNow } from "./useNow";
 
 const stages: Record<PreparationProgress["stage"], string> = {
   queued: "Waiting to prepare", capturing: "Reading the conversation", summarizing: "Summarizing the conversation",
-  writing: "Writing the summary", reviewing: "Reviewing the summary", repairing: "Revising the summary",
+  writing: "Writing the summary", reviewing: "Reviewing the summary", repairing: "Revising the summary", reconciling: "Merging new items with saved memory",
   checking: "Checking conversation records", reading: "Reading saved context", assembling: "Assembling the handoff",
   checking_sources: "Checking source availability", ready: "Ready to switch", failed: "Could not prepare the handoff",
   stale_source: "Work changed during preparation", incomplete_source: "Some prior history is unavailable", canceled: "Preparation canceled",
