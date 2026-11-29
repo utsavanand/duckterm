@@ -1,7 +1,12 @@
-## 2026-11-29 — A hidden tab still hears the keyboard
+## 2026-11-29 — A line number doesn't say which side it's on
 
-## 2026-11-29 — Preserve diff side in line-note selections
-A removed line and its replacement can have the same number. Tracking only the number selected both rows and posted deleted-line notes on RIGHT. Carry the clicked side through selection and note submission; constrain shift-ranges to one side, and test replacements in unified and split layouts.
+A removed line and its replacement can share a number. Review v2 tracked only
+the number, so selecting removed line 113 also selected new line 113 and the
+note posted on RIGHT; in split view the removed half couldn't be selected at
+all (QA on #588). Carry the clicked side through selection, quoting and the
+note, keep shift-ranges to one side, and test a replacement in both layouts.
+
+## 2026-11-29 — A hidden tab still hears the keyboard
 
 Review v2 keeps every tab mounted and hides the inactive ones, so the Files
 tab's window key listener kept running: pressing v on Map or Release readiness

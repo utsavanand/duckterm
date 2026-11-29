@@ -52,7 +52,7 @@ it.each([
   { layout: "Split", index: 1, shift: false, side: "RIGHT", line: 113 },
   { layout: "Unified", index: 0, shift: true, side: "RIGHT", line: 114 },
   { layout: "Split", index: 0, shift: true, side: "RIGHT", line: 114 },
-])("QA: $layout note preserves $side for line $line (shift=$shift)", async ({ layout, index, shift, side, line }) => {
+])("a $layout note keeps $side for line $line (shift=$shift)", async ({ layout, index, shift, side, line }) => {
   vi.mocked(api.reviewGithub).mockResolvedValue({ id: 1, url: "u", state: "CHANGES_REQUESTED" });
   open();
   fireEvent.click(await screen.findByRole("tab", { name: /Files/ }));
