@@ -1,3 +1,39 @@
+## 2026-11-28 — A completed turn does not prove there are no future timers
+
+Claude's Stop background snapshot omits scheduled wakeups and cron work. Stopping
+that process can discard a future task even though the current turn is idle.
+Keep sessions with scheduling evidence running until an authoritative timer-state
+contract exists; cancellations are not proof while only tool requests are stored.
+Bound history verification off the event loop and fail closed on old or oversized
+history. A native harness with descendants is also unverified: only launch wrappers
+before the harness are transparent. Count terminal bytes as activity, including
+shell output that emits no agent hook. Gate the worker and controls together behind
+a default-off development flag; per-session opt-in alone is not a release flag.
+
+## 2026-11-28 — An automatic action needs a visible update on the same computer
+
+Session menus can control remote agents, but Pulse currently reads its server's
+local events. Offering idle stopping on a remote row would stop an agent without
+showing its notice here. Keep the toggle scoped to this server's sessions until
+remote Pulse updates are supported; test the absence of that remote control.
+
+## 2026-11-28 — An idle deadline needs a final input and lifecycle check
+
+An old idle timestamp is not permission to stop an agent: it may own a background
+job, hold unsent text, or receive input while a slow terminal probe runs. The
+opt-in idle-stop worker starts a fresh monotonic deadline after startup or
+activity, requires a confirmed completed turn and exact conversation resume,
+and keeps unknown child processes running. Final validation shares the lifecycle
+lock with Stop/Resume. Input invalidates probes before waiting on that lock; a
+nonblocking write-lock claim prevents a worker-thread write from crossing the
+stop decision. Checking only before an await would leave the race open. Tests
+exercise new input, lifecycle changes and disable/re-enable during those awaits.
+
+A durable Pulse entry is also an old command surface. Its Resume action must
+match the latest stopped lifecycle event and recorded native conversation under
+the same lock, so an old entry cannot resume a different conversation. Keep the
+notice index bounded and merge it into the cached feed without repeating Git work.
+
 ## 2026-11-28 — Harness switch died on a progress label and on other agents' tasks
 
 Switching bugs-dev to Codex showed "Invalid memory response" under "Work

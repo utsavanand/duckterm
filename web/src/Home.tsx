@@ -1,3 +1,4 @@
+import { IdleStopResume } from "./IdleStopControls";
 import { createContext, PointerEvent as ReactPointerEvent, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnalyticsTab, fillDays, groupTokens, loadAnalytics, sumValues, TokenAnalytics, windowStart } from "./analyticsData";
@@ -470,7 +471,7 @@ function PrsWidget() {
 }
 
 const PULSE_POLL_MS = 30_000;
-const PULSE_KIND = { pr: "Merged", release: "Release", artifact: "Made", needs: "" };
+const PULSE_KIND = { pr: "Merged", release: "Release", artifact: "Made", needs: "", idle_stop: "Stopped" };
 
 // The Fleet monitor's Pulse feed (served to Home as /home/pulse), minus its
 // needs-you items: Home has its own Needs you widget.
@@ -495,6 +496,7 @@ function PulseWidget() {
       <span className="rd-home-pulse-what">
         <span className="rd-home-pulse-title" title={e.title}>{e.kind === "release" ? `${e.repo} ${e.title}` : e.kind === "artifact" && (e.count ?? 1) > 1 ? `${e.count} artifacts` : e.title}</span>
         <small>{e.kind === "release" ? e.detail || "Tagged" : <>{who}{e.kind === "pr" && e.repo && e.name ? ` · ${e.repo}` : null}</>}</small>
+        {e.kind === "idle_stop" && <IdleStopResume event={e} onResumed={onOpenTerminal} />}
       </span>
       <span className="rd-home-pulse-age">{ago(now - e.at)}</span>
     </li>;
