@@ -1,3 +1,7 @@
+## 2026-11-29 — Hidden Home continued late-answer polling
+
+An abort tied only to component unmount did not run when Home was hidden but kept mounted. Pass the page visibility through the Home widget context and cancel the pending recovery when it becomes inactive. Reload saved answers when reopening. Test the real Home navigation control, not just unmounting HomeChat in isolation.
+
 ## 2026-11-28 — "Load failed" on a question the server answered
 
 Ask DuckTerm on Home showed "Load failed" twice for "What are some major tasks ongoing right now?", yet oracle-chat.json held both answers. The Mac app's web view drops a request with no reply for 60 s, and a deep fleet answer may take up to the server's 180 s model limit, so the server finished after the page had given up. Unit tests never wait a minute, and no one tried it in the app on real data. The fix: a fleet question the connection drops now waits for its saved exchange in the Oracle chat. When a server-side limit is longer than the client's, check the client's own timeout too.
