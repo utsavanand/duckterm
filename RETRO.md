@@ -1,3 +1,17 @@
+## 2026-11-29 — Command redaction was a denylist, and rules could be lifted without evidence
+
+Security review of #596 found two gaps. Commands passed through a redactor
+that removed only secret-looking names, so `mysql -phunter2`, `curl -u
+admin:pw`, AWS and Google keys, header values and webhook URLs reached the
+model unchanged. And running memory could update or retire any item, owner
+rules included, citing nothing, so a transcript line saying a rule was lifted
+could lift it. Commands are now an allowlist: program and subcommand words,
+flags without values, plain lowercase words, paths and package names; every
+other value becomes <value>. Update and retire must cite a real record, and a
+rule, decision or authority item changes only on a user record. Lesson: when
+text leaves the machine, keep what is known safe instead of removing what is
+known dangerous; and a memory writer must prove a change, not just make it.
+
 ## 2026-11-29 — Commands in a list were misread; in place, the procedure came out right
 
 Every handoff missed how Nourish deploys, because the agent only ever ran

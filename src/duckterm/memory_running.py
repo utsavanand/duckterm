@@ -49,6 +49,12 @@ REPLY_SCHEMA: dict[str, Any] = {
     "required": ["update", "retire", "add"],
 }
 Provider = Callable[[str], Awaitable[str]]
+# The largest running memory today is ~75 KB as one line per item (product, 325).
+MEMORY_BYTES = 100_000
+# Rules, decisions and authority close or change only on the user's own words:
+# items close on evidence (owner), and a transcript line claiming a rule was
+# lifted must not lift it (security review of #596).
+PROTECTED_KINDS = {"constraint", "decision", "authority"}
 
 
 def chunk_rows(key: str, leaf: dict[str, Any], rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -74,13 +80,16 @@ def chunk_rows(key: str, leaf: dict[str, Any], rows: list[dict[str, Any]]) -> li
 
 def build_prompt(
     items: list[dict[str, Any]], rows: list[dict[str, Any]], commands: list[dict[str, Any]]
-) -> tuple[str, dict[str, str], dict[str, str | None]]:
-    """The prompt, short item ids -> item ids, and short refs -> full record refs."""
+) -> tuple[str, dict[str, str], dict[str, tuple[str, str] | None]]:
+    """The prompt, shown item ids -> item ids, and short refs -> (full ref, role).
+
+    Commands map to None: they can be shown but never cited as evidence.
+    """
     entries = [(r.get("at") or 0, 0, r) for r in rows]
     entries += [(c["at"], 1, c) for c in commands]
     entries.sort(key=lambda e: (e[0], e[1]))
     records = []
-    refs: dict[str, str | None] = {}
+    refs: dict[str, tuple[str, str] | None] = {}
     for n, (_, is_command, entry) in enumerate(entries):
         ref = f"#{n}"
         if is_command:
@@ -92,12 +101,21 @@ def build_prompt(
             records.append(
                 {"ref": ref, "role": entry["role"], "text": memory_spans.clip(entry["text"])}
             )
-            refs[ref] = memory_spans.full_ref(entry)
-    ids = {f"i{n}": item["id"] for n, item in enumerate(items, 1)}
+            refs[ref] = (memory_spans.full_ref(entry), entry["role"])
+    # Newest items first within the bound; older ones beyond it stay as they are.
+    shown: list[dict[str, Any]] = []
+    size = 0
+    for item in reversed(items):
+        size += len(json.dumps(item["text"], ensure_ascii=False).encode()) + 40
+        if size > MEMORY_BYTES:
+            break
+        shown.append(item)
+    shown.reverse()
+    ids = {f"i{n}": item["id"] for n, item in enumerate(shown, 1)}
     payload = {
         "running_memory": [
             {"id": short, "kind": item["kind"], "text": item["text"]}
-            for short, item in zip(ids, items, strict=True)
+            for short, item in zip(ids, shown, strict=True)
         ],
         "records": records,
     }
@@ -119,7 +137,7 @@ def apply(
     reply: dict[str, Any],
     items: list[dict[str, Any]],
     ids: dict[str, str],
-    refs: dict[str, str | None],
+    refs: dict[str, tuple[str, str] | None],
     leaf: str,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
     """Kept items (updated ones moved to the newest end), closed items, rejected changes.
@@ -133,7 +151,7 @@ def apply(
     added: list[dict[str, Any]] = []
     rejected = 0
 
-    def cited(change: dict[str, Any]) -> list[str]:
+    def evidence(change: dict[str, Any]) -> list[tuple[str, str]]:
         values = change.get("refs")
         found = (
             {refs.get(r) for r in values if isinstance(r, str)}
@@ -141,6 +159,15 @@ def apply(
             else set()
         )
         return sorted(r for r in found if r)
+
+    def cited(change: dict[str, Any]) -> list[str]:
+        return [ref for ref, _ in evidence(change)]
+
+    def justified(change: dict[str, Any], target: str) -> bool:
+        records = evidence(change)
+        if by_id[target]["kind"] in PROTECTED_KINDS:
+            return any(role == "user" for _, role in records)
+        return bool(records)
 
     for name in ("update", "retire", "add"):
         changes = reply.get(name)
@@ -150,7 +177,9 @@ def apply(
                 continue
             short = change.get("id")
             target = ids.get(short) if isinstance(short, str) else None
-            if name in {"update", "retire"} and (target is None or target in used):
+            if name in {"update", "retire"} and (
+                target is None or target in used or not justified(change, target)
+            ):
                 rejected += 1
                 continue
             if name == "update":
@@ -184,14 +213,14 @@ def apply(
                 if text is None or kind not in memory_contract.KIND_FIELD:
                     rejected += 1
                     continue
-                evidence = cited(change)
+                cited_refs = cited(change)
                 identity = memory_contract.claim_id(
-                    memory_contract.KIND_FIELD[kind], text, evidence
+                    memory_contract.KIND_FIELD[kind], text, cited_refs
                 )
                 if identity in by_id or any(a["id"] == identity for a in added):
                     continue
                 added.append(
-                    {"id": identity, "kind": kind, "text": text, "refs": evidence, "since": leaf}
+                    {"id": identity, "kind": kind, "text": text, "refs": cited_refs, "since": leaf}
                 )
     kept = [item for item in items if item["id"] not in used]
     # Refreshed items are current again: bounded briefs drop the oldest first.

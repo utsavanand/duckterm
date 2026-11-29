@@ -181,11 +181,65 @@ def _raw(key: str, source: dict[str, Any]) -> tuple[Path | None, int | None]:
     return memory_sources.native_path({**source, "path": None}), None
 
 
+# Allowlist, not a denylist (security review of #596): a denylist missed
+# mysql -phunter2, curl -u admin:pw, AWS and Google keys, webhook URLs and
+# header values. Kept: the program and subcommand words, flags without their
+# values, plain lowercase words, paths and package names, and shell operators.
+_WORD = re.compile(r"[a-z][a-z-]{0,23}")
+_PATH = re.compile(
+    r"(?:\.{1,2}/|~/|/)[\w.@/-]*|[a-z0-9_.-]+(?:/[\w.@-]+)+|@[a-z0-9_.-]+/[a-z0-9_.-]+(?:@[\w.-]+)?"
+)
+_OPERATOR = re.compile(r"\|\|?|&&?|;|[0-9]?>>?|<|2>&1|--")
+_SECRET_FLAG = re.compile(
+    r"-[pku]|-H|--(?:password|passwd|pass|key|api-key|token|secret|auth|user|header|data|"
+    r"cookie)|-d"
+)
+_SECRET_WORD = re.compile(r"secret|passw|token|api_?key|credential|auth", re.I)
+
+
+def scrub(command: str) -> str:
+    """The command's shape with every argument value that is not plainly safe removed."""
+    import shlex
+
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars="|&;<>")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:
+        return command.split(" ", 1)[0] + " <unparsed>"
+    out: list[str] = []
+    hide_next = False
+    for token in tokens:
+        if hide_next:
+            out.append("<value>")
+            hide_next = False
+            continue
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", token, re.S):
+            out.append(token.split("=", 1)[0] + "=<value>")
+        elif token.startswith("-") and not _OPERATOR.fullmatch(token):
+            flag = token.split("=", 1)[0]
+            if re.fullmatch(r"-[A-Za-z].+", flag):
+                flag = flag[:2]  # -phunter2 is -p with an attached value
+            out.append(flag + ("=<value>" if "=" in token else ""))
+            hide_next = (
+                "=" not in token and len(flag) == len(token) and bool(_SECRET_FLAG.fullmatch(flag))
+            )
+        elif "://" in token:
+            scheme, rest = token.split("://", 1)
+            host = rest.split("/", 1)[0].rsplit("@", 1)[-1].split("?", 1)[0]
+            out.append(f"{scheme}://{host}" + ("/<value>" if "/" in rest else ""))
+        elif _OPERATOR.fullmatch(token) or _WORD.fullmatch(token) or _PATH.fullmatch(token):
+            out.append(token)
+            hide_next = bool(_SECRET_WORD.search(token))
+        else:
+            out.append("<value>")
+    return " ".join(out)
+
+
 def in_window(
     key: str, sources: list[dict[str, Any]], rows: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Commands run between a chunk's first and last record, oldest first."""
-    from duckterm import memory_summary_input
     from duckterm.core.session_api import APIError
 
     stamps = [r["at"] for r in rows if isinstance(r.get("at"), int)]
@@ -203,7 +257,7 @@ def in_window(
             for command, at, ok in runs(path, source["runtime"], limit):
                 command = _normalized(command)
                 if min(stamps) <= at <= max(stamps) and routine_kind(command):
-                    found.append({"at": at, "ok": ok, "text": memory_summary_input.redact(command)})
+                    found.append({"at": at, "ok": ok, "text": scrub(command)})
         except (OSError, ValueError, APIError):
             continue  # optional evidence: the chunk is read without it
     found.sort(key=lambda c: c["at"])
