@@ -11,6 +11,16 @@ brief now carries the owner's earlier messages verbatim, which no sampling can
 drop. Two fresh runs then scored 84/75% and 75/75%, with nothing wrong. Lesson:
 when a sampled step decides what survives, carry the small original evidence
 it is choosing from instead of tuning the prompt.
+## 2026-11-29 — A message of control characters emptied the brief and failed the checkpoint
+
+QA sent a newest message of 10,000 NUL characters through a harness switch.
+Clipped to 3,000 characters it still escaped to 18 KB, past the whole 16 KB
+latest-messages section, so the loop stopped with no latest messages at all.
+Testing the fix found the same class in the checkpoint writer: records were
+clipped to 12,000 characters, which escape to 72 KB, so one pasted binary blob
+failed the whole span as oversized. Both now clip by encoded bytes, keeping
+head and tail. Lesson: bound text by the bytes it takes where it lands
+(escaped JSON), not by its character count.
 
 ## 2026-11-29 — The switch brief replayed the latest messages as plain lines
 

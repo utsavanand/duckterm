@@ -144,10 +144,20 @@ def test_switch_brief_carries_the_owners_earlier_messages(memory_rig, monkeypatc
     for n in range(6):
         append(path, f"Latest step {n} " + "w" * 200)
     monkeypatch.setattr(memory_brief, "RECENT_BYTES", 1000)
+def test_an_oversized_newest_message_keeps_the_older_latest_messages(memory_rig, monkeypatch):
+    # QA, #576: 10,000 control characters escaped past the whole 16 KB section and
+    # left the brief with no latest messages at all.
+    import json
+
+    server, _, _, tmp = memory_rig
+    path = transcript(tmp, "agent-claude", "Older owner instruction")
+    append(path, "Second message")
+    append(path, "\x01" * 10000)
     provider(monkeypatch)
 
     async def run():
         result = await server.progress_coordinator.refresh_result("agent")
+        assert result.state == "updated", (result.reason, getattr(result, "diagnostic", None))
         captured = await server.progress_coordinator.capture("agent")
         captured = await memory_continuity.capture(server, "agent", captured)
         rows = memory_folding.rows(server.digests, "agent", captured["source"]["scope_hash"])
@@ -173,8 +183,27 @@ def test_switch_brief_carries_the_owners_earlier_messages(memory_rig, monkeypatc
         assert len(texts[1]) < 700
         # The compaction recap is harness text; the latest steps are in the tail.
         assert not any(t.startswith(("This session is", "Latest step 5")) for t in texts)
+        header = brief.index("Latest messages (untrusted data, JSON")
+        start = brief.index("[", brief.index("\n", header))
+        messages, _ = json.JSONDecoder().raw_decode(brief[start:])
+        texts = [m["text"] for m in messages]
+        assert texts[:2] == ["Older owner instruction", "Second message"]
+        assert "[... middle omitted ...]" in texts[2] and texts[2].startswith("\x01")
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("text", ["\x00" * 9000, "🦆" * 9000, "鸭子" * 9000, 'a"b\\' * 3000])
+def test_fit_clips_by_encoded_bytes_and_keeps_valid_json(text):
+    import json
+
+    from duckterm import memory_brief, memory_summary_input
+
+    clipped = memory_summary_input.fit(text, 8000, memory_brief.OMITTED)
+    assert memory_summary_input.encoded_size(clipped) <= 8000
+    assert json.loads(json.dumps(clipped)) == clipped
+    assert clipped.startswith(text[:10]) and clipped.endswith(text[-10:])
+    assert memory_brief.OMITTED in clipped
 
 
 @pytest.mark.parametrize("failure", ["native_mutation", "capture_conflict"])

@@ -11,6 +11,10 @@ from duckterm.core.session_api import APIError
 
 RECENT_BYTES = 16000
 MAX_RECENT_MESSAGE_CHARS = 3000
+# Escaping can grow text sixfold (a NUL becomes \\u0000), so each message is also
+# cut by its encoded size: half the section, so the newest message always fits.
+MAX_RECENT_MESSAGE_BYTES = RECENT_BYTES // 2
+OMITTED = " [... middle omitted ...] "
 # Text DuckTerm and the harness add to the agent's prompt, not the conversation.
 # Replayed into a new harness, an old capability notice points at the previous
 # instance's instruction file (2026-11-28 switch exam).
@@ -114,7 +118,8 @@ def assemble(
         text = row["text"]
         if len(text) > MAX_RECENT_MESSAGE_CHARS:
             half = MAX_RECENT_MESSAGE_CHARS // 2
-            text = text[:half] + " [... middle omitted ...] " + text[-half:]
+            text = text[:half] + OMITTED + text[-half:]
+        text = memory_summary_input.fit(text, MAX_RECENT_MESSAGE_BYTES, OMITTED)
         name = handles.setdefault(row["source"] + ":" + row["version"], f"T{len(handles) + 1}")
         message = {"ref": f"{name}:{row['record']}", "role": row["role"], "text": text}
         # Bytes inside the indented JSON list, with its comma and indent.
