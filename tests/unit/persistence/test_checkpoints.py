@@ -2,6 +2,7 @@ import os
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -191,13 +192,14 @@ def test_a_repo_pointed_at_another_folder_records_none_of_its_files(
 
 @pytest.mark.parametrize("linked", [False, True], ids=["checkout", "linked_worktree"])
 def test_a_session_in_a_subfolder_records_its_repository(
-    git_repo: Path, tmp_path: Path, linked: bool
+    git_repo: Path, tmp_path: Path, linked: bool, launch: Any
 ) -> None:
     # From main-qa-2's #504 handoff: sessions often start below the root.
     repo = git_repo
     if linked:
         repo = tmp_path / "linked"
         _git(git_repo, "worktree", "add", "-q", "-b", "linked", str(repo))
+        launch(repo)
     nested = repo / "src/nested"
     nested.mkdir(parents=True)
     (nested / "tracked.txt").write_text("base\n")
@@ -235,14 +237,14 @@ def test_a_git_file_naming_another_repository_records_none_of_it(
     assert "README.md" not in str(state)
 
 
-def test_a_submodule_records_its_own_state(git_repo: Path, tmp_path: Path) -> None:
+def test_a_submodule_records_its_own_state(git_repo: Path, tmp_path: Path, launch: Any) -> None:
     sub = tmp_path / "sub"
     subprocess.run(["git", "clone", "-q", str(git_repo), str(sub)], check=True)
     parent = tmp_path / "parent"
     subprocess.run(["git", "init", "-q", "-b", "main", str(parent)], check=True)
     _git(parent, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "mod")
     (parent / "mod/new.txt").write_text("n\n")
-    state = _git_state(parent / "mod")
+    state = _git_state(launch(parent / "mod"))
     assert state["git"] is True
     assert state["dirty_files"] == ["new.txt"]
 
@@ -261,6 +263,18 @@ def test_checkpoint_notes_non_git_dir(tmp_path: Path) -> None:
     cp = build_checkpoint(session_key="s1", label="m", cwd=plain, events=[], intention="", now_ms=1)
     assert cp.record["git"] is False
     assert cp.record["path"] == str(plain)
+
+
+def test_a_session_outside_a_launched_repository_records_no_git_state(
+    tmp_path: Path,
+) -> None:
+    """Security on #591: checkpoints read git state from the cwd a session's
+    hooks report, so a hook-only session (or an agent moving its cwd) records
+    none rather than having git run in a repository DuckTerm didn't launch in."""
+    repo = tmp_path / "unlaunched"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    (repo / "new.txt").write_text("n\n")
+    assert _git_state(repo) == {"git": False, "path": str(repo)}
 
 
 def test_mechanical_summary_when_no_llm(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]

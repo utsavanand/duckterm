@@ -105,6 +105,19 @@ def _no_real_terminal() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _no_leftover_launch_records() -> None:
+    """Launch records live in the session-wide test home, and the first record
+    for a session key wins, so one test's "parent" would decide another's."""
+    import shutil
+
+    from duckterm.kits import api as kits_api
+    from duckterm.review import git as review_git
+
+    shutil.rmtree(kits_api._launch_file("_").parent, ignore_errors=True)
+    review_git._scopes.clear()
+
+
+@pytest.fixture(autouse=True)
 def _fast_prompt_submit(monkeypatch: pytest.MonkeyPatch) -> None:
     """Server._submit_prompt pauses and waits for a submit event; tests
     shouldn't spend real seconds on that."""
@@ -167,8 +180,10 @@ def record_launch(path: Path) -> Path:
     import uuid
 
     from duckterm.kits import api as kits_api
+    from duckterm.review import git as review_git
 
-    kits_api.remember_launch(f"launched-{uuid.uuid4().hex}", str(path))
+    main, common = review_git.launch_facts(path) or (None, None)
+    kits_api.remember_launch(f"launched-{uuid.uuid4().hex}", str(path), main, common)
     return path
 
 

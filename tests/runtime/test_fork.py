@@ -49,6 +49,15 @@ def _get(port: int, path: str) -> dict[str, object]:
     )  # type: ignore[no-any-return]
 
 
+def _launched_here(key: str, repo: Path) -> None:
+    """The launch record DuckTerm writes when it launches `key` in `repo`; a
+    fork takes its repository from it, not from the hook-reported row."""
+    from duckterm.kits import api as kits_api
+    from duckterm.review import git as review_git
+
+    kits_api.remember_launch(key, str(repo), *review_git.launch_facts(repo))
+
+
 def test_fork_chain_builds_lineage(git_repo: Path, tmp_path: Path) -> None:
     agent = f"{sys.executable} {FAKE_AGENT}"
 
@@ -178,6 +187,7 @@ def test_worktree_fork_carries_claude_conversation(
         srv = await asyncio.start_server(Server(history=store).handle, "127.0.0.1", 0)
         port = srv.sockets[0].getsockname()[1]
         async with srv:
+            _launched_here("P", git_repo)
             await asyncio.to_thread(
                 _post,
                 port,
@@ -221,6 +231,7 @@ def test_worktree_fork_no_context_for_codex(git_repo: Path, tmp_path: Path, monk
         srv = await asyncio.start_server(Server(history=store).handle, "127.0.0.1", 0)
         port = srv.sockets[0].getsockname()[1]
         async with srv:
+            _launched_here("P", git_repo)
             await asyncio.to_thread(
                 _post,
                 port,

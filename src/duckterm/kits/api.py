@@ -412,7 +412,6 @@ def repositories(paths: list[str]) -> list[str]:
                 "--git-common-dir",
                 "--show-toplevel",
                 timeout=5,
-                launched_only=False,
             )
         except review_git.ReviewGitError:
             continue
@@ -916,14 +915,20 @@ def _launch_file(session_key: str) -> Path:
     return _teams_dir().parent / "kits" / "launches" / f"{name}.json"
 
 
-def remember_launch(session_key: str, folder: str, repo: str | None = None) -> None:
+def remember_launch(
+    session_key: str, folder: str, repo: str | None = None, common: str | None = None
+) -> None:
     """DuckTerm launched `session_key` in `folder`. This is the one record of
     where a session lives that its hooks never touch: the session row's
     repo_path and cwd follow every hook event, so a `claude` the agent starts
-    in another repository moves them there. `repo` is the main repository
-    when DuckTerm made `folder` as its worktree, so review never has to take
-    it from the worktree's .git file, which the agent can rewrite."""
+    in another repository moves them there. `repo` (the main repository's
+    working tree) and `common` (its git common dir) are read by the launcher
+    before the agent starts, so review never takes them from the folder's .git
+    later, which the agent can rewrite."""
+    if common:
+        folder = str(Path(folder).resolve())
     record = {"folder": folder, **({"repo": repo} if repo else {})}
+    record |= {"common": common} if common else {}
     _write_private(_launch_file(session_key), json.dumps(record) + "\n")
 
 
@@ -944,7 +949,7 @@ def _read_launch(path: Path) -> dict[str, str] | None:
         return None
     if not isinstance(data, dict) or not data.get("folder"):
         return None
-    return {k: str(data[k]) for k in ("folder", "repo") if data.get(k)}
+    return {k: str(data[k]) for k in ("folder", "repo", "common") if data.get(k)}
 
 
 def launch_record(session_key: str) -> dict[str, str] | None:

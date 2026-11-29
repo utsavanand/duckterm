@@ -228,25 +228,86 @@ def test_a_repository_planted_inside_a_launched_folder_gets_only_the_scope_probe
     assert not marker.exists()
 
 
-def test_a_rewritten_commondir_does_not_widen_the_launched_roots(
+def test_a_forged_worktree_chain_does_not_widen_the_launched_roots(
     git_repo: Path, tmp_path: Path, planted: tuple[Path, Path]
 ) -> None:
-    """Security LOW on #591: .git → gitdir → commondir is the agent's to
-    rewrite, so pointing commondir at a bigger repository made it a root."""
+    """Security on #591 at 99f82fff: in a worktree whose record has no main
+    repository, the agent rewrote .git and created the planted repository's
+    worktrees/<name>/{commondir, gitdir, HEAD}, writing both ends of the
+    chain, and the planted repository became a launched root."""
     from duckterm.kits import api as kits_api
 
-    evil, _ = planted
+    evil, marker = planted
     made, older = tmp_path / "made", tmp_path / "older"
     run(git_repo, "worktree", "add", "-q", str(made), "-b", "made")
     run(git_repo, "worktree", "add", "-q", str(older), "-b", "older")
-    kits_api.remember_launch("made-by-duckterm", str(made), str(git_repo))
+    main, common = git.launch_facts(made) or ("", "")
+    kits_api.remember_launch("made-by-duckterm", str(made), main, common)
     kits_api.remember_launch("record-without-repo", str(older))
-    for name in ("made", "older"):
-        (git_repo / ".git" / "worktrees" / name / "commondir").write_text(f"{evil / '.git'}\n")
-    roots = set(git.launched_roots())
-    assert evil.resolve() not in roots
+    forged = evil / ".git" / "worktrees" / "w"
+    forged.mkdir(parents=True)
+    (forged / "commondir").write_text("../..\n")
+    (forged / "gitdir").write_text(f"{older / '.git'}\n")
+    (forged / "HEAD").write_text("ref: refs/heads/topic\n")
+    (older / ".git").write_text(f"gitdir: {forged}\n")
+    roots, commons = git.launched_scope()
+    assert evil.resolve() not in roots and (evil / ".git").resolve() not in commons
+    with pytest.raises(git.ReviewGitError):
+        git.run(older, "status")
     # The launcher's record still names the main repository.
     assert git_repo.resolve() in roots and made.resolve() in roots
+    assert git.run(made, "branch", "--show-current").strip() == "made"
+    assert not marker.exists()
+
+
+def test_a_swapped_git_folder_inside_the_cache_window_stays_pinned(
+    git_repo: Path, tmp_path: Path, planted: tuple[Path, Path]
+) -> None:
+    """Security LOW on #591: the cached answer pinned rev-parse's raw paths,
+    so swapping .git for a symlink within 2 s sent the call elsewhere."""
+    evil, _ = planted
+    assert git.current_branch(git_repo) == "main"
+    real = tmp_path / "real-git"
+    (git_repo / ".git").rename(real)
+    (git_repo / ".git").symlink_to(evil / ".git")
+    with pytest.raises(git.ReviewGitError):
+        git.current_branch(git_repo)  # evil is on "topic"
+
+
+def test_a_merge_driver_added_after_the_config_read_never_runs(
+    git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Security LOW on #591 (pre-existing): merge drivers were blanked from
+    one config read, and merge-tree ran in the repository afterwards."""
+    marker = tmp_path / "driver-ran"
+    program = tmp_path / "driver.sh"
+    program.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n")
+    program.chmod(0o755)
+    ident = ["-c", "user.email=a@b", "-c", "user.name=a"]
+    (git_repo / "f.txt").write_text("base\n")
+    run(git_repo, "add", "f.txt")
+    run(git_repo, *ident, "commit", "-q", "-m", "base")
+    for branch, text in (("ours", "ours\n"), ("theirs", "theirs\n")):
+        run(git_repo, "checkout", "-q", "-b", branch, "main")
+        (git_repo / "f.txt").write_text(text)
+        run(git_repo, *ident, "commit", "-q", "-am", branch)
+    run(git_repo, "checkout", "-q", "main")
+    (git_repo / ".git" / "info").mkdir(exist_ok=True)
+    (git_repo / ".git" / "info" / "attributes").write_text("* merge=evil\n")
+    real = git._git
+
+    def add_driver_after_the_read(path: Any, args: list[str], *rest: Any, **kwargs: Any) -> Any:
+        # Every config read sees no driver, and it is there right after.
+        if args[:1] != ["config"]:
+            return real(path, args, *rest, **kwargs)
+        subprocess.run(["git", "-C", str(git_repo), "config", "--unset-all", "merge.evil.driver"])
+        result = real(path, args, *rest, **kwargs)
+        run(git_repo, "config", "merge.evil.driver", f"{program} %O %A %B")
+        return result
+
+    monkeypatch.setattr(git, "_git", add_driver_after_the_read)
+    assert git.conflicts(git_repo, "ours", "theirs") is True
+    assert not marker.exists()
 
 
 def test_a_symlinked_launch_record_is_ignored_and_a_deleted_session_forgets_its_own(
@@ -265,29 +326,3 @@ def test_a_symlinked_launch_record_is_ignored_and_a_deleted_session_forgets_its_
     kits_api.remember_launch("deleted", str(tmp_path))
     kits_api.forget_launch("deleted")
     assert kits_api.launch_folder("deleted") is None
-
-
-def test_a_fork_counts_as_launched_only_when_its_parent_was(
-    git_repo: Path, tmp_path: Path, planted: tuple[Path, Path]
-) -> None:
-    """Security LOW on #591: a hook-only parent's repo_path is whatever its
-    hooks reported."""
-    from types import SimpleNamespace
-
-    from duckterm.kits import api as kits_api
-    from duckterm.server import Server
-
-    evil, _ = planted
-    server = SimpleNamespace()
-    server._remember_launch = Server._remember_launch.__get__(server)  # type: ignore[attr-defined]
-    fork = Server._remember_fork.__get__(server)  # type: ignore[attr-defined]
-    kits_api.remember_launch("launched-parent", str(git_repo))
-    fork("launched-parent", "good-child", tmp_path / "wt-good", git_repo)
-    fork("hook-only-parent", "bad-child", tmp_path / "wt-bad", evil)
-    fork("launched-parent", "moved-child", tmp_path / "wt-moved", evil)
-    assert kits_api.launch_record("good-child") == {
-        "folder": str(tmp_path / "wt-good"),
-        "repo": str(git_repo),
-    }
-    assert kits_api.launch_record("bad-child") is None
-    assert kits_api.launch_record("moved-child") is None

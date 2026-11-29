@@ -2995,11 +2995,16 @@ class Server:
             )
         return flags
 
-    def _remember_launch(self, key: str, folder: object, repo: object = None) -> None:
+    def _remember_launch(
+        self, key: str, folder: object, facts: tuple[str, str] | None = None
+    ) -> None:
         """The launcher is the only writer of where a session lives. Kits
         install only there, and the review platform runs git only in launched
-        repositories, so it is recorded in every edition. `repo` is the main
-        repository when DuckTerm made `folder` as its worktree."""
+        repositories, so it is recorded in every edition, with the main
+        repository and git common dir read now, before the agent can rewrite
+        the folder's .git (security on #591). `facts` is that pair when the
+        caller read it earlier: from the owner's chosen repository, or from a
+        forked parent's own record."""
         if not folder:
             return
         from duckterm.kits import api as kits_api
@@ -3007,24 +3012,11 @@ class Server:
         # The first launch is the record.
         if kits_api.launch_folder(key) is not None:
             return
+        main, common = facts or git_review.launch_facts(str(folder)) or (None, None)
         try:
-            kits_api.remember_launch(key, str(folder), str(repo) if repo else None)
+            kits_api.remember_launch(key, str(folder), main, common)
         except (OSError, kits_api.KitApiError) as exc:  # never fail a launch over it
             print(f"[duckterm] launch record for {key}: {exc}", file=sys.stderr)
-
-    def _remember_fork(self, parent_key: str, key: str, worktree: object, repo: Path) -> None:
-        """A fork's worktree counts as launched only when its parent was
-        launched in that repository: a hook-only parent's repo_path is
-        whatever its hooks reported (security on #591)."""
-        from duckterm.kits import api as kits_api
-        from duckterm.review import git as review_git
-
-        parent = kits_api.launch_record(parent_key)
-        if parent is None or not worktree:
-            return
-        roots = review_git._roots_of(Path(parent["folder"]), parent.get("repo"))
-        if review_git.launched(repo, list(roots)):
-            self._remember_launch(key, worktree, repo)
 
     def _apply_kit_policies(self, event: dict[str, Any], before: dict[str, Any] | None) -> None:
         """A session started: kits enabled for its workspace (or for all) are
@@ -3167,6 +3159,8 @@ class Server:
 
         # Headless: Duckterm supervises the agent invisibly (automation / CI).
         if os.environ.get("DUCKTERM_HOSTED") or not req.get("in_terminal", True):
+            # Read before the agent starts in it.
+            facts = await asyncio.to_thread(git_review.launch_facts, repo_path or cwd or ".")
             try:
                 key = await self.orchestrator.launch(
                     runtime=_build_runtime(req.get("runtime"), command),
@@ -3192,7 +3186,7 @@ class Server:
                 )
             launched = self.history.session(key) or {}
             made = launched.get("worktree_path")
-            self._remember_launch(key, made or repo_path or cwd, repo_path if made else None)
+            self._remember_launch(key, made or repo_path or cwd, facts)
             await _write_json(writer, 200, {"session_key": key, "opened_in_terminal": False})
             return
 
@@ -3258,7 +3252,7 @@ class Server:
                 "command": command,
             }
         )
-        self._remember_launch(key, run_cwd, repo_path if worktree_path else None)
+        self._remember_launch(key, run_cwd)
         opened = open_in_terminal(
             str(run_cwd),
             argv,
@@ -3282,9 +3276,19 @@ class Server:
         if parent is None:
             await _write_json(writer, 404, {"error": f"no session {parent_key}"})
             return
-        if not parent.get("repo_path") or not parent.get("branch"):
-            await _write_json(writer, 400, {"error": "parent has no worktree to fork from"})
+        from duckterm.kits import api as kits_api
+
+        # The repository comes from the parent's launch record: its row's
+        # repo_path follows hook events (security on #591).
+        launch = kits_api.launch_record(parent_key) or {}
+        if not launch.get("repo") or not launch.get("common") or not parent.get("branch"):
+            await _write_json(
+                writer,
+                400,
+                {"error": "DuckTerm didn't launch the parent in a repository to fork from"},
+            )
             return
+        facts = (launch["repo"], launch["common"])
         try:
             req: Any = json.loads(body or b"{}")
         except json.JSONDecodeError:
@@ -3292,7 +3296,7 @@ class Server:
             return
         is_test = bool(parent.get("test")) or req.get("test") is True
         command = req.get("command") or "claude"
-        repo = Path(str(parent["repo_path"]))
+        repo = Path(launch["repo"])
         branch = req.get("branch") or f"fork/{parent_key[:8]}"
         base = str(parent["branch"])
 
@@ -3323,8 +3327,9 @@ class Server:
             except (GitError, ValueError) as e:
                 await _write_json(writer, 400, {"error": str(e)})
                 return
-            made = (self.history.session(key) or {}).get("worktree_path")
-            self._remember_fork(parent_key, key, made, repo)
+            self._remember_launch(
+                key, (self.history.session(key) or {}).get("worktree_path"), facts
+            )
             self._inherit_group(parent, key)
             await _write_json(
                 writer,
@@ -3390,7 +3395,7 @@ class Server:
                 "command": shlex.join(argv),
             }
         )
-        self._remember_fork(parent_key, child_key, worktree.path, repo)
+        self._remember_launch(child_key, worktree.path, facts)
         opened = open_in_terminal(
             str(worktree.path),
             argv,
@@ -7467,14 +7472,16 @@ class Server:
         )
 
     async def _spotlight(self, writer: asyncio.StreamWriter, session_key: str) -> None:
-        row = self.history.session(session_key)
-        if row is None or not row.get("worktree_path") or not row.get("repo_path"):
+        from duckterm.kits import api as kits_api
+
+        # Both folders come from the launch record, not the row's hook-reported
+        # paths: spotlight writes to the main repository (security on #591).
+        launch = kits_api.launch_record(session_key) or {}
+        if not launch.get("repo") or Path(launch["folder"]) == Path(launch["repo"]):
             await _write_json(writer, 400, {"error": "session has no worktree/repo"})
             return
         try:
-            files = spotlight_to_main(
-                repo=Path(str(row["repo_path"])), worktree=Path(str(row["worktree_path"]))
-            )
+            files = spotlight_to_main(repo=Path(launch["repo"]), worktree=Path(launch["folder"]))
         except GitError as e:
             await _write_json(writer, 400, {"error": str(e)})
             return

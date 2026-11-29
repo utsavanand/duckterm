@@ -19,7 +19,7 @@ def _git(cwd: Path, *args: str) -> str:
     git runs through review/git: no textconv, external diff, hook, filter or
     merge driver of theirs runs."""
     try:
-        return review_git.run(cwd, *args, timeout=30, launched_only=False)
+        return review_git.run(cwd, *args, timeout=30)
     except review_git.ReviewGitError as e:
         raise GitError(f"git {' '.join(args)} failed: {e}") from e
 
@@ -43,7 +43,7 @@ def spotlight_to_main(repo: Path, worktree: Path) -> list[str]:
             patch.write(diff)
             patch.flush()
             try:
-                review_git.run(repo, "apply", "--3way", patch.name, timeout=30, launched_only=False)
+                review_git.run(repo, "apply", "--3way", patch.name, timeout=30)
             except review_git.ReviewGitError as e:
                 raise GitError(f"spotlight apply failed: {e}") from e
         changed.extend(_changed_paths(diff))

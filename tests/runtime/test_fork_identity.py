@@ -38,6 +38,10 @@ def test_fork_identity_and_test_scope(
             "test": True,
         }
     )
+    from duckterm.kits import api as kits_api
+
+    # DuckTerm launched the parent; a fork takes its repository from that record.
+    kits_api.remember_launch("parent", str(tmp_path), str(tmp_path), str(tmp_path / ".git"))
     # All persisted fixtures are test:true; simulate an ordinary parent only
     # in the route's read to exercise an explicit test request independently.
     parent = store.session("parent")

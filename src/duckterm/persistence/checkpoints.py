@@ -111,7 +111,7 @@ def _git_state(cwd: Path) -> dict[str, Any]:
     # touched but unchanged is listed as dirty.
     def git(*args: str) -> str:
         try:
-            return review_git.run(root, *args, timeout=5, launched_only=False).strip()
+            return review_git.run(root, *args, timeout=5).strip()
         except review_git.ReviewGitError:
             return ""
 
