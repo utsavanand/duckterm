@@ -1,3 +1,59 @@
+## 2026-11-27 — Parallel reviewers raced for one diff file
+
+The first real run of the review stage (kaho-reports#8) failed after three
+rounds: both Codex reviewers kept asking for a revision because the diff's
+SHA-256 did not match the one they were given, e3b0c442…, the hash of an empty
+file. QA and security run in parallel and both resolved workspace.diff into
+the same folder through the same temporary git index, so one hashed an empty
+diff while the other wrote the real one. The runner now builds that diff under
+a lock. The same run showed two more: the "output unchanged" check compared a
+review's verdict word as a file and failed a second review that agreed with
+the first, and QA failed changes for tools the sandbox does not have. Unit
+tests with fake steps passed all along. Lesson: run parallel steps for real
+before calling a flow done; a fake that answers instantly never races.
+
+## 2026-11-27 — Codex can review on the owner's ChatGPT plan, through the gateway
+
+The approved Autopilot mock has Codex review what Claude Code builds. I first
+told the owner Codex needed an OpenAI API key; it does not. Codex on the Mac is
+signed in with ChatGPT, and a probe through a local relay showed Codex's
+Responses calls answered by chatgpt.com/backend-api/codex with that sign-in and
+the account header. The gateway now forwards Codex's calls there when there is
+no API key, and the sandbox still holds only its run token.
+
+The gateway kept whatever credentials it started with, for days: a refreshed
+sign-in or a new proxy version never reached it. It now carries a stamp of its
+credentials and code, and is replaced when either changes. Lesson: before
+asking the owner for a credential, check what they are already signed in with.
+
+## 2026-11-28 — Refuse the tag, not the character
+
+To stop HTML in diagram labels, #509 refused any source containing "<". That
+also refused mermaid's own syntax: A <|-- B, A <--> B, <<interface>> and
+<<choice>>, so ordinary class and state diagrams showed as source (security
+LOW). A filter should match the thing that's dangerous, here a tag start (<
+before a letter, /, ! or ?), and the tests should include the syntax it has to
+let through.
+
+## 2026-11-28 — A failed render still renders
+
+A diagram mermaid couldn't parse still left its "Syntax error" graphic on the
+page, because mermaid.render() adds the error drawing to the page before it
+throws. Catching the throw kept the source but not a clean page (main-qa-2 on
+#509 and #557: 24 stray error nodes). A library that renders into the live
+page has to be told not to render on failure (suppressErrorRendering). A
+try/catch only covers what the call returns.
+
+## 2026-11-28 — A check after the fetch is too late
+
+Review diagrams were checked after mermaid.render(), but mermaid puts the
+diagram into the live page to measure it, so a label <img srcset> or a node
+image had already fetched when the SVG was refused. The SVG check was also a
+regex that knew only href and src, so srcset, poster and background got
+through (security MEDIUM on #509). Decide on the input before anything renders
+it: diagrams with HTML, entity codes, node images or click links stay as
+source, and the rendered SVG passes an element allowlist parsed as XML.
+
 ## 2026-11-28 — A spinner hides which wait is slow
 
 The review page showed "Loading 3…" and "Loading…" until every request had
@@ -23,6 +79,24 @@ no CI read "Ready to release" (main-qa-2 on #503). Evidence counts toward a
 pass only when it names what it tested. An unattributed log may still block on
 failure, but only CI on this head can make the row ready.
 
+## 2026-11-26 — Strict by default, loose by exception
+
+After #509 only the review page used the strict renderer; Oracle, Home,
+workspace replies and transcripts still rendered agent text through html(),
+so the same injected image would load there. The owner chose "the strict
+filter everywhere": agent or model text goes through modelHtml, and html()
+stays only where a frame's own CSP already blocks remote loads (artifacts).
+
+## 2026-11-26 — Allow what you render, don't deny what you thought of
+
+modelHtml first stripped a list of tags that load things: img, video, iframe,
+style and so on. Security and QA still found <input type="image" src>, which
+fetches without a click, and mermaid copying injected themeCSS url() into the
+diagram's <style>. A real browser run of the old code made requests through
+both. Model text now keeps only the tags markdown produces, and review
+diagrams refuse styling directives before rendering and any non-# url() or
+outside href after.
+
 ## 2026-11-27 — The approved preview is the scope
 
 The owner approved a five-tab review preview. #503 shipped the shell with
@@ -39,6 +113,36 @@ under Unit tests, but set the row's status from coverage alone, so the page
 said "Ready to release" over a red build (main-qa-2 on #503). Every piece of
 evidence a row displays must also feed its status: a failed run on this head
 now blocks, and a running or missing run can't count as ready.
+
+## 2026-11-27 — Autopilot's spec gate stopped every run, or none
+
+The first spec gate (feat/autopilot-gates, never pushed) asked for approval on
+every run. The design (docs/specs/autopilot-issue-flow.md §3) asks only where
+risk calls for it, and never lets the model decide where. The branch sat
+unpushed for three days while main moved 300 commits, so it had to be ported.
+
+The spec step now writes a classification, a kit script (not a model) turns it
+into gate or skip, and the card says which rule asked. Unknown or unreadable
+values gate. A rejected spec goes back with the person's note. The runner's
+"output unchanged" check had to change: it failed a rewritten spec whose
+classification rightly stayed the same, so only all outputs unchanged fails.
+Lesson: a finished branch nobody pushes is not finished; ask the owner to push
+or park it the day it is done.
+
+## 2026-11-27 — Changing an autopilot's labels quietly skipped every issue it matched
+
+The issue watcher treated any change of labels as a fresh start: the next poll
+recorded every open issue that matched and never ran them. Someone adding a
+label to an autopilot so that waiting issues would run got nothing, with no
+sign why. Found while working out why Kaho's reports were never picked up.
+
+Only an autopilot's first poll records what is already there now. An edit that
+changes the labels or the issue repository keeps the issues already started
+and asks, when open issues newly match, "Only new ones" or "Run them"; the
+answer is kept in the watcher's record. Saving also checks that the GitHub
+token can push to the code repository and read the issue repository, so a
+setup that could never run is refused when it is made. Lesson: a reset that
+runs silently on an edit is a decision made for the person; ask them.
 
 ## 2026-11-28 — Transparent HTML over an opaque window still looks opaque
 
