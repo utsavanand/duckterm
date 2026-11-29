@@ -34,11 +34,7 @@ test("session Back and Forward preserve drafts; Focus search reveals an unpinned
     await page.getByRole("button", { name: `Back to ${names[0]}`, exact: true }).click();
     await expect(page.locator(".rd-terminal-slot:visible .xterm-rows")).toContainText("DRAFT_STAYS_HERE");
     await expect(rail.getByRole("img", { name: "Waiting for your response" })).toBeVisible();
-    const waiting = rail.locator(".st-waiting .rd-activity-outline");
-    await expect(waiting).toHaveCSS("animation-name", "rd-activity-attention");
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await expect(waiting).toHaveCSS("animation-name", "none");
-    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await expect(rail.locator(".st-waiting .rd-activity-outline")).toHaveCount(0);
     await page.screenshot({ path: "/tmp/session-navigation-pins.png" });
     await page.getByRole("button", { name: "Focus · 3", exact: true }).click();
     await expect(page.getByRole("searchbox", { name: "Search sessions and folders" })).toHaveCount(0);
@@ -106,6 +102,54 @@ for (const theme of ["dark", "light"] as const) test(`Focus controls stay reacha
     await page.keyboard.press("Escape");
     await exit.click();
     await expect(page.locator(".rd-grid")).toHaveCount(0);
+  } finally {
+    for (const key of keys) await apiDelete(`/sessions/${key}`);
+  }
+});
+
+for (const theme of ["dark", "light"] as const) test(`working spinner moves subtly and respects reduced motion in ${theme}`, async ({ page }) => {
+  const keys = [`spinner-${theme}-${Date.now()}`, `waiting-${theme}-${Date.now()}`];
+  try {
+    for (const [i, key] of keys.entries()) {
+      if (i === 0) {
+        const result = await apiPost("/sessions/launch", { command: "sh -c 'echo SPINNER_READY; exec cat'", cwd: "/tmp", name: "checkpoint-dev", in_terminal: false, test: true });
+        expect(result.status).toBe(200);
+        keys[i] = String(result.body.session_key);
+      } else await seedSession(key, { name: "main-dev" });
+      expect((await api(`/sessions/${keys[i]}/focus-pin`, { method: "PUT", body: JSON.stringify({ pinned: true }) })).ok).toBe(true);
+    }
+    await postEvent({ event_type: "UserPromptSubmit", session_key: keys[0], prompt: "Verify spinner" });
+    await postEvent({ event_type: "PermissionRequest", session_key: keys[1] });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.addInitScript(value => localStorage.setItem("rd-theme", value), theme);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto(base());
+    const rail = page.getByRole("navigation", { name: "Pinned session shortcuts" });
+    await page.locator(".rd-row-name", { hasText: "checkpoint-dev" }).click();
+    const working = rail.getByRole("img", { name: "Working", exact: true });
+    const waiting = rail.getByRole("img", { name: "Waiting for your response", exact: true });
+    await expect(working).toBeVisible();
+    await expect(waiting).toBeVisible();
+    await expect(working.locator(".rd-activity-outline")).toHaveCount(0);
+    await expect(waiting.locator(".rd-activity-outline")).toHaveCount(0);
+    await expect(waiting.locator(".rd-activity-mark")).toHaveText("!");
+    await expect(waiting.locator(".rd-activity-mark")).toHaveCSS("animation-name", "none");
+    const dots = working.locator(".rd-activity-spinner circle");
+    await expect(dots).toHaveCount(8);
+    await expect(dots.first()).toHaveCSS("fill", theme === "dark" ? "rgb(128, 181, 227)" : "rgb(54, 126, 183)");
+    const initial = await dots.first().evaluate(el => getComputedStyle(el).opacity);
+    await expect.poll(() => dots.first().evaluate(el => getComputedStyle(el).opacity)).not.toBe(initial);
+    const opacities = await dots.evaluateAll(els => els.map(el => Number(getComputedStyle(el).opacity)));
+    expect(Math.max(...opacities) - Math.min(...opacities)).toBeGreaterThan(.5);
+    await page.screenshot({ path: `/tmp/activity-spinner-${theme}.png` });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(dots.first()).toHaveCSS("animation-name", "none");
+    await expect(dots.first()).toHaveCSS("opacity", "1");
+    await expect(dots.nth(1)).toHaveCSS("opacity", "0.25");
+    await expect(working).toHaveAccessibleName("Working");
+    await page.getByRole("button", { name: "Focus · 2", exact: true }).click();
+    await expect(page.locator(".rd-grid-tile-head .rd-activity-spinner")).toHaveCount(1);
+    await page.screenshot({ path: `/tmp/activity-spinner-focus-${theme}.png` });
   } finally {
     for (const key of keys) await apiDelete(`/sessions/${key}`);
   }
