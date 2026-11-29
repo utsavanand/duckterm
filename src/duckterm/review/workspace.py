@@ -41,10 +41,15 @@ def resolve(repo: str, ref: str, *, refresh: bool = False) -> Target:
         raise ReviewError(404, "That repository is not available on this computer")
     state = lists._repo_state(repo, [], refresh=refresh)
     pr: dict[str, Any] | None
-    if ref.isdigit():
+    if ref.isdigit() and len(ref) <= 9:
         pr = next((p for p in state["pulls"] if p["number"] == int(ref)), None)
         unknown = lists.missing_pulls.setdefault(repo, set())
-        if pr is None and not refresh and int(ref) not in unknown:
+        if (
+            pr is None
+            and not refresh
+            and int(ref) not in unknown
+            and len(unknown) < lists.MISSING_CAP
+        ):
             # The copy may predate a pull request opened since it was read.
             state = lists._repo_state(repo, [], refresh=True)
             pr = next((p for p in state["pulls"] if p["number"] == int(ref)), None)

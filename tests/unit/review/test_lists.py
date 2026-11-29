@@ -726,13 +726,45 @@ def test_a_github_failure_keeps_the_last_pulls_and_says_so(origin: Any, age: flo
     assert len(origin.fetched) == 2 and state["at"] == origin.clock[0]
 
 
-def test_an_unreachable_origin_keeps_the_last_heads(
-    origin: Any, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("slug", "error"), [("qa/repo", None), (None, "The remote is unreachable")]
+)
+def test_an_unreachable_origin_keeps_the_last_heads_and_says_they_are_old(
+    origin: Any, monkeypatch: pytest.MonkeyPatch, slug: str | None, error: str | None
 ) -> None:
+    # Security on #566 at b16d99b0: after one good read, a non-GitHub origin
+    # that went offline showed its old heads as current with no error.
+    monkeypatch.setattr(lists.git, "github_slug", lambda repo: slug)
+    monkeypatch.setattr(lists.git, "origin_unsupported", lambda repo: False)
     lists._repo_state("/r", [], refresh=False)
     monkeypatch.setattr(lists.git, "remote_heads", lambda repo: None)
     origin.clock[0] += lists.STALE_SECONDS + 1
-    assert lists._repo_state("/r", [], refresh=False)["heads"] == origin.heads
+    state = lists._repo_state("/r", [], refresh=False)
+    assert state["heads"] == origin.heads
+    assert state["error"] == error
+    assert (
+        state["fetch_error"] == "The remote is unreachable, so these heads are from the last read"
+    )
+
+
+def test_callers_queued_behind_a_failing_read_take_its_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_reads(monkeypatch, 0)
+    lists._repo_state("/r", [], refresh=False)
+    lists._cache["/r"]["at"] -= lists.STALE_SECONDS + 1
+    tries: list[float] = []
+
+    def failing(repo: str) -> dict[str, Any]:
+        tries.append(time.time())
+        time.sleep(0.3)
+        raise OSError("origin hung up")
+
+    monkeypatch.setattr(lists, "_read_repo_state", failing)
+    with ThreadPoolExecutor(3) as pool:
+        states = list(pool.map(lambda _: lists._repo_state("/r", [], refresh=False), range(3)))
+    assert len(tries) == 1
+    assert all(s["error"] == "Couldn't refresh from origin: origin hung up" for s in states)
 
 
 def test_a_read_that_throws_keeps_the_copy_names_the_error_and_waits_to_retry(
@@ -790,3 +822,24 @@ def test_unknown_pull_request_numbers_re_read_once_each_per_repository(
         # A background refresh replaces the copy; the misses are kept.
         lists._cache[str(git_repo)] = {**lists._cache[str(git_repo)]}
     assert len(reads) == 3
+
+
+def test_a_missing_number_is_forgotten_once_it_opens(origin: Any) -> None:
+    lists._repo_state("/r", [], refresh=False)
+    lists.missing_pulls["/r"] = {8, 9}
+    origin.pulls.append({"number": 8, "head": "second"})
+    origin.clock[0] += 1
+    lists._repo_state("/r", [], refresh=True)
+    assert lists.missing_pulls["/r"] == {9}
+
+
+def test_unknown_pull_request_numbers_stop_forcing_reads_past_the_cap(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = fake_reads(monkeypatch, 0)
+    lists._repo_state(str(git_repo), [], refresh=False)
+    lists.missing_pulls[str(git_repo)] = set(range(1000, 1000 + lists.MISSING_CAP))
+    for number in ["5000", "5001", "99999999999999999999"]:
+        with pytest.raises(workspace.ReviewError):
+            workspace.resolve(str(git_repo), number)
+    assert len(reads) == 1

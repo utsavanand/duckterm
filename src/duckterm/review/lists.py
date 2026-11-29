@@ -53,7 +53,9 @@ _reading: dict[str, threading.Lock] = {}
 _wanted: dict[str, list[str]] = {}
 # PR numbers that one re-read didn't find, per repository, so an unknown number
 # costs one blocking read rather than one per request (release-dev on #566).
+# Past MISSING_CAP numbers, a new one is answered from the copy without a read.
 missing_pulls: dict[str, set[int]] = {}
+MISSING_CAP = 64
 # Rows that can no longer change, by (repo, PR number, head sha): closed PRs,
 # and merged ones once a release tag contains them. A folder lists dozens of
 # these from its push history, and rebuilding them each poll cost seconds.
@@ -418,7 +420,11 @@ def _repo_state(repo: str, branches: list[str], *, refresh: bool) -> dict[str, A
             entry = _cache.get(repo)
         # Another caller read it while this one waited. A refresh only takes a
         # read that started after it was asked for.
-        if entry is not None and (entry["started"] if refresh else entry["at"]) >= asked:
+        # A read that failed after this caller asked has its answer too.
+        if entry is not None and (
+            (entry["started"] if refresh else entry["at"]) >= asked
+            or entry.get("failed_at", 0) >= asked
+        ):
             return entry
         return _read_or_keep(repo)
 
@@ -458,13 +464,16 @@ def _read_repo_state(repo: str) -> dict[str, Any]:
     slug = git.github_slug(repo)
     default = git.default_branch(repo)
     heads = git.remote_heads(repo)
+    reached = heads is not None
     fetch_error = None
     if heads is not None:
         wanted = [b for b in dict.fromkeys([default, *branches]) if b in heads]
         fetch_error = git.fetch(repo, wanted)
     elif last is not None:
-        # Origin unreachable this time: the last heads are still the best known.
+        # Origin unreachable this time: the last heads are still the best known,
+        # but the list must say they're old (release-dev on #566).
         heads = last["heads"]
+        fetch_error = "The remote is unreachable, so these heads are from the last read"
     pulls: list[dict[str, Any]] = []
     error: str | None = None
     token: str | None = None
@@ -478,9 +487,9 @@ def _read_repo_state(repo: str) -> dict[str, Any]:
         if error and last is not None:
             # GitHub failed this time; an empty list would close every PR row.
             pulls = last["pulls"]
-    elif heads is None and git.origin_unsupported(repo):
+    elif not reached and git.origin_unsupported(repo):
         error = "The origin isn't an https or ssh URL, so review can't fetch it"
-    elif heads is None:
+    elif not reached:
         error = "The remote is unreachable"
     entry = {
         "started": started,
@@ -497,6 +506,9 @@ def _read_repo_state(repo: str) -> dict[str, Any]:
     }
     with _lock:
         _cache[repo] = entry
+        if not error:
+            # Numbers that have since opened stop counting as missing.
+            missing_pulls.get(repo, set()).difference_update(p["number"] for p in pulls)
     return entry
 
 
