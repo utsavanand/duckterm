@@ -2,6 +2,7 @@
 function is blocking (files, docker, GitHub) and runs on a worker thread.
 ValueError means a bad request, KeyError an unknown id."""
 
+import threading
 import time
 import urllib.error
 from pathlib import Path
@@ -47,6 +48,7 @@ BACKLOG_ANSWERS = ("run", "new")
 def create(body: dict[str, Any]) -> dict[str, Any]:
     proposed = store.validated(body, {"id": "", "created_at": 0})
     github_watch.check_access(_github(), proposed["repo"], store.issue_repo(proposed))
+    _check_ci_workflows(_github(), proposed)
     return store.create(body)
 
 
@@ -58,6 +60,8 @@ def update(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
     proposed = store.validated({**entry, **body}, entry)
     if "repo" in body or "issue_repo" in body:
         github_watch.check_access(_github(), proposed["repo"], store.issue_repo(proposed))
+    if "repo" in body or "triggers" in body:
+        _check_ci_workflows(_github(), proposed)
     answer = str(body.get("backlog")) if body.get("backlog") in BACKLOG_ANSWERS else "new"
     watch = _watched(proposed)
     skip: list[int] | None = None
@@ -116,17 +120,19 @@ def run_once(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
     autopilot, for the failure on its branch's newest commit."""
     entry = store.get(autopilot_id)
     if "github-ci" in entry["triggers"]:
-        if _fixing(entry["id"]):
-            raise ValueError("A run is already fixing CI for this autopilot")
-        token, _ = github_projects.local_token()
-        failure = github_ci.current(
-            _github(),
-            _checks(entry["repo"], token),
-            entry["repo"],
-            entry["triggers"]["github-ci"]["branch"],
-            _seen(entry["id"], "github-ci"),
-        )
-        return {"run_id": runs.start(entry, "github-ci", failure)}
+        with _CI_START:
+            if _fixing(entry["id"]):
+                raise ValueError("A run is already fixing CI for this autopilot")
+            token, _ = github_projects.local_token()
+            failure = github_ci.current(
+                _github(),
+                _checks(entry["repo"], token),
+                entry["repo"],
+                entry["triggers"]["github-ci"]["branch"],
+                _seen(entry["id"], "github-ci"),
+            )
+            _check_ci_workflows(_github(), entry)
+            return {"run_id": runs.start(entry, "github-ci", failure)}
     try:
         number = int(body.get("issue") or 0)
     except (TypeError, ValueError):
@@ -220,18 +226,40 @@ def _tick_issues(get: github_watch.Get, entry: dict[str, Any]) -> None:
 
 def _tick_ci(get: github_watch.Get, token: str, entry: dict[str, Any]) -> None:
     # One fix at a time: a new commit that still fails while a fix is open
-    # would start a second fix for the same cause.
-    if _fixing(entry["id"]):
+    # would start a second fix for the same cause. The lock keeps Run once
+    # from starting one between the check and the start.
+    with _CI_START:
+        if _fixing(entry["id"]):
+            return
+        failure = github_ci.poll(
+            get,
+            _checks(entry["repo"], token),
+            entry["repo"],
+            entry["triggers"]["github-ci"]["branch"],
+            _seen(entry["id"], "github-ci"),
+        )
+        if failure:
+            # workflows can change after setup, so they are read again here
+            _check_ci_workflows(get, entry)
+            runs.start(entry, "github-ci", failure)
+
+
+_CI_START = threading.Lock()
+
+
+def _check_ci_workflows(get: github_watch.Get, entry: dict[str, Any]) -> None:
+    """Refuse a CI autopilot whose branch has a workflow that uses secrets
+    and runs on a push to autopilot/** branches."""
+    if "github-ci" not in entry["triggers"]:
         return
-    failure = github_ci.poll(
-        get,
-        _checks(entry["repo"], token),
-        entry["repo"],
-        entry["triggers"]["github-ci"]["branch"],
-        _seen(entry["id"], "github-ci"),
-    )
-    if failure:
-        runs.start(entry, "github-ci", failure)
+    branch = entry["triggers"]["github-ci"]["branch"]
+    found = github_ci.secret_workflows(get, entry["repo"], branch)
+    if found:
+        raise ValueError(
+            f"{', '.join(found)} on {branch} use secrets and would run when a fix pushes its "
+            "autopilot/** branch. Add autopilot/** to the workflow's branches-ignore, or keep "
+            "its secrets out of pushes to other branches."
+        )
 
 
 def _fixing(autopilot_id: str) -> bool:

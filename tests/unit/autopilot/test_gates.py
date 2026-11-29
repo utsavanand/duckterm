@@ -172,6 +172,15 @@ def published(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     subprocess.run(
         [*git, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], check=True
     )
+    # main moves on after the commit whose CI failed; a CI fix starts from that commit
+    for message in ("Bump kaho", "Later work"):
+        (source / "README.md").write_text(f"{message}\n")
+        subprocess.run(
+            [*git, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", message],
+            check=True,
+        )
+    head = subprocess.run([*git, "rev-parse", "HEAD~1"], capture_output=True, text=True)
+    monkeypatch.setitem(FAILURE, "sha", head.stdout.strip())
     monkeypatch.setattr(
         runs,
         "prepare_github",
@@ -692,7 +701,7 @@ FAILURE = {
     "url": "https://github.com/o/r/commit/" + "b" * 40,
     "started_by": None,
     "branch": "main",
-    "sha": "b" * 40,
+    "sha": "",  # the fixture's failed commit
     "log": "## tests: failure\nversion mismatch: kaho.py says 2.4.7",
 }
 
@@ -716,23 +725,42 @@ def test_a_ci_failure_is_fixed_reviewed_and_always_waits_for_the_owner_to_merge(
     store.set_shadow(entry["id"], 10, mode="on")
     run = runs.get(runs.start(entry, "github-ci", FAILURE))
     assert run["state"] == "waiting_gate"
-    assert run["base"] == "main" and run["item"]["sha"] == "b" * 40
+    assert run["base"] == "main" and run["item"]["sha"] == FAILURE["sha"]
+    assert run["base_sha"] == FAILURE["sha"]  # not main's newer head
     assert _Steps.calls[:2] == ["triage", "build"]
     assert sorted(_Steps.calls[2:]) == ["qa", "security"]
     build = _Steps.prompts[1]
     assert "kaho.py says 2.4.7" in build and "cause.md" in build
     gate = run["gate"]
-    assert (gate["step"], gate["why"], gate["shadow"]) == (
-        "merge-gate",
-        "you merge every CI fix",
-        False,
-    )
+    assert (gate["step"], gate["shadow"]) == ("merge-gate", False)
+    # routine and green: nothing beyond the rule that the owner merges CI fixes
+    assert run["merge_reasons"] == ["you merge every CI fix"]
+    assert gate["why"] == "you merge every CI fix"
     assert runs.detail(run["id"])["ci_log"] == FAILURE["log"]
     assert runs.detail(run["id"])["spec"] == "The version check reads kaho.py.\n"
     assert _comments == []  # there is no issue to post on
     _approve(run["id"])
     assert runs.get(run["id"])["state"] == "merged"
     assert store.get(entry["id"])["shadow_done"] == 10  # CI fixes never count
+
+
+def test_a_ci_fix_lists_what_keeps_it_from_low_risk_when_ci_did_not_run(
+    merging: _GitHub,
+) -> None:
+    _Steps.triage = "fix"
+    merging.ci = [("none", "")]
+    run = runs.get(runs.start(_ci_autopilot(), "github-ci", FAILURE))
+    assert run["state"] == "waiting_gate"
+    assert run["merge_reasons"] == ["you merge every CI fix", "CI did not run"]
+
+
+def test_a_ci_fix_whose_failed_commit_left_the_branch_does_not_start(
+    published: list[str],
+) -> None:
+    _Steps.triage = "fix"
+    run = runs.get(runs.start(_ci_autopilot(), "github-ci", {**FAILURE, "sha": "c" * 40}))
+    assert run["state"] == "failed" and "is no longer on main" in run["error"]
+    assert _Steps.calls == [] and published == []
 
 
 @pytest.mark.parametrize(

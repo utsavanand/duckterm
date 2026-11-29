@@ -141,6 +141,19 @@ def start(autopilot: dict[str, Any], trigger: str, item: dict[str, Any]) -> str:
     return run_id
 
 
+def _at_failed_commit(project: Path, meta: dict[str, Any], item: dict[str, Any]) -> None:
+    """Start a CI fix from the commit whose CI failed, not from wherever the
+    branch has moved since, so the fix is for the failure it was given."""
+    sha = str(item.get("sha") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise RuntimeError("the failed commit is missing from the run")
+    try:
+        _git_out(project, "merge-base", "--is-ancestor", sha, "HEAD")
+    except subprocess.CalledProcessError:
+        raise RuntimeError(f"{sha[:7]} is no longer on {meta.get('base')}") from None
+    _git_out(project, "reset", "-q", "--hard", sha)
+
+
 def _execute(meta: dict[str, Any], item: dict[str, Any]) -> None:
     root = runs_root() / meta["id"]
     _announce(root, "started")
@@ -150,6 +163,8 @@ def _execute(meta: dict[str, Any], item: dict[str, Any]) -> None:
             raise RuntimeError("; ".join(problems))
         flow = catalog.find(meta["flow"])
         dirs = prepare_github(meta["repo"], meta.get("base") or "", meta["branch"], root)
+        if meta["trigger"] == "github-ci":
+            _at_failed_commit(dirs.project, meta, item)
         _update(root, base_sha=_git_out(dirs.project, "rev-parse", "HEAD"))
         kit = kit_manifest.load(flow.kit_path)
         # Codex reviews what Claude Code builds, so the kit goes in for both.
@@ -650,8 +665,21 @@ def _deliver(root: Path) -> None:
     spec_class = classification(project, receipt, step="spec")
     diff_class = classification(project, receipt, step="security")
     if meta["trigger"] == "github-ci":
-        # a CI fix has no spec to weigh it by: the owner merges every one
-        reasons, mode = ["you merge every CI fix"], "off"
+        # A CI fix has no spec to weigh it by, so the owner merges every one;
+        # what would keep it from being low risk is listed too, for the owner
+        # to read before approving.
+        reasons = [
+            "you merge every CI fix",
+            *delivery.not_low_risk(
+                changed,
+                result,
+                result == "pass" and github_push.all_success(meta["repo"], head, token),
+                fixes,
+                diff_class,
+                diff_class,
+            ),
+        ]
+        mode = "off"
     else:
         reasons = delivery.merge_policy(
             spec_class,
@@ -893,18 +921,20 @@ def pr_title(meta: dict[str, Any], item: dict[str, Any]) -> str:
 def pr_body(
     meta: dict[str, Any], item: dict[str, Any], project: Path, state: dict[str, Any]
 ) -> str:
-    """The spec the run wrote (a CI fix's diagnosis), a closing reference to
-    the issue or the failed commit, and where it came from."""
-    spec = spec_text(project, state)
-    parts = [spec[:20000].strip()] if spec else []
-    if item.get("number"):
-        parts.append(f"Closes {issue_ref(meta, item)}.")
+    """The spec the run wrote, a closing reference to the issue or the failed
+    commit, and where it came from. A CI fix's diagnosis stays out: the body
+    is public, and the diagnosis is model text that the CI log can steer."""
+    parts = []
     if meta.get("trigger") == "github-ci":
         parts.append(f"CI failed on {meta.get('base')} at {item.get('url')}.")
-        merges = "It merges after CI passes, with the owner's approval."
+        merges = "It waits for CI, then the owner decides whether to merge it."
     else:
+        spec = spec_text(project, state)
+        parts = [spec[:20000].strip()] if spec else []
+        if item.get("number"):
+            parts.append(f"Closes {issue_ref(meta, item)}.")
         merges = (
-            "It merges after CI passes, and only with the owner's approval unless "
+            "It waits for CI, then merges only with the owner's approval unless "
             "auto-merge is on."
         )
     parts.append(f"Opened by DuckTerm autopilot ({meta['flow']}, run {meta['id']}). {merges}")

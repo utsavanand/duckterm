@@ -99,8 +99,10 @@ def test_a_ci_fix_goes_into_the_branch_that_failed_and_names_the_failed_commit(
     item = {"number": None, "sha": sha, "url": f"https://github.com/o/r/commit/{sha}"}
     state = {"attempts": [{"step": "triage", "outputs": {"cause": {"path": "cause.md"}}}]}
     body = runs.pr_body(meta, item, tmp_path, state)
-    assert body.startswith("# Cause\nkaho.py says 2.4.7.")
-    assert f"CI failed on dev at https://github.com/o/r/commit/{sha}." in body
+    # the diagnosis is model text the CI log can steer, and the body is public
+    assert "kaho.py says 2.4.7" not in body
+    assert body.startswith(f"CI failed on dev at https://github.com/o/r/commit/{sha}.")
+    assert "the owner decides whether to merge it" in body
     assert "Closes" not in body and "auto-merge" not in body
     assert runs.pr_title(meta, item) == "Fix CI on dev (bbbbbbb)"
     posted: list[Any] = []
