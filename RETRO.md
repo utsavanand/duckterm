@@ -17,6 +17,77 @@ and restore both native and web backgrounds when disabled. Test macOS Reduce
 transparency as well as persistence and switching light/dark; clearing the
 overscroll background alone does not make the web view transparent.
 
+## 2026-11-28 — Verify Focus toolbar controls at narrow widths
+
+Adding navigation and search made the fixed-width Focus toolbar overflow at 390px, hiding Search and the return action. Laptop-only checks missed it. Wrap the toolbar below 600px, remove its spacer, and let an open search use a full row. Browser regressions must require the complete search and return buttons, input, and results panel to stay in the viewport in both themes, then exercise returning to Sessions.
+
+## 2026-11-28 — Session shortcuts need visible state and reversible navigation
+
+Tiny status dots and a ten-pin cap made a larger fleet hard to follow. Increase both server and picker limits together, use the existing effective activity state for animated working/waiting indicators, and honor reduced motion. Focus search must find folders and unpinned sessions without changing pin membership or rebuilding the saved layout. Back records explicit visits rather than automatic selection updates and skips removed entries. Verify the thirty-pin race boundary, retained terminal drafts, search dismissal and host-qualified history with real browser workflows.
+
+## 2026-11-28 — A completed turn does not prove there are no future timers
+
+Claude's Stop background snapshot omits scheduled wakeups and cron work. Stopping
+that process can discard a future task even though the current turn is idle.
+Keep sessions with scheduling evidence running until an authoritative timer-state
+contract exists; cancellations are not proof while only tool requests are stored.
+Bound history verification off the event loop and fail closed on old or oversized
+history. A native harness with descendants is also unverified: only launch wrappers
+before the harness are transparent. Count terminal bytes as activity, including
+shell output that emits no agent hook. Gate the worker and controls together behind
+a default-off development flag; per-session opt-in alone is not a release flag.
+
+## 2026-11-28 — An automatic action needs a visible update on the same computer
+
+Session menus can control remote agents, but Pulse currently reads its server's
+local events. Offering idle stopping on a remote row would stop an agent without
+showing its notice here. Keep the toggle scoped to this server's sessions until
+remote Pulse updates are supported; test the absence of that remote control.
+
+## 2026-11-28 — An idle deadline needs a final input and lifecycle check
+
+An old idle timestamp is not permission to stop an agent: it may own a background
+job, hold unsent text, or receive input while a slow terminal probe runs. The
+opt-in idle-stop worker starts a fresh monotonic deadline after startup or
+activity, requires a confirmed completed turn and exact conversation resume,
+and keeps unknown child processes running. Final validation shares the lifecycle
+lock with Stop/Resume. Input invalidates probes before waiting on that lock; a
+nonblocking write-lock claim prevents a worker-thread write from crossing the
+stop decision. Checking only before an await would leave the race open. Tests
+exercise new input, lifecycle changes and disable/re-enable during those awaits.
+
+A durable Pulse entry is also an old command surface. Its Resume action must
+match the latest stopped lifecycle event and recorded native conversation under
+the same lock, so an old entry cannot resume a different conversation. Keep the
+notice index bounded and merge it into the cached feed without repeating Git work.
+
+## 2026-11-28 — Harness switch died on a progress label and on other agents' tasks
+
+Switching bugs-dev to Codex showed "Invalid memory response" under "Work
+changed during preparation" every time. Two causes. The summary step reports a
+"reconciling" stage that the switch dialog's strict validator did not list, so
+any switch with records to summarize was rejected as malformed and relabelled as
+a source change. Behind that, the "current work" fingerprint included a count of
+open tasks across the whole workspace, so any peer finishing a task made the
+preparation stale. In Nourish that happened within a minute.
+Lesson: when a server adds a value to a field a client validates strictly, grep
+every client list for that field. And a staleness fingerprint should cover only
+what belongs to the agent; anything workspace-wide fails it for reasons the agent
+never caused. Find both by running the real client validator against the live
+server (an esbuild bundle of the transport), not fixtures.
+
+## 2026-11-28 — An uncacheable session must not flush its neighbors
+
+## 2026-11-28 — Admit cache entries only after measuring the complete response
+
+Dropping oversized entries at final trim was insufficient: speculative source-size reservations and a parsed-only trim could already evict other sessions. Real Claude and Codex fixtures reproduced both paths even though synthetic oversized tests passed. Remove speculative eviction and defer response-path admission until serialized bytes are counted. The bound covers retained state after admission, not transient parsing memory. Regression tests must exercise the public response path with real parsers and verify neighboring sessions stay warm across repeated oversized reads.
+
+Review of the Messages cache fix caught eviction running before checking whether the incoming entry could fit by itself. One oversized session could flush all other cached sessions on every poll. Reject an oversized retained entry before eviction, and skip impossible preallocation reservations. Regression tests replay oversized parsed data, serialized responses and source files twice while proving neighboring replies stay cached. Configure test budgets at construction rather than lowering them after reads.
+
+## 2026-11-27 — Messages cache charged discarded provider history as resident memory
+
+Main-dev and ui-dev had 1.63 GB and 1.75 GB Codex transcripts. Most source bytes were provider records that Messages discarded, but the cache charged the entire source file against its 128 MiB limit. It evicted these entries after every read, reparsed unchanged history on every poll, and serialized overlapping reads behind the runtime lock. Three main-dev reads took 6.8, 13.6 and 20.2 seconds. Count the parsed containers and cached response actually retained instead; keep the memory cap and original-source rewrite checks. Regression coverage must exceed the configured source-size threshold, exercise overlapping reads, and prove genuinely oversized retained data is still evicted. Read-only measurements of the fix retained about 23.5 MB for main-dev and served settled cached reads in about 2 ms; first reads still take 6–7 seconds. No live data was changed.
+
 ## 2026-11-27 — Refusing a repository's network config left a race; don't read it at all
 
 Review fetched with the owner's credentials from the session's own

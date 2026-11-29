@@ -175,7 +175,7 @@ export interface PeerMail {
 }
 
 // One Fleet monitor Pulse item from GET /fleet/pulse (needs-you items come from relay notes).
-export interface PulseEvent { kind: "needs" | "pr" | "release" | "artifact"; at: number; title: string; name?: string; session_key?: string; repo?: string; detail?: string; count?: number }
+export interface PulseEvent { kind: "needs" | "pr" | "release" | "artifact" | "idle_stop"; notice_id?: string; can_resume?: boolean; at: number; title: string; name?: string; session_key?: string; repo?: string; detail?: string; count?: number }
 
 export interface FleetAnswer { answer: string; exchange: OracleExchange; sessions: string[] }
 
@@ -975,6 +975,9 @@ export const api = {
     if (!response.ok) throw new Error(data.error ?? "Could not cancel restart");
     return data;
   },
+  idleStop: (key: string) => get<{ enabled: boolean; minutes: number; reason?: string }>(`/sessions/${key}/idle-stop`),
+  setIdleStop: (key: string, enabled: boolean) => post<{ enabled: boolean; minutes: number }>(`/sessions/${key}/idle-stop`, { enabled }),
+  resumeIdleStop: (key: string, notice_id: string) => post<{ resumed: boolean }>(`/sessions/${key}/idle-stop/resume`, { notice_id }),
   stop: (key: string) => post<{ stopped: boolean }>(`/sessions/${key}/stop`),
   resume: (key: string) =>
     post<{

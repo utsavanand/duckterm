@@ -1,15 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { hostName, splitSessionRef } from "./hostTransport";
-import { effectiveState } from "./sessions";
-import { useNow } from "./useNow";
+import { SessionActivityBadge } from "./SessionActivityBadge";
 import type { SessionView } from "./types";
 import "./floatingSessionShortcuts.css";
 import { orderShortcuts, SHORTCUT_COLORS, useShortcutPreferences, type ShortcutColor } from "./shortcutPreferences";
 import { useShortcutDrag } from "./useShortcutDrag";
 import { ShortcutMenu, type ShortcutMenuTarget } from "./ShortcutMenu";
 
-const SESSION_PIN_LIMIT = 10;
+const SESSION_PIN_LIMIT = 30;
 
 const pinIcon = <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m16 3 5 5-4 1-3 5 1 3-3-1-5 3-1 4-5-5 4-1 3-5-1-3 3 1z" transform="translate(1 -1) scale(.9)" /></svg>;
 const initials = (label: string) => label.trim().split(/[\s_-]+/).slice(0, 2).map(part => Array.from(part)[0] || "").join("").toLocaleUpperCase() || "•";
@@ -17,10 +16,6 @@ const hostOf = (session: SessionView) => splitSessionRef(session.key).host;
 const groupOf = (session: SessionView) => `folder:${JSON.stringify([hostOf(session), session.group || ""])}`;
 const locationOf = (session: SessionView) => [session.group || "Ungrouped", session.hostLabel || hostName(session.key)].join(" · ");
 
-function ShortcutState({ session }: { session: SessionView }) {
-  const now = useNow();
-  return <span className={`rd-shortcut-dot st-${session.hostOffline ? "unknown" : effectiveState(session, now)}`} aria-hidden="true" />;
-}
 
 export function FloatingSessionShortcuts({ sessions, selected, onOpen, onToggle }: {
   sessions: SessionView[]; selected: SessionView; onOpen: (key: string) => void;
@@ -191,7 +186,7 @@ export function FloatingSessionShortcuts({ sessions, selected, onOpen, onToggle 
       <button className="rd-shortcut-open" aria-label={`Open pinned ${s.label}`} aria-description={locationOf(s)} aria-current={s.key === selected.key ? "true" : undefined}
         title={`${folderLabel(s)} · ${s.hostLabel || hostName(s.key)}${s.hostOffline ? " · Offline" : ""}`} onClick={() => onOpen(s.key)}>
         <span className="rd-shortcut-name"><span className="rd-shortcut-session">{s.label}</span></span>
-        <span className="rd-shortcut-badge" aria-hidden="true"><span className="rd-shortcut-initials">{initials(s.label)}</span><ShortcutState session={s} /></span>
+        <SessionActivityBadge session={s} initials={initials(s.label)} />
       </button>{pinButton(s, "from shortcuts")}
       <button className="rd-shortcut-color" aria-label={`Color for ${folderLabel(s)}: ${colorOf(s.key)}`} title={`Shortcut color: ${colorOf(s.key)}`}
         onClick={event => { setOpen(false); setCustomizing({ key: s.key, anchor: event.currentTarget }); }}><i aria-hidden="true" /></button>
