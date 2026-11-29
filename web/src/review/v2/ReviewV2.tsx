@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type DiffFile, type ReviewCards, type ReviewDiff, type ReviewHeader } from "../../api";
+import { api, type DiffFile, type ReviewCards, type ReviewDiff, type ReviewHeader, type SentRecord } from "../../api";
 import { Modal } from "../../ui";
 import { ApproveDialog } from "../ApproveDialog";
 import type { DesignData } from "../cardModel";
@@ -45,8 +45,10 @@ export function ReviewV2({ repo, target, from, onBack }: { repo: string; target:
   const [focus, setFocus] = useState<{ path: string; line?: number; nonce: number } | null>(null);
   const [notes, setNotes] = useState<LineNote[]>(() => loadNotes(repo, target));
   const [requesting, setRequesting] = useState<string | null>(null);
+  const [requestError, setRequestError] = useState("");
   const [draft, setDraft] = useState<ReadyRow | null>(null);
-  const [sent, setSent] = useState<Record<string, string>>({});
+  const [records, setRecords] = useState<SentRecord[]>([]);
+  const [current, setCurrent] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
   const [status, setStatus] = useState("");
   const [times, setTimes] = useState<{ pr?: number; diff?: number }>({});
@@ -100,6 +102,11 @@ export function ReviewV2({ repo, target, from, onBack }: { repo: string; target:
     try { const result = await api.reviewCards(repo, ref); if (alive.current) setCards(result); } catch { /* the boards show "not read yet" */ }
   }, [repo, ref]);
   useEffect(() => { void loadCards(); }, [loadCards]);
+  // Fix requests already sent for this head, so a row stays marked after a reload.
+  useEffect(() => {
+    if (!ref) return;
+    void api.reviewChat(repo, ref).then(result => { if (alive.current) setRecords(result.sent ?? []); }).catch(() => { /* rows show their fix button */ });
+  }, [repo, ref]);
   const generating = !!cards && (cards.running || cards.cards.some(card => card.status === "pending" || card.status === "stale"));
   // A first open lands on Files when the cards are still being written.
   const landed = useRef(seen.has(key));
@@ -138,11 +145,17 @@ export function ReviewV2({ repo, target, from, onBack }: { repo: string; target:
   const openFile = useCallback((path: string, line?: number) => { setFocus({ path, line, nonce: Date.now() }); setFilter(null); setTab("files"); }, []);
   async function postRequest(body: string) {
     if (!ref) return;
+    setRequestError("");
     try {
-      const result = await api.reviewGithub(repo, ref, { event: "REQUEST_CHANGES", body });
-      setRequesting(null); setNotes([]); setStatus(`Changes requested on GitHub${result.url ? "" : ""}.`); void load(true);
-    } catch (cause) { setStatus((cause as Error).message); }
+      const result = await api.reviewGithub(repo, ref, { event: "REQUEST_CHANGES", body, notes });
+      const folded = result.folded ?? 0;
+      setRequesting(null); setNotes([]);
+      setStatus(folded ? `Changes requested on GitHub. ${folded} ${folded === 1 ? "note was" : "notes were"} on lines outside the diff, so GitHub took them in the review text.`
+        : `Changes requested on GitHub${notes.length ? ` with ${notes.length} line ${notes.length === 1 ? "comment" : "comments"}` : ""}.`);
+      void load(true);
+    } catch (cause) { setRequestError((cause as Error).message); }
   }
+  function requestChanges() { setRequestError(""); setRequesting(notes.length ? `Changes requested in ${notes.length} line ${notes.length === 1 ? "comment" : "comments"}.` : ""); }
 
   const pr = header?.pr ?? null;
   const row = header?.row ?? null;
@@ -165,7 +178,12 @@ export function ReviewV2({ repo, target, from, onBack }: { repo: string; target:
     { id: "diff", name: `Diff against ${header?.base ?? "the base branch"}`, detail: diffError || (diff ? `${diff.files.length} files` : "the files this pull request changes"), state: stepOf(!!diff, !!diffError, !!header), ms: times.diff },
     { id: "cards", name: "Review cards", detail: cards ? `${cardsDone} of ${list.length} ready · written by the model from the diff` : "starts once the pull request is read", state: stepOf(!!cards && !generating, false, !!header) },
   ];
-  const noteBody = notes.map(note => `**${note.path}:${note.from}${note.to !== note.from ? `-${note.to}` : ""}**\n${note.text}`).join("\n\n");
+  const sessionName = header?.session?.name ?? "the session";
+  const sentLabel = (record: SentRecord) => record.to === "inbox" ? `Sent to ${sessionName} · waiting` : `Commented on #${pr?.number ?? ""}`;
+  const sent: Record<string, string> = {};
+  for (const record of records) if (record.row) sent[record.row] = sentLabel(record);
+  const tabName = { map: null, changes: "Changes", files: null, ready: "Release readiness", history: "History" }[tab];
+  const crumb = [pr ? `PR #${pr.number}` : header?.branch ?? target, tabName, ...(tab === "files" ? [filter?.label, current?.split("/").pop()] : [])].filter(Boolean) as string[];
 
   return <section className="rv2" aria-label="Review workspace">
     <header className="rv2-top">
@@ -187,8 +205,8 @@ export function ReviewV2({ repo, target, from, onBack }: { repo: string; target:
         {fresh === "updating" && <span className="rv2-fresh is-live" role="status"><Glyph state="run" /> Updating…</span>}
         {typeof fresh === "number" && <span className="rv2-fresh">Up to date · {new Date(fresh).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}
         {header && <button onClick={() => { void load(true); void loadCards(); }} disabled={fresh === "updating"}>Refresh</button>}
-        {header?.github && <a href={pr ? pr.url : `https://github.com/${header.github}/tree/${header.branch}`} target="_blank" rel="noreferrer">Open on GitHub</a>}
-        {canReview && <button onClick={() => setRequesting(noteBody)}>Request changes{notes.length ? ` · ${notes.length} ${notes.length === 1 ? "note" : "notes"}` : ""}</button>}
+        {header?.github && <a className="rv2-hide-narrow" href={pr ? pr.url : `https://github.com/${header.github}/tree/${header.branch}`} target="_blank" rel="noreferrer">Open on GitHub</a>}
+        {canReview && <button onClick={requestChanges}>Request changes{notes.length ? ` · ${notes.length} ${notes.length === 1 ? "note" : "notes"}` : ""}</button>}
         {canReview && pr && <button className="primary" onClick={() => setApproving(true)}>Approve…</button>}
       </div>
     </header>
@@ -196,6 +214,7 @@ export function ReviewV2({ repo, target, from, onBack }: { repo: string; target:
       {tabs.map(item => <button key={item.id} role="tab" id={`rv2-${item.id}-tab`} aria-selected={!opening && tab === item.id} aria-controls={`rv2-${item.id}`} disabled={opening} onClick={() => setTab(item.id)}>
         {item.label}{item.extra && !opening && <small className={item.tone ? `is-${item.tone}` : undefined}>{item.extra}</small>}
       </button>)}
+      {!opening && <span className="rv2-crumb" aria-label="Where you are">{crumb.map((part, i) => <span key={i}>{i === 0 ? <b>{part}</b> : part}</span>)}</span>}
     </div>
     {newer && <div className="rv2-strip is-news" role="status">
       <span>New commits on this branch since you opened it</span>
@@ -218,7 +237,7 @@ export function ReviewV2({ repo, target, from, onBack }: { repo: string; target:
             <ChangesTab cards={list} generating={generating} onGenerate={() => void generate()} onFiles={showFiles} />
           </div>
           <div id="rv2-files" role="tabpanel" aria-labelledby="rv2-files-tab" hidden={tab !== "files"} className="rv2-panel">
-            <FilesTab header={header} diff={diff} changes={design?.changes ?? []} error={diffError} whitespace={whitespace} onWhitespace={setWhitespace} focus={focus}
+            <FilesTab active={tab === "files"} header={header} diff={diff} cards={list} changes={design?.changes ?? []} error={diffError} onCurrent={setCurrent} onOpenFile={openFile} whitespace={whitespace} onWhitespace={setWhitespace} focus={focus}
               filter={filter} onClearFilter={() => setFilter(null)} onMark={(file, viewed) => void mark(file, viewed)} onNote={note => setNotes(previous => [...previous, note])} />
           </div>
           <div id="rv2-ready" role="tabpanel" aria-labelledby="rv2-ready-tab" hidden={tab !== "ready"} className="rv2-panel scroll">
@@ -229,16 +248,19 @@ export function ReviewV2({ repo, target, from, onBack }: { repo: string; target:
           </div>
         </>}
       </div>
-      {chat && header ? <ChatRail header={header} notes={notes} draft={draft} onOpenFile={openFile} onRequest={body => setRequesting(body)}
+      {chat && header ? <ChatRail header={header} notes={notes} draft={draft} sent={records} sentLabel={sentLabel} onOpenFile={openFile}
+        onRequest={body => { setRequestError(""); setRequesting(body); }} onRequestNotes={canReview ? requestChanges : null}
         onRemoveNote={index => setNotes(previous => previous.filter((_, i) => i !== index))} onClose={() => setChat(false)}
-        onDraftDone={(row, label) => { setDraft(null); if (label) { setSent(previous => ({ ...previous, [row.id]: label })); void loadCards(); } }} />
+        onDraftDone={record => { setDraft(null); if (record) setRecords(previous => [...previous, record]); }} />
         : <button className="rv2-chatrail" onClick={() => setChat(true)} title="Open chat (c)">Chat · notes{notes.length ? ` ${notes.length}` : ""} · <kbd>c</kbd></button>}
     </div>
     {approving && pr && <ApproveDialog repo={repo} target={target} prNumber={pr.number} onClose={() => setApproving(false)} onApproved={() => void load(true)} />}
     {requesting !== null && <Modal title="Request changes on GitHub" onClose={() => setRequesting(null)}>
       <form className="rv2-fixform" onSubmit={event => { event.preventDefault(); void postRequest(requesting); }}>
-        <p className="rv2-dim">Posts a request-changes review on {pr ? `#${pr.number}` : "this PR"} as you{notes.length ? `, with your ${notes.length} line ${notes.length === 1 ? "note" : "notes"}` : ""}. Nothing is sent until you click Post.</p>
-        <textarea rows={12} aria-label="Review body" value={requesting} onChange={event => setRequesting(event.target.value)} />
+        <p className="rv2-dim">Posts a request-changes review on {pr ? `#${pr.number}` : "this PR"} as you{notes.length === 1 ? ", with your line note as a comment on its line" : notes.length ? `, with your ${notes.length} line notes as comments on their lines` : ""}. Nothing is sent until you click Post.</p>
+        <textarea rows={notes.length ? 4 : 12} aria-label="Review body" value={requesting} onChange={event => setRequesting(event.target.value)} />
+        {notes.length > 0 && <ul className="rv2-notelist" aria-label="Line comments">{notes.map((note, i) => <li key={i}><code>{note.path}:{note.from}{note.to !== note.from ? `–${note.to}` : ""}</code> {note.text}</li>)}</ul>}
+        {requestError && <p className="rv2-note" role="alert">GitHub refused the review: {requestError}</p>}
         <div className="rv2-fixactions">
           <button type="button" onClick={() => setRequesting(null)}>Cancel</button>
           <button className="primary" disabled={!requesting.trim()}>Post as review</button>

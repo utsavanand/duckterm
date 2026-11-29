@@ -506,6 +506,10 @@ export interface ArchModule { id: string; name: string; lane: "Clients" | "Serve
 export interface ArchMap { tag: string; status: "ready" | "pending" | "omitted"; reason?: string; modules?: ArchModule[]; edges?: string[][]; at?: number }
 export interface ReleaseCompare { older: string; newer: string; marks: Record<string, "added" | "changed" | "removed" | "unchanged">; removed_modules: ArchModule[]; edges_added: string[][]; edges_removed: string[][]; files_changed: number }
 export interface ChatMessage { q: string; a: string; citations: Citation[]; hunk: string | null; files: string[]; at: number }
+// A fix request sent from the review: to the authoring session's inbox or as a PR comment.
+export interface SentRecord { head: string; card: string; row: string | null; to: "inbox" | "github"; session: string | null; message_id: string | null; url: string | null; text: string; at: number }
+// A line note for a request-changes review; LEFT is a removed line, numbered in the old file.
+export interface ReviewNote { path: string; from: number; to: number; text: string; side?: "LEFT" | "RIGHT" }
 
 async function artifactRequest<T>(path: string, method = "GET"): Promise<T> {
   const response = await fetch(path, { method, cache: "no-store", headers: authHeaders() });
@@ -593,15 +597,15 @@ export const api = {
   compareReleases: (repo: string, ref: string, older: string, newer: string) => get<ReleaseCompare>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/compare?${new URLSearchParams({ older, newer })}`, undefined, { authed: true }),
   reviewCards: (repo: string, ref: string) => get<ReviewCards>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/cards`, undefined, { authed: true }),
   regenerateCards: (repo: string, ref: string, cards?: string[]) => post<ReviewCards & { started: boolean }>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/cards/regenerate`, cards ? { cards } : {}),
-  reviewChat: (repo: string, ref: string) => get<{ messages: ChatMessage[]; suggestions: string[] }>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/chat`, undefined, { authed: true }),
+  reviewChat: (repo: string, ref: string) => get<{ messages: ChatMessage[]; suggestions: string[]; sent?: SentRecord[] }>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/chat`, undefined, { authed: true }),
   reviewAsk: (repo: string, ref: string, body: { question: string; hunk?: string | null }) => post<ChatMessage>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/ask`, body),
-  reviewSend: (repo: string, ref: string, body: { card: string; items: string[]; session: string }) => post<{ delivered: string; message_id: string; session: string }>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/send`, body),
+  reviewSend: (repo: string, ref: string, body: { card: string; items: string[]; session: string; row?: string }) => post<{ delivered: string; message_id: string; session: string; record?: SentRecord }>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/send`, body),
   reviewDraft: (repo: string, ref: string) => post<{ body: string }>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/draft-review`),
   approvalState: (repo: string, ref: string) => get<ApprovalState>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/approval`, undefined, { authed: true }),
   approvalChallenge: (repo: string, ref: string) => post<{ payload: string }>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/approval/challenge`, {}),
   approvalSubmit: (repo: string, ref: string, body: { payload: string; signature: string }) => post<ApprovalRecord>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/approval/submit`, body),
   approvalKey: () => get<ApprovalKey>("/approval-key", undefined, { authed: true }),
-  reviewGithub: (repo: string, ref: string, body: { event: "REQUEST_CHANGES" | "COMMENT"; body: string }) => post<{ id: number | null; url: string | null; state: string | null }>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/github-review`, body),
+  reviewGithub: (repo: string, ref: string, body: { event: "REQUEST_CHANGES" | "COMMENT"; body: string; notes?: ReviewNote[]; row?: string; card?: string }) => post<{ id: number | null; url: string | null; state: string | null; comments?: number; folded?: number; record?: SentRecord }>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/github-review`, body),
   markViewed: async (repo: string, ref: string, body: { path: string; hash: string; viewed?: boolean; bucket?: Bucket | "" }) => {
     const res = await fetch(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/viewed`, { method: "PUT", headers: authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body) });
     const data = await res.json().catch(() => ({}));

@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type DiffFile, type DiffHunk, type ReviewDiff, type ReviewHeader } from "../../api";
+import { api, type DiffFile, type DiffHunk, type ReviewCard, type ReviewDiff, type ReviewHeader, type ReviewNote } from "../../api";
 import { modelHtml } from "../../render";
-import type { DesignChange } from "../cardModel";
+import type { BlastData, DesignChange, TestsData } from "../cardModel";
 import { Code } from "../DiffPane";
 import { languageFor, splitRows, unifiedRows } from "../diffModel";
+import { cardData } from "./Boards";
 import { changeLabel } from "./Design";
 import { fileKind, fileTree, treeOrder, type TreeNode } from "./tree";
 
-export interface LineNote { path: string; from: number; to: number; text: string }
+export type LineNote = ReviewNote;
 // A set of files opened from the Map, Changes or an area; the rest of the tree dims.
 export interface FileFilter { label: string; files: string[] }
 type Layout = "unified" | "split";
@@ -20,10 +21,25 @@ function rowNumber(kind: string, oldNumber: number | null, newNumber: number | n
   return kind === "-" ? oldNumber ?? 0 : newNumber ?? 0;
 }
 
-export function FilesTab({ header, diff, changes, error, whitespace, onWhitespace, focus, filter, onClearFilter, onMark, onNote }: {
-  header: ReviewHeader; diff: ReviewDiff | null; changes: DesignChange[]; error: string; whitespace: boolean; onWhitespace: (value: boolean) => void;
+// What the cards already know about one file, for the strip above its diff:
+// who calls its changed symbols from outside the diff, and its tests.
+function fileFacts(path: string, cards: ReviewCard[]): string[] {
+  const facts: string[] = [];
+  const blast = cardData<BlastData>(cards, "blast");
+  const callers = [...new Set(blast?.symbols.filter(symbol => symbol.path === path).flatMap(symbol => symbol.callers_outside) ?? [])];
+  if (callers.length) facts.push(`Called from outside the diff: ${callers.slice(0, 3).join(", ")}${callers.length > 3 ? ` +${callers.length - 3}` : ""}`);
+  const untested = blast?.symbols.filter(symbol => symbol.path === path && symbol.outside_count > 0 && !symbol.tested) ?? [];
+  if (untested.length) facts.push(`No test reaches ${untested.slice(0, 2).map(symbol => symbol.symbol).join(", ")}`);
+  const tests = cardData<TestsData>(cards, "tests")?.existing_tests?.[path];
+  if (tests) facts.push(tests.length ? `Tests named for it: ${tests.slice(0, 2).map(test => test.split("/").pop()).join(", ")}${tests.length > 2 ? ` +${tests.length - 2}` : ""}` : "No test file is named for it");
+  return facts;
+}
+
+export function FilesTab({ active, header, diff, cards, changes, error, whitespace, onWhitespace, focus, filter, onClearFilter, onMark, onNote, onCurrent, onOpenFile }: {
+  active: boolean; header: ReviewHeader; diff: ReviewDiff | null; cards: ReviewCard[]; changes: DesignChange[]; error: string; whitespace: boolean; onWhitespace: (value: boolean) => void;
   focus: { path: string; line?: number; nonce: number } | null; filter: FileFilter | null; onClearFilter: () => void;
   onMark: (file: DiffFile, viewed: boolean) => void; onNote: (note: LineNote) => void;
+  onCurrent: (path: string | null) => void; onOpenFile: (path: string, line?: number) => void;
 }) {
   const [layout, setLayout] = useState<Layout>("unified");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -42,6 +58,8 @@ export function FilesTab({ header, diff, changes, error, whitespace, onWhitespac
   useEffect(() => { if (focus && files.some(f => f.path === focus.path)) setSelected(focus.path); }, [focus, files]);
   const current = files.find(f => f.path === selected) ?? null;
   const here = current ? changes.filter(change => change.files.includes(current.path)).map(changeLabel) : [];
+  const facts = current ? fileFacts(current.path, cards) : [];
+  useEffect(() => { onCurrent(selected); }, [selected, onCurrent]);
 
   function step(direction: 1 | -1) {
     const index = order.findIndex(f => f.path === selected);
@@ -50,6 +68,8 @@ export function FilesTab({ header, diff, changes, error, whitespace, onWhitespac
   }
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // The tab stays mounted while hidden; its keys belong to it only on screen.
+      if (!active) return;
       const target = event.target as HTMLElement | null;
       if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -85,6 +105,9 @@ export function FilesTab({ header, diff, changes, error, whitespace, onWhitespac
         </div>)}
     </nav>
     {current && <div className="rv2-filepane">
+      <label className="rv2-filepick">File <select value={current.path} onChange={event => setSelected(event.target.value)}>
+        {order.map(file => <option key={file.path} value={file.path}>{file.viewed ? "✓ " : ""}{file.path}</option>)}
+      </select></label>
       <div className="rv2-filebar">
         <span className="rv2-fname">{current.path}</span>
         <span className="rv2-num"><span className="add">+{current.additions}</span> <span className="del">−{current.deletions}</span></span>
@@ -97,8 +120,11 @@ export function FilesTab({ header, diff, changes, error, whitespace, onWhitespac
         <button aria-pressed={current.viewed} onClick={() => onMark(current, !current.viewed)}>{current.viewed ? "Viewed ✓" : "Viewed"} <kbd>v</kbd></button>
         <button onClick={() => step(1)}>Next <kbd>j</kbd></button>
       </div>
-      {here.length > 0 && <div className="rv2-ctx">Changes here: {here.map((label, i) => <b key={i}>{label}</b>)}</div>}
-      <FileDiff key={`${current.path}:${current.hash}`} file={current} header={header} layout={layout} focusLine={focus?.path === current.path ? focus.line : undefined} onNote={onNote} />
+      {(facts.length > 0 || here.length > 0) && <div className="rv2-ctx">
+        {facts.map(fact => <span key={fact}>{fact}</span>)}
+        {here.length > 0 && <span>Changes here: {here.map((label, i) => <b key={i}>{label}</b>)}</span>}
+      </div>}
+      <FileDiff key={`${current.path}:${current.hash}`} file={current} header={header} layout={layout} focusLine={focus?.path === current.path ? focus.line : undefined} onNote={onNote} onOpenFile={onOpenFile} />
     </div>}
   </div>;
 }
@@ -147,7 +173,7 @@ function Leaf({ file, name, depth, selected, onSelect, out }: { file: DiffFile; 
   </button>;
 }
 
-function FileDiff({ file, header, layout, focusLine, onNote }: { file: DiffFile; header: ReviewHeader; layout: Layout; focusLine?: number; onNote: (note: LineNote) => void }) {
+function FileDiff({ file, header, layout, focusLine, onNote, onOpenFile }: { file: DiffFile; header: ReviewHeader; layout: Layout; focusLine?: number; onNote: (note: LineNote) => void; onOpenFile: (path: string, line?: number) => void }) {
   const [sel, setSel] = useState<Selection | null>(null);
   const language = languageFor(file.path);
   const root = useRef<HTMLDivElement>(null);
@@ -164,7 +190,7 @@ function FileDiff({ file, header, layout, focusLine, onNote }: { file: DiffFile;
   return <div className="rv2-diff" ref={root}>
     {file.truncated && <p className="rv2-note">Showing the first lines of {file.total_lines}.</p>}
     {file.hunks.map((hunk, index) => <HunkTable key={index} hunk={hunk} index={index} language={language} layout={layout} sel={sel} onPick={pick}
-      ask={sel && sel.hunk === index ? <AskBox file={file} hunk={hunk} sel={sel} header={header} onClose={() => setSel(null)} onNote={onNote} /> : null} />)}
+      ask={sel && sel.hunk === index ? <AskBox file={file} hunk={hunk} sel={sel} header={header} onClose={() => setSel(null)} onNote={onNote} onOpenFile={onOpenFile} /> : null} />)}
     <p className="rv2-hint">Click a line number to ask about it or leave a note. Shift-click for a range. <kbd>j</kbd> <kbd>k</kbd> next and previous file.</p>
   </div>;
 }
@@ -221,7 +247,7 @@ function HunkTable({ hunk, index, language, layout, sel, onPick, ask }: {
   </div>;
 }
 
-function AskBox({ file, hunk, sel, header, onClose, onNote }: { file: DiffFile; hunk: DiffHunk; sel: Selection; header: ReviewHeader; onClose: () => void; onNote: (note: LineNote) => void }) {
+function AskBox({ file, hunk, sel, header, onClose, onNote, onOpenFile }: { file: DiffFile; hunk: DiffHunk; sel: Selection; header: ReviewHeader; onClose: () => void; onNote: (note: LineNote) => void; onOpenFile: (path: string, line?: number) => void }) {
   const [mode, setMode] = useState<"ask" | "note">("ask");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -231,15 +257,18 @@ function AskBox({ file, hunk, sel, header, onClose, onNote }: { file: DiffFile; 
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => { input.current?.focus({ preventScroll: true }); }, [sel.from, sel.to, mode]);
   const label = sel.from === sel.to ? `line ${sel.from}` : `lines ${sel.from}–${sel.to}`;
-  const quoted = unifiedRows(hunk).filter(row => row.kind !== "\\").filter(row => {
+  const picked = unifiedRows(hunk).filter(row => row.kind !== "\\").filter(row => {
     const line = rowNumber(row.kind, row.oldNumber, row.newNumber);
     return line >= sel.from && line <= sel.to;
-  }).map(row => `${row.kind === " " ? " " : row.kind}${row.text}`).join("\n");
+  });
+  const quoted = picked.map(row => `${row.kind === " " ? " " : row.kind}${row.text}`).join("\n");
+  // Removed lines are numbered in the old file; GitHub calls that side LEFT.
+  const side = picked.length > 0 && picked.every(row => row.kind === "-") ? "LEFT" : "RIGHT";
   async function submit() {
     const value = text.trim();
     if (mode === "note") {
       if (!value) return;
-      onNote({ path: file.path, from: sel.from, to: sel.to, text: value });
+      onNote({ path: file.path, from: sel.from, to: sel.to, text: value, side });
       setSaved(value); setText("");
       return;
     }
@@ -261,7 +290,7 @@ function AskBox({ file, hunk, sel, header, onClose, onNote }: { file: DiffFile; 
       <button aria-pressed={mode === "note"} onClick={() => setMode("note")}>Note for the author</button>
     </span>
     {answer && <div className="rv2-answer"><span className="q">{answer.q}</span><div dangerouslySetInnerHTML={{ __html: modelHtml(answer.a) }} />
-      {answer.citations.length > 0 && <span className="src">{answer.citations.map(c => `${c.path}:${c.line}`).join(" · ")}</span>}</div>}
+      {answer.citations.length > 0 && <span className="src">{answer.citations.map(c => <button key={`${c.path}:${c.line}`} onClick={() => onOpenFile(c.path, c.line)}>{c.path}:{c.line}</button>)}</span>}</div>}
     {saved && <div className="rv2-answer mine">{saved}<span className="src">Saved to your notes · sent with Request changes</span></div>}
     {error && <p className="rv2-note" role="alert">{error}</p>}
     <form onSubmit={event => { event.preventDefault(); void submit(); }}>

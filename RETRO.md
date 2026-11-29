@@ -1,3 +1,14 @@
+## 2026-11-29 — A hidden tab still hears the keyboard
+
+Review v2 keeps every tab mounted and hides the inactive ones, so the Files
+tab's window key listener kept running: pressing v on Map or Release readiness
+marked a file viewed that nobody was looking at (mock audit before 0.4.227).
+The same audit found notes posted as review text instead of on their lines,
+and fix requests that a reload forgot. A listener on window belongs to
+whatever is on screen, not to whatever is mounted. Check it with a test that
+presses the key on another tab. Read the approved mock against the build
+item by item before calling a page done.
+
 ## 2026-11-27 — Parallel reviewers raced for one diff file
 
 The first real run of the review stage (kaho-reports#8) failed after three
