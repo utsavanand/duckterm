@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import concurrent.futures
 import contextlib
 import functools
 import json
@@ -44,6 +45,9 @@ PUSH_TOKEN = re.compile(r"[0-9a-f]{64,200}")
 # Pushes are coalesced on the Mac; this only stops a runaway one.
 NOTIFIES_PER_MINUTE = 10
 NOTIFY_PHONES = 8
+# Pushes run curl, each up to 15 s; their own few threads keep a burst from
+# taking the default pool that other blocking calls share.
+PUSH_THREADS = 4
 BASE64URL = re.compile(r"[A-Za-z0-9_-]{43,128}")
 VERIFIER = re.compile(r"[A-Za-z0-9._~-]{43,128}")  # RFC 7636 section 4.1
 # The VM terminates TLS itself, so the socket's peer address is the client.
@@ -110,6 +114,7 @@ class AccountService:
         self.github = github
         self.apns = apns
         self.apple = apple
+        self.pushes = concurrent.futures.ThreadPoolExecutor(PUSH_THREADS, "push")
         self.public_url = public_url.rstrip("/")
         self.recent: defaultdict[tuple[str, str], deque[float]] = defaultdict(deque)
         self.open: Counter[str] = Counter()
@@ -322,9 +327,12 @@ class AccountService:
             raise Refused(429, "rate_limited")
         rows = self.store.push_tokens(device["account_id"], phones)
         # Side by side, so a few phones still fit well inside REQUEST_SECONDS.
+        loop = asyncio.get_running_loop()
         outcomes = await asyncio.gather(
             *(
-                asyncio.to_thread(self.apns.send, row["token"], row["environment"], kind)
+                loop.run_in_executor(
+                    self.pushes, self.apns.send, row["token"], row["environment"], kind
+                )
                 for row in rows
             )
         )
@@ -410,6 +418,11 @@ class AccountService:
             return 200, {"removed": True}, {}
         raise Refused(404, "not_found")
 
+    def release(self, address: str) -> None:
+        self.open[address] -= 1
+        if not self.open[address]:
+            del self.open[address]
+
     async def handle(
         self,
         reader: asyncio.StreamReader,
@@ -428,6 +441,7 @@ class AccountService:
             writer.close()
             return
         self.open[address] += 1
+        counted = True
         try:
             async with asyncio.timeout(HEADER_SECONDS):
                 # The handshake runs here, after the caps and inside the header
@@ -441,7 +455,10 @@ class AccountService:
                 relayed = method == "CONNECT" or target.startswith("/v1/relay/")
                 body = b"" if relayed else await read_body(reader, headers, max_bytes=8192)
             if relayed:
-                # A relayed connection stays counted in self.open for as long as it lasts.
+                # Long-lived, so it leaves the API's caps (which guard sign-in) for the
+                # relay's own budget, which it joins once authenticated.
+                self.release(address)
+                counted = False
                 await self.relay.serve(method, target, headers, reader, writer)
                 return
             async with asyncio.timeout(REQUEST_SECONDS):
@@ -457,9 +474,8 @@ class AccountService:
         except (TimeoutError, ValueError, asyncio.IncompleteReadError, ConnectionError, OSError):
             pass
         finally:
-            self.open[address] -= 1
-            if not self.open[address]:
-                del self.open[address]
+            if counted:
+                self.release(address)
             writer.close()
             with contextlib.suppress(ConnectionError, OSError):
                 await writer.wait_closed()

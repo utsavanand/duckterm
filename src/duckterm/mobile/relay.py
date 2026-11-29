@@ -33,6 +33,8 @@ RETRY_SECONDS = (1, 2, 5, 10, 30, 60)
 SIGNED_OUT_SECONDS = 30
 ACCEPT_LINE = re.compile(rb"accept ([0-9a-f]{32}) ([0-9a-f]{32})\n")
 CHUNK = 65536
+# The relay allows 12 splices per Mac; anything past that is a confused or hostile relay.
+ACCEPTS = 16
 
 
 class Refused(Exception):
@@ -122,7 +124,8 @@ class Connector:
             while True:
                 await asyncio.sleep(PING_SECONDS)
                 writer.write(b"ping\n")
-                await writer.drain()
+                async with asyncio.timeout(SILENT_SECONDS):
+                    await writer.drain()
 
         pinger = asyncio.create_task(ping())
         try:
@@ -137,6 +140,8 @@ class Connector:
                 if match is None:
                     raise ValueError("Unexpected relay message")
                 nonce, phone = match.group(1).decode(), match.group(2).decode()
+                if len(self.tasks) >= ACCEPTS:
+                    continue  # The relay answers that phone 504 once it gives up waiting.
                 task = asyncio.create_task(self.accept(host, port, token, nonce, phone))
                 self.tasks.add(task)
                 task.add_done_callback(self.tasks.discard)
