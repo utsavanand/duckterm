@@ -71,21 +71,31 @@ class FolderTasks:
             result.append(item)
         return result
 
-    def handoff_context(self, owner: str) -> str:
-        """Bounded current work for a new harness, derived without changing tasks."""
-        # Match the owner's current grant, including after a folder move. Limit
-        # both rows and text in SQLite so a long task history is never loaded.
-        rows = self.conn.execute(
-            "SELECT t.id, t.status, substr(t.title,1,201) AS title FROM folder_tasks t "
+    def _owned_open_rows(self, owner: str, *, brief: bool = False) -> list[sqlite3.Row]:
+        """Owned unfinished tasks within the owner's current, valid shared root."""
+        # Both the CLI and handoff must follow the same grant after a folder move.
+        # The handoff still bounds rows and title text inside SQLite.
+        columns = (
+            "t.id, t.status, substr(t.title,1,201) AS title"
+            if brief
+            else "t.*, s.name AS owner_name, s.state AS owner_state, m.activity, "
+            "0 AS owner_deleted"
+        )
+        return self.conn.execute(
+            f"SELECT {columns} FROM folder_tasks t "
             "JOIN session_api_members m ON m.session_key=t.owner_session "
             "JOIN sessions s ON s.session_key=t.owner_session "
             "WHERE t.owner_session=? AND t.status IN ('in_progress','parked') "
             "AND m.root!='' AND m.folder=coalesce(s.grp,'') "
             "AND (t.folder=m.root OR substr(t.folder,1,length(m.root)+1)=m.root||'/') "
             "ORDER BY CASE t.status WHEN 'in_progress' THEN 0 ELSE 1 END, t.created_at, t.id "
-            "LIMIT 11",
+            + ("LIMIT 11" if brief else ""),
             (owner,),
         ).fetchall()
+
+    def handoff_context(self, owner: str) -> str:
+        """Bounded current work for a new harness, derived without changing tasks."""
+        rows = self._owned_open_rows(owner, brief=True)
         if not rows:
             return ""
         lines = [
@@ -139,6 +149,10 @@ class FolderTasks:
             folder = query.get("folder", [member["folder"]])[0]
             self.scoped(member, folder)
             if method == "GET":
+                if "folder" not in query:
+                    return {
+                        "tasks": [dict(row) for row in self._owned_open_rows(member["session_key"])]
+                    }
                 return {"tasks": self.list_tasks(folder, shared_root=member["root"])}
             if method != "POST" or set(req) != {"title"}:
                 raise APIError(400, "Task start needs a title")

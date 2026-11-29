@@ -59,7 +59,10 @@ def test_explicit_start_handoff_and_optional_completion(rig):
         result = task(h, creds["b"], "PATCH", f"/tasks/{identity}", {"status": status})["task"]
         assert result["status"] == status and result["note"] == ""
     task(h, creds["b"], "PATCH", "/self", {"activity": "Checking contrast"})
-    assert task(h, creds["a"], "GET")["tasks"][0]["activity"] == "Checking contrast"
+    assert (
+        task(h, creds["a"], "GET", "/tasks?folder=work")["tasks"][0]["activity"]
+        == "Checking contrast"
+    )
     assert h._conn.execute("SELECT count(*) FROM session_questions").fetchone()[0] == 0
 
 
@@ -168,5 +171,36 @@ def test_scoped_task_read_does_not_disclose_relocated_owner_activity(rig):
         "UPDATE session_api_members SET activity='private activity' WHERE session_key='b'"
     )
     h._conn.commit()
-    row = task(h, creds["a"], "GET")["tasks"][0]
+    row = task(h, creds["a"], "GET", "/tasks?folder=work")["tasks"][0]
     assert row["owner_name"] is None and row["activity"] is None
+
+
+def test_default_list_follows_owned_open_tasks_after_folder_move(rig):
+    h, creds = rig
+    active = task(h, creds["a"], body={"title": "Active"})["task"]
+    parked = task(h, creds["a"], body={"title": "Parked"})["task"]
+    done = task(h, creds["a"], body={"title": "Done"})["task"]
+    peer = task(h, creds["b"], body={"title": "Peer"})["task"]
+    foreign = task(h, creds["c"], body={"title": "Other root"})["task"]
+    task(h, creds["a"], "PATCH", f"/tasks/{parked['id']}", {"status": "parked"})
+    task(h, creds["a"], "PATCH", f"/tasks/{done['id']}", {"status": "done"})
+    # Historical tasks owned by the caller outside its current grant stay hidden.
+    for folder in ("other", "work-unrelated"):
+        h.folder_tasks.start(folder, "a", "Old grant")
+    h.set_meta("a", group="work/subfolder")
+    rows = task(h, creds["a"], "GET")["tasks"]
+    assert [row["id"] for row in rows] == [active["id"], parked["id"]]
+    assert all(row["owner_session"] == "a" for row in rows)
+    assert all(row["folder"] == "work" for row in rows)
+    assert all(row["owner_name"] == "a" for row in rows)
+    # Explicit folder views still include peers and completed tasks.
+    explicit = task(h, creds["a"], "GET", "/tasks?folder=work")["tasks"]
+    assert {row["id"] for row in explicit} == {active["id"], parked["id"], done["id"], peer["id"]}
+    assert foreign["id"] not in {row["id"] for row in rows + explicit}
+    with pytest.raises(APIError) as exc:
+        task(h, creds["a"], "GET", "/tasks?folder=other")
+    assert exc.value.status == 403
+    assert task(h, creds["a"], "GET", "/tasks?folder=work/subfolder")["tasks"] == []
+    # The discovered historical row is still actionable through the same API.
+    task(h, creds["a"], "PATCH", f"/tasks/{active['id']}", {"status": "done"})
+    assert [row["id"] for row in task(h, creds["a"], "GET")["tasks"]] == [parked["id"]]
