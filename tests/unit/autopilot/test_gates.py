@@ -317,6 +317,54 @@ def test_an_answer_given_to_an_earlier_spec_does_not_approve_its_rewrite(
     assert published == [run_id]
 
 
+def _spec_file(run_id: str) -> Path:
+    receipt = runs._receipt(runs.runs_root() / run_id) or {}
+    return runs.runs_root() / run_id / "repo" / receipt["gates"][-1]["show"]["path"]
+
+
+def test_an_approval_covers_the_whole_spec_not_only_the_part_shown(
+    published: list[str],
+) -> None:
+    run_id = _start()
+    spec = _spec_file(run_id)
+    spec.write_text("x" * (runs.SHOWN_CHARS + 10) + "keep the cap")
+    read = _saw(run_id)
+    spec.write_text("x" * (runs.SHOWN_CHARS + 10) + "drop the cap")
+    assert runs.get(run_id)["gate"]["shown"] == "x" * runs.SHOWN_CHARS
+    with pytest.raises(ValueError, match="read it again"):
+        runs.answer(run_id, {"step": "spec-gate", "answer": "approve", **read})
+    assert runs.get(run_id)["state"] == "waiting_gate" and published == []
+
+
+@pytest.mark.parametrize("emptied", ["", None])
+def test_an_approval_does_not_survive_the_spec_being_emptied_or_deleted(
+    published: list[str], emptied: str | None
+) -> None:
+    run_id = _start()
+    read = _saw(run_id)
+    spec = _spec_file(run_id)
+    if emptied is None:
+        spec.unlink()
+    else:
+        spec.write_text(emptied)
+    with pytest.raises(ValueError, match="read it again"):
+        runs.answer(run_id, {"step": "spec-gate", "answer": "approve", **read})
+    assert runs.get(run_id)["state"] == "waiting_gate" and published == []
+
+
+def test_a_spec_too_large_to_review_can_be_rejected_but_not_approved(
+    published: list[str],
+) -> None:
+    run_id = _start()
+    _spec_file(run_id).write_text("x" * (runs.SPEC_CAP + 1))
+    with pytest.raises(ValueError, match="too large to review"):
+        runs.answer(run_id, {"step": "spec-gate", "answer": "approve", **_saw(run_id)})
+    runs.answer(run_id, {"step": "spec-gate", "answer": "reject", **_saw(run_id)})
+    # the runner also refuses to go on from a gate whose file changed after it asked
+    run = runs.get(run_id)
+    assert run["state"] == "failed" and published == [] and "build" not in _Steps.calls
+
+
 def test_a_rewrite_that_changes_nothing_fails_the_run(published: list[str]) -> None:
     run_id = _start()
     _Steps.vary = False

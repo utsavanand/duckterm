@@ -56,6 +56,12 @@ def test_a_routine_fix_skips_the_spec_gate(tmp_path: Path) -> None:
         ({"security": {"level": "none", "areas": ["auth"]}}, "security touches auth"),
         ({"surfaces": []}, "no surfaces named"),
         ({"surfaces": [1]}, "unreadable surfaces"),
+        ({"surfaces": [" "]}, "unreadable surfaces"),
+        # a field that is not an object gates instead of crashing the script
+        ({"security": "none"}, "security touches unnamed areas"),
+        ({"security": ["none"]}, "security touches unnamed areas"),
+        ({"regression": "unknown"}, "unknown regression risk"),
+        ({"regression": True}, "unknown regression risk"),
     ],
 )
 def test_each_risk_requires_the_spec_gate(

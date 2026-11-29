@@ -205,8 +205,15 @@ def answer(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(
                 f"The run waits at {gate['step']} for one of: {', '.join(gate['choices'])}"
             )
-        if gate["shown"] and body.get("shown_sha256") != gate["shown_sha256"]:
-            raise ValueError("What this gate shows changed since you read it; read it again")
+        # A merge is bound to the head it was asked about, through Touch ID;
+        # any other gate to the file it shows. Compared even when nothing is
+        # shown, so emptying or deleting the spec while the run waits cannot
+        # keep an earlier approval.
+        if step != "merge-gate":
+            if body.get("shown_sha256") != gate["shown_sha256"]:
+                raise ValueError("What this gate shows changed since you read it; read it again")
+            if gate["too_large"] and choice == "approve":
+                raise ValueError("The spec is too large to review here, so it can't be approved")
         # Only the owner reaches this API today; `by` is where a person's
         # name goes once runs are shared (people-and-projects spec).
         meta.setdefault("answers", []).append(
@@ -1147,11 +1154,11 @@ def pending_gate(root: Path, receipt: dict[str, Any] | None = None) -> dict[str,
     if not pending:
         return None
     g = pending[-1]
-    shown = ""
+    data = b""
     path = g["show"].get("path") if isinstance(g.get("show"), dict) else None
     if path and not Path(str(path)).is_absolute() and ".." not in Path(str(path)).parts:
-        data = _read_capped(root / "repo", str(path), SHOWN_CHARS)
-        shown = "" if data is None else data.decode(errors="replace")
+        data = _read_capped(root / "repo", str(path), SPEC_CAP + 1) or b""
+    shown = data.decode(errors="replace")[:SHOWN_CHARS]
     # the flow names a gate's policy step after it: spec-gate ← spec-policy
     asked_by = g["step"].removesuffix("-gate") + "-policy"
     policy = [a for a in (receipt or {}).get("attempts") or [] if a.get("step") == asked_by]
@@ -1161,8 +1168,10 @@ def pending_gate(root: Path, receipt: dict[str, Any] | None = None) -> dict[str,
         "choices": g["choices"],
         "shown": shown,
         # an answer echoes this, so one given to an earlier spec cannot
-        # approve a rewritten one
-        "shown_sha256": hashlib.sha256(shown.encode()).hexdigest(),
+        # approve a rewritten one. It covers the whole file the Spec tab
+        # reads, not only the part shown here.
+        "shown_sha256": hashlib.sha256(data).hexdigest(),
+        "too_large": len(data) > SPEC_CAP,
         "why": str(policy[-1].get("reason") or "") if policy else "",
         "asked_at": int(g.get("asked_at") or 0) * 1000,
     }
