@@ -400,6 +400,8 @@ def _repo_state(repo: str, branches: list[str], *, refresh: bool) -> dict[str, A
                 pulls = github.pulls(slug, token)
             except github.GitHubError as exc:
                 error = str(exc)
+    elif heads is None and git.origin_unsupported(repo):
+        error = "The origin isn't an https or ssh URL, so review can't fetch it"
     elif heads is None:
         error = "The remote is unreachable"
     entry = {
@@ -472,9 +474,11 @@ def _row(
         if heads is not None
         else git.ref_exists(repo, f"refs/remotes/origin/{branch}")
     )
-    head_ref = branch if local and git.ref_exists(repo, f"refs/heads/{branch}") else None
+    # Full ref names: a branch can be called "--output=<path>".
+    local_ref = f"refs/heads/{branch}"
+    head_ref = local_ref if local and git.ref_exists(repo, local_ref) else None
     if head_ref is None and pushed and git.ref_exists(repo, f"refs/remotes/origin/{branch}"):
-        head_ref = f"origin/{branch}"
+        head_ref = f"refs/remotes/origin/{branch}"
     ahead = behind = None
     size = None
     conflict = None
@@ -550,10 +554,13 @@ def build(
     *,
     owners: dict[tuple[str, str], str] | None = None,
     refresh: bool = False,
+    deadline: float | None = None,
 ) -> dict[str, Any]:
     """Rows for `sessions`. `owners` ({branch: session key}, from
     branch_owners) adds the branches each session pushed beyond the one it
-    is on; those are listed only when they have a pull request."""
+    is on; those are listed only when they have a pull request. Repositories
+    are read one after another, so per-call timeouts don't bound the whole
+    build: past `deadline` (time.monotonic()) the rest are listed unread."""
     owners = owners or {}
     by_repo: dict[str, list[tuple[dict[str, Any], str]]] = {}
     for row in sessions:
@@ -569,6 +576,19 @@ def build(
     rows: list[dict[str, Any]] = []
     repos: list[dict[str, Any]] = []
     for repo, members in by_repo.items():
+        if deadline is not None and time.monotonic() > deadline:
+            repos.append(
+                {
+                    "path": repo,
+                    "name": Path(repo).name,
+                    "github": None,
+                    "default_branch": None,
+                    "connected": False,
+                    "error": "the PR list ran out of time before reaching it",
+                    "fetched_at": 0,
+                }
+            )
+            continue
         current = {branch for _, branch in members if branch}
         pushed = [
             (session_row, branch)

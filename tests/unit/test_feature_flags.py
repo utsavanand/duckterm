@@ -81,3 +81,13 @@ def test_background_rule_capture_requires_explicit_flag(home):
     (home / "flags.json").write_text('{"enabled": ["background_rule_suggestions"]}')
     assert editions.configured().includes("background_rule_suggestions")
     assert editions.request_features("POST", "/agents-md/suggest") == ("rule_suggestions",)
+
+
+def test_idle_stopping_routes_require_development_opt_in(home):
+    assert not editions.configured().includes("idle_stopping")
+    (home / "flags.json").write_text('{"enabled":["idle_stopping"]}')
+    assert editions.configured().includes("idle_stopping")
+    for method, suffix in [("GET", ""), ("POST", ""), ("POST", "/resume")]:
+        assert editions.request_features(method, "/sessions/a/idle-stop" + suffix) == (
+            "idle_stopping",
+        )
