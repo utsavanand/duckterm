@@ -2,15 +2,15 @@ import { expect, test } from "@playwright/test";
 import { apiPost, base } from "./helpers";
 
 // The terminal follows the app's light/dark toggle. We assert on the host
-// div's inline background (set by Terminal.tsx from the resolved palette) of
-// the VISIBLE slot, and that the theme picker is scoped to the current mode.
+// div's resolved background in the VISIBLE slot, including CSS variables used
+// by optional Glass, and that the picker is scoped to the current mode.
 async function shownTermBg(page: import("@playwright/test").Page): Promise<string> {
   return page.evaluate(() => {
     const slot = [...document.querySelectorAll<HTMLElement>(".rd-terminal-slot")].find(
       (s) => getComputedStyle(s).display !== "none",
     );
     const host = slot?.querySelector<HTMLElement>("div[style*='background']");
-    return host?.style.background ?? "";
+    return host ? getComputedStyle(host).backgroundColor : "";
   });
 }
 const brightness = (s: string) =>

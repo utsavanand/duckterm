@@ -54,6 +54,7 @@ import { LaunchModal } from "./LaunchModal";
 import { Messages } from "./Messages";
 import { MessagePinStrip, PinTarget, useMessagePins } from "./MessagePins";
 import { NewFolderModal } from "./NewFolderModal";
+import { NewTeamModal } from "./NewTeamModal";
 import { Terminal } from "./Terminal";
 import { SessionShell } from "./SessionShell";
 import { useTerminalCache } from "./terminalCache";
@@ -69,8 +70,11 @@ import {
 } from "./termThemes";
 import { Modal, ToastProvider, useToast } from "./ui";
 import { useEventStream } from "./useEventStream";
+import { useSessionHistory } from "./useSessionHistory";
+import { SessionNavigationButtons } from "./SessionNavigationButtons";
 import { useSessionSelection } from "./useSessionSelection";
 import { useTheme } from "./useTheme";
+import { useGlassEffect } from "./useGlassEffect";
 import { useSidebarDensity } from "./useSidebarDensity";
 import { useFolders } from "./useFolders";
 import "./sidebarDensity.css";
@@ -115,11 +119,12 @@ function Dashboard() {
   );
   const toast = useToast();
   const { theme, resolved: mode, setTheme } = useTheme();
+  const glassControls = useGlassEffect(mode);
   const appearance = useInterfaceAppearance();
   const { density, setDensity } = useSidebarDensity();
 
   const [modal, setModal] = useState<
-    "launch" | "agentsmd" | "folder" | "harnesses" | "backup" | "bugreport" | "collaboration" | "checkpointing" | "aimodels" | "appearance" | "agentsetup" | "featureflags" | null
+    "launch" | "agentsmd" | "folder" | "team" | "harnesses" | "backup" | "bugreport" | "collaboration" | "checkpointing" | "aimodels" | "appearance" | "agentsetup" | "featureflags" | null
   >(desktop()?.draft ? "launch" : null);
   const setupState = useRef<Promise<RuntimeSetupState> | null>(null);
   useEffect(() => {
@@ -153,6 +158,8 @@ function Dashboard() {
   const relayOpen = useRelayCount(has("oracle"));
   const defaultSelection = sessions.find(s => s.state !== "archived")?.key ?? null;
   const { selectedKey, selectSession } = useSessionSelection(sessions, defaultSelection, loadedHosts);
+  const navigation = useSessionHistory(sessions, selectedKey, selectSession);
+  const { navigate } = navigation;
   const [terminalFocus, setTerminalFocus] = useState({ key: "", revision: 0 });
   const [appearanceFolder, setAppearanceFolder] = useState<string | null>(null);
   const [chosenFolder, setSelectedFolder] = useState<string | null>(null);
@@ -162,8 +169,8 @@ function Dashboard() {
     setHomeOpen(false);
     setSelectedFolder(null);
     setAppearanceFolder(null);
-    selectSession(key);
-  }, [selectSession]);
+    navigate(key);
+  }, [navigate]);
   useEffect(() => {
     const select = (event: Event) => {
       const key = (event as CustomEvent<string>).detail;
@@ -230,6 +237,19 @@ function Dashboard() {
   // The folder whose terminals are tiled fullscreen; null = grid closed.
   const [gridFolder, setGridFolder] = useState<string | null>(null);
   const [focusOpen, setFocusOpen] = useState(false);
+  const [focusTarget, setFocusTarget] = useState<{ key: string; revision: number } | null>(null);
+  function focusSession(key: string) {
+    setSelectedKey(key);
+    setFocusTarget(previous => ({ key, revision: (previous?.revision ?? 0) + 1 }));
+  }
+  function visitSession(direction: "back" | "forward") {
+    const key = navigation[direction]();
+    if (!key) return;
+    setTowerOpen(false); setHomeOpen(false); setSelectedFolder(null); setAppearanceFolder(null);
+    setView("terminal");
+    setTerminalFocus(previous => ({ key, revision: previous.revision + 1 }));
+    if (focusOpen) setFocusTarget(previous => ({ key, revision: (previous?.revision ?? 0) + 1 }));
+  }
   const pinnedSessions = orderShortcuts(sessions.filter((s) => s.pinned), shortcutPreferences.order);
   useEffect(() => {
     if (focusOpen && pinnedSessions.length === 0) setFocusOpen(false);
@@ -400,7 +420,7 @@ function Dashboard() {
         <button className={`rd-btn rd-btn-ghost rd-btn-sm${focusOpen ? " rd-btn-active" : ""}`}
           disabled={!pinnedSessions.length} aria-pressed={focusOpen}
           title={pinnedSessions.length ? "Open pinned terminals" : "Pin a session to open Focus"}
-          onClick={() => { setFocusOpen((open) => !open); setTowerOpen(false); setHomeOpen(false); }}>
+          onClick={() => { setFocusTarget(null); setFocusOpen((open) => !open); setTowerOpen(false); setHomeOpen(false); }}>
           Focus · {pinnedSessions.length}
         </button>
         {has("overview") && <button
@@ -429,7 +449,7 @@ function Dashboard() {
             <span className="rd-rules-badge">{ruleCandidates}</span>
           )}
         </button>
-        <DashboardMenus theme={theme} onTheme={setTheme} sessions={sessions} density={density} onDensity={setDensity} notifyOn={notifications.on} onNotify={() => void notifications.toggle()} notificationHelp={notifications.help} onAction={(action) => {
+        <DashboardMenus glassControls={glassControls} theme={theme} onTheme={setTheme} sessions={sessions} density={density} onDensity={setDensity} notifyOn={notifications.on} onNotify={() => void notifications.toggle()} notificationHelp={notifications.help} onAction={(action) => {
           if (action === "bugreport") {
             try { if (openNativeBugReport()) return; }
             catch (e) { toast(`Could not open the bug reporter: ${(e as Error).message}`, "err"); return; }
@@ -454,6 +474,8 @@ function Dashboard() {
       {focusOpen ? (
         <GridView key="focus" title="Focus" focus
           agents={pinnedSessions} folders={[]} themeFor={themeFor}
+          searchSessions={sessions} focusTarget={focusTarget} onFocusSession={focusSession}
+          navigationButtons={<SessionNavigationButtons previous={navigation.previous} next={navigation.next} onBack={() => visitSession("back")} onForward={() => visitSession("forward")} />}
           onPin={toggleSessionPin} onSwitchFolder={() => undefined}
           onClose={() => setFocusOpen(false)} />
       ) : gridFolder !== null ? (
@@ -538,6 +560,7 @@ function Dashboard() {
           {selectedFolder !== null && <FolderView key={selectedFolder} folder={selectedFolder} onOpenSession={setSelectedKey} onGrid={() => setGridFolder(selectedFolder)} onMessage={has("inbox") ? () => setInboxFolder(selectedFolder) : undefined} onNewSession={() => { setLaunchGroup(selectedFolder); setModal("launch"); }} />}
           <section className="rd-terminal-pane" style={selectedFolder !== null ? { display: "none" } : undefined}>
             <div className="rd-view-toggle">
+              <SessionNavigationButtons previous={navigation.previous} next={navigation.next} onBack={() => visitSession("back")} onForward={() => visitSession("forward")} />
               <button
                 className={view === "terminal" ? "active" : ""}
                 onClick={() => setView("terminal")}
@@ -749,6 +772,15 @@ function Dashboard() {
       {moveSession && <MoveRemoteModal session={moveSession} onClose={() => setMoveKey(null)} />}
       {forkSession && (
         <ForkModal session={forkSession} onClose={() => setForkKey(null)} />
+      )}
+      {modal === "team" && has("skill_kits") && (
+        <NewTeamModal
+          sessionKey={selected?.key}
+          existing={folders}
+          onClose={() => setModal(null)}
+          onOpenKits={() => setModal("harnesses")}
+          onCreated={(folder) => { refreshFolders(); setModal(null); setSelectedFolder(folder); }}
+        />
       )}
       {modal === "folder" && (
         <NewFolderModal
