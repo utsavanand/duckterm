@@ -36,11 +36,15 @@ struct DuckyApp: App {
             return
         }
         #endif
-        let devices = SessionModel()
-        _model = StateObject(wrappedValue: devices)
         // Empty unless the build sets DUCKY_CLOUD_URL; without it Ducky offers invitations only.
-        _account = StateObject(wrappedValue: AccountModel(
-            cloudURL: AccountPairing.cloudURL(Bundle.main.object(forInfoDictionaryKey: "DuckyCloudURL")), devices: devices))
+        let cloudURL = AccountPairing.cloudURL(Bundle.main.object(forInfoDictionaryKey: "DuckyCloudURL"))
+        // Signed in, the phone can also reach its Mac through the account relay, read
+        // when each connection starts so signing in or out applies to the next one.
+        let devices = SessionModel(makeTransport: { host in
+            try DuckyClient(host: host, relay: RelayRoute(cloudURL: cloudURL, session: try? AccountStore().load()))
+        })
+        _model = StateObject(wrappedValue: devices)
+        _account = StateObject(wrappedValue: AccountModel(cloudURL: cloudURL, devices: devices))
     }
 
     var body: some Scene {

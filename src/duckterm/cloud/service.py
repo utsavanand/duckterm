@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from duckterm.cloud import tickets
 from duckterm.cloud.github import GitHub, GitHubError
+from duckterm.cloud.relay import Relay
 from duckterm.cloud.store import Store, TooManyDevices
 from duckterm.transport.httpio import parse_request_line, read_body, read_headers, write_response
 
@@ -77,6 +78,7 @@ class AccountService:
         self.public_url = public_url.rstrip("/")
         self.recent: defaultdict[tuple[str, str], deque[float]] = defaultdict(deque)
         self.open: Counter[str] = Counter()
+        self.relay = Relay(store)
 
     def limited(self, peer: str, bucket: str, limit: int) -> bool:
         now = time.monotonic()
@@ -237,16 +239,26 @@ class AccountService:
         if (method, path) == ("GET", "/v1/devices"):
             return 200, {"devices": self.store.devices(account)}, {}
         if method == "DELETE" and path.startswith("/v1/devices/"):
-            if not self.store.remove_device(account, path.removeprefix("/v1/devices/")):
+            removed = path.removeprefix("/v1/devices/")
+            if not self.store.remove_device(account, removed):
                 raise Refused(404, "no_such_device")
+            self.relay.drop({removed})
             return 200, {"removed": True}, {}
         if (method, path) == ("POST", "/v1/session/sign-out"):
             self.store.remove_device(account, device["id"])
+            self.relay.drop({device["id"]})
             return 200, {"removed": True}, {}
         if (method, path) == ("DELETE", "/v1/account"):
+            devices = {row["id"] for row in self.store.devices(account)}
             self.store.remove_account(account)
+            self.relay.drop(devices)
             return 200, {"removed": True}, {}
         raise Refused(404, "not_found")
+
+    def release(self, address: str) -> None:
+        self.open[address] -= 1
+        if not self.open[address]:
+            del self.open[address]
 
     async def handle(
         self,
@@ -266,6 +278,7 @@ class AccountService:
             writer.close()
             return
         self.open[address] += 1
+        counted = True
         try:
             async with asyncio.timeout(HEADER_SECONDS):
                 # The handshake runs here, after the caps and inside the header
@@ -273,10 +286,18 @@ class AccountService:
                 if tls is not None:
                     await writer.start_tls(tls)
                 method, target = parse_request_line(await reader.readline())
-                if not target.startswith("/") or len(target) > 4096:
+                if not (target.startswith("/") or method == "CONNECT") or len(target) > 4096:
                     raise ValueError("Invalid target")
                 headers = await read_headers(reader)
-                body = await read_body(reader, headers, max_bytes=8192)
+                relayed = method == "CONNECT" or target.startswith("/v1/relay/")
+                body = b"" if relayed else await read_body(reader, headers, max_bytes=8192)
+            if relayed:
+                # Long-lived, so it leaves the API's caps (which guard sign-in) for the
+                # relay's own budget, which it joins once authenticated.
+                self.release(address)
+                counted = False
+                await self.relay.serve(method, target, headers, reader, writer)
+                return
             async with asyncio.timeout(REQUEST_SECONDS):
                 status, payload, extra = await self.dispatch(method, target, headers, body, address)
                 await write_response(
@@ -289,9 +310,8 @@ class AccountService:
         except (TimeoutError, ValueError, asyncio.IncompleteReadError, ConnectionError, OSError):
             pass
         finally:
-            self.open[address] -= 1
-            if not self.open[address]:
-                del self.open[address]
+            if counted:
+                self.release(address)
             writer.close()
             with contextlib.suppress(ConnectionError, OSError):
                 await writer.wait_closed()

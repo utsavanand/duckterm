@@ -159,7 +159,7 @@ final class AccountTests: XCTestCase {
     func testAnUnreachableMacSaysItNeedsTheSameNetworkAndSavesNothing() async throws {
         let (account, devices) = models(claimError: URLError(.cannotConnectToHost))
         try await signIn(account)
-        XCTAssertEqual(account.error, "Can’t reach Studio Mac — it needs to be on the same network for now.")
+        XCTAssertEqual(account.error, "Can’t reach Studio Mac. Check that it’s awake and DuckTerm is open.")
         XCTAssertEqual(devices.phase, .unpaired)
         XCTAssertNil(credentials.saved)
         XCTAssertTrue(transports[0].closed)

@@ -114,7 +114,7 @@ public enum AccountError: LocalizedError, Equatable {
         case .expired: return "Sign-in took too long. Try again."
         case .github: return "GitHub sign-in didn’t finish. Try again."
         case .service: return "Can’t reach the Ducky sign-in service. Check your connection and try again."
-        case .macUnreachable(let name): return "Can’t reach \(name) — it needs to be on the same network for now."
+        case .macUnreachable(let name): return "Can’t reach \(name). Check that it’s awake and DuckTerm is open."
         case .macRefused(let name): return "\(name) didn’t accept this iPhone. Sign in on your Mac again, then retry."
         case .macUnsupported(let name): return "\(name) needs a newer DuckTerm to accept sign-in. Pair with an invitation link instead."
         case .busy: return "Too many attempts. Wait a minute, then try again."
