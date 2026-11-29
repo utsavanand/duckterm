@@ -156,6 +156,7 @@
 .ap-g-ok { border-color: var(--brand-green); background: var(--brand-green); color: var(--on-green, #fff); }
 .ap-g-rej { border-color: var(--danger); color: var(--danger); }
 .ap-g-skip { border-style: dashed; opacity: .55; }
+.ap-g-gap { width: 20px; }
 .ap-higher { color: var(--amber-text); font-weight: 600; }
 .ap-state-merged { color: var(--brand-green-strong); }
 .ap-state-ended { color: var(--text-soft); }

@@ -183,7 +183,9 @@ function AutopilotRow({ entry, flowsById, workspace, children }: {
   const where = entry.workspace && entry.workspace !== workspace ? <> · in {entry.workspace}</> : null;
   const status = entry.watch.error ? <span className="ap-error-text">{entry.watch.error}</span>
     : entry.active ? `${entry.active} running` : entry.watch.checked_at ? `checked ${ago(entry.watch.checked_at)}` : "not checked yet";
-  const merges = { shadow: `asks before merging (${entry.shadow_done ?? 0} of 10 so far)`, on: "merges when checks pass", off: "asks before every merge" }[entry.auto_merge ?? "shadow"];
+  // a flow without gates (fixing CI) never earns auto-merge: every merge is the owner's
+  const merges = flowsById.get(entry.flow)?.gated === false ? "you merge every fix"
+    : { shadow: `asks before merging (${entry.shadow_done ?? 0} of 10 so far)`, on: "merges when checks pass", off: "asks before every merge" }[entry.auto_merge ?? "shadow"];
   return <div className="ap-item">
     <div className="ap-item-main">
       <h3>{entry.name} <span className={entry.on ? "ap-on" : "ap-paused"}>{entry.on ? "On" : "Paused"}</span></h3>
@@ -196,7 +198,7 @@ function AutopilotRow({ entry, flowsById, workspace, children }: {
 
 function RunTable({ runs, onOpen }: { runs: AutopilotRun[]; onOpen: (id: string) => void }) {
   return <div className="ap-table-wrap"><table className="ap-table">
-    <thead><tr><th>Issue</th><th>Autopilot</th><th>Step</th><th>State</th><th title="Spec · Merge">Approvals</th><th className="ap-num-col">Tokens</th><th>Started</th></tr></thead>
+    <thead><tr><th>Run</th><th>Autopilot</th><th>Step</th><th>State</th><th title="Spec · Merge">Approvals</th><th className="ap-num-col">Tokens</th><th>Started</th></tr></thead>
     <tbody>{runs.map(run => <RunRow key={run.id} run={run} onOpen={() => onOpen(run.id)} />)}</tbody>
   </table></div>;
 }
@@ -401,8 +403,11 @@ const MARK_TITLE: Record<GateMark, string> = {
 
 function GateMarks({ run }: { run: AutopilotRun }) {
   const marks = gateMarks(run);
-  return <span className="ap-gate-marks">{(["S", "M"] as const).map(k =>
-    <span key={k} className={`ap-g ap-g-${marks[k]}`} title={`${k === "S" ? "spec" : "merge"}: ${MARK_TITLE[marks[k]]}`}>{k}</span>)}</span>;
+  // a CI fix has no spec, so only its merge approval shows, kept in the M column
+  const ci = run.trigger === "github-ci";
+  return <span className="ap-gate-marks">{(["S", "M"] as const).map(k => ci && k === "S"
+    ? <span key={k} className="ap-g-gap" />
+    : <span key={k} className={`ap-g ap-g-${marks[k]}`} title={`${k === "S" ? "spec" : "merge"}: ${MARK_TITLE[marks[k]]}`}>{k}</span>)}</span>;
 }
 
 const tokens = (n: number | undefined) => n != null ? `${Math.round(n / 1000)}k` : "—";

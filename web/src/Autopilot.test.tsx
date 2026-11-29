@@ -406,6 +406,9 @@ it("Run once on a CI autopilot fixes its branch without asking for an issue", as
   await mount();
   const row = screen.getByRole("heading", { name: /duckterm CI/ }).closest(".ap-item") as HTMLElement;
   expect(within(row).getByText("Failed CI on main")).toBeInTheDocument();
+  // fixing CI never earns auto-merge, so there is no shadow count to show
+  expect(row).toHaveTextContent("you merge every fix");
+  expect(row).not.toHaveTextContent("so far");
   await act(async () => { fireEvent.click(within(row).getByRole("button", { name: "Run once…" })); });
   expect(screen.queryByLabelText(/Issue number/)).toBeNull();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start" })); });
@@ -419,6 +422,10 @@ it("a CI fix's run shows the failed commit, the cause and the failing log", asyn
     branch: "autopilot/r4", state: "succeeded", started_at: Date.now() });
   const plain = detail;
   await mount();
+  expect(screen.getAllByRole("columnheader")[0]).toHaveTextContent("Run");
+  // no spec approval on a CI fix: only the merge mark
+  const ciRow = screen.getByRole("row", { name: /CI failed on main: Bump kaho/ });
+  expect(Array.from(ciRow.querySelectorAll(".ap-g")).map(e => e.textContent)).toEqual(["M"]);
   vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     sent.push({ method: init?.method ?? "GET", path, body: undefined });
