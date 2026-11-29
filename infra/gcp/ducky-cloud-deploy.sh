@@ -132,7 +132,7 @@ code() {
     cat "$HERE/../linux/ducky-cloud.service"
     echo "UNIT"
     # The build backend comes from Ubuntu's signed setuptools wheel, never from PyPI.
-    echo "/opt/duckterm/venv/bin/pip install --quiet --no-index /usr/share/python-wheels/setuptools-*.whl"
+    echo "/opt/duckterm/venv/bin/pip install --quiet --no-index /usr/share/python-wheels/setuptools-*.whl /usr/share/python-wheels/wheel-*.whl"
     echo "/opt/duckterm/venv/bin/pip install --quiet --no-deps --no-build-isolation --force-reinstall 'duckterm @ git+$REPO@$1'"
     echo "systemctl daemon-reload"
     echo "systemctl enable ducky-cloud >/dev/null"

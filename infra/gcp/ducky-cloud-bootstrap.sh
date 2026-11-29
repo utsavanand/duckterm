@@ -5,8 +5,9 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 # openssl signs APNs and Sign in with Apple tokens; Ubuntu's curl speaks HTTP/2 to APNs.
-# python3-setuptools-whl: the build backend, so pip never fetches one from PyPI.
-apt-get install -y -q ca-certificates curl git openssl python3 python3-venv certbot unattended-upgrades python3-setuptools-whl
+# python3-setuptools-whl and python3-wheel-whl: the build backend (setuptools 68 needs
+# wheel to build), so pip never fetches one from PyPI.
+apt-get install -y -q ca-certificates curl git openssl python3 python3-venv certbot unattended-upgrades python3-setuptools-whl python3-wheel-whl
 if ! id ducky-cloud >/dev/null 2>&1; then
   useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ducky-cloud
 fi
