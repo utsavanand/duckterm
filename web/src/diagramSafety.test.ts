@@ -10,6 +10,18 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     expect(diagramSourceSafe('graph TD\n  A["<br><img src=x>"] --> B')).toBe(false);
   });
 
+  // Security LOW on #509/#557: refusing every < kept ordinary class, state and
+  // sequence diagrams as source.
+  it.each([
+    ["a class inheritance arrow", "classDiagram\n  Animal <|-- Duck\n  Animal <|.. Pond"],
+    ["a class stereotype", "classDiagram\n  class Shape{\n    <<interface>>\n    draw()\n  }"],
+    ["a state choice", "stateDiagram-v2\n  state check <<choice>>\n  [*] --> check\n  check --> ok: x < 3"],
+    ["a two-way flowchart arrow", "graph LR\n  A <--> B\n  C <-- D"],
+    ["a two-way sequence arrow", "sequenceDiagram\n  A <<->> B: sync"],
+  ])("renders %s", (_, source) => {
+    expect(diagramSourceSafe(source)).toBe(true);
+  });
+
   it.each([
     ["an init directive", '%%{init: {"themeCSS": ".node span{background-image:url(https://evil.example/a)}"}}%%\ngraph LR\n  A --> B'],
     ["frontmatter config", '---\nconfig:\n  themeCSS: ".node{background:url(https://evil.example/d)}"\n---\ngraph LR\n  A --> B'],
@@ -24,6 +36,9 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     ["a node image", 'graph LR\n  A@{ img: "https://evil.example/o", h: 60 } --> B'],
     ["a click link", 'graph LR\n  A --> B\n  click A "https://evil.example/p"'],
     ["a class diagram HTML label", "classDiagram\n  class A[\"<img srcset='https://evil.example/q 1x'>\"]"],
+    ["a closing tag", "graph LR\n  A[\"</text><img src='https://evil.example/x'>\"] --> B"],
+    ["an HTML comment", "graph LR\n  A[\"<!-- x -->\"] --> B"],
+    ["a tag hidden behind a stereotype", "classDiagram\n  class A{\n    <<interface>><img src='https://evil.example/y'>\n  }"],
   ])("keeps a diagram with %s as source", (_, source) => {
     expect(diagramSourceSafe(source)).toBe(false);
   });
