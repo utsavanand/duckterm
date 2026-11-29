@@ -130,6 +130,50 @@ def relay_test(world, body):
     asyncio.run(run())
 
 
+def test_a_mac_links_to_the_relay_within_seconds_of_signing_in(world):
+    # Before, a Mac running signed out, or refused by the service, looked again only
+    # after 30 s, so a phone that signed in right after it couldn't reach the Mac.
+    service, mac, _, _, cloud_dir, mac_dir = world
+    context = tls_context(
+        {
+            "DUCKY_CLOUD_CERT": str(cloud_dir / "ducky-cert.pem"),
+            "DUCKY_CLOUD_KEY": str(cloud_dir / "ducky-key.pem"),
+        }
+    )
+
+    async def run():
+        listener = await serve(service, "127.0.0.1", 0, context)
+        port = listener.sockets[0].getsockname()[1]
+        connector = Connector(FakeBridge(mac_dir), mac_dir, trusting(cloud_dir))  # type: ignore[arg-type]
+        runner = asyncio.create_task(connector.run())
+        try:
+            # Signed out on the service first (its account deleted, say), then signed in again.
+            refused = {
+                "cloud_url": f"https://127.0.0.1:{port}",
+                "session_token": "x" * 43,
+                "host_id": HOST,
+            }
+            private_write(mac_dir / account.ACCOUNT_FILE, json.dumps(refused))
+            await asyncio.sleep(0.5)
+            assert not service.relay.links
+            signed_in = {
+                "cloud_url": f"https://127.0.0.1:{port}",
+                "session_token": mac["session_token"],
+                "host_id": HOST,
+            }
+            private_write(mac_dir / account.ACCOUNT_FILE, json.dumps(signed_in))
+            async with asyncio.timeout(3):
+                while not service.relay.links:
+                    await asyncio.sleep(0.02)
+        finally:
+            runner.cancel()
+            await connector.close()
+            listener.close()
+            await listener.wait_closed()
+
+    asyncio.run(run())
+
+
 def test_a_phone_reaches_its_mac_through_the_relay_with_tls_ending_on_the_mac(world):
     _, _, phone, _, cloud_dir, mac_dir = world
 

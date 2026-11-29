@@ -386,7 +386,7 @@ public final class AccountModel: ObservableObject {
     }
 
     /// Deletes the account for good: every Mac and iPhone signed in to it, their push
-    /// tokens, and the app's Apple grant. Unlike signing out, this waits for the service:
+    /// tokens, the app's Apple grant, and this iPhone's pairing with a Mac found through it. Unlike signing out, this waits for the service:
     /// an account that's still there mustn't look deleted. Returns whether it's gone.
     @discardableResult
     public func deleteAccount() async -> Bool {
@@ -401,6 +401,10 @@ public final class AccountModel: ObservableObject {
         }
         try? store.forget()
         self.session = nil; macs = nil; phase = .signedOut
+        // A Mac found through the account was reached through its relay, now gone: keeping
+        // it would leave its last agent list on screen, reconnecting for good. A Mac paired
+        // with an invitation never depended on the account and stays.
+        if devices.host?.accountLogin != nil { devices.forget() }
         return true
     }
 

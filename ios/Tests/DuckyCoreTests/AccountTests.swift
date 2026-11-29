@@ -203,6 +203,29 @@ final class AccountTests: XCTestCase {
         XCTAssertNil(accountStore.saved)
     }
 
+    func testDeletingTheAccountForgetsAMacFoundThroughItButNotAnInvitedOne() async throws {
+        // Before, the account-found Mac stayed paired after deletion: its last agent list
+        // stayed on screen, reconnecting through a relay the account no longer had.
+        let (account, devices) = models()
+        try await signIn(account)
+        XCTAssertNotNil(devices.host?.accountLogin)
+        let deleted = await account.deleteAccount()
+        XCTAssertTrue(deleted)
+        XCTAssertNil(devices.host); XCTAssertNil(credentials.saved)
+        XCTAssertEqual(devices.phase, .unpaired)
+
+        let invitation = Invitation(version: 1, hostID: studio.hostID, invite: String(repeating: "x", count: 43),
+            expiresAt: 4_102_444_800, url: studio.url, certificateSHA256: studio.certificateSHA256)
+        let invited = PairedHost(invitation: invitation, token: String(repeating: "t", count: 43))
+        credentials = FakeStore(invited); accountStore.saved = signedIn
+        let (second, kept) = models()
+        await kept.restore()
+        XCTAssertEqual(kept.host, invited)
+        let gone = await second.deleteAccount()
+        XCTAssertTrue(gone)
+        XCTAssertEqual(kept.host, invited); XCTAssertEqual(credentials.saved, invited)
+    }
+
     func testSeveralMacsWaitForAChoice() async throws {
         cloud.macs = .success([air, studio])
         let (account, devices) = models()

@@ -1,3 +1,20 @@
+## 2026-11-29 — Ducky's layers all passed; the joined run found three bugs
+
+Ducky's account stack had 600-odd passing checks across the account service,
+relay, Mac and iPhone, and QA still withheld a pass: nothing ran the real
+iPhone app against the real service, Mac and relay together. The first joined
+run (scripts/ducky_journey.sh, fakes only for GitHub, Apple and Touch ID) failed
+three ways. iOS's App Transport Security refused the pinned TLS to the Mac
+inside the relay, because the relay name `<host>.ducky.invalid` is not a local
+name and the Mac's certificate names its LAN address; the relay TLS tests run
+under macOS SwiftPM, which has no ATS, so remote access would have failed on
+every iPhone off the LAN. A Mac rechecked for a sign-in only every 30 s, so a
+phone that signed in right after it could not reach it. And deleting the
+account left the phone paired, showing the Mac's last agents and reconnecting
+for good. Lesson: a passing test of each layer says nothing about platform
+policy between them; run the shipped app against the real services before
+calling a cross-device feature done.
+
 ## 2026-11-27 — Parallel reviewers raced for one diff file
 
 The first real run of the review stage (kaho-reports#8) failed after three
