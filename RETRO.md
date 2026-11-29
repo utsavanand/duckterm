@@ -1,3 +1,13 @@
+## 2026-11-29 — The merge budget kept the oldest saved items and cut the newest
+
+The merge packet filled its 24 KB item budget oldest first, so on a long
+session (release-dev has ~300 items) the newest items and every older note
+were the ones left out. It now keeps the newest of each group, with intent
+and rules before facts and older notes last, the order a harness switch
+already uses, and it states how many older items it left out. Lesson: when a
+budget cuts a chronological list, decide which end goes and test with more
+items than fit.
+
 ## 2026-11-29 — The merge packet let a transcript line read as a request
 
 Security review of #569: the merge packet copied the source's saved items,
@@ -34,6 +44,243 @@ assistant messages, and because a session older than span checkpoints keeps most
 of its history in the older notes.
 Lesson: a handoff is what arrives, not what is reachable. Score it on what the
 receiver can answer, and read the tail you build before trusting a budget figure.
+
+## 2026-11-28 — Verify that an activity animation reads as loading
+
+The pinned working indicator used a purple moving outline, while waiting drew
+attention to the whole initials badge. A uniformly dotted outline still looked
+static at its real size. The owner approved an 18px blue dot spinner with a
+bright leading dot and fading trail, and only a small yellow waiting icon.
+Lesson: compare loading indicators in motion at their actual size, in both
+themes, before implementing them; retain a readable static reduced-motion state.
+
+## 2026-11-27 — Parallel reviewers raced for one diff file
+
+The first real run of the review stage (kaho-reports#8) failed after three
+rounds: both Codex reviewers kept asking for a revision because the diff's
+SHA-256 did not match the one they were given, e3b0c442…, the hash of an empty
+file. QA and security run in parallel and both resolved workspace.diff into
+the same folder through the same temporary git index, so one hashed an empty
+diff while the other wrote the real one. The runner now builds that diff under
+a lock. The same run showed two more: the "output unchanged" check compared a
+review's verdict word as a file and failed a second review that agreed with
+the first, and QA failed changes for tools the sandbox does not have. Unit
+tests with fake steps passed all along. Lesson: run parallel steps for real
+before calling a flow done; a fake that answers instantly never races.
+
+## 2026-11-27 — Codex can review on the owner's ChatGPT plan, through the gateway
+
+The approved Autopilot mock has Codex review what Claude Code builds. I first
+told the owner Codex needed an OpenAI API key; it does not. Codex on the Mac is
+signed in with ChatGPT, and a probe through a local relay showed Codex's
+Responses calls answered by chatgpt.com/backend-api/codex with that sign-in and
+the account header. The gateway now forwards Codex's calls there when there is
+no API key, and the sandbox still holds only its run token.
+
+The gateway kept whatever credentials it started with, for days: a refreshed
+sign-in or a new proxy version never reached it. It now carries a stamp of its
+credentials and code, and is replaced when either changes. Lesson: before
+asking the owner for a credential, check what they are already signed in with.
+
+## 2026-11-28 — Refuse the tag, not the character
+
+To stop HTML in diagram labels, #509 refused any source containing "<". That
+also refused mermaid's own syntax: A <|-- B, A <--> B, <<interface>> and
+<<choice>>, so ordinary class and state diagrams showed as source (security
+LOW). A filter should match the thing that's dangerous, here a tag start (<
+before a letter, /, ! or ?), and the tests should include the syntax it has to
+let through.
+
+## 2026-11-28 — A failed render still renders
+
+A diagram mermaid couldn't parse still left its "Syntax error" graphic on the
+page, because mermaid.render() adds the error drawing to the page before it
+throws. Catching the throw kept the source but not a clean page (main-qa-2 on
+#509 and #557: 24 stray error nodes). A library that renders into the live
+page has to be told not to render on failure (suppressErrorRendering). A
+try/catch only covers what the call returns.
+
+## 2026-11-28 — A check after the fetch is too late
+
+Review diagrams were checked after mermaid.render(), but mermaid puts the
+diagram into the live page to measure it, so a label <img srcset> or a node
+image had already fetched when the SVG was refused. The SVG check was also a
+regex that knew only href and src, so srcset, poster and background got
+through (security MEDIUM on #509). Decide on the input before anything renders
+it: diagrams with HTML, entity codes, node images or click links stay as
+source, and the rendered SVG passes an element allowlist parsed as XML.
+
+## 2026-11-28 — A schema check on keys isn't a type check
+
+Review cards check model replies only for their top-level keys, so a design
+reply with "boxes" as an object or a change's "files" as a number got past
+the check and raised a TypeError in finish_design (security LOW on #556).
+Anything that reads model JSON past the checked keys must treat a wrong shape
+as a failed reply. finish() errors now omit the card with a reason.
+
+## 2026-11-28 — Newer isn't yours
+
+The readiness fix let a passing gate log stand in for CI. The log at
+/tmp/duckterm-gate.log names no repository or head, and the only check was
+that it was newer than the commit, so a pass from another repo made a PR with
+no CI read "Ready to release" (main-qa-2 on #503). Evidence counts toward a
+pass only when it names what it tested. An unattributed log may still block on
+failure, but only CI on this head can make the row ready.
+
+## 2026-11-26 — Strict by default, loose by exception
+
+After #509 only the review page used the strict renderer; Oracle, Home,
+workspace replies and transcripts still rendered agent text through html(),
+so the same injected image would load there. The owner chose "the strict
+filter everywhere": agent or model text goes through modelHtml, and html()
+stays only where a frame's own CSP already blocks remote loads (artifacts).
+
+## 2026-11-26 — Allow what you render, don't deny what you thought of
+
+modelHtml first stripped a list of tags that load things: img, video, iframe,
+style and so on. Security and QA still found <input type="image" src>, which
+fetches without a click, and mermaid copying injected themeCSS url() into the
+diagram's <style>. A real browser run of the old code made requests through
+both. Model text now keeps only the tags markdown produces, and review
+diagrams refuse styling directives before rendering and any non-# url() or
+outside href after.
+
+## 2026-11-27 — The approved preview is the scope
+
+The owner approved a five-tab review preview. #503 shipped the shell with
+Changes as a placeholder and Map and History without their diagrams, noted
+as "follow-ups", and the owner found out by opening the preview again. A
+preview the owner says yes to is the build list: every board in it ships, or
+the owner is asked before one is split out, and every status report names
+what of it is not built.
+
+## 2026-11-26 — Shown isn't counted
+
+The Release readiness tab listed a failed CI run and a failed gate as lines
+under Unit tests, but set the row's status from coverage alone, so the page
+said "Ready to release" over a red build (main-qa-2 on #503). Every piece of
+evidence a row displays must also feed its status: a failed run on this head
+now blocks, and a running or missing run can't count as ready.
+
+## 2026-11-27 — Autopilot's spec gate stopped every run, or none
+
+The first spec gate (feat/autopilot-gates, never pushed) asked for approval on
+every run. The design (docs/specs/autopilot-issue-flow.md §3) asks only where
+risk calls for it, and never lets the model decide where. The branch sat
+unpushed for three days while main moved 300 commits, so it had to be ported.
+
+The spec step now writes a classification, a kit script (not a model) turns it
+into gate or skip, and the card says which rule asked. Unknown or unreadable
+values gate. A rejected spec goes back with the person's note. The runner's
+"output unchanged" check had to change: it failed a rewritten spec whose
+classification rightly stayed the same, so only all outputs unchanged fails.
+Lesson: a finished branch nobody pushes is not finished; ask the owner to push
+or park it the day it is done.
+
+## 2026-11-27 — Changing an autopilot's labels quietly skipped every issue it matched
+
+The issue watcher treated any change of labels as a fresh start: the next poll
+recorded every open issue that matched and never ran them. Someone adding a
+label to an autopilot so that waiting issues would run got nothing, with no
+sign why. Found while working out why Kaho's reports were never picked up.
+
+Only an autopilot's first poll records what is already there now. An edit that
+changes the labels or the issue repository keeps the issues already started
+and asks, when open issues newly match, "Only new ones" or "Run them"; the
+answer is kept in the watcher's record. Saving also checks that the GitHub
+token can push to the code repository and read the issue repository, so a
+setup that could never run is refused when it is made. Lesson: a reset that
+runs silently on an edit is a decision made for the person; ask them.
+
+## 2026-11-28 — Transparent HTML over an opaque window still looks opaque
+
+The initial Glass review checked WebKit alpha but missed the native material's
+own fill and opaque terminal/covered-page layers. The slider must adjust the
+native backing as well as web surfaces. Hide covered, inert pages without
+unmounting terminals; keep glyphs opaque while changing only their default
+background. A WebKit snapshot cannot prove desktop visibility: verify the final
+composited window, and do not count wallpaper-only captures from a process
+without Screen Recording access as evidence. Fixed approved tint needs no slider.
+
+## 2026-11-28 — Glass needs a native material and an opaque fallback
+
+CSS backdrop blur cannot reveal windows behind a WKWebView. The optional Glass
+effect now uses a native behind-window material, with opaque menus and denser
+reading surfaces. Keep the color mode separate from the effect, default it off,
+and restore both native and web backgrounds when disabled. Test macOS Reduce
+transparency as well as persistence and switching light/dark; clearing the
+overscroll background alone does not make the web view transparent.
+
+## 2026-11-28 — Verify Focus toolbar controls at narrow widths
+
+Adding navigation and search made the fixed-width Focus toolbar overflow at 390px, hiding Search and the return action. Laptop-only checks missed it. Wrap the toolbar below 600px, remove its spacer, and let an open search use a full row. Browser regressions must require the complete search and return buttons, input, and results panel to stay in the viewport in both themes, then exercise returning to Sessions.
+
+## 2026-11-28 — Session shortcuts need visible state and reversible navigation
+
+Tiny status dots and a ten-pin cap made a larger fleet hard to follow. Increase both server and picker limits together, use the existing effective activity state for animated working/waiting indicators, and honor reduced motion. Focus search must find folders and unpinned sessions without changing pin membership or rebuilding the saved layout. Back records explicit visits rather than automatic selection updates and skips removed entries. Verify the thirty-pin race boundary, retained terminal drafts, search dismissal and host-qualified history with real browser workflows.
+
+## 2026-11-28 — A completed turn does not prove there are no future timers
+
+Claude's Stop background snapshot omits scheduled wakeups and cron work. Stopping
+that process can discard a future task even though the current turn is idle.
+Keep sessions with scheduling evidence running until an authoritative timer-state
+contract exists; cancellations are not proof while only tool requests are stored.
+Bound history verification off the event loop and fail closed on old or oversized
+history. A native harness with descendants is also unverified: only launch wrappers
+before the harness are transparent. Count terminal bytes as activity, including
+shell output that emits no agent hook. Gate the worker and controls together behind
+a default-off development flag; per-session opt-in alone is not a release flag.
+
+## 2026-11-28 — An automatic action needs a visible update on the same computer
+
+Session menus can control remote agents, but Pulse currently reads its server's
+local events. Offering idle stopping on a remote row would stop an agent without
+showing its notice here. Keep the toggle scoped to this server's sessions until
+remote Pulse updates are supported; test the absence of that remote control.
+
+## 2026-11-28 — An idle deadline needs a final input and lifecycle check
+
+An old idle timestamp is not permission to stop an agent: it may own a background
+job, hold unsent text, or receive input while a slow terminal probe runs. The
+opt-in idle-stop worker starts a fresh monotonic deadline after startup or
+activity, requires a confirmed completed turn and exact conversation resume,
+and keeps unknown child processes running. Final validation shares the lifecycle
+lock with Stop/Resume. Input invalidates probes before waiting on that lock; a
+nonblocking write-lock claim prevents a worker-thread write from crossing the
+stop decision. Checking only before an await would leave the race open. Tests
+exercise new input, lifecycle changes and disable/re-enable during those awaits.
+
+A durable Pulse entry is also an old command surface. Its Resume action must
+match the latest stopped lifecycle event and recorded native conversation under
+the same lock, so an old entry cannot resume a different conversation. Keep the
+notice index bounded and merge it into the cached feed without repeating Git work.
+
+## 2026-11-28 — Harness switch died on a progress label and on other agents' tasks
+
+Switching bugs-dev to Codex showed "Invalid memory response" under "Work
+changed during preparation" every time. Two causes. The summary step reports a
+"reconciling" stage that the switch dialog's strict validator did not list, so
+any switch with records to summarize was rejected as malformed and relabelled as
+a source change. Behind that, the "current work" fingerprint included a count of
+open tasks across the whole workspace, so any peer finishing a task made the
+preparation stale. In Nourish that happened within a minute.
+Lesson: when a server adds a value to a field a client validates strictly, grep
+every client list for that field. And a staleness fingerprint should cover only
+what belongs to the agent; anything workspace-wide fails it for reasons the agent
+never caused. Find both by running the real client validator against the live
+server (an esbuild bundle of the transport), not fixtures.
+
+## 2026-11-28 — An uncacheable session must not flush its neighbors
+
+## 2026-11-28 — Admit cache entries only after measuring the complete response
+
+Dropping oversized entries at final trim was insufficient: speculative source-size reservations and a parsed-only trim could already evict other sessions. Real Claude and Codex fixtures reproduced both paths even though synthetic oversized tests passed. Remove speculative eviction and defer response-path admission until serialized bytes are counted. The bound covers retained state after admission, not transient parsing memory. Regression tests must exercise the public response path with real parsers and verify neighboring sessions stay warm across repeated oversized reads.
+
+Review of the Messages cache fix caught eviction running before checking whether the incoming entry could fit by itself. One oversized session could flush all other cached sessions on every poll. Reject an oversized retained entry before eviction, and skip impossible preallocation reservations. Regression tests replay oversized parsed data, serialized responses and source files twice while proving neighboring replies stay cached. Configure test budgets at construction rather than lowering them after reads.
+
+## 2026-11-27 — Messages cache charged discarded provider history as resident memory
+
+Main-dev and ui-dev had 1.63 GB and 1.75 GB Codex transcripts. Most source bytes were provider records that Messages discarded, but the cache charged the entire source file against its 128 MiB limit. It evicted these entries after every read, reparsed unchanged history on every poll, and serialized overlapping reads behind the runtime lock. Three main-dev reads took 6.8, 13.6 and 20.2 seconds. Count the parsed containers and cached response actually retained instead; keep the memory cap and original-source rewrite checks. Regression coverage must exceed the configured source-size threshold, exercise overlapping reads, and prove genuinely oversized retained data is still evicted. Read-only measurements of the fix retained about 23.5 MB for main-dev and served settled cached reads in about 2 ms; first reads still take 6–7 seconds. No live data was changed.
 
 ## 2026-11-27 — Refusing a repository's network config left a race; don't read it at all
 
