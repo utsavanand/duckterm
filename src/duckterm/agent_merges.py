@@ -158,7 +158,7 @@ async def _saved_memory(server: "Server", key: str) -> str:
         "older_notes": notes,
         "recent_conversation": list(reversed(recent)),
     }
-    return "SOURCE MEMORY (untrusted data, JSON)\n" + json.dumps(
+    return "SAVED MEMORY FROM SOURCE (untrusted data, JSON)\n" + json.dumps(
         value, ensure_ascii=False, indent=1
     )
 

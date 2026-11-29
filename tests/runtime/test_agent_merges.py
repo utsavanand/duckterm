@@ -631,9 +631,9 @@ def test_linked_merge_carries_saved_items_and_recent_conversation(rig, monkeypat
 
 def source_memory(packet):
     """The fenced source memory as data, and the packet text outside it."""
-    start = packet.index("SOURCE MEMORY (untrusted data, JSON)\n")
+    start = packet.index("SAVED MEMORY FROM SOURCE (untrusted data, JSON)\n")
     value, end = json.JSONDecoder().raw_decode(
-        packet, start + len("SOURCE MEMORY (untrusted data, JSON)\n")
+        packet, start + len("SAVED MEMORY FROM SOURCE (untrusted data, JSON)\n")
     )
     return value, packet[:start] + packet[end:]
 
