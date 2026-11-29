@@ -7,8 +7,9 @@ import subprocess
 import pytest
 from tests.unit.test_cloud_accounts import call, cloud, mac_session, phone_session  # noqa: F401
 
-from duckterm.cloud.apns import APNs, raw_signature
+from duckterm.cloud.apns import APNs
 from duckterm.cloud.github import GitHubUser
+from duckterm.cloud.jws import raw_signature
 from duckterm.cloud.service import NOTIFIES_PER_MINUTE
 
 TOKEN = "ab" * 32

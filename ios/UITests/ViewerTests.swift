@@ -850,3 +850,42 @@ final class AnalysisUITests: XCTestCase {
         capture("analysis-lite-no-questions")
     }
 }
+
+/// Account screens on the synthetic service: never reaches Apple, GitHub or a Mac.
+final class AccountUITests: XCTestCase {
+    private let app = XCUIApplication()
+    override func setUpWithError() throws { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }
+    override func tearDownWithError() throws { app.terminate() }
+    @MainActor private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+    @MainActor private func capture(_ name: String) {
+        let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        item.name = name; item.lifetime = .keepAlways; add(item)
+    }
+    @MainActor func testSignInOffersAppleBesideGitHub() {
+        app.launchArguments = ["--ducky-account-ui-fixture", "--ducky-account-mode=signin"]
+        app.launch()
+        let apple = element("account-sign-in-apple"), github = element("account-sign-in")
+        XCTAssertTrue(apple.waitForExistence(timeout: 10)); XCTAssertTrue(github.exists)
+        XCTAssertTrue(apple.isHittable)
+        XCTAssertGreaterThanOrEqual(apple.frame.height, 44, "Apple's button at least as prominent as GitHub's")
+        capture("account-sign-in")
+    }
+    @MainActor func testSettingsDeletesTheAccountOnlyAfterConfirming() {
+        app.launchArguments = ["--ducky-account-ui-fixture", "--ducky-account-mode=apple"]
+        app.launch()
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Signed in with Apple"].waitForExistence(timeout: 10))
+        let delete = element("account-delete")
+        app.swipeUp()
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        capture("account-settings")
+        delete.tap()
+        XCTAssertTrue(app.staticTexts["This can’t be undone."].waitForExistence(timeout: 5))
+        capture("account-delete-confirm")
+        element("account-delete-confirm").tap()
+        // The fixture service deletes it: the iPhone is signed out and offers sign-in again.
+        app.buttons["Agents"].firstMatch.tap()
+        XCTAssertTrue(element("account-sign-in-apple").waitForExistence(timeout: 5))
+        capture("account-deleted")
+    }
+}

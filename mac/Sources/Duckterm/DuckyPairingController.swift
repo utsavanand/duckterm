@@ -95,9 +95,9 @@ final class DuckyPairingController: NSObject, NSWindowDelegate, DuckyPairingPres
     func refresh() {
         if case .invitation = model.state, signIn == nil { render() }
     }
-    private func startSignIn() {
-        let next = DuckySignInModel(makeTransport: {
-            DuckyPairingProcess(command: { try await DuckyPairingProcess.bundledCommand(["ducky", "signin", "--json"]) })
+    private func startSignIn(apple: Bool) {
+        let next = DuckySignInModel(apple: apple, makeTransport: {
+            DuckyPairingProcess(command: { try await DuckyPairingProcess.bundledCommand(["ducky", "signin", "--json"] + (apple ? ["--apple"] : [])) })
         })
         next.onChange = { [weak self] in self?.render() }
         next.onCode = { NSWorkspace.shared.open($0) }
@@ -108,7 +108,7 @@ final class DuckyPairingController: NSObject, NSWindowDelegate, DuckyPairingPres
     }
     private func render() {
         if let signIn {
-            let view = DuckyPairingView(signIn: signIn.state, icon: icon)
+            let view = DuckyPairingView(signIn: signIn.state, apple: signIn.apple, icon: icon)
             view.onAction = { [weak self, weak signIn] action in
                 guard let self, let signIn else { return }
                 switch action {
@@ -116,6 +116,9 @@ final class DuckyPairingController: NSObject, NSWindowDelegate, DuckyPairingPres
                     guard case .code(let code, _) = signIn.state else { return }
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(code, forType: .string)
+                case .open:
+                    guard case .browser(let url) = signIn.state else { return }
+                    NSWorkspace.shared.open(url)
                 case .restart: signIn.start()
                 default: self.close()
                 }
@@ -144,8 +147,9 @@ final class DuckyPairingController: NSObject, NSWindowDelegate, DuckyPairingPres
             case .approve: self.model.approve()
             case .deny: self.model.deny()
             case .restart: self.model.start()
-            case .signIn: self.startSignIn()
-            case .cancel, .done: self.close()
+            case .signIn: self.startSignIn(apple: false)
+            case .signInApple: self.startSignIn(apple: true)
+            case .cancel, .done, .open: self.close()
             }
         }
         present(view)

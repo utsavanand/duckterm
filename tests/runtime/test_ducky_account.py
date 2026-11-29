@@ -5,7 +5,8 @@ import hashlib
 import json
 import secrets
 import ssl
-from urllib.parse import urlsplit
+import time
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from tests.unit.test_cloud_accounts import FakeGitHub, phone_session
@@ -311,6 +312,71 @@ def test_the_account_service_address_must_be_https(monkeypatch):
         account.cloud_url()
     monkeypatch.setenv("DUCKY_CLOUD_URL", "https://cloud.example/")
     assert account.cloud_url() == "https://cloud.example"
+
+
+def test_a_mac_signs_in_with_apple_in_the_browser_and_registers(app, cloud):
+    from tests.unit.test_cloud_apple import SERVICES, FakeApple
+
+    _, root = app
+    service, _ = cloud
+    service.apple = FakeApple()
+    configure(root, "127.0.0.1", 4430)
+    polls = []
+
+    def browser(url):
+        # What the owner's browser does: the service's start page, then Apple's, then back.
+        parsed = urlsplit(url)
+        _, _, headers = asyncio.run(
+            service.dispatch("GET", f"{parsed.path}?{parsed.query}", {}, b"", "browser")
+        )
+        state = parse_qs(urlsplit(headers["Location"]).query)["state"][0]
+        service.apple.codes["web-code"] = ("001.owner", SERVICES)
+        polls.append("opened")
+        browser.finish = lambda: asyncio.run(
+            service.dispatch(
+                "GET", f"/v1/auth/apple/callback?code=web-code&state={state}", {}, b"", "browser"
+            )
+        )
+
+    call = routed(service, None, None)
+
+    def counted(method, url, body, headers):
+        if url.endswith("/v1/session/apple/poll"):
+            polls.append("poll")
+            if polls.count("poll") == 2:
+                browser.finish()
+        return call(method, url, body, headers)
+
+    mac = account.sign_in_apple(root, "Studio Mac", say=browser, call=counted, sleep=lambda _: 0)
+    assert polls == ["opened", "poll", "poll"]
+    assert mac["login"] == "Apple ID" and mac["host_id"] and mac["ticket_secret"]
+    stored = json.loads((root / "ducky-account.json").read_text())
+    assert stored["session_token"] == mac["session_token"]
+    _, listed, _ = asyncio.run(
+        service.dispatch(
+            "GET", "/v1/macs", {"authorization": "Bearer " + mac["session_token"]}, b"", "p"
+        )
+    )
+    assert [m["host_id"] for m in listed["macs"]] == [mac["host_id"]]
+
+
+def test_apple_sign_in_gives_up_when_the_browser_never_finishes(app, cloud, monkeypatch):
+    from tests.unit.test_cloud_apple import FakeApple
+
+    _, root = app
+    service, _ = cloud
+    service.apple = FakeApple()
+    monkeypatch.setattr(account, "APPLE_SIGN_IN_SECONDS", 0.05)
+    with pytest.raises(AccountError) as failure:
+        account.sign_in_apple(
+            root,
+            "Studio Mac",
+            say=lambda _: None,
+            call=routed(service, None, None),
+            sleep=lambda _: time.sleep(0.02),
+        )
+    assert failure.value.code == "signin_expired"
+    assert not (root / "ducky-account.json").exists()
 
 
 def test_the_code_can_t_be_steered_by_choosing_the_token():

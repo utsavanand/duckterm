@@ -8,12 +8,13 @@ minute. Switch to one kept HTTP/2 connection if pushes reach about one a second.
 
 from __future__ import annotations
 
-import base64
 import json
 import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
+
+from duckterm.cloud.jws import Run, sign_es256
 
 HOSTS = {
     "production": "https://api.push.apple.com",
@@ -30,25 +31,6 @@ TEXT = {
 TOKEN_SECONDS = 40 * 60
 # Reasons that mean the phone's token will never work again.
 GONE = {"BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic"}
-
-Run = Callable[..., subprocess.CompletedProcess[bytes]]
-
-
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
-
-def raw_signature(der: bytes) -> bytes:
-    """openssl writes ECDSA signatures as DER; JWS wants r and s as 32 bytes each."""
-    if len(der) < 8 or der[0] != 0x30 or der[2] != 0x02:
-        raise ValueError("Unexpected ECDSA signature")
-    r_length = der[3]
-    r = der[4 : 4 + r_length]
-    if der[4 + r_length] != 0x02:
-        raise ValueError("Unexpected ECDSA signature")
-    s_length = der[5 + r_length]
-    s = der[6 + r_length : 6 + r_length + s_length]
-    return r.lstrip(b"\0").rjust(32, b"\0") + s.lstrip(b"\0").rjust(32, b"\0")
 
 
 def _quoted(value: str) -> str:
@@ -78,17 +60,9 @@ class APNs:
         now = self.clock()
         if self.token is not None and now - self.token[0] < TOKEN_SECONDS:
             return self.token[1]
-        header = _b64(json.dumps({"alg": "ES256", "kid": self.key_id}).encode())
-        claims = _b64(json.dumps({"iss": self.team_id, "iat": int(now)}).encode())
-        signing_input = f"{header}.{claims}"
-        signed = self.run(
-            ["openssl", "dgst", "-sha256", "-sign", str(self.key_file)],
-            input=signing_input.encode(),
-            capture_output=True,
-            check=True,
-            timeout=10,
+        token = sign_es256(
+            self.run, self.key_file, self.key_id, {"iss": self.team_id, "iat": int(now)}
         )
-        token = f"{signing_input}.{_b64(raw_signature(signed.stdout))}"
         self.token = (now, token)
         return token
 

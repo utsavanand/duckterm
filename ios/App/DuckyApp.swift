@@ -267,7 +267,7 @@ private enum ChatUIFixture {
 }
 
 /// Account screens with a synthetic service and Macs: signed out, the Mac list,
-/// waiting for the Mac, and denied (`--ducky-account-mode=`). No network or Keychain.
+/// waiting for the Mac, denied, and apple (signed in with Apple) (`--ducky-account-mode=`). No network or Keychain.
 private enum AccountUIFixture {
     static let mode = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--ducky-account-mode=") })?.components(separatedBy: "=").last ?? "signin"
     static let studio = AccountMac(id: "d1", name: "Studio Mac", lastSeenAt: Int(Date().timeIntervalSince1970) - 120,
@@ -287,7 +287,8 @@ private enum AccountUIFixture {
         let devices = SessionModel(credentials: ChatUIFixtureStore(paired), makeTransport: { _ in AccountUIFixtureMac() },
             pause: { try await Task.sleep(nanoseconds: 60_000_000_000) }, onLocalNetwork: { true },
             expansionStore: FolderExpansionStore(defaults: defaults))
-        let session = mode == "signin" ? nil : AccountSession(accountID: String(repeating: "e", count: 32), login: "octo",
+        let session = mode == "signin" ? nil : AccountSession(accountID: String(repeating: "e", count: 32),
+            login: mode == "apple" ? AccountSession.appleLogin : "octo",
             deviceID: String(repeating: "f", count: 32), sessionToken: String(repeating: "s", count: 43))
         let account = AccountModel(cloudURL: URL(string: "https://duckterm.utsava.xyz"), devices: devices,
             store: AccountUIFixtureStore(session), makeTransport: { _ in AccountUIFixtureCloud() })
@@ -305,10 +306,12 @@ private final class AccountUIFixtureStore: AccountStoring {
 
 private final class AccountUIFixtureCloud: AccountTransport {
     func redeem(code: String, verifier: String, name: String) async throws -> AccountSession { throw AccountError.github }
+    func signInWithApple(code: String, name: String) async throws -> AccountSession { throw AccountError.apple }
     func macs(token: String) async throws -> [AccountMac] { [AccountUIFixture.studio, AccountUIFixture.air] }
     func ticket(hostID: String, token: String) async throws -> String { throw AccountError.service }
     func registerPush(deviceToken: String, environment: String, token: String) async throws {}
     func signOut(token: String) async throws {}
+    func deleteAccount(token: String) async throws {}
 }
 
 private final class AccountUIFixtureMac: DuckyTransport {

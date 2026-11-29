@@ -2,12 +2,20 @@ import AppKit
 
 /// DuckTerm account screens, behind the owner-only `ducky_remote` flag. The same
 /// owner-only `ducky` process transport as pairing: signing in shows GitHub's
-/// device code, and a watcher reports phones on the account waiting for this Mac.
+/// device code or opens Apple's page, and a watcher reports phones on the account
+/// waiting for this Mac.
 enum DuckyAccount {
     static let feature = "ducky_remote"
-    /// GitHub logins: 1-39 letters, digits or single hyphens.
+    /// Apple shares no name, so Apple accounts carry this; a GitHub login can't contain a space.
+    /// Must match duckterm.cloud.store.APPLE_LOGIN.
+    static let appleLogin = "Apple ID"
+    /// GitHub logins: 1-39 letters, digits or single hyphens; or an Apple account.
     static func validLogin(_ login: String) -> Bool {
-        login.range(of: "^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\\z", options: .regularExpression) != nil
+        login == appleLogin ||
+            login.range(of: "^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\\z", options: .regularExpression) != nil
+    }
+    static func signedIn(_ login: String) -> String {
+        login == appleLogin ? "Signed in with Apple" : "Signed in to GitHub as \(login)"
     }
 }
 
@@ -18,16 +26,19 @@ enum DuckyAccountStatus: Equatable {
 
 @MainActor
 final class DuckySignInModel {
-    enum State: Equatable { case opening, code(String, URL), signedIn(String), error(String), closed }
+    enum State: Equatable { case opening, code(String, URL), browser(URL), signedIn(String), error(String), closed }
     private(set) var state: State = .opening
     var onChange: (() -> Void)?
-    /// Opens GitHub's device page once the code is known.
+    /// Opens GitHub's device page once the code is known, or Apple's sign-in page.
     var onCode: ((URL) -> Void)?
+    let apple: Bool
     private let makeTransport: () -> DuckyPairingTransport
     private var transport: DuckyPairingTransport?
     private var generation = 0
 
-    init(makeTransport: @escaping () -> DuckyPairingTransport) { self.makeTransport = makeTransport }
+    init(apple: Bool = false, makeTransport: @escaping () -> DuckyPairingTransport) {
+        self.apple = apple; self.makeTransport = makeTransport
+    }
 
     func start() {
         stop()
@@ -52,9 +63,11 @@ final class DuckySignInModel {
 
     func receive(_ event: DuckyPairingEvent) {
         switch (state, event) {
-        case (.opening, .signInCode(let code, let url)):
+        case (.opening, .signInCode(let code, let url)) where !apple:
             state = .code(code, url); onCode?(url)
-        case (.code, .signedIn(let login)):
+        case (.opening, .signInBrowser(let url)) where apple:
+            state = .browser(url); onCode?(url)
+        case (.code, .signedIn(let login)), (.browser, .signedIn(let login)):
             state = .signedIn(login); stop()
         case (.closed, _): return
         case (_, .error(let code)):

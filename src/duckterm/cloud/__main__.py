@@ -5,7 +5,10 @@ DUCKY_CLOUD_DB, DUCKY_CLOUD_URL (public https origin), GITHUB_CLIENT_ID,
 GITHUB_CLIENT_SECRET, DUCKY_CLOUD_CERT and DUCKY_CLOUD_KEY, and optionally
 DUCKY_CLOUD_PORT. Push notifications need APNS_KEY_FILE (the .p8 key), APNS_KEY_ID,
 APNS_TEAM_ID and APNS_TOPIC (the app's bundle id); without them a Mac's notify
-request gets 503. DUCKY_CLOUD_PLAINTEXT=1 runs without TLS, for local tests only.
+request gets 503. Sign in with Apple needs APPLE_KEY_FILE (a .p8 key with Sign in with
+Apple enabled), APPLE_KEY_ID, APPLE_TEAM_ID, APPLE_BUNDLE_ID (the iPhone app) and
+APPLE_SERVICES_ID (the Mac's browser sign-in); without them its routes get 503.
+DUCKY_CLOUD_PLAINTEXT=1 runs without TLS, for local tests only.
 """
 
 import asyncio
@@ -15,6 +18,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from duckterm.cloud.apns import APNs
+from duckterm.cloud.apple import Apple
 from duckterm.cloud.github import GitHub
 from duckterm.cloud.service import AccountService, serve
 from duckterm.cloud.store import Store
@@ -48,7 +52,18 @@ async def main() -> None:
         if os.environ.get("APNS_KEY_FILE")
         else None
     )
-    service = AccountService(store, github, os.environ["DUCKY_CLOUD_URL"], apns)
+    apple = (
+        Apple(
+            Path(os.environ["APPLE_KEY_FILE"]),
+            os.environ["APPLE_KEY_ID"],
+            os.environ["APPLE_TEAM_ID"],
+            os.environ["APPLE_BUNDLE_ID"],
+            os.environ["APPLE_SERVICES_ID"],
+        )
+        if os.environ.get("APPLE_KEY_FILE")
+        else None
+    )
+    service = AccountService(store, github, os.environ["DUCKY_CLOUD_URL"], apns, apple)
     port = int(os.environ.get("DUCKY_CLOUD_PORT", "8443"))
     listener = await serve(service, "0.0.0.0", port, context)  # noqa: S104 - public service
     async with listener:

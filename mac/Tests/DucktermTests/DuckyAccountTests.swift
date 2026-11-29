@@ -20,6 +20,9 @@ final class DuckyAccountTests: XCTestCase {
         XCTAssertEqual(try decode(["state": "code", "user_code": "WDJB-MJHT", "verification_uri": "https://github.com/login/device"]),
                        .signInCode("WDJB-MJHT", URL(string: "https://github.com/login/device")!))
         XCTAssertEqual(try decode(["state": "signed_in", "login": "octo-cat"]), .signedIn("octo-cat"))
+        XCTAssertEqual(try decode(["state": "signed_in", "login": "Apple ID"]), .signedIn("Apple ID"))
+        let start = "https://relay.example/v1/auth/apple/start?challenge=" + String(repeating: "A", count: 43)
+        XCTAssertEqual(try decode(["state": "browser", "url": start]), .signInBrowser(URL(string: start)!))
         let device: [String: Any] = ["id": deviceID, "name": "Utsav’s iPhone", "expires_at": 1500, "login": "octo", "code": "4821"]
         XCTAssertEqual(try decode(["state": "claims", "login": "octo", "devices": [device]]),
                        .claims(login: "octo", devices: [.init(id: deviceID, name: "Utsav’s iPhone", expiresAt: 1500, login: "octo", code: "4821")]))
@@ -30,6 +33,12 @@ final class DuckyAccountTests: XCTestCase {
             ["state": "code", "user_code": "wdjb mjht", "verification_uri": "https://github.com/login/device"],
             ["state": "signed_in", "login": "-octo"],
             ["state": "signed_in", "login": "octo\nApprove"],
+            ["state": "signed_in", "login": "Apple IDs"],
+            ["state": "browser", "url": start.replacingOccurrences(of: "https:", with: "http:")],
+            ["state": "browser", "url": start.replacingOccurrences(of: "/v1/auth/apple/start", with: "/phish")],
+            ["state": "browser", "url": start + "&next=https://evil.example"],
+            ["state": "browser", "url": start + "A"],
+            ["state": "browser", "url": "https://user:pw@relay.example/v1/auth/apple/start?challenge=" + String(repeating: "A", count: 43)],
             ["state": "claims", "login": "octo", "devices": [device.merging(["code": "48210"]) { $1 }]],
             ["state": "claims", "login": "octo", "devices": [device.merging(["code": NSNull()]) { $1 }]],
             ["state": "claims", "login": "octo", "devices": Array(repeating: device, count: 5)],
@@ -131,6 +140,31 @@ final class DuckyAccountTests: XCTestCase {
         XCTAssertEqual(skipped.state, .error("service_unavailable"))
     }
 
+    @MainActor func testAppleSignInOpensTheServicesPageOnceAndRefusesAGitHubCode() {
+        let page = URL(string: "https://relay.example/v1/auth/apple/start?challenge=" + String(repeating: "A", count: 43))!
+        let transport = FakeAccountTransport()
+        let model = DuckySignInModel(apple: true, makeTransport: { transport })
+        var opened: [URL] = []
+        model.onCode = { opened.append($0) }
+        model.start(); model.receive(.signInBrowser(page))
+        XCTAssertEqual(model.state, .browser(page)); XCTAssertEqual(opened, [page])
+        model.receive(.signedIn("Apple ID"))
+        XCTAssertEqual(model.state, .signedIn("Apple ID")); XCTAssertTrue(transport.cancelled)
+        // Each sign-in only follows its own kind of page.
+        let github = DuckySignInModel(makeTransport: { FakeAccountTransport() })
+        github.start(); github.receive(.signInBrowser(page))
+        XCTAssertEqual(github.state, .error("service_unavailable"))
+        let apple = DuckySignInModel(apple: true, makeTransport: { FakeAccountTransport() })
+        apple.start(); apple.receive(.signInCode("WDJB-MJHT", URL(string: "https://github.com/login/device")!))
+        XCTAssertEqual(apple.state, .error("service_unavailable")); XCTAssertEqual(opened, [page])
+
+        func texts(_ view: NSView) -> [String] { view.subviews.compactMap { ($0 as? NSTextField)?.stringValue } }
+        let waiting = DuckyPairingView(signIn: .browser(page), apple: true, icon: nil)
+        XCTAssertEqual(texts(waiting).first, "Sign in with Apple")
+        XCTAssertEqual((waiting.subviews.first { $0.identifier?.rawValue == "open" } as? NSButton)?.title, "Open page again")
+        XCTAssertEqual(texts(DuckyPairingView(signIn: .signedIn("Apple ID"), apple: true, icon: nil)).first, "Signed in with Apple")
+    }
+
     @MainActor func testWatcherReportsTheAccountAndForgetsItWhenTheProcessFails() {
         var transports: [FakeAccountTransport] = []
         let watcher = DuckyAccountWatcher(makeTransport: { let next = FakeAccountTransport(); transports.append(next); return next })
@@ -159,10 +193,16 @@ final class DuckyAccountTests: XCTestCase {
         let signIn = button(signedOut, "signIn")
         XCTAssertEqual(signIn?.title, "Sign in with GitHub")
         if let signIn, let action = signIn.action { signedOut.perform(action, with: signIn) }
-        XCTAssertEqual(actions, [.signIn])
+        let apple = button(signedOut, "signInApple")
+        XCTAssertEqual(apple?.title, "Sign in with Apple")
+        if let apple, let action = apple.action { signedOut.perform(action, with: apple) }
+        XCTAssertEqual(actions, [.signIn, .signInApple])
+        XCTAssertEqual(signIn?.frame.minY, apple?.frame.minY, "Side by side, equally prominent")
         let signedIn = DuckyPairingView(state: .invitation(invitation), account: .signedIn("octo"), icon: nil, now: now)
         XCTAssertNil(button(signedIn, "signIn"))
         XCTAssertTrue(texts(signedIn).contains { $0.hasPrefix("Signed in to GitHub as octo.") })
+        let appleSignedIn = DuckyPairingView(state: .invitation(invitation), account: .signedIn("Apple ID"), icon: nil, now: now)
+        XCTAssertTrue(texts(appleSignedIn).contains { $0.hasPrefix("Signed in with Apple.") })
 
         let pending = DuckyPairingView(state: .pending(claim), claim: true, icon: nil, now: now)
         XCTAssertTrue(texts(pending).contains("4821")); XCTAssertFalse(texts(pending).contains(deviceID))

@@ -7,7 +7,7 @@ struct DuckyPairingDevice: Decodable, Equatable {
     let capabilities: [String]?
     let rePair: Bool?
     let authorizationRevision: Int?
-    /// Account claims: the GitHub login the phone signed in with, and the code both screens show.
+    /// Account claims: the login the phone signed in with, and the code both screens show.
     let login: String?
     let code: String?
     /// Account claims: what the owner signs with Touch ID to allow this phone.
@@ -58,7 +58,7 @@ enum DuckyPairingEvent: Equatable {
     case invitation(DuckyPairingInvitation), pending(DuckyPairingDevice)
     case approved(DuckyPairingDevice), denied(DuckyPairingDevice)
     case expired(pending: Bool), error(String), cancelled
-    case signInCode(String, URL), signedIn(String), claims(login: String?, devices: [DuckyPairingDevice])
+    case signInCode(String, URL), signInBrowser(URL), signedIn(String), claims(login: String?, devices: [DuckyPairingDevice])
 
     static func decode(_ data: Data) throws -> Self {
         struct Frame: Decodable {
@@ -71,6 +71,7 @@ enum DuckyPairingEvent: Equatable {
             var code: String?
             var user_code: String?
             var verification_uri: String?
+            var url: String?
             var login: String?
             var devices: [DuckyPairingDevice]?
         }
@@ -109,6 +110,15 @@ enum DuckyPairingEvent: Equatable {
                   frame.verification_uri == "https://github.com/login/device",
                   let url = URL(string: "https://github.com/login/device") else { throw Failure.invalid }
             return .signInCode(code, url)
+        case "browser":
+            // Only the sign-in service's own start page, carrying nothing but the PKCE challenge.
+            guard let text = frame.url, let parts = URLComponents(string: text), parts.scheme == "https",
+                  parts.host?.isEmpty == false, parts.user == nil, parts.password == nil, parts.fragment == nil,
+                  parts.path == "/v1/auth/apple/start", parts.queryItems?.count == 1,
+                  let item = parts.queryItems?.first, item.name == "challenge",
+                  item.value?.range(of: "^[A-Za-z0-9_-]{43}\\z", options: .regularExpression) != nil,
+                  let url = parts.url else { throw Failure.invalid }
+            return .signInBrowser(url)
         case "signed_in":
             guard let login = frame.login, DuckyAccount.validLogin(login) else { throw Failure.invalid }
             return .signedIn(login)
@@ -231,7 +241,7 @@ final class DuckyPairingModel {
     func receive(_ event: DuckyPairingEvent) {
         guard state != .closed else { return }
         switch event {
-        case .signInCode, .signedIn, .claims: fail("pairing_failed"); return
+        case .signInCode, .signInBrowser, .signedIn, .claims: fail("pairing_failed"); return
         case .invitation(let invitation):
             guard expectsInvitation, state == .opening, invitation.expiresAt <= Int(now().timeIntervalSince1970) + 605 else { fail("pairing_failed"); return }
             invitationExpiry = invitation.expiresAt

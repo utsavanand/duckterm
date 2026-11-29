@@ -17,13 +17,23 @@ from typing import Any
 SESSION_IDLE_SECONDS = 90 * 24 * 3600
 SIGN_IN_SECONDS = 300
 MAX_DEVICES = 50
+# Apple shares no name, so Apple accounts show this; a GitHub login can't contain a space.
+APPLE_LOGIN = "Apple ID"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY,
-    github_id INTEGER NOT NULL UNIQUE,
+    github_id INTEGER UNIQUE,
+    apple_sub TEXT UNIQUE,
     login TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    CHECK ((github_id IS NULL) != (apple_sub IS NULL))
+);
+CREATE TABLE IF NOT EXISTS apple_tokens (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    client_id TEXT NOT NULL,
+    refresh_token TEXT NOT NULL,
+    PRIMARY KEY (account_id, client_id)
 );
 CREATE TABLE IF NOT EXISTS devices (
     id TEXT PRIMARY KEY,
@@ -58,6 +68,26 @@ CREATE TABLE IF NOT EXISTS sign_ins (
     account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE,
     expires_at INTEGER NOT NULL
 );
+-- One live sign-in per challenge, so nobody else's browser can finish a Mac's poll.
+-- Older databases had no such rule; keep the first of any repeats.
+DELETE FROM sign_ins WHERE rowid NOT IN (SELECT MIN(rowid) FROM sign_ins GROUP BY challenge);
+CREATE UNIQUE INDEX IF NOT EXISTS sign_ins_challenge ON sign_ins (challenge);
+"""
+# Before Sign in with Apple, every account had a GitHub id. SQLite can't relax NOT
+# NULL in place, so the table is rebuilt with foreign keys off (devices point at it).
+APPLE_ACCOUNTS = """
+CREATE TABLE accounts_apple (
+    id TEXT PRIMARY KEY,
+    github_id INTEGER UNIQUE,
+    apple_sub TEXT UNIQUE,
+    login TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    CHECK ((github_id IS NULL) != (apple_sub IS NULL))
+);
+INSERT INTO accounts_apple (id, github_id, login, created_at)
+    SELECT id, github_id, login, created_at FROM accounts;
+DROP TABLE accounts;
+ALTER TABLE accounts_apple RENAME TO accounts;
 """
 
 
@@ -80,6 +110,20 @@ class Store:
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.execute("PRAGMA journal_mode = WAL")
         self.db.executescript(SCHEMA)
+        columns = {row["name"] for row in self.db.execute("PRAGMA table_info(accounts)")}
+        if "apple_sub" not in columns:
+            self.db.execute("PRAGMA foreign_keys = OFF")
+            try:
+                self.db.executescript("BEGIN;" + APPLE_ACCOUNTS)
+                if self.db.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                    raise sqlite3.IntegrityError("Account rebuild broke a device reference")
+                self.db.execute("COMMIT")
+            except sqlite3.Error:
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
+            finally:
+                self.db.execute("PRAGMA foreign_keys = ON")
 
     def close(self) -> None:
         self.db.close()
@@ -99,6 +143,35 @@ class Store:
             (identifier, github_id, login, now),
         )
         return identifier
+
+    def apple_account(
+        self, sub: str, client_id: str, refresh_token: str, *, now: int | None = None
+    ) -> str:
+        """The account for an Apple user, keeping the newest token to revoke on deletion."""
+        now = int(time.time()) if now is None else now
+        row = self.db.execute("SELECT id FROM accounts WHERE apple_sub = ?", (sub,)).fetchone()
+        if row:
+            identifier = str(row["id"])
+        else:
+            identifier = secrets.token_hex(16)
+            self.db.execute(
+                "INSERT INTO accounts (id, apple_sub, login, created_at) VALUES (?, ?, ?, ?)",
+                (identifier, sub, APPLE_LOGIN, now),
+            )
+        self.db.execute(
+            "INSERT INTO apple_tokens (account_id, client_id, refresh_token) VALUES (?, ?, ?)"
+            " ON CONFLICT (account_id, client_id) DO UPDATE SET"
+            " refresh_token = excluded.refresh_token",
+            (identifier, client_id, refresh_token),
+        )
+        return identifier
+
+    def apple_tokens(self, account_id: str) -> list[tuple[str, str]]:
+        rows = self.db.execute(
+            "SELECT client_id, refresh_token FROM apple_tokens WHERE account_id = ?",
+            (account_id,),
+        ).fetchall()
+        return [(row["client_id"], row["refresh_token"]) for row in rows]
 
     def add_device(
         self, account_id: str, kind: str, name: str, *, now: int | None = None
@@ -228,13 +301,26 @@ class Store:
         ).fetchone()
         return bytes(row["ticket_secret"]) if row else None
 
-    def start_sign_in(self, state: str, challenge: str, *, now: int | None = None) -> None:
+    def start_sign_in(self, state: str, challenge: str, *, now: int | None = None) -> bool:
+        """False when a live sign-in already uses this challenge."""
         now = int(time.time()) if now is None else now
         self.db.execute("DELETE FROM sign_ins WHERE expires_at <= ?", (now,))
-        self.db.execute(
-            "INSERT INTO sign_ins (state, challenge, expires_at) VALUES (?, ?, ?)",
-            (state, challenge, now + SIGN_IN_SECONDS),
-        )
+        try:
+            self.db.execute(
+                "INSERT INTO sign_ins (state, challenge, expires_at) VALUES (?, ?, ?)",
+                (state, challenge, now + SIGN_IN_SECONDS),
+            )
+        except sqlite3.IntegrityError:
+            return False
+        return True
+
+    def sign_in_open(self, state: str, *, now: int | None = None) -> bool:
+        now = int(time.time()) if now is None else now
+        row = self.db.execute(
+            "SELECT 1 FROM sign_ins WHERE state = ? AND code_hash IS NULL AND expires_at > ?",
+            (state, now),
+        ).fetchone()
+        return row is not None
 
     def finish_sign_in(self, state: str, account_id: str, *, now: int | None = None) -> str | None:
         """A one-time code for the app to redeem, or None for an unknown or used state."""
@@ -259,6 +345,16 @@ class Store:
         if not secrets.compare_digest(row["challenge"], challenge_for(verifier)):
             return None
         return str(row["account_id"])
+
+    def poll_sign_in(self, verifier: str, *, now: int | None = None) -> str | None:
+        """A Mac's browser sign-in: the account once the browser finished, spent on reading."""
+        now = int(time.time()) if now is None else now
+        row = self.db.execute(
+            "DELETE FROM sign_ins WHERE challenge = ? AND account_id IS NOT NULL"
+            " AND expires_at > ? RETURNING account_id",
+            (challenge_for(verifier), now),
+        ).fetchone()
+        return str(row["account_id"]) if row else None
 
 
 def challenge_for(verifier: str) -> str:
