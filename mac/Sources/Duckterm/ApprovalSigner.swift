@@ -43,8 +43,15 @@ enum ApprovalSigner {
         let name: String
         let login: String
         let code: String
+        /// Present in what the owner signs: the permissions chosen in the window.
+        var capabilities: [String]? = nil
 
         var reason: String { "allow \(name) to use your agents (code \(code))" }
+    }
+
+    /// The challenge from `ducky claim --json` plus the chosen permissions, which is what Approve signs.
+    static func allowPayload(_ challenge: String, capabilities: [String]) -> String {
+        challenge + "\ncapabilities=" + capabilities.sorted().joined(separator: ",")
     }
 
     enum SignerError: LocalizedError {
@@ -78,7 +85,14 @@ enum ApprovalSigner {
 
     static func parseAllow(_ payload: String) -> Allow? {
         guard payload.utf8.count <= 4096 else { return nil }
-        let lines = payload.components(separatedBy: "\n")
+        var lines = payload.components(separatedBy: "\n")
+        var scopes: [String]?
+        if lines.count == allowFields.count + 2, let last = lines.last, last.hasPrefix("capabilities=") {
+            let listed = last.dropFirst("capabilities=".count).split(separator: ",").map(String.init)
+            guard !listed.isEmpty, Set(listed).count == listed.count,
+                  Set(listed).isSubset(of: DuckyPairingModel.knownCapabilities) else { return nil }
+            scopes = listed; lines.removeLast()
+        }
         guard lines.count == allowFields.count + 1, lines[0] == allowHeader else { return nil }
         var values: [String: String] = [:]
         for (name, line) in zip(allowFields, lines.dropFirst()) {
@@ -92,7 +106,7 @@ enum ApprovalSigner {
               let name = values["name"], let login = values["login"],
               values["nonce"]?.range(of: "^[a-f0-9]{32}\\z", options: .regularExpression) != nil,
               values["expires"]?.allSatisfy(\.isNumber) == true else { return nil }
-        return Allow(device: device, name: name, login: login, code: code)
+        return Allow(device: device, name: name, login: login, code: code, capabilities: scopes)
     }
 
     static var available: Bool { SecureEnclave.isAvailable }
