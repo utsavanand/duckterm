@@ -364,6 +364,13 @@ def test_a_workspace_sees_its_own_and_its_subfolders_flows_and_runs(home: Path) 
     assert [r["id"] for r in runs.list_runs() if api.in_workspace(r, "Team")] == ["r1"]
 
 
+def test_a_test_command_is_kept_and_one_that_cannot_be_split_is_refused(home: Path) -> None:
+    entry = store.create(_body(test_command=" pytest -q tests/unit "))
+    assert entry["test_command"] == "pytest -q tests/unit"
+    with pytest.raises(ValueError, match="unclosed quote"):
+        store.create(_body(test_command="pytest -k 'broken"))
+
+
 def test_moving_to_another_issue_repository_and_back_starts_nothing_again(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
