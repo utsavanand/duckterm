@@ -80,6 +80,7 @@ DEVELOPMENT = frozenset(
         "support",
         "ask_intents",
         "idle_stopping",
+        "review_v2",
     }
 )
 
