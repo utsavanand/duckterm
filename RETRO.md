@@ -1,3 +1,20 @@
+## 2026-11-29 — Task handoff should follow the shared root
+
+Task assignment checked both the permitted shared root and the task's original
+folder, blocking sibling teams that could already collaborate. Keep the root
+boundary, move ordinary tasks to the recipient's folder, and append attribution
+without losing existing notes. Test recipient discovery and repeated handoffs,
+not just the owner field. Signed approval tasks must remain non-transferable:
+ordinary reassignment cannot turn an approval for one recipient into another's.
+
+## 2026-11-28 — Task discovery must survive a folder move
+
+The default task list used the current folder, hiding earlier tasks owned by the
+same session after a move. Reuse handoff's owned, unfinished, current-root query
+for the default list; preserve explicit folder views. Test real rows across a
+move, including peers, completed tasks, and old grants outside the current root.
+Keep the handoff's row and text bounds when sharing its selection logic.
+
 ## 2026-11-27 — Parallel reviewers raced for one diff file
 
 The first real run of the review stage (kaho-reports#8) failed after three
