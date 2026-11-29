@@ -1,3 +1,12 @@
+## 2026-11-29 — Trigger a timeout at the phase the test exercises
+
+The OpenCode recovery test gave creation, selection, submission, and observation
+100 ms in total, then assumed the timeout happened during prompt observation.
+Busy CI could correctly time out during selection instead. Drive the real
+asyncio deadline to expiry after a missing prompt read, then reopen the journal
+and verify recovery without a second prompt write. Cover startup slower than
+the old deadline. Increasing a guessed sleep would hide the race, not fix it.
+
 ## 2026-11-29 — Probe the cache with the real reader
 
 #566's tests replaced the whole reader with a stub, so they never saw what a
