@@ -165,6 +165,50 @@ final class DuckyAccountTests: XCTestCase {
         XCTAssertEqual(texts(DuckyPairingView(signIn: .signedIn("Apple ID"), apple: true, icon: nil)).first, "Signed in with Apple")
     }
 
+    @MainActor func testPairWindowSaysWhenUnfinishedRequestsPausedAccountPairing() throws {
+        let invitation = DuckyPairingInvitation(link: "ducky://pair?invite=PREVIEW_ONLY", expiresAt: 1100)
+        func texts(_ view: NSView) -> [String] { view.subviews.compactMap { ($0 as? NSTextField)?.stringValue } }
+        // The watcher frame carries the time; the account status keeps it.
+        XCTAssertEqual(try DuckyPairingEvent.decode(JSONSerialization.data(withJSONObject: [
+            "version": 1, "state": "claims", "login": "octo", "devices": [], "paused_until": 1_800_086_400,
+        ])), .claims(login: "octo", devices: [], pausedUntil: 1_800_086_400))
+        let watcher = DuckyAccountWatcher(makeTransport: { FakeAccountTransport() })
+        watcher.receive(.claims(login: "octo", devices: [], pausedUntil: 1_800_086_400))
+        XCTAssertEqual(watcher.status, .signedIn("octo", pausedUntil: 1_800_086_400))
+
+        // A pause runs up to a day, so the time says which day.
+        let evening = Date(timeIntervalSince1970: 1_800_000_000)
+        let later = Int(evening.timeIntervalSince1970) + 3600, nextDay = Int(evening.timeIntervalSince1970) + 86400
+        let clock = { (time: Int) in Date(timeIntervalSince1970: TimeInterval(time)).formatted(date: .omitted, time: .shortened) }
+        XCTAssertEqual(DuckyAccount.resumes(later, now: evening), Calendar.current.isDate(Date(timeIntervalSince1970: TimeInterval(later)), inSameDayAs: evening) ? clock(later) : "tomorrow at " + clock(later))
+        XCTAssertEqual(DuckyAccount.resumes(nextDay, now: evening), "tomorrow at " + clock(nextDay))
+        let paused = DuckyPairingView(state: .invitation(.init(link: invitation.link, expiresAt: Int(evening.timeIntervalSince1970) + 100)),
+                                      account: .signedIn("octo", pausedUntil: nextDay - 1800), icon: nil, now: evening)
+        XCTAssertTrue(texts(paused).contains { $0.hasPrefix("Account pairing is paused until") && $0.contains("in the last day") })
+        let normal = DuckyPairingView(state: .invitation(invitation), account: .signedIn("octo"), icon: nil, now: now)
+        XCTAssertFalse(texts(normal).contains { $0.contains("paused") })
+        XCTAssertGreaterThan(paused.frame.height, normal.frame.height)
+
+        // DUCKY_PREVIEW_DIR=<dir> writes both views in light and dark for review.
+        if let directory = ProcessInfo.processInfo.environment["DUCKY_PREVIEW_DIR"] {
+            for (name, view) in [("paused", paused), ("normal", normal)] {
+                for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                    view.appearance = NSAppearance(named: appearance)
+                    let backing = NSView(frame: view.frame)
+                    backing.wantsLayer = true
+                    backing.layer?.backgroundColor = (look == "dark" ? NSColor(white: 0.12, alpha: 1) : NSColor.white).cgColor
+                    backing.appearance = view.appearance
+                    backing.addSubview(view)
+                    let bitmap = try XCTUnwrap(backing.bitmapImageRepForCachingDisplay(in: backing.bounds))
+                    backing.cacheDisplay(in: backing.bounds, to: bitmap)
+                    try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                        .write(to: URL(fileURLWithPath: directory).appendingPathComponent("pair-\(name)-\(look).png"))
+                    view.removeFromSuperview()
+                }
+            }
+        }
+    }
+
     @MainActor func testWatcherReportsTheAccountAndForgetsItWhenTheProcessFails() {
         var transports: [FakeAccountTransport] = []
         let watcher = DuckyAccountWatcher(makeTransport: { let next = FakeAccountTransport(); transports.append(next); return next })
