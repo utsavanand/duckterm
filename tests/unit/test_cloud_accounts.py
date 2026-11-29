@@ -223,6 +223,20 @@ def test_removing_a_device_or_the_account_signs_out_everywhere_it_should(cloud):
         assert service.store.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
 
 
+def test_expired_phone_cannot_delete_account_and_401_does_not_mean_deleted(cloud):
+    service, github = cloud
+    mac = mac_session(service, github)
+    register(service, mac)
+    phone = phone_session(service, github)
+    service.store.db.execute(
+        "UPDATE devices SET last_seen_at = 0 WHERE id = ?", (phone["device_id"],)
+    )
+    assert call(service, "DELETE", "/v1/account", token=phone["session_token"])[0] == 401
+    assert service.store.login(phone["account_id"]) == "octo"
+    assert call(service, "GET", "/v1/me", token=mac["session_token"])[0] == 200
+    assert service.store.db.execute("SELECT COUNT(*) FROM macs").fetchone()[0] == 1
+
+
 def test_sign_in_attempts_are_rate_limited_per_address(cloud):
     service, _ = cloud
     for _ in range(SIGN_INS_PER_MINUTE):

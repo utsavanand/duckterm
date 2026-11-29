@@ -1,3 +1,31 @@
+## 2026-11-29 — A login label isn't an identity, and a 401 isn't a deletion
+
+My fix for QA's LOWs on #593 compared the paired Mac's login with the deleted
+account's, and still forgot the Mac on an expired session. QA showed both wrong:
+every Apple account's login is "Apple ID", so deleting account B forgot a Mac paired
+through A, and DELETE answers 401 while the account and its Mac remain. Deletion now
+asks the account's own Mac list (host ID and certificate) before deleting, keeps the
+pairing when that's unknown, and treats a 401 as "sign in again", not success.
+Lesson: decide ownership by an identifier the service issued, never a display label,
+and an error only proves what it says.
+
+## 2026-11-29 — Ducky's layers all passed; the joined run found three bugs
+
+Ducky's account stack had 600-odd passing checks across the account service,
+relay, Mac and iPhone, and QA still withheld a pass: nothing ran the real
+iPhone app against the real service, Mac and relay together. The first joined
+run (scripts/ducky_journey.sh, fakes only for GitHub, Apple and Touch ID) failed
+three ways. iOS's App Transport Security refused the pinned TLS to the Mac
+inside the relay, because the relay name `<host>.ducky.invalid` is not a local
+name and the Mac's certificate names its LAN address; the relay TLS tests run
+under macOS SwiftPM, which has no ATS, so remote access would have failed on
+every iPhone off the LAN. A Mac rechecked for a sign-in only every 30 s, so a
+phone that signed in right after it could not reach it. And deleting the
+account left the phone paired, showing the Mac's last agents and reconnecting
+for good. Lesson: a passing test of each layer says nothing about platform
+policy between them; run the shipped app against the real services before
+calling a cross-device feature done.
+
 ## 2026-11-29 — Probe the cache with the real reader
 
 #566's tests replaced the whole reader with a stub, so they never saw what a
