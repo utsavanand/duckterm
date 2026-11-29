@@ -188,7 +188,7 @@ public final class SessionModel: ObservableObject {
             guard mine == pairingAttempt else { candidate.close(); return }
             // Once this phone has revealed its nonce, only the Mac's original answer may make a
             // code: a service that saw the reveal could otherwise grind a new Mac nonce offline.
-            if let saved = paired.macNonce, status.macNonce != saved { throw DuckyError.invalidResponse }
+            if let saved = paired.macNonce, status.macNonce != saved { throw DuckyError.macNonceChanged }
             // The Mac's nonce makes the code; an allowed phone (a retry) may not get one again.
             let saved = status.macNonce.map { paired.with(macNonce: $0) } ?? paired
             try credentials.save(saved)
