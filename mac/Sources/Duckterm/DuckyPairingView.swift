@@ -58,6 +58,7 @@ final class DuckyPairingView: NSView {
             switch code {
             case "pairing_busy": body = "Another pairing is already open for this workspace."
             case "approval_unavailable": body = "Couldn’t confirm approval. Try pairing again."
+            case "touch_id_required": body = "Allowing a phone from your account needs Touch ID on this Mac. Ask again from Ducky on your iPhone."
             default: body = "Couldn’t connect to DuckTerm. Try again."
             }
             buttons = [("Try again", .restart, true), ("Close", .done, false)]

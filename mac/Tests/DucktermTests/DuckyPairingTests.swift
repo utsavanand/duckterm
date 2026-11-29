@@ -442,8 +442,8 @@ final class DuckyPairingTests: XCTestCase {
     var cancelled = false
     var scopes: [[String]?] = []
     func start() async throws {}
-    func send(action: String, deviceID: String?, capabilities: [String]?) throws {
-        commands.append("\(action):\(deviceID ?? "")"); scopes.append(capabilities)
+    func send(action: String, deviceID: String?, capabilities: [String]?, signature: String?) throws {
+        commands.append("\(action):\(deviceID ?? "")" + (signature.map { ":signed:" + $0 } ?? "")); scopes.append(capabilities)
     }
     func cancel() { cancelled = true }
 }

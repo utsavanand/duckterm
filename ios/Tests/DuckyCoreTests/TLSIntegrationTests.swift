@@ -228,11 +228,16 @@ final class TLSIntegrationTests: XCTestCase {
 
         // A second phone on the account pairs from afar: its send finds the LAN refused
         // before any byte left, goes through the relay once, and waits for the owner.
-        let second = PairedHost(invitation: invitation, token: try DuckyClient.newCredential())
+        let mac = AccountMac(id: "mac", name: "Studio Mac", lastSeenAt: 0, hostID: invitation.hostID,
+                             certificateSHA256: invitation.certificateSHA256, tlsName: invitation.tlsName, url: invitation.url)
+        let second = PairedHost(mac: mac, token: try DuckyClient.newCredential(), login: "octo", phoneNonce: try AccountPairing.newNonce())
         let newcomer = try DuckyClient(host: second, resolver: { _ in [] }, relay: route)
         defer { newcomer.close() }
         let pending = try await newcomer.claimAccount(ticket: ticket)
         XCTAssertEqual(pending.status, "pending")
+        // After commit and reveal, the Mac's window and this phone show the same four digits.
+        let shown = try XCTUnwrap(second.with(macNonce: try XCTUnwrap(pending.macNonce)).matchingCode)
+        XCTAssertEqual(try fixture.command("code \(pending.id)"), shown)
         do { _ = try await newcomer.snapshot(cursor: nil); XCTFail("Unapproved device read status") }
         catch DuckyError.unavailable(let code) { XCTAssertEqual(code, 403) }
 
