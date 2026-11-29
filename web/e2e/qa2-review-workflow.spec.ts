@@ -10,7 +10,7 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-c", "user.email=qa@duckterm.local", "-c", "user.name=QA", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim();
 }
 
-test("QA review workflow preserves removed-line notes and handles a GitHub refusal", async ({ page }) => {
+test("QA review workflow preserves removed-line notes and handles a GitHub refusal", async ({ page }, testInfo) => {
   test.setTimeout(60000);
   await page.emulateMedia({ colorScheme: "dark" });
   const root = realpathSync(mkdtempSync(join(tmpdir(), "duckterm-rv2-chat-")));
@@ -86,7 +86,7 @@ test("QA review workflow preserves removed-line notes and handles a GitHub refus
     await expect(page.getByText("Changes requested on GitHub with 1 line comment.")).toBeVisible();
     expect(reviews).toHaveLength(2);
     expect(reviews[1]).toMatchObject({ event: "REQUEST_CHANGES", notes: [{ path: "README.md", from: 1, to: 1, side: "LEFT", text: "Retain the original contract" }] });
-    await page.screenshot({ path: "/private/tmp/qa2-batch-20261129/588-review-flow.png" });
+    await page.screenshot({ path: testInfo.outputPath("review-flow.png") });
   } finally {
     if (key) { await apiPost(`/sessions/${key}/stop`); await apiDelete(`/sessions/${key}`); }
     await apiDelete(`/folders/${encodeURIComponent(folder)}`);
