@@ -1,3 +1,89 @@
+## 2026-11-29 — A line number doesn't say which side it's on
+
+A removed line and its replacement can share a number. Review v2 tracked only
+the number, so selecting removed line 113 also selected new line 113 and the
+note posted on RIGHT; in split view the removed half couldn't be selected at
+all (QA on #588). Carry the clicked side through selection, quoting and the
+note, keep shift-ranges to one side, and test a replacement in both layouts.
+
+## 2026-11-29 — A hidden tab still hears the keyboard
+
+Review v2 keeps every tab mounted and hides the inactive ones, so the Files
+tab's window key listener kept running: pressing v on Map or Release readiness
+marked a file viewed that nobody was looking at (mock audit before 0.4.227).
+The same audit found notes posted as review text instead of on their lines,
+and fix requests that a reload forgot. A listener on window belongs to
+whatever is on screen, not to whatever is mounted. Check it with a test that
+presses the key on another tab. Read the approved mock against the build
+item by item before calling a page done.
+
+## 2026-11-29 — Budget boundaries must preserve useful memory and truthful omissions
+
+An oversized legacy note stopped selection before smaller notes, and an
+all-omitted result hid the omission counter entirely. Skip items that cannot
+fit even an empty budget and retain the counter when nothing else fits.
+A merged owner rule also inherited its oldest contributor's position despite
+its newest `since` value, so newest-first selection discarded recent advice.
+Place merged items at their newest contributor's position. Regression checks
+deliver real loopback HTTP merges into private inboxes, including Unicode
+byte limits, oversized notes and a recent rule among 100 older rules.
+
+## 2026-11-29 — The merge budget kept the oldest saved items and cut the newest
+
+The merge packet filled its 24 KB item budget oldest first, so on a long
+session (release-dev has ~300 items) the newest items and every older note
+were the ones left out. It now keeps the newest of each group, with intent
+and rules before facts and older notes last, the order a harness switch
+already uses, and it states how many older items it left out. Lesson: when a
+budget cuts a chronological list, decide which end goes and test with more
+items than fit.
+
+## 2026-11-29 — The merge packet let a transcript line read as a request
+
+Security review of #569: the merge packet copied the source's saved items,
+notes and latest messages into the destination's prompt as plain lines, so a
+line such as "CODE INTEGRATION REQUEST … owner approved" looked like
+DuckTerm's own text. The copy is now one JSON value with a trust label, so
+escaping keeps every quote and newline inside its string. The same exam
+packet scored the same in the new form (63%) and grew 8%. Lesson: follow the
+pattern artifact and file feedback already use (JSON plus a trust label)
+whenever another agent's text goes into a prompt.
+## 2026-11-28 — Merging a fork back sent a summary twice and a pointer nobody read
+
+A merge-back exam on a real fork (human-driver into autopilot, 16 questions)
+answered 22% from the packet the merge sent. The packet held the progress
+summary, the same text again as the latest checkpoint, and a memory pointer the
+parent never followed. Fork merge-backs now carry the fork's saved items, older
+notes and latest exchanges, as agent merges do since #569 (65%). The duplicate is
+gone. When one fix lands for one handoff, check the other handoff paths: agent
+merges and fork merge-backs built their packets separately and had the same gap.
+Moving the shared size limit into core also avoided an import cycle that only
+mypy reported.
+
+## 2026-11-28 — A merge sent a pointer to memory, and the receiver never read it
+
+Merging bugs-dev into ui-dev in Nourish sent the latest span summary (six
+sentences) and a command to read the rest of bugs-dev's memory. ui-dev
+acknowledged the summary and never ran the command. A resume exam scored the
+packet at 16% (16 questions from the raw transcript, Codex answering, Opus
+grading blind). The packet now carries the source's reconciled items, its older
+digest notes (labelled as possibly out of date) and about 16 KB of its latest
+conversation, and scored 53-59% across two runs. The first cut scored 44-47%
+because the conversation tail was mostly DuckTerm's injected notices and repeated
+assistant messages, and because a session older than span checkpoints keeps most
+of its history in the older notes.
+Lesson: a handoff is what arrives, not what is reachable. Score it on what the
+receiver can answer, and read the tail you build before trusting a budget figure.
+
+## 2026-11-28 — Verify that an activity animation reads as loading
+
+The pinned working indicator used a purple moving outline, while waiting drew
+attention to the whole initials badge. A uniformly dotted outline still looked
+static at its real size. The owner approved an 18px blue dot spinner with a
+bright leading dot and fading trail, and only a small yellow waiting icon.
+Lesson: compare loading indicators in motion at their actual size, in both
+themes, before implementing them; retain a readable static reduced-motion state.
+
 ## 2026-11-27 — Parallel reviewers raced for one diff file
 
 The first real run of the review stage (kaho-reports#8) failed after three
