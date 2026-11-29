@@ -28,7 +28,7 @@ def test_followup_separates_paste_and_enter_and_reports_failure(monkeypatch, fai
         server = SimpleNamespace(orchestrator=SimpleNamespace(get=lambda _: supervisor))
         monkeypatch.setattr("duckterm.server._write_json", respond)
         monkeypatch.setattr(Server, "_SUBMIT_GAP_S", 0.02)
-        await Server._input(
+        await Server._input_locked(
             server,
             None,
             "test-followup",
@@ -72,7 +72,7 @@ def test_compact_requires_idle_before_paste_and_enter(monkeypatch, state, during
         )
         monkeypatch.setattr("duckterm.server._write_json", respond)
         monkeypatch.setattr(Server, "_SUBMIT_GAP_S", 0)
-        await Server._input(
+        await Server._input_locked(
             server, None, "compact-test", json.dumps({"text": "/compact", "submit": True}).encode()
         )
         paste = b"\x1b[200~/compact\x1b[201~"
