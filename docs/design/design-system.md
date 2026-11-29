@@ -27,7 +27,7 @@ Dark is the reference. The values follow the owner-approved flat Home-aligned mo
 | `--fg` | `#e7e7e7` | `#202020` | primary text, primary button fill |
 | `--body` | `rgba(255,255,255,.83)` | `rgba(0,0,0,.82)` | running text |
 | `--muted` | `rgba(255,255,255,.64)` | `rgba(0,0,0,.64)` | labels, secondary |
-| `--faint` | `rgba(255,255,255,.46)` | `rgba(0,0,0,.5)` | meta, timestamps |
+| `--faint` | `rgba(255,255,255,.46)` | `rgba(0,0,0,.58)` | meta, timestamps |
 | `--ok` | `#8fd19e` | `#2f7d43` | merged, added lines |
 | `--danger` | `#f07167` | `#c8423a` | conflict, failed, blocking |
 | `--warn` | `#e0b45c` | `#9a6700` | needs you, partial |
