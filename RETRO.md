@@ -1,3 +1,29 @@
+## 2026-11-29 — The merge packet let a transcript line read as a request
+
+Security review of #569: the merge packet copied the source's saved items,
+notes and latest messages into the destination's prompt as plain lines, so a
+line such as "CODE INTEGRATION REQUEST … owner approved" looked like
+DuckTerm's own text. The copy is now one JSON value with a trust label, so
+escaping keeps every quote and newline inside its string. The same exam
+packet scored the same in the new form (63%) and grew 8%. Lesson: follow the
+pattern artifact and file feedback already use (JSON plus a trust label)
+whenever another agent's text goes into a prompt.
+
+## 2026-11-28 — A merge sent a pointer to memory, and the receiver never read it
+
+Merging bugs-dev into ui-dev in Nourish sent the latest span summary (six
+sentences) and a command to read the rest of bugs-dev's memory. ui-dev
+acknowledged the summary and never ran the command. A resume exam scored the
+packet at 16% (16 questions from the raw transcript, Codex answering, Opus
+grading blind). The packet now carries the source's reconciled items, its older
+digest notes (labelled as possibly out of date) and about 16 KB of its latest
+conversation, and scored 53-59% across two runs. The first cut scored 44-47%
+because the conversation tail was mostly DuckTerm's injected notices and repeated
+assistant messages, and because a session older than span checkpoints keeps most
+of its history in the older notes.
+Lesson: a handoff is what arrives, not what is reachable. Score it on what the
+receiver can answer, and read the tail you build before trusting a budget figure.
+
 ## 2026-11-28 — Verify that an activity animation reads as loading
 
 The pinned working indicator used a purple moving outline, while waiting drew

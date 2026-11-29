@@ -473,6 +473,7 @@ class SessionAPI:
         merged_from: object = None,
         question: bool = False,
         assignment: Callable[[str], None] | None = None,
+        max_bytes: int = 16384,
     ) -> str:
         """One owner notice to one session, the same record a folder broadcast
         queues, keyed like a broadcast copy when request_key is given. Returns
@@ -480,8 +481,9 @@ class SessionAPI:
         broadcast: the same pin, Oracle reminder, status and cancel
         (GET/DELETE /broadcasts/:request_key). Fork merge-back delivers its
         summary this way. question=True (folder chat) asks for an answer
-        instead, under request_key as given."""
-        message = _text(text, "text", 16384)
+        instead, under request_key as given. An agent merge carries the
+        source's saved memory, so it passes a larger max_bytes."""
+        message = _text(text, "text", max_bytes)
         row = self.conn.execute(
             "SELECT s.grp, m.root FROM sessions s "
             "LEFT JOIN session_api_members m ON m.session_key = s.session_key "
