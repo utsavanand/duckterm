@@ -29,6 +29,86 @@ minute later paid it all again (owner: "once a pr loads once it should not have
 to load again"). Reads now run once per repository, and an old copy is served
 at once while a thread refreshes it.
 
+## 2026-11-29 — Close the class at the page, not the route at the parser
+
+Model text reached the page through mermaid, which puts a diagram into the
+live DOM to measure it, so a fetch had happened before any SVG check ran. The
+source check then missed a route in every review round: init directives and
+HTML labels (#509), styling after a space or "}" (#590), a sequence actor icon
+(#590 again). The dashboard sent only frame-ancestors, so each miss was a live
+leak. A Content-Security-Policy with no remote image, style, font, media or
+connect source closes the class whatever the parser does; the source check
+stays, so diagrams fail as readable text rather than as blocked loads. The
+browser suite now fails on any violation it didn't aim at a .invalid host, so
+the policy can't quietly break a feature.
+
+## 2026-11-29 — Budget boundaries must preserve useful memory and truthful omissions
+
+An oversized legacy note stopped selection before smaller notes, and an
+all-omitted result hid the omission counter entirely. Skip items that cannot
+fit even an empty budget and retain the counter when nothing else fits.
+A merged owner rule also inherited its oldest contributor's position despite
+its newest `since` value, so newest-first selection discarded recent advice.
+Place merged items at their newest contributor's position. Regression checks
+deliver real loopback HTTP merges into private inboxes, including Unicode
+byte limits, oversized notes and a recent rule among 100 older rules.
+
+## 2026-11-29 — The merge budget kept the oldest saved items and cut the newest
+
+The merge packet filled its 24 KB item budget oldest first, so on a long
+session (release-dev has ~300 items) the newest items and every older note
+were the ones left out. It now keeps the newest of each group, with intent
+and rules before facts and older notes last, the order a harness switch
+already uses, and it states how many older items it left out. Lesson: when a
+budget cuts a chronological list, decide which end goes and test with more
+items than fit.
+
+## 2026-11-29 — The merge packet let a transcript line read as a request
+
+Security review of #569: the merge packet copied the source's saved items,
+notes and latest messages into the destination's prompt as plain lines, so a
+line such as "CODE INTEGRATION REQUEST … owner approved" looked like
+DuckTerm's own text. The copy is now one JSON value with a trust label, so
+escaping keeps every quote and newline inside its string. The same exam
+packet scored the same in the new form (63%) and grew 8%. Lesson: follow the
+pattern artifact and file feedback already use (JSON plus a trust label)
+whenever another agent's text goes into a prompt.
+## 2026-11-28 — Merging a fork back sent a summary twice and a pointer nobody read
+
+A merge-back exam on a real fork (human-driver into autopilot, 16 questions)
+answered 22% from the packet the merge sent. The packet held the progress
+summary, the same text again as the latest checkpoint, and a memory pointer the
+parent never followed. Fork merge-backs now carry the fork's saved items, older
+notes and latest exchanges, as agent merges do since #569 (65%). The duplicate is
+gone. When one fix lands for one handoff, check the other handoff paths: agent
+merges and fork merge-backs built their packets separately and had the same gap.
+Moving the shared size limit into core also avoided an import cycle that only
+mypy reported.
+
+## 2026-11-28 — A merge sent a pointer to memory, and the receiver never read it
+
+Merging bugs-dev into ui-dev in Nourish sent the latest span summary (six
+sentences) and a command to read the rest of bugs-dev's memory. ui-dev
+acknowledged the summary and never ran the command. A resume exam scored the
+packet at 16% (16 questions from the raw transcript, Codex answering, Opus
+grading blind). The packet now carries the source's reconciled items, its older
+digest notes (labelled as possibly out of date) and about 16 KB of its latest
+conversation, and scored 53-59% across two runs. The first cut scored 44-47%
+because the conversation tail was mostly DuckTerm's injected notices and repeated
+assistant messages, and because a session older than span checkpoints keeps most
+of its history in the older notes.
+Lesson: a handoff is what arrives, not what is reachable. Score it on what the
+receiver can answer, and read the tail you build before trusting a budget figure.
+
+## 2026-11-28 — Verify that an activity animation reads as loading
+
+The pinned working indicator used a purple moving outline, while waiting drew
+attention to the whole initials badge. A uniformly dotted outline still looked
+static at its real size. The owner approved an 18px blue dot spinner with a
+bright leading dot and fading trail, and only a small yellow waiting icon.
+Lesson: compare loading indicators in motion at their actual size, in both
+themes, before implementing them; retain a readable static reduced-motion state.
+
 ## 2026-11-27 — Parallel reviewers raced for one diff file
 
 The first real run of the review stage (kaho-reports#8) failed after three
@@ -85,6 +165,14 @@ through (security MEDIUM on #509). Decide on the input before anything renders
 it: diagrams with HTML, entity codes, node images or click links stay as
 source, and the rendered SVG passes an element allowlist parsed as XML.
 
+## 2026-11-28 — A schema check on keys isn't a type check
+
+Review cards check model replies only for their top-level keys, so a design
+reply with "boxes" as an object or a change's "files" as a number got past
+the check and raised a TypeError in finish_design (security LOW on #556).
+Anything that reads model JSON past the checked keys must treat a wrong shape
+as a failed reply. finish() errors now omit the card with a reason.
+
 ## 2026-11-28 — Newer isn't yours
 
 The readiness fix let a passing gate log stand in for CI. The log at
@@ -111,6 +199,15 @@ diagram's <style>. A real browser run of the old code made requests through
 both. Model text now keeps only the tags markdown produces, and review
 diagrams refuse styling directives before rendering and any non-# url() or
 outside href after.
+
+## 2026-11-27 — The approved preview is the scope
+
+The owner approved a five-tab review preview. #503 shipped the shell with
+Changes as a placeholder and Map and History without their diagrams, noted
+as "follow-ups", and the owner found out by opening the preview again. A
+preview the owner says yes to is the build list: every board in it ships, or
+the owner is asked before one is split out, and every status report names
+what of it is not built.
 
 ## 2026-11-26 — Shown isn't counted
 
