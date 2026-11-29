@@ -1,5 +1,8 @@
 ## 2026-11-29 — A hidden tab still hears the keyboard
 
+## 2026-11-29 — Preserve diff side in line-note selections
+A removed line and its replacement can have the same number. Tracking only the number selected both rows and posted deleted-line notes on RIGHT. Carry the clicked side through selection and note submission; constrain shift-ranges to one side, and test replacements in unified and split layouts.
+
 Review v2 keeps every tab mounted and hides the inactive ones, so the Files
 tab's window key listener kept running: pressing v on Map or Release readiness
 marked a file viewed that nobody was looking at (mock audit before 0.4.227).

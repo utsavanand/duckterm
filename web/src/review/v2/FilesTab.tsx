@@ -14,7 +14,8 @@ export interface FileFilter { label: string; files: string[] }
 type Layout = "unified" | "split";
 // A selected range of lines in one hunk; numbers are the new-file lines, or
 // the old-file lines for removed lines.
-interface Selection { path: string; hunk: number; from: number; to: number; anchor: number }
+type Side = "LEFT" | "RIGHT";
+interface Selection { path: string; hunk: number; side: Side; from: number; to: number; anchor: number }
 interface Answer { q: string; a: string; citations: { path: string; line: number }[] }
 
 function rowNumber(kind: string, oldNumber: number | null, newNumber: number | null): number {
@@ -181,10 +182,10 @@ function FileDiff({ file, header, layout, focusLine, onNote, onOpenFile }: { fil
     if (!focusLine) return;
     root.current?.querySelector<HTMLElement>(`[data-line="${focusLine}"]`)?.scrollIntoView({ block: "center" });
   }, [focusLine]);
-  function pick(hunk: number, line: number, extend: boolean) {
-    setSel(previous => extend && previous && previous.hunk === hunk
+  function pick(hunk: number, line: number, side: Side, extend: boolean) {
+    setSel(previous => extend && previous && previous.hunk === hunk && previous.side === side
       ? { ...previous, from: Math.min(previous.anchor, line), to: Math.max(previous.anchor, line) }
-      : { path: file.path, hunk, from: line, to: line, anchor: line });
+      : { path: file.path, hunk, side, from: line, to: line, anchor: line });
   }
   if (file.binary) return <p className="rv2-empty">Binary file; nothing to show inline.</p>;
   return <div className="rv2-diff" ref={root}>
@@ -197,27 +198,27 @@ function FileDiff({ file, header, layout, focusLine, onNote, onOpenFile }: { fil
 
 function HunkTable({ hunk, index, language, layout, sel, onPick, ask }: {
   hunk: DiffHunk; index: number; language: string | null; layout: Layout; sel: Selection | null;
-  onPick: (hunk: number, line: number, extend: boolean) => void; ask: React.ReactNode;
+  onPick: (hunk: number, line: number, side: Side, extend: boolean) => void; ask: React.ReactNode;
 }) {
   const mine = !!sel && sel.hunk === index;
-  const inSel = (line: number | null) => mine && line !== null && line >= sel!.from && line <= sel!.to;
+  const inSel = (line: number | null, side: Side) => mine && sel!.side === side && line !== null && line >= sel!.from && line <= sel!.to;
   // shown: the number printed; line: the number a click selects, or null when
   // this column is not the line's own (an old number beside an added line).
-  const num = (shown: number | null, line: number | null) => shown === null ? <td className="n" /> : line === null ? <td className="n">{shown}</td> :
-    <td className="n" data-line={line}><button tabIndex={-1} onClick={event => onPick(index, line, event.shiftKey)} aria-label={`Line ${line}`}>{shown}</button></td>;
+  const num = (shown: number | null, line: number | null, side: Side) => shown === null ? <td className="n" /> : line === null ? <td className="n">{shown}</td> :
+    <td className="n" data-line={line}><button tabIndex={-1} onClick={event => onPick(index, line, side, event.shiftKey)} aria-label={`Line ${line}`}>{shown}</button></td>;
   const askRow = (key: string) => <tr key={key} className="rv2-askrow"><td colSpan={4}>{ask}</td></tr>;
   const head = <div className="rv2-hh">@@ -{hunk.old_start},{hunk.old_lines} +{hunk.new_start},{hunk.new_lines} @@ {hunk.header}</div>;
   if (layout === "unified") {
     const rows = unifiedRows(hunk);
     const lines = rows.map(row => row.kind === "\\" ? null : rowNumber(row.kind, row.oldNumber, row.newNumber));
-    const after = ask ? lines.reduce<number>((at, line, i) => inSel(line) ? i : at, -1) : -1;
+    const after = ask ? lines.reduce<number>((at, line, i) => inSel(line, rows[i].kind === "-" ? "LEFT" : "RIGHT") ? i : at, -1) : -1;
     return <div className="rv2-hunk">{head}
       <table className="rv2-table"><colgroup><col className="cn" /><col className="cn" /><col className="cs" /><col /></colgroup><tbody>
         {rows.flatMap((row, i) => {
           const kind = row.kind === "+" ? "add" : row.kind === "-" ? "del" : "";
           const line = lines[i];
-          const out = [<tr key={i} className={`${kind}${inSel(line) ? " sel" : ""}`}>
-            {num(row.oldNumber, row.kind === "-" ? row.oldNumber : null)}{num(row.newNumber, row.kind === "-" ? null : row.newNumber)}
+          const out = [<tr key={i} className={`${kind}${inSel(line, row.kind === "-" ? "LEFT" : "RIGHT") ? " sel" : ""}`}>
+            {num(row.oldNumber, row.kind === "-" ? row.oldNumber : null, "LEFT")}{num(row.newNumber, row.kind === "-" ? null : row.newNumber, "RIGHT")}
             <td className="s">{row.kind === "\\" ? "" : row.kind.trim()}</td>
             <td className="c">{row.kind === "\\" ? <code>{row.text.trim()}</code> : <Code text={row.text} language={language} />}</td>
           </tr>];
@@ -228,16 +229,16 @@ function HunkTable({ hunk, index, language, layout, sel, onPick, ask }: {
     </div>;
   }
   const rows = splitRows(hunk);
-  const pickOf = (i: number) => rows[i].right?.number ?? (rows[i].left?.kind === "-" ? rows[i].left!.number : null);
-  const after = ask ? rows.reduce<number>((at, _, i) => inSel(pickOf(i)) ? i : at, -1) : -1;
+  const selectedRow = (i: number) => inSel(rows[i].left?.kind === "-" ? rows[i].left!.number : null, "LEFT") || inSel(rows[i].right?.number ?? null, "RIGHT");
+  const after = ask ? rows.reduce<number>((at, _, i) => selectedRow(i) ? i : at, -1) : -1;
   return <div className="rv2-hunk">{head}
     <table className="rv2-table split"><colgroup><col className="cn" /><col /><col className="cn" /><col /></colgroup><tbody>
       {rows.flatMap((row, i) => {
         const { left, right } = row;
-        const out = [<tr key={i} className={inSel(pickOf(i)) ? "sel" : ""}>
-          {left ? num(left.number, left.kind === "-" && !right ? left.number : null) : <td className="n empty" />}
+        const out = [<tr key={i} className={selectedRow(i) ? "sel" : ""}>
+          {left ? num(left.number, left.kind === "-" ? left.number : null, "LEFT") : <td className="n empty" />}
           <td className={`c ${left ? (left.kind === "-" ? "del" : "") : "empty"}`}>{left && <Code text={left.text} language={language} />}</td>
-          {right ? num(right.number, right.number) : <td className="n empty" />}
+          {right ? num(right.number, right.number, "RIGHT") : <td className="n empty" />}
           <td className={`c ${right ? (right.kind === "+" ? "add" : "") : "empty"}`}>{right && <Code text={right.text} language={language} />}</td>
         </tr>];
         if (i === after) out.push(askRow(`ask${i}`));
@@ -255,15 +256,15 @@ function AskBox({ file, hunk, sel, header, onClose, onNote, onOpenFile }: { file
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => { input.current?.focus({ preventScroll: true }); }, [sel.from, sel.to, mode]);
+  useEffect(() => { input.current?.focus({ preventScroll: true }); }, [sel.from, sel.to, sel.side, mode]);
   const label = sel.from === sel.to ? `line ${sel.from}` : `lines ${sel.from}–${sel.to}`;
   const picked = unifiedRows(hunk).filter(row => row.kind !== "\\").filter(row => {
     const line = rowNumber(row.kind, row.oldNumber, row.newNumber);
-    return line >= sel.from && line <= sel.to;
+    return (row.kind === "-" ? "LEFT" : "RIGHT") === sel.side && line >= sel.from && line <= sel.to;
   });
   const quoted = picked.map(row => `${row.kind === " " ? " " : row.kind}${row.text}`).join("\n");
   // Removed lines are numbered in the old file; GitHub calls that side LEFT.
-  const side = picked.length > 0 && picked.every(row => row.kind === "-") ? "LEFT" : "RIGHT";
+  const side = sel.side;
   async function submit() {
     const value = text.trim();
     if (mode === "note") {

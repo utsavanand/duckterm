@@ -68,7 +68,7 @@ it("lists files in folders and asks about the clicked line with that line quoted
   expect(await screen.findByText("Claude becomes a valid provider.")).toBeInTheDocument();
   const sent = vi.mocked(api.reviewAsk).mock.calls[0][2];
   expect(sent.question).toBe("What else must accept claude?");
-  expect(sent.hunk).toBe("shared/proto/auth.proto:113\n-  string provider = 2;  // gemini | openai\n+  string provider = 2;  // gemini | openai | claude");
+  expect(sent.hunk).toBe("shared/proto/auth.proto:113\n-  string provider = 2;  // gemini | openai");
 });
 
 it("collects line notes into the request-changes review", async () => {
