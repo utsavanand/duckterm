@@ -813,6 +813,51 @@ def test_slow_headers_lose_the_connection_on_every_route(app, monkeypatch):
     asyncio.run(run())
 
 
+def test_silent_tcp_holds_a_counted_slot_and_drops_before_any_tls_handshake(app, monkeypatch):
+    import duckterm.mobile.bridge as bridge_module
+
+    server, root = app
+    monkeypatch.setattr(bridge_module, "HEADER_SECONDS", 0.5)
+    monkeypatch.setattr(bridge_module, "CONNECTIONS_PER_PEER", 4)
+
+    async def closed_within(reader, seconds):
+        try:
+            return await asyncio.wait_for(reader.read(), seconds) == b""
+        except ConnectionError:
+            return True
+
+    async def run():
+        bridge, token, _, connect = await _started(server, root)
+        port = bridge.listener.sockets[0].getsockname()[1]
+        try:
+            # A real TLS client still gets its answer.
+            reader, writer = await connect()
+            writer.write(
+                f"GET /v2/snapshot HTTP/1.1\r\nAuthorization: Ducky {token}\r\n\r\n".encode()
+            )
+            assert (await reader.readline()).startswith(b"HTTP/1.1 200")
+            writer.close()
+            await asyncio.sleep(0.05)
+            # Plain TCP that never sends a ClientHello is counted before any handshake.
+            held = [await asyncio.open_connection("127.0.0.1", port) for _ in range(4)]
+            await asyncio.sleep(0.05)
+            assert bridge.peers["127.0.0.1"] == 4
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            assert await closed_within(reader, 0.2)
+            writer.close()
+            # And loses its slot when the header budget runs out.
+            for held_reader, _ in held:
+                assert await closed_within(held_reader, 1.5)
+            await asyncio.sleep(0.05)
+            assert not bridge.peers
+            for _, held_writer in held:
+                held_writer.close()
+        finally:
+            await bridge.close()
+
+    asyncio.run(run())
+
+
 def test_one_device_holds_at_most_two_event_waits(app, monkeypatch):
     import duckterm.mobile.bridge as bridge_module
 
@@ -851,9 +896,15 @@ def test_one_address_cannot_take_every_connection(app, monkeypatch):
         try:
             held = [await connect() for _ in range(2)]
             await asyncio.sleep(0.1)
-            reader, writer = await connect()
-            assert await asyncio.wait_for(reader.read(), 2) == b""
-            writer.close()
+            # Over the cap the socket closes before any TLS handshake, so the client
+            # sees the refusal as a reset during connect or an empty read after it.
+            try:
+                reader, writer = await connect()
+            except (ConnectionError, ssl.SSLError):
+                pass
+            else:
+                assert await asyncio.wait_for(reader.read(), 2) == b""
+                writer.close()
             for _, held_writer in held:
                 held_writer.close()
         finally:

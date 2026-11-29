@@ -17,6 +17,7 @@ import base64
 import concurrent.futures
 import contextlib
 import functools
+import ipaddress
 import json
 import re
 import secrets
@@ -55,6 +56,9 @@ CONNECTIONS = 512
 CONNECTIONS_PER_PEER = 16
 # Request line, headers and body; the GitHub calls in dispatch get the rest.
 HEADER_SECONDS = 5
+# Rate windows kept at once. A scan from many addresses is refused past this
+# rather than growing memory.
+RECENT_KEYS = 20000
 REQUEST_SECONDS = 40
 
 # A str payload is a page for the browser; everything else is JSON.
@@ -71,6 +75,20 @@ def _page(title: str, text: str) -> str:
         f'<title>{title}</title><body style="font:16px -apple-system,sans-serif;max-width:32em;'
         f'margin:4em auto;padding:0 1em"><h1 style="font-size:20px">{title}</h1><p>{text}</p>'
     )
+
+
+def client(address: str) -> str:
+    """One budget per IPv4 address, and per /64 for IPv6, where one host can
+    rotate through its whole /64."""
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if isinstance(parsed, ipaddress.IPv6Address):
+        if parsed.ipv4_mapped is not None:
+            return str(parsed.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{parsed}/64", strict=False))
+    return str(parsed)
 
 
 class Refused(Exception):
@@ -122,16 +140,19 @@ class AccountService:
 
     def limited(self, peer: str, bucket: str, limit: int) -> bool:
         now = time.monotonic()
+        if (peer, bucket) not in self.recent and len(self.recent) >= RECENT_KEYS:
+            for key in [
+                key for key, value in self.recent.items() if not value or value[-1] <= now - 60
+            ]:
+                del self.recent[key]
+            if len(self.recent) >= RECENT_KEYS:
+                return True
         window = self.recent[(peer, bucket)]
         while window and window[0] <= now - 60:
             window.popleft()
         if len(window) >= limit:
             return True
         window.append(now)
-        if len(self.recent) > 10000:
-            # Drop idle peers so a scan of many addresses can't grow memory without bound.
-            for key in [key for key, value in self.recent.items() if not value]:
-                del self.recent[key]
         return False
 
     async def dispatch(
@@ -430,12 +451,13 @@ class AccountService:
         tls: ssl.SSLContext | None = None,
     ) -> None:
         peer = writer.get_extra_info("peername")
-        address = peer[0] if peer else "-"
+        address = client(peer[0]) if peer else "-"
         # Counted when accepted, so connections that never finish their headers
-        # still spend the address's budget.
+        # still spend the address's budget, and so do ones over its own cap. A full
+        # server is checked first: it adds nothing to the rate table.
         if (
-            self.limited(address, "all", REQUESTS_PER_MINUTE)
-            or sum(self.open.values()) >= CONNECTIONS
+            sum(self.open.values()) >= CONNECTIONS
+            or self.limited(address, "all", REQUESTS_PER_MINUTE)
             or self.open[address] >= CONNECTIONS_PER_PEER
         ):
             writer.close()
