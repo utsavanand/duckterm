@@ -177,6 +177,7 @@ def add_parser(sub: Any) -> None:
     signin = commands.add_parser("signin", help=argparse.SUPPRESS)
     signin.add_argument("--name")
     signin.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+    signin.add_argument("--apple", action="store_true", help=argparse.SUPPRESS)
     commands.add_parser("signout", help=argparse.SUPPRESS)
     commands.add_parser("account", help=argparse.SUPPRESS)
     # The Mac app's account screens: phones waiting on this Mac, and one approval.
@@ -203,8 +204,18 @@ def account_command(directory: Path, args: argparse.Namespace) -> int:
     if args.ducky_command == "claim":
         return account_stream.claim_json(directory, args.device_id)
     if args.ducky_command == "signin" and args.json:
-        return account_stream.signin_json(directory, name)
-    if args.ducky_command == "signin":
+        return account_stream.signin_json(directory, name, apple=args.apple)
+    if args.ducky_command == "signin" and args.apple:
+        import webbrowser
+
+        def say(url: str) -> None:
+            print(f"Finish signing in with Apple in your browser: {url}")
+            webbrowser.open(url)
+
+        signed_in = account.sign_in_apple(directory, name, say=say)
+        print("Signed in with Apple. Phones on this account can now find this Mac.")
+        print("Each new phone still needs your approval here.")
+    elif args.ducky_command == "signin":
         signed_in = account.sign_in(directory, name)
         print(f"Signed in as {signed_in['login']}. Phones on this account can now find this Mac.")
         print("Each new phone still needs your approval here.")

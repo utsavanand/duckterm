@@ -17,13 +17,23 @@ from typing import Any
 SESSION_IDLE_SECONDS = 90 * 24 * 3600
 SIGN_IN_SECONDS = 300
 MAX_DEVICES = 50
+# Apple shares no name, so Apple accounts show this; a GitHub login can't contain a space.
+APPLE_LOGIN = "Apple ID"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY,
-    github_id INTEGER NOT NULL UNIQUE,
+    github_id INTEGER UNIQUE,
+    apple_sub TEXT UNIQUE,
     login TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    CHECK ((github_id IS NULL) != (apple_sub IS NULL))
+);
+CREATE TABLE IF NOT EXISTS apple_tokens (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    client_id TEXT NOT NULL,
+    refresh_token TEXT NOT NULL,
+    PRIMARY KEY (account_id, client_id)
 );
 CREATE TABLE IF NOT EXISTS devices (
     id TEXT PRIMARY KEY,
@@ -95,6 +105,35 @@ class Store:
             (identifier, github_id, login, now),
         )
         return identifier
+
+    def apple_account(
+        self, sub: str, client_id: str, refresh_token: str, *, now: int | None = None
+    ) -> str:
+        """The account for an Apple user, keeping the newest token to revoke on deletion."""
+        now = int(time.time()) if now is None else now
+        row = self.db.execute("SELECT id FROM accounts WHERE apple_sub = ?", (sub,)).fetchone()
+        if row:
+            identifier = str(row["id"])
+        else:
+            identifier = secrets.token_hex(16)
+            self.db.execute(
+                "INSERT INTO accounts (id, apple_sub, login, created_at) VALUES (?, ?, ?, ?)",
+                (identifier, sub, APPLE_LOGIN, now),
+            )
+        self.db.execute(
+            "INSERT INTO apple_tokens (account_id, client_id, refresh_token) VALUES (?, ?, ?)"
+            " ON CONFLICT (account_id, client_id) DO UPDATE SET"
+            " refresh_token = excluded.refresh_token",
+            (identifier, client_id, refresh_token),
+        )
+        return identifier
+
+    def apple_tokens(self, account_id: str) -> list[tuple[str, str]]:
+        rows = self.db.execute(
+            "SELECT client_id, refresh_token FROM apple_tokens WHERE account_id = ?",
+            (account_id,),
+        ).fetchall()
+        return [(row["client_id"], row["refresh_token"]) for row in rows]
 
     def add_device(
         self, account_id: str, kind: str, name: str, *, now: int | None = None
@@ -252,6 +291,16 @@ class Store:
         if not secrets.compare_digest(row["challenge"], challenge_for(verifier)):
             return None
         return str(row["account_id"])
+
+    def poll_sign_in(self, verifier: str, *, now: int | None = None) -> str | None:
+        """A Mac's browser sign-in: the account once the browser finished, spent on reading."""
+        now = int(time.time()) if now is None else now
+        row = self.db.execute(
+            "DELETE FROM sign_ins WHERE challenge = ? AND account_id IS NOT NULL"
+            " AND expires_at > ? RETURNING account_id",
+            (challenge_for(verifier), now),
+        ).fetchone()
+        return str(row["account_id"]) if row else None
 
 
 def challenge_for(verifier: str) -> str:

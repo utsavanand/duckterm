@@ -1,4 +1,4 @@
-"""This Mac's DuckTerm account: GitHub sign-in, registration and phone tickets.
+"""This Mac's DuckTerm account: GitHub or Apple sign-in, registration and phone tickets.
 
 Signing in lets a phone on the same account find this Mac without a QR code.
 It never approves a phone: an account claim arrives as a pending device that
@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import json
 import os
+import secrets
 import ssl
 import time
 import urllib.error
@@ -27,6 +28,9 @@ CLOUD_URL = "https://relay.duckterm.utsava.xyz"
 # The public client id of DuckTerm's GitHub OAuth app. Device flow needs no secret.
 GITHUB_CLIENT_ID = ""
 ACCOUNT_FILE = "ducky-account.json"
+# Apple's page in the browser: poll this often, for as long as the service keeps the sign-in.
+APPLE_POLL_SECONDS = 3
+APPLE_SIGN_IN_SECONDS = 300
 
 Fetch = Callable[[str, str, dict[str, Any] | None, dict[str, str]], dict[str, Any]]
 
@@ -122,6 +126,37 @@ def sign_in(
     session = call(
         "POST", cloud_url() + "/v1/session/github", {"github_token": token, "name": name}, {}
     )
+    return _signed_in(directory, name, session, call)
+
+
+def sign_in_apple(
+    directory: Path,
+    name: str,
+    *,
+    say: Callable[[str], None] = lambda url: print(f"Open {url} to sign in with Apple."),
+    call: Fetch = fetch,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Apple's page in the browser, then a DuckTerm session for this Mac.
+
+    Only a PKCE challenge goes into the browser; the verifier stays in this
+    process, so a sign-in finished in the browser is collected only by this Mac.
+    """
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+    say(cloud_url() + "/v1/auth/apple/start?challenge=" + challenge.rstrip(b"=").decode())
+    deadline = time.monotonic() + APPLE_SIGN_IN_SECONDS
+    while time.monotonic() < deadline:
+        sleep(APPLE_POLL_SECONDS)
+        session = call(
+            "POST", cloud_url() + "/v1/session/apple/poll", {"verifier": verifier, "name": name}, {}
+        )
+        if "session_token" in session:
+            return _signed_in(directory, name, session, call)
+    raise AccountError("Apple sign-in expired; try again", "signin_expired")
+
+
+def _signed_in(directory: Path, name: str, session: dict[str, Any], call: Fetch) -> dict[str, Any]:
     account = {
         "cloud_url": cloud_url(),
         "account_id": session["account_id"],

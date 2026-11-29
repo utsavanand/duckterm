@@ -18,9 +18,21 @@ final class FakeCloud: AccountTransport {
     var signOuts = 0
     var signOutError: Error?
     var pushes: [(deviceToken: String, environment: String, token: String)] = []
+    var appleCodes: [String] = []
+    var deletions = 0
+    var deleteError: Error?
     func redeem(code: String, verifier: String, name: String) async throws -> AccountSession {
         redeemed = (code, verifier, name)
         return signedIn
+    }
+    func signInWithApple(code: String, name: String) async throws -> AccountSession {
+        appleCodes.append(code)
+        return signedIn
+    }
+    func deleteAccount(token: String) async throws {
+        XCTAssertEqual(token, signedIn.sessionToken)
+        deletions += 1
+        if let deleteError { throw deleteError }
     }
     func macs(token: String) async throws -> [AccountMac] {
         XCTAssertEqual(token, signedIn.sessionToken)
@@ -120,6 +132,61 @@ final class AccountTests: XCTestCase {
         await devices.refresh()
         XCTAssertEqual(devices.phase, .live)
         XCTAssertEqual(transports[0].snapshotReads, 1)
+    }
+
+    func testAppleSignInSendsOnlyTheSheetsCodeAndAsksTheOnlyMac() async {
+        let (account, devices) = models()
+        account.beginAppleSignIn()
+        XCTAssertEqual(account.phase, .signingIn)
+        await account.finishAppleSignIn(code: Data("apple-code".utf8), name: "Utsav's iPhone")
+        XCTAssertEqual(cloud.appleCodes, ["apple-code"])
+        XCTAssertNil(cloud.redeemed, "Not GitHub's redeem")
+        XCTAssertEqual(accountStore.saved, signedIn)
+        XCTAssertEqual(cloud.ticketsFor, [studio.hostID])
+        XCTAssertEqual(devices.phase, .awaitingApproval)
+
+        // A sheet that returned no code signs nobody in.
+        let other = FakeCloud()
+        cloud = other; accountStore = FakeAccountStore()
+        let (fresh, _) = models()
+        fresh.beginAppleSignIn()
+        await fresh.finishAppleSignIn(code: nil, name: "Utsav's iPhone")
+        XCTAssertEqual(fresh.phase, .signedOut)
+        XCTAssertEqual(fresh.error, "Sign in with Apple didn’t finish. Try again.")
+        XCTAssertTrue(other.appleCodes.isEmpty); XCTAssertNil(accountStore.saved)
+    }
+
+    func testSignedInLabelNamesTheProvider() {
+        XCTAssertEqual(signedIn.signedInAs, "Signed in with GitHub as octo")
+        let apple = AccountSession(accountID: signedIn.accountID, login: AccountSession.appleLogin,
+                                   deviceID: signedIn.deviceID, sessionToken: signedIn.sessionToken)
+        XCTAssertEqual(apple.signedInAs, "Signed in with Apple")
+    }
+
+    func testDeletingTheAccountForgetsItOnlyOnceTheServiceHasDeletedIt() async throws {
+        accountStore.saved = signedIn
+        cloud.deleteError = AccountError.service
+        let (account, _) = models()
+        let deleted = await account.deleteAccount()
+        XCTAssertFalse(deleted)
+        // Unreachable: still signed in, so the owner can try again rather than think it's gone.
+        XCTAssertEqual(accountStore.saved, signedIn); XCTAssertEqual(account.phase, .signedIn)
+        XCTAssertEqual(account.error, AccountError.service.errorDescription)
+
+        cloud.deleteError = nil
+        let retried = await account.deleteAccount()
+        XCTAssertTrue(retried)
+        XCTAssertEqual(cloud.deletions, 2)
+        XCTAssertNil(accountStore.saved); XCTAssertEqual(account.phase, .signedOut); XCTAssertNil(account.error)
+        XCTAssertEqual(cloud.signOuts, 0, "Deleting is not signing out")
+
+        // A session the service no longer knows is already deleted.
+        accountStore.saved = signedIn
+        cloud.deleteError = AccountError.signedOut
+        let (expired, _) = models()
+        let gone = await expired.deleteAccount()
+        XCTAssertTrue(gone)
+        XCTAssertNil(accountStore.saved)
     }
 
     func testSeveralMacsWaitForAChoice() async throws {

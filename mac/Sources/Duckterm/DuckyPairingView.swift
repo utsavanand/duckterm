@@ -4,7 +4,7 @@ import CoreImage
 /// Unattached views can be rendered for review without creating or ordering a window.
 @MainActor
 final class DuckyPairingView: NSView {
-    enum Action: String { case copy, cancel, approve, deny, restart, done, signIn }
+    enum Action: String { case copy, cancel, approve, deny, restart, done, signIn, signInApple, open }
     var onAction: ((Action) -> Void)?
     var onConversationsChanged: ((Bool) -> Void)?
     var onFolderQuestionsChanged: ((Bool) -> Void)?
@@ -37,7 +37,7 @@ final class DuckyPairingView: NSView {
         case .pending(let pending):
             title = "\(pending.name) wants to \(pending.rePair == true ? "pair again" : "connect")"
             body = "View your folders and session status."; device = pending; expires = pending.expiresAt
-            if let login = pending.login { body = "Signed in to GitHub as \(login). " + body }
+            if let login = pending.login { body = DuckyAccount.signedIn(login) + ". " + body }
             if pending.rePair == true {
                 body = "It can already view status\(pending.grantedCapabilities.isDisjoint(with: ["conversation:read", "session:send"]) ? "" : " and use conversations"). Approving replaces these permissions."
             }
@@ -154,13 +154,17 @@ final class DuckyPairingView: NSView {
             switch account {
             case .signedOut:
                 y = addLabel("Or let your iPhone find this Mac by itself.", y: y, font: .systemFont(ofSize: 11), color: PairingColors.body) + 10
-                let button = PairingButton(title: "Sign in with GitHub", target: self, action: #selector(performAction(_:)))
-                button.identifier = NSUserInterfaceItemIdentifier(Action.signIn.rawValue)
-                button.setAccessibilityLabel("Sign in with GitHub")
-                button.frame = NSRect(x: inset, y: y, width: column, height: 28)
-                addSubview(button); scopeControls.append(button); y = button.frame.maxY
+                for (index, (title, action)) in [("Sign in with GitHub", Action.signIn), ("Sign in with Apple", .signInApple)].enumerated() {
+                    let button = PairingButton(title: title, target: self, action: #selector(performAction(_:)))
+                    button.identifier = NSUserInterfaceItemIdentifier(action.rawValue)
+                    button.setAccessibilityLabel(title)
+                    let half = (column - 8) / 2
+                    button.frame = NSRect(x: inset + CGFloat(index) * (half + 8), y: y, width: half, height: 28)
+                    addSubview(button); scopeControls.append(button)
+                }
+                y += 28
             case .signedIn(let login):
-                y = addLabel("Signed in to GitHub as \(login). iPhones on this account find this Mac without the QR code.",
+                y = addLabel("\(DuckyAccount.signedIn(login)). iPhones on this account find this Mac without the QR code.",
                              y: y, font: .systemFont(ofSize: 11), color: PairingColors.body)
             }
         }
@@ -185,28 +189,31 @@ final class DuckyPairingView: NSView {
         frame = NSRect(x: 0, y: 0, width: width, height: y + 17)
         setAccessibilityRole(.group)
     }
-    /// GitHub sign-in, shown in the Pair iPhone window in place of the QR code.
-    init(signIn state: DuckySignInModel.State, icon: NSImage?) {
+    /// GitHub or Apple sign-in, shown in the Pair iPhone window in place of the QR code.
+    init(signIn state: DuckySignInModel.State, apple: Bool = false, icon: NSImage?) {
         super.init(frame: .zero)
         let column = width - inset * 2
         let iconView = NSImageView(frame: NSRect(x: (width - 64) / 2, y: 21, width: 64, height: 64))
         iconView.image = icon; iconView.imageScaling = .scaleProportionallyUpOrDown
         addSubview(iconView)
-        var title = "Sign in with GitHub", body = "", code: String?, buttons: [(String, Action, Bool)] = []
+        var title = apple ? "Sign in with Apple" : "Sign in with GitHub", body = "", code: String?, buttons: [(String, Action, Bool)] = []
         switch state {
         case .opening, .closed:
-            body = "Contacting GitHub…"; buttons = [("Cancel", .cancel, false)]
+            body = apple ? "Opening Apple’s page…" : "Contacting GitHub…"; buttons = [("Cancel", .cancel, false)]
+        case .browser:
+            body = "Finish signing in on the Apple page that just opened in your browser. DuckTerm gets no name or email from Apple."
+            buttons = [("Open page again", .open, true), ("Cancel", .cancel, false)]
         case .code(let value, _):
             body = "Enter this code on the GitHub page that just opened."; code = value
             buttons = [("Copy code", .copy, true), ("Cancel", .cancel, false)]
         case .signedIn(let login):
-            title = "Signed in as \(login)"
+            title = login == DuckyAccount.appleLogin ? "Signed in with Apple" : "Signed in as \(login)"
             body = "iPhones on this account can now find this Mac. You still allow each new iPhone here."
             buttons = [("Done", .done, true)]
         case .error(let reason):
             title = "Sign-in didn’t finish"
             switch reason {
-            case "signin_expired": body = "The code expired or GitHub sign-in was cancelled. Try again."
+            case "signin_expired": body = apple ? "Apple sign-in took too long. Try again." : "The code expired or GitHub sign-in was cancelled. Try again."
             case "signin_unavailable": body = "Sign-in isn’t available in this build yet."
             case "setup_unavailable": body = "Turn on Ducky by pairing an iPhone first."
             default: body = "Couldn’t reach the sign-in service. Try again."

@@ -32,6 +32,31 @@ final class GitHubSignIn: NSObject, ASWebAuthenticationPresentationContextProvid
     }
 }
 
+/// Apple's own button and sheet. No scopes: Apple shares no name or email, only a
+/// one-time code the service redeems.
+struct AppleSignInButton: View {
+    @ObservedObject var account: AccountModel
+
+    var body: some View {
+        SignInWithAppleButton(.signIn) { request in
+            account.beginAppleSignIn()
+            request.requestedScopes = []
+        } onCompletion: { result in
+            switch result {
+            case .success(let authorization):
+                let code = (authorization.credential as? ASAuthorizationAppleIDCredential)?.authorizationCode
+                Task { await account.finishAppleSignIn(code: code, name: UIDevice.current.name) }
+            case .failure(let error):
+                account.cancelSignIn((error as? ASAuthorizationError)?.code == .canceled ? nil : AccountError.apple)
+            }
+        }
+        .signInWithAppleButtonStyle(.white)
+        .frame(height: 48)
+        .disabled(account.phase == .signingIn)
+        .accessibilityIdentifier("account-sign-in-apple")
+    }
+}
+
 /// First launch: sign in, or pair with an invitation link as before.
 struct AccountSignInView<Invitation: View>: View {
     @ObservedObject var account: AccountModel
@@ -41,7 +66,8 @@ struct AccountSignInView<Invitation: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("Your agents, at a glance").font(.title2.bold())
-            Text("Sign in with the GitHub account you use on your Mac.").foregroundStyle(Palette.muted)
+            Text("Sign in with the same account you use on your Mac.").foregroundStyle(Palette.muted)
+            AppleSignInButton(account: account)
             Button { signIn.run(account) } label: {
                 HStack {
                     Text(account.phase == .signingIn ? "Signing in…" : "Sign in with GitHub").bold()
@@ -65,7 +91,7 @@ struct AccountMacsView<Invitation: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("Your Macs").font(.title2.bold())
-            Text("Signed in as \(account.session?.login ?? "")").foregroundStyle(Palette.muted)
+            Text(account.session?.signedInAs ?? "").foregroundStyle(Palette.muted)
             if let macs = account.macs, !macs.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(macs) { mac in row(mac) }
@@ -74,7 +100,7 @@ struct AccountMacsView<Invitation: View>: View {
                     .font(.footnote).foregroundStyle(Palette.muted)
             } else if account.macs != nil {
                 Text("No Macs on this account yet").font(.headline)
-                Text("On your Mac, open Pair iPhone in DuckTerm and choose Sign in with GitHub.")
+                Text("On your Mac, open Pair iPhone in DuckTerm and sign in with the same account. A Mac signed in with GitHub and an iPhone signed in with Apple are separate accounts.")
                     .foregroundStyle(Palette.muted)
             } else if account.loadingMacs {
                 ProgressView().tint(Palette.green)
@@ -174,16 +200,18 @@ struct AccountDeniedView: View {
     }
 }
 
-/// Settings: who this iPhone is signed in as, and signing out.
+/// Settings: who this iPhone is signed in as, signing out, and deleting the account.
 struct AccountSettingsSection: View {
     @ObservedObject var account: AccountModel
     @State private var confirm = false
+    @State private var confirmDelete = false
+    @State private var deleting = false
 
     var body: some View {
         if let session = account.session {
             Text("ACCOUNT").font(.caption.bold()).tracking(1).foregroundStyle(Palette.muted)
             VStack(alignment: .leading, spacing: 14) {
-                Text("Signed in with GitHub as \(session.login)").font(.headline)
+                Text(session.signedInAs).font(.headline)
                 Text("Signing out stops this iPhone finding your Macs. A Mac it already connects to keeps working until you remove the iPhone there.")
                     .font(.subheadline).foregroundStyle(Palette.muted)
                 if confirm {
@@ -199,6 +227,31 @@ struct AccountSettingsSection: View {
                         .accessibilityIdentifier("account-sign-out")
                 }
                 if let error = account.error { Text(error).font(.footnote).foregroundStyle(Palette.amber) }
+            }.panel()
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Delete account").font(.headline)
+                Text("Deletes your DuckTerm account and signs out every Mac and iPhone on it. Macs keep the iPhones you already allowed until you remove them there.")
+                    .font(.subheadline).foregroundStyle(Palette.muted)
+                if confirmDelete {
+                    Text("This can’t be undone.").font(.subheadline.bold())
+                    HStack {
+                        Button("Cancel") { confirmDelete = false }.foregroundStyle(Palette.muted)
+                        Spacer()
+                        Button(deleting ? "Deleting…" : "Delete account now") {
+                            deleting = true
+                            Task {
+                                if await account.deleteAccount() { confirmDelete = false }
+                                deleting = false
+                            }
+                        }.foregroundStyle(.red).disabled(deleting)
+                            .accessibilityIdentifier("account-delete-confirm")
+                    }
+                } else {
+                    Button("Delete account") { confirmDelete = true }
+                        .foregroundStyle(.red).padding(12).frame(maxWidth: .infinity)
+                        .overlay(Rectangle().stroke(Color.red.opacity(0.5), lineWidth: 1))
+                        .accessibilityIdentifier("account-delete")
+                }
             }.panel()
         }
     }

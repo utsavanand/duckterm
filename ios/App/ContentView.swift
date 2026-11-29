@@ -372,7 +372,9 @@ struct ContentView: View {
         }.panel()
         AccountSettingsSection(account: account)
         Text("NOTIFICATIONS").font(.caption.bold()).tracking(1).foregroundStyle(Palette.muted)
-        Text("Ducky checks when you open or refresh the app. This pilot cannot alert you in the background yet.")
+        Text(account.session == nil
+             ? "Ducky checks when you open or refresh the app. Sign in to get a notification when an agent needs you."
+             : "When an agent needs you or finishes its turn, your Mac notifies this iPhone. The notification never says which agent or what it did.")
             .foregroundStyle(Palette.muted).panel()
         if model.host != nil {
             Text("PAIRING").font(.caption.bold()).tracking(1).foregroundStyle(Palette.muted)

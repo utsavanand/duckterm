@@ -8,9 +8,10 @@ Type=simple
 User=ducky-cloud
 Group=ducky-cloud
 # DUCKY_CLOUD_DB, DUCKY_CLOUD_URL, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET,
-# DUCKY_CLOUD_CERT, DUCKY_CLOUD_KEY, DUCKY_CLOUD_PORT and the APNS_* settings;
-# root-owned, mode 0600. The APNs .p8 key: root:ducky-cloud, mode 0640. Pushes
-# run openssl and curl, which must be built with HTTP/2 (Debian's is).
+# DUCKY_CLOUD_CERT, DUCKY_CLOUD_KEY, DUCKY_CLOUD_PORT and the APNS_* and APPLE_*
+# settings; root-owned, mode 0600. The .p8 keys: root:ducky-cloud, mode 0640.
+# Pushes and Apple client secrets run openssl; pushes also run curl, which must
+# be built with HTTP/2 (Debian's is).
 EnvironmentFile=/etc/ducky-cloud/env
 ExecStart=/opt/duckterm/venv/bin/python -I -m duckterm.cloud
 Restart=on-failure

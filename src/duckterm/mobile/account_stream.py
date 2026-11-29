@@ -3,7 +3,8 @@
 Same transport as the pairing window (pairing_stream): frames on stdout,
 commands on stdin, stdin EOF cancels. Three ceremonies:
 
-- signin: GitHub's device flow, showing the code in the app.
+- signin: GitHub's device flow, showing the code in the app; with --apple, the
+  address of Apple's page for the app to open in the browser.
 - claims: the account and the phones on it waiting for this Mac, re-sent
   whenever either changes, so the app can post a notification.
 - claim: the owner allows or denies one waiting phone.
@@ -35,7 +36,7 @@ class Cancelled(Exception):
 
 
 def _wait(incoming: Commands, seconds: float) -> None:
-    """Sleep between GitHub polls, but end the sign-in as soon as the window closes."""
+    """Sleep between sign-in polls, but end the sign-in as soon as the window closes."""
     deadline = time.monotonic() + seconds
     while (remaining := deadline - time.monotonic()) > 0:
         command = incoming.poll(remaining)
@@ -67,14 +68,22 @@ def _run(body: Any) -> int:
         return 1
 
 
-def signin_json(directory: Path, name: str) -> int:
+def signin_json(directory: Path, name: str, *, apple: bool = False) -> int:
     def body(incoming: Commands) -> int:
-        signed_in = account.sign_in(
-            directory,
-            name,
-            say=lambda code, uri: emit("code", user_code=code, verification_uri=uri),
-            sleep=lambda seconds: _wait(incoming, seconds),
-        )
+        if apple:
+            signed_in = account.sign_in_apple(
+                directory,
+                name,
+                say=lambda url: emit("browser", url=url),
+                sleep=lambda seconds: _wait(incoming, seconds),
+            )
+        else:
+            signed_in = account.sign_in(
+                directory,
+                name,
+                say=lambda code, uri: emit("code", user_code=code, verification_uri=uri),
+                sleep=lambda seconds: _wait(incoming, seconds),
+            )
         emit("signed_in", login=signed_in["login"])
         return 0
 

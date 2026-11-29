@@ -2,9 +2,12 @@ import CryptoKit
 import Foundation
 import Security
 
-/// This iPhone's DuckTerm account session. GitHub's token never reaches the phone;
-/// the sign-in service hands back its own session token after the PKCE redeem.
+/// This iPhone's DuckTerm account session. Neither GitHub's token nor Apple's reaches
+/// the phone's storage; the sign-in service hands back its own session token.
 public struct AccountSession: Codable, Equatable {
+    /// Apple shares no name, so Apple accounts carry this; a GitHub login can't contain a space.
+    /// Must match duckterm.cloud.store.APPLE_LOGIN.
+    public static let appleLogin = "Apple ID"
     public let accountID: String
     public let login: String
     public let deviceID: String
@@ -15,6 +18,7 @@ public struct AccountSession: Codable, Equatable {
     public init(accountID: String, login: String, deviceID: String, sessionToken: String) {
         self.accountID = accountID; self.login = login; self.deviceID = deviceID; self.sessionToken = sessionToken
     }
+    public var signedInAs: String { login == Self.appleLogin ? "Signed in with Apple" : "Signed in with GitHub as \(login)" }
 }
 
 /// A Mac signed in to the same account, as the sign-in service lists it.
@@ -88,10 +92,11 @@ public enum AccountPairing {
 }
 
 public enum AccountError: LocalizedError, Equatable {
-    case signedOut, cancelled, expired, github, service, macUnreachable(String), macRefused(String), macUnsupported(String), busy
+    case signedOut, cancelled, expired, github, apple, service, macUnreachable(String), macRefused(String), macUnsupported(String), busy
     public var errorDescription: String? {
         switch self {
-        case .signedOut: return "You’re signed out. Sign in with GitHub again."
+        case .signedOut: return "You’re signed out. Sign in again."
+        case .apple: return "Sign in with Apple didn’t finish. Try again."
         case .cancelled: return nil
         case .expired: return "Sign-in took too long. Try again."
         case .github: return "GitHub sign-in didn’t finish. Try again."
@@ -107,10 +112,12 @@ public enum AccountError: LocalizedError, Equatable {
 /// The sign-in service routes the phone uses; AccountClient is the real one.
 public protocol AccountTransport: AnyObject {
     func redeem(code: String, verifier: String, name: String) async throws -> AccountSession
+    func signInWithApple(code: String, name: String) async throws -> AccountSession
     func macs(token: String) async throws -> [AccountMac]
     func ticket(hostID: String, token: String) async throws -> String
     func registerPush(deviceToken: String, environment: String, token: String) async throws
     func signOut(token: String) async throws
+    func deleteAccount(token: String) async throws
 }
 
 public final class AccountClient: AccountTransport {
@@ -127,6 +134,9 @@ public final class AccountClient: AccountTransport {
     }
     public func redeem(code: String, verifier: String, name: String) async throws -> AccountSession {
         try await call("POST", "/v1/session/redeem", body: ["code": code, "verifier": verifier, "name": name])
+    }
+    public func signInWithApple(code: String, name: String) async throws -> AccountSession {
+        try await call("POST", "/v1/session/apple", body: ["code": code, "name": name])
     }
     public func macs(token: String) async throws -> [AccountMac] {
         struct Listing: Decodable { let macs: [AccountMac] }
@@ -145,6 +155,10 @@ public final class AccountClient: AccountTransport {
     public func signOut(token: String) async throws {
         struct Removed: Decodable { let removed: Bool }
         let _: Removed = try await call("POST", "/v1/session/sign-out", body: [:], token: token)
+    }
+    public func deleteAccount(token: String) async throws {
+        struct Removed: Decodable { let removed: Bool }
+        let _: Removed = try await call("DELETE", "/v1/account", token: token)
     }
     private func call<T: Decodable>(_ method: String, _ path: String, body: [String: String]? = nil, token: String? = nil) async throws -> T {
         var request = URLRequest(url: base.appendingPathComponent(path))
@@ -165,6 +179,7 @@ public final class AccountClient: AccountTransport {
         case 401: throw AccountError.signedOut
         case 429: throw AccountError.busy
         case 400 where path == "/v1/session/redeem": throw AccountError.expired
+        case 502 where path == "/v1/session/apple": throw AccountError.apple
         default: throw AccountError.service
         }
         do { return try JSONDecoder().decode(T.self, from: data) } catch { throw AccountError.service }
@@ -184,7 +199,7 @@ public protocol AccountStoring {
 }
 extension AccountStore: AccountStoring {}
 
-/// GitHub sign-in, the account's Macs, and asking one of them to list this iPhone.
+/// GitHub or Apple sign-in, the account's Macs, and asking one of them to list this iPhone.
 /// Approval stays on the Mac: asking only makes this iPhone wait there with a matching code.
 @MainActor
 public final class AccountModel: ObservableObject {
@@ -228,6 +243,27 @@ public final class AccountModel: ObservableObject {
         pkce = nil
         phase = session == nil ? .signedOut : .signedIn
         error = (reason as? AccountError)?.errorDescription
+    }
+
+    /// Apple's native sheet is starting; only its one-time code will leave the phone.
+    public func beginAppleSignIn() {
+        guard phase != .unavailable else { return }
+        pkce = nil; error = nil; phase = .signingIn
+    }
+
+    /// Hands the sheet's authorization code to the service, which redeems it with Apple.
+    /// No scopes are asked for, so Apple shares no name or email.
+    public func finishAppleSignIn(code: Data?, name: String) async {
+        guard phase == .signingIn, pkce == nil, let transport,
+              let code = code.flatMap({ String(data: $0, encoding: .utf8) }), !code.isEmpty, code.utf8.count <= 512 else {
+            cancelSignIn(AccountError.apple); return
+        }
+        do {
+            let signedIn = try await transport.signInWithApple(code: code, name: name)
+            try store.save(signedIn)
+            session = signedIn; phase = .signedIn; error = nil
+        } catch { cancelSignIn(error); return }
+        await loadMacs(name: name, askOnlyMac: true)
     }
 
     /// Redeems the ducky://signed-in callback, then lists the Macs and asks the only one straight away.
@@ -312,6 +348,25 @@ public final class AccountModel: ObservableObject {
         self.session = nil; macs = nil; phase = .signedOut; error = nil
         // The local copy is gone either way; an unreachable service's session expires unused.
         try? await transport?.signOut(token: session.sessionToken)
+    }
+
+    /// Deletes the account for good: every Mac and iPhone signed in to it, their push
+    /// tokens, and the app's Apple grant. Unlike signing out, this waits for the service:
+    /// an account that's still there mustn't look deleted. Returns whether it's gone.
+    @discardableResult
+    public func deleteAccount() async -> Bool {
+        guard let session, let transport else { return false }
+        error = nil
+        do { try await transport.deleteAccount(token: session.sessionToken) }
+        catch AccountError.signedOut {
+            // Already gone on the service, or this session expired; forgetting it is right either way.
+        } catch {
+            self.error = (error as? AccountError)?.errorDescription ?? AccountError.service.errorDescription
+            return false
+        }
+        try? store.forget()
+        self.session = nil; macs = nil; phase = .signedOut
+        return true
     }
 
     private static let unreachable: Set<URLError.Code> = [.timedOut, .cannotConnectToHost, .networkConnectionLost, .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet]

@@ -3,6 +3,11 @@
 Macs sign in with GitHub's device flow and hand the service the token; phones
 use the web flow with PKCE, so a one-time code only works in the app that
 started it. Either way the service keeps only the GitHub user id and login.
+
+Sign in with Apple: the phone sends the code from Apple's native sheet; a Mac
+opens the browser with a PKCE challenge and polls with the verifier until the
+browser comes back. The service keeps Apple's stable user id and a refresh
+token, only to revoke it when the account is deleted.
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from duckterm.cloud import tickets
 from duckterm.cloud.apns import TEXT, APNs
+from duckterm.cloud.apple import Apple, AppleError
 from duckterm.cloud.github import GitHub, GitHubError
 from duckterm.cloud.relay import Relay
 from duckterm.cloud.store import Store, TooManyDevices
@@ -30,6 +36,8 @@ from duckterm.transport.httpio import parse_request_line, read_body, read_header
 APP_REDIRECT = "ducky://signed-in"
 REQUESTS_PER_MINUTE = 120
 SIGN_INS_PER_MINUTE = 10
+# A Mac polls every 3 s while the owner finishes Apple's page in the browser.
+POLLS_PER_MINUTE = 30
 HEX32 = re.compile(r"[0-9a-f]{32}")
 HEX64 = re.compile(r"[0-9a-f]{64}")
 PUSH_TOKEN = re.compile(r"[0-9a-f]{64,200}")
@@ -45,7 +53,20 @@ CONNECTIONS_PER_PEER = 16
 HEADER_SECONDS = 5
 REQUEST_SECONDS = 40
 
-Reply = tuple[int, dict[str, Any], dict[str, str]]
+# A str payload is a page for the browser; everything else is JSON.
+Reply = tuple[int, dict[str, Any] | str, dict[str, str]]
+PAGE_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+    "X-Frame-Options": "DENY",
+}
+
+
+def _page(title: str, text: str) -> str:
+    return (
+        '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+        f'<title>{title}</title><body style="font:16px -apple-system,sans-serif;max-width:32em;'
+        f'margin:4em auto;padding:0 1em"><h1 style="font-size:20px">{title}</h1><p>{text}</p>'
+    )
 
 
 class Refused(Exception):
@@ -78,11 +99,17 @@ def _json(body: bytes, fields: set[str]) -> dict[str, Any]:
 
 class AccountService:
     def __init__(
-        self, store: Store, github: GitHub, public_url: str, apns: APNs | None = None
+        self,
+        store: Store,
+        github: GitHub,
+        public_url: str,
+        apns: APNs | None = None,
+        apple: Apple | None = None,
     ) -> None:
         self.store = store
         self.github = github
         self.apns = apns
+        self.apple = apple
         self.public_url = public_url.rstrip("/")
         self.recent: defaultdict[tuple[str, str], deque[float]] = defaultdict(deque)
         self.open: Counter[str] = Counter()
@@ -109,7 +136,10 @@ class AccountService:
         query = {key: values[0] for key, values in parse_qs(parsed.query).items()}
         path = parsed.path
         try:
-            if path.startswith(("/v1/auth/", "/v1/session/")) and self.limited(
+            if path == "/v1/session/apple/poll":
+                if self.limited(peer, "poll", POLLS_PER_MINUTE):
+                    raise Refused(429, "rate_limited")
+            elif path.startswith(("/v1/auth/", "/v1/session/")) and self.limited(
                 peer, "sign-in", SIGN_INS_PER_MINUTE
             ):
                 raise Refused(429, "rate_limited")
@@ -136,13 +166,19 @@ class AccountService:
                 finally:
                     await asyncio.to_thread(self.github.revoke, token)
                 return self.signed_in(self.store.account(user.id, user.login), "mac", name)
+            if path.startswith(("/v1/auth/apple/", "/v1/session/apple")):
+                return await self.apple_route(method, path, query, body)
             if (method, path) == ("POST", "/v1/notify"):
                 return await self.notify(headers, body)
+            if (method, path) == ("DELETE", "/v1/account"):
+                return await self.delete_account(headers)
             return self.authenticated(method, path, headers, body)
         except Refused as exc:
             return exc.status, {"error": exc.reason}, {}
         except GitHubError:
             return 502, {"error": "github_unavailable"}, {}
+        except AppleError:
+            return 502, {"error": "apple_unavailable"}, {}
         except TooManyDevices:
             return 409, {"error": "too_many_devices"}, {}
         except ValueError:
@@ -177,6 +213,71 @@ class AccountService:
             return back(error="github_unavailable")
         one_time = self.store.finish_sign_in(state, self.store.account(user.id, user.login))
         return back(code=one_time) if one_time else back(error="expired")
+
+    async def apple_route(
+        self, method: str, path: str, query: dict[str, str], body: bytes
+    ) -> Reply:
+        apple = self.apple
+        if apple is None:
+            raise Refused(503, "apple_unavailable")
+        redirect_uri = self.public_url + "/v1/auth/apple/callback"
+        if (method, path) == ("POST", "/v1/session/apple"):
+            # The phone: a code from Apple's native sheet, issued to the app's bundle id.
+            request = _json(body, {"code", "name"})
+            name, code = _name(request["name"]), request["code"]
+            if not isinstance(code, str) or not 0 < len(code) <= 512:
+                raise Refused(400, "invalid_request")
+            user = await asyncio.to_thread(apple.redeem, code, apple.bundle_id)
+            account = self.store.apple_account(user.sub, apple.bundle_id, user.refresh_token)
+            return self.signed_in(account, "phone", name)
+        if (method, path) == ("GET", "/v1/auth/apple/start"):
+            # A Mac opened this in the browser; it keeps the verifier and polls with it.
+            challenge = query.get("challenge", "")
+            if not BASE64URL.fullmatch(challenge) or len(challenge) != 43:
+                raise Refused(400, "invalid_challenge")
+            state = secrets.token_urlsafe(32)
+            self.store.start_sign_in(state, challenge)
+            return 302, {}, {"Location": apple.authorize_url(redirect_uri, state)}
+        if (method, path) == ("GET", "/v1/auth/apple/callback"):
+            code, state = query.get("code", ""), query.get("state", "")
+            failed = _page("Sign-in didn’t finish", "Go back to DuckTerm and try again.")
+            if not code or not state or len(code) > 512:
+                return 200, failed, PAGE_HEADERS
+            try:
+                user = await asyncio.to_thread(apple.redeem, code, apple.services_id, redirect_uri)
+            except AppleError:
+                return 200, failed, PAGE_HEADERS
+            account = self.store.apple_account(user.sub, apple.services_id, user.refresh_token)
+            if self.store.finish_sign_in(state, account) is None:
+                return 200, failed, PAGE_HEADERS
+            done = _page("Signed in", "Go back to DuckTerm. You can close this tab.")
+            return 200, done, PAGE_HEADERS
+        if (method, path) == ("POST", "/v1/session/apple/poll"):
+            request = _json(body, {"verifier", "name"})
+            if not VERIFIER.fullmatch(str(request["verifier"])):
+                raise Refused(400, "invalid_verifier")
+            name = _name(request["name"])
+            finished = self.store.poll_sign_in(str(request["verifier"]))
+            if finished is None:
+                return 202, {"pending": True}, {}
+            return self.signed_in(finished, "mac", name)
+        raise Refused(404, "not_found")
+
+    async def delete_account(self, headers: dict[str, str]) -> Reply:
+        """App Review's in-app deletion: the account, its devices and push tokens, and
+        Apple's grant to this app, so the next Sign in with Apple starts fresh."""
+        account = self.device(headers)["account_id"]
+        devices = {row["id"] for row in self.store.devices(account)}
+        apple_tokens = self.store.apple_tokens(account)
+        self.store.remove_account(account)
+        self.relay.drop(devices)
+        if self.apple is not None:
+            # The account is gone either way; an unrevoked grant only means Apple
+            # lists DuckTerm under the user's Apple ID until they remove it there.
+            await asyncio.gather(
+                *(asyncio.to_thread(self.apple.revoke, *token) for token in apple_tokens)
+            )
+        return 200, {"removed": True}, {}
 
     def signed_in(self, account: str, kind: str, name: str) -> Reply:
         device, token = self.store.add_device(account, kind, name)
@@ -304,11 +405,6 @@ class AccountService:
             self.store.remove_device(account, device["id"])
             self.relay.drop({device["id"]})
             return 200, {"removed": True}, {}
-        if (method, path) == ("DELETE", "/v1/account"):
-            devices = {row["id"] for row in self.store.devices(account)}
-            self.store.remove_account(account)
-            self.relay.drop(devices)
-            return 200, {"removed": True}, {}
         raise Refused(404, "not_found")
 
     async def handle(
@@ -347,12 +443,13 @@ class AccountService:
                 return
             async with asyncio.timeout(REQUEST_SECONDS):
                 status, payload, extra = await self.dispatch(method, target, headers, body, address)
+                page = isinstance(payload, str)
                 await write_response(
                     writer,
                     status,
-                    json.dumps(payload),
+                    payload if isinstance(payload, str) else json.dumps(payload),
                     {"Cache-Control": "no-store", **extra},
-                    "application/json",
+                    "text/html; charset=utf-8" if page else "application/json",
                 )
         except (TimeoutError, ValueError, asyncio.IncompleteReadError, ConnectionError, OSError):
             pass
