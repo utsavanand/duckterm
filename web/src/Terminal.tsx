@@ -56,17 +56,6 @@ export const Terminal = memo(function Terminal({
   const activateRef = useRef<((visible: boolean) => void) | null>(null);
   const focusRef = useRef<(() => void) | null>(null);
 
-  // Live theme switch (e.g. toggling the app light/dark): set the new palette
-  // and force a full repaint so already-rendered rows recolor immediately,
-  // not just on the next write.
-  useEffect(() => {
-    const term = termRef.current;
-    if (!term) return;
-    term.options.minimumContrastRatio = minimumContrast;
-    term.options.theme = terminalPalette(theme, contrast === "preserve");
-    term.refresh(0, term.rows - 1);
-  }, [theme, contrast, minimumContrast]);
-
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
@@ -83,6 +72,7 @@ export const Terminal = memo(function Terminal({
       // Match the attach snapshot's history depth (tmux capture -S -2000):
       // xterm's 1000-line default silently ate half the replayed history.
       scrollback: 5000,
+      allowTransparency: true,
       fontSize: appearance.terminalSize,
       fontFamily: TERMINAL_FONTS[appearance.terminalFont].css,
       theme: terminalPalette(theme, contrast === "preserve"),
@@ -365,6 +355,29 @@ export const Terminal = memo(function Terminal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionKey, kind]);
 
+  // Live theme switch (e.g. toggling the app light/dark): set the new palette
+  // and force a full repaint so already-rendered rows recolor immediately,
+  // not just on the next write.
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.minimumContrastRatio = minimumContrast;
+    const paint = () => {
+      const palette = terminalPalette(theme, contrast === "preserve");
+      const glass = document.documentElement.dataset.nativeGlass === "true";
+      // Only the default fill becomes translucent; ANSI colors, explicit
+      // program fills, cursor and selection retain their existing palette.
+      const alpha = glass ? Number(getComputedStyle(document.documentElement).getPropertyValue("--glass-panel-opacity")) : 1;
+      term.options.theme = { ...palette, background: alpha < 1
+        ? `${palette.background}${Math.round(alpha * 255).toString(16).padStart(2, "0")}` : palette.background };
+      term.refresh(0, term.rows - 1);
+    };
+    paint();
+    const observer = new MutationObserver(paint);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-native-glass", "style"] });
+    return () => observer.disconnect();
+  }, [theme, contrast, minimumContrast, sessionKey, kind]);
+
   useEffect(() => { activateRef.current?.(active); }, [active, sessionKey]);
   // Clicking or keyboard-activating the already selected row must also return
   // focus to its terminal. Context-menu opening does not issue this request.
@@ -378,7 +391,7 @@ export const Terminal = memo(function Terminal({
     <div
       ref={hostRef}
       className={enhanced ? "rd-terminal-enhanced" : undefined}
-      style={{ flex: 1, height: 0, minHeight: 0, background: palette.background, "--terminal-dim": `${palette.foreground}d1`, "--terminal-emphasis": palette.mode === "light" ? palette.blue : palette.brightBlue } as CSSProperties}
+      style={{ flex: 1, height: 0, minHeight: 0, background: "var(--glass-terminal-host, var(--terminal-background))", "--terminal-background": palette.background, "--terminal-dim": `${palette.foreground}d1`, "--terminal-emphasis": palette.mode === "light" ? palette.blue : palette.brightBlue } as CSSProperties}
     />
   );
 });

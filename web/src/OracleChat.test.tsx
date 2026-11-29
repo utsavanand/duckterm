@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest";
 import { api, RelayNote, RelayRule } from "./api";
 import { OracleChat } from "./OracleChat";
+import { LEAKY, remoteRefs } from "./test/remoteLoads";
 vi.mock("./api", () => ({
   api: { oracleChat: vi.fn(), fleetAsk: vi.fn(), clearOracleChat: vi.fn(), relayAnswer: vi.fn(), proposeRule: vi.fn(), createRule: vi.fn(), deleteRule: vi.fn() },
 }));
@@ -17,6 +18,19 @@ it("shows the saved conversation with answers rendered as markdown", async () =>
   expect(bold.tagName).toBe("STRONG");
   expect(screen.getByText("4 messages").tagName).toBe("LI");
   expect(screen.queryByText(/\*\*architect\*\*/)).toBeNull();
+});
+
+// Record answers carry agent-written titles verbatim (security, #545): a
+// title can't load a tracking pixel or hide the page, and the saved chat
+// replays it on every load.
+it("renders a hostile title in a saved answer without fetching or styling", async () => {
+  vi.mocked(api.oracleChat).mockResolvedValue({
+    messages: [{ q: "where's the spec?", a: "- Spec ![p](https://evil.example/p.png) <style>body{display:none}</style> **by ui-dev**", at: 1 }],
+  });
+  const { container } = render(<OracleChat relay={NO_RELAY} onRelayChange={() => {}} onClose={() => {}} />);
+  expect((await screen.findByText("by ui-dev")).tagName).toBe("STRONG");
+  expect(container.querySelector(".rd-oracle-a img")).toBeNull();
+  expect(container.querySelector(".rd-oracle-a style")).toBeNull();
 });
 
 it("sends on Enter, not Shift+Enter, and appends the stored exchange", async () => {
@@ -152,4 +166,11 @@ it("labels offers apart from needs-you notes and turns listed options into one-c
   expect(screen.getByRole("group", { name: "Offer from product-manager" })).toBeVisible();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Yes, make it" })); });
   expect(api.relayAnswer).toHaveBeenCalledWith("o1", "Yes, make it");
+});
+
+it("renders Oracle answers without anything that loads remotely", async () => {
+  vi.mocked(api.oracleChat).mockResolvedValue({ messages: [{ q: "status?", a: LEAKY, at: 1 }] });
+  const { container } = render(<OracleChat relay={NO_RELAY} onRelayChange={() => {}} onClose={() => {}} />);
+  expect((await screen.findByText("Leak check")).tagName).toBe("STRONG");
+  expect(remoteRefs(container)).toEqual([]);
 });
