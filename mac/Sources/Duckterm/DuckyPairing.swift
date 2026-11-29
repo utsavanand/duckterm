@@ -305,7 +305,7 @@ final class DuckyPairingModel {
                 // A phone that asked through the account: the Python side allows it
                 // only with this signature, so Touch ID is the gate, not this window.
                 guard let challenge = device.challenge else { self.fail("touch_id_required"); return }
-                do { signature = try await self.sign(challenge) }
+                do { signature = try await self.sign(ApprovalSigner.allowPayload(challenge, capabilities: Array(scopes))) }
                 catch { self.fail("touch_id_required"); return }
                 accepted = signature != nil
             } else {

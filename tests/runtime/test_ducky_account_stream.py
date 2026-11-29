@@ -113,8 +113,11 @@ def test_owner_allows_or_denies_one_waiting_phone(
     def answer():
         if action == "approve":
             command["capabilities"] = ["conversation:read", "session:send", "status:read"]
-            # The app signs exactly the challenge the window was given.
-            command["signature"] = touch_id(events[0]["device"]["challenge"])
+            # The app signs the window's challenge and the permissions chosen in it.
+            command["signature"] = touch_id(
+                events[0]["device"]["challenge"]
+                + "\ncapabilities=conversation:read,session:send,status:read"
+            )
         pipe.send(json.dumps(command).encode() + b"\n")
 
     reactions[:] = [answer]
@@ -139,7 +142,7 @@ def test_owner_allows_or_denies_one_waiting_phone(
         assert grants.devices() == []
 
 
-@pytest.mark.parametrize("signature", ["missing", "other-window", "garbage"])
+@pytest.mark.parametrize("signature", ["missing", "other-window", "garbage", "widened"])
 def test_an_account_phone_is_never_allowed_without_the_owners_touch_id(
     tmp_path, pipe, frames, touch_id, signature  # noqa: F811
 ):
@@ -151,9 +154,26 @@ def test_an_account_phone_is_never_allowed_without_the_owners_touch_id(
         # A signature the owner gave another window, for the same phone.
         [device] = account_stream._waiting(grants)
         command["signature"] = touch_id(account_stream.allow_challenge(device, "0" * 32))
+    elif signature == "widened":
+        # Touch ID allowed status only; the command asks for conversations too.
+        command["capabilities"] = ["conversation:read", "status:read"]
+        reactions[:] = [
+            lambda: pipe.send(
+                json.dumps(
+                    {
+                        **command,
+                        "signature": touch_id(
+                            events[0]["device"]["challenge"] + "\ncapabilities=status:read"
+                        ),
+                    }
+                ).encode()
+                + b"\n"
+            )
+        ]
     elif signature == "garbage":
         command["signature"] = base64.b64encode(b"\x30\x06\x02\x01\x01\x02\x01\x01").decode()
-    reactions[:] = [lambda: pipe.send(json.dumps(command).encode() + b"\n")]
+    if not reactions:
+        reactions[:] = [lambda: pipe.send(json.dumps(command).encode() + b"\n")]
     assert account_stream.claim_json(tmp_path, pending["id"]) == 1
     assert events[-1] == {"state": "error", "code": "touch_id_required"}
     assert [d["status"] for d in grants.devices()] == ["pending"]

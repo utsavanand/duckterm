@@ -65,11 +65,13 @@ final class AccountTests: XCTestCase {
     private var credentials = FakeStore()
     private var cloud = FakeCloud()
     private var accountStore = FakeAccountStore()
+    private var macNonceReply = String(repeating: "2", count: 32)
 
     private func models(claimError: Error? = nil) -> (AccountModel, SessionModel) {
         let devices = SessionModel(credentials: credentials, makeTransport: { [unowned self] host in
             let next = FakeTransport(host: host)
             next.claimError = claimError
+            next.macNonce = self.macNonceReply
             self.transports.append(next)
             return next
         }, onLocalNetwork: { true })
@@ -286,6 +288,24 @@ final class AccountTests: XCTestCase {
         XCTAssertNil(accountStore.saved)
         XCTAssertEqual(account.phase, .signedOut)
         XCTAssertNil(account.error)
+    }
+
+    func testAskingTheSameMacAgainAcceptsOnlyTheMacNonceItAlreadyGot() async throws {
+        let (account, devices) = models()
+        try await signIn(account)
+        let first = try XCTUnwrap(devices.host)
+        XCTAssertEqual(first.macNonce, String(repeating: "2", count: 32))
+        // The real Mac answers a retry with its original nonce: same credential, same code.
+        await account.ask(studio, name: "Utsav's iPhone")
+        XCTAssertEqual(devices.host?.token, first.token)
+        XCTAssertEqual(devices.host?.matchingCode, first.matchingCode)
+        XCTAssertNil(account.error)
+        // A new Mac nonce for an already revealed phone nonce could have been ground
+        // offline to match another claim's code, so it is refused and nothing changes.
+        macNonceReply = String(repeating: "3", count: 32)
+        await account.ask(studio, name: "Utsav's iPhone")
+        XCTAssertEqual(devices.host, first)
+        XCTAssertNotNil(account.error)
     }
 
     func testCancellingTheWaitForgetsThePendingMacAndShowsTheList() async throws {
