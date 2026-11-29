@@ -14,7 +14,7 @@ from duckterm.handoff_review import handoff_brief
     [
         ("digest_write", "7eedb88eae4cacaae811c946a7d63e638ee58e7ed641c9a184649dbb8c805073"),
         ("digest_validate", "e06fffb0b69efe7fd4206e2f7237a975898e9f03267963254ae326a3744352f7"),
-        ("span_write", "e0a2bbd7261e11638ca9e725367a84c2c5e05a64a8e79a50db0566f040672de5"),
+        ("span_write", "4e8694e15854c766787229ab05fd2a2d500f9e35f782584c002036c6be988607"),
         ("reconcile", "ede97e0761dc4b910ae138b178ecf500b074bebd23000f1b95990e319f404e2d"),
     ],
 )

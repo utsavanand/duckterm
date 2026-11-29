@@ -1,3 +1,21 @@
+## 2026-11-29 — Checkpoints read the test command and never saved it
+
+Every handoff except a fork lost how to run the tests and the git rules. On
+bugs-dev the checkpoint writer did see them: a Claude compaction summary in
+its batch listed the local test database and the shared-checkout rules, and
+earlier batches ran `TEST_DATABASE_URL=…/nourish_test npm test` five times.
+Its instructions asked for decisions first, said most spans have 0 to 5
+items, and capped them at 8, so one batch hit the cap and neither kept any
+working knowledge. The writer is now told that commands to build, test and
+run, and standing git, commit and approval rules, clear the bar, including
+those in tool commands and compaction summaries, with up to 12 items.
+Rebuilt offline from the saved batches, the writer kept the test command in
+every run and reconcile kept it. The merge exam rose from 59% and 53% (5 to
+6 unknown) to 66% and 59% (1 unknown, 0 wrong). The bare `git stash` rule is
+still dropped. Lesson: when memory lacks a fact, check whether the writer
+saw it before blaming coverage; here it saw everything and was told to keep
+little.
+
 ## 2026-11-27 — Parallel reviewers raced for one diff file
 
 The first real run of the review stage (kaho-reports#8) failed after three
