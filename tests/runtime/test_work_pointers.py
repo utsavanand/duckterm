@@ -38,7 +38,6 @@ def test_bounded_pointers_keep_assignment_counts_and_originals(memory_rig, monke
     pointers = required_context(server, "agent", server.history.session("agent"))
     stats = pointers["work_references"]
     assert stats["assigned_open_tasks"] == 45
-    assert stats["folder_open_tasks"] == 46
     assert stats["incoming_messages"] == 12
     assert len(pointers["tasks"]) == len(pointers["mail"]) == 8
     assert stats["omitted_task_pointers"] == 37 and stats["omitted_mail_pointers"] == 4
@@ -159,3 +158,15 @@ def test_change_to_mail_beyond_pointer_limit_invalidates_checkpoint_hash(memory_
         )
 
     asyncio.run(run())
+
+
+def test_a_peer_finishing_a_task_does_not_change_this_agents_work(memory_rig):
+    # A workspace-wide task count made every peer's task update look like a
+    # change to this agent, so harness switches failed mid-preparation.
+    server, headers, peer, tmp = memory_rig
+    server.history.folder_tasks.start("Tests", "agent", "Own task")
+    before = required_context(server, "agent", server.history.session("agent"))
+    task = server.history.folder_tasks.start("Tests", "peer", "Peer task")
+    server.history.folder_tasks.update(task["id"], {"status": "done"})
+    server.history.folder_tasks.start("Tests", "peer", "Another peer task")
+    assert required_context(server, "agent", server.history.session("agent")) == before

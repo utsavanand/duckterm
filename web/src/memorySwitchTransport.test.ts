@@ -299,6 +299,14 @@ it("decodes preparation counts and timestamps without inferring readiness", asyn
   response(prepared);
   expect((await memorySwitchService(selection).preparation(prepId)).progress).toBeUndefined();
 });
+// The summary step reports this between writing and checking. Rejecting it
+// failed every switch that had records to summarize (2026-11-28).
+it("accepts the reconciling stage the summary step reports", async () => {
+  response({ ...prepared, state: "preparing", progress: { stage: "reconciling", started_at: 1000, updated_at: 1200, completed: 3, total: 3 } });
+  const value = await memorySwitchService(selection).preparation(prepId);
+  expect(value.progress?.stage).toBe("reconciling");
+  expect(value.result.phase).toBe("preparing");
+});
 it.each([
   { stage: "invented" }, { started_at: -1 }, { updated_at: 999 }, { total: 10 },
   { completed: -1, total: 20 }, { completed: 21, total: 20 }, { completed: 1.5, total: 20 },
