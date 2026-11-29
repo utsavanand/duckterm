@@ -4,6 +4,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from tests.runtime.test_agent_merges import source_memory
 from tests.runtime.test_session_api import dispatch, enroll
 
 from duckterm.core.session_api import APIError
@@ -333,9 +334,37 @@ def test_merge_back_carries_fork_memory_and_recent_conversation(rig, monkeypatch
     packet = h._conn.execute(
         "SELECT question FROM session_questions WHERE sender = 'owner'"
     ).fetchone()[0]
-    assert all(item["text"] in packet for item in items)
-    assert "- [learnings] Port 4391 is the test" in packet
-    assert "Build it later. Finish basic autopilot first." in packet
-    assert "Duckterm session capability" not in packet
+    memory, outside = source_memory(packet)
+    assert memory["saved_items"] == [f"[decision] {item['text']}" for item in items]
+    assert memory["older_notes"] == ["[learnings] Port 4391 is the test"]
+    assert [m["text"] for m in memory["recent_conversation"]] == [
+        "Build it later. Finish basic autopilot first.",
+        "Parked the console; building spec gates.",
+    ]
+    assert "Decision 0" not in outside
     assert len(packet.encode()) > 16384
-    assert packet.index(summary) < packet.index("Decision 0") < packet.index("SOURCE MEMORY")
+    assert (
+        packet.index(summary)
+        < packet.index("SAVED MEMORY FROM SOURCE")
+        < packet.index("SOURCE MEMORY:")
+    )
+
+
+def test_fork_memory_is_read_only_for_a_valid_undelivered_merge(rig, monkeypatch):
+    import duckterm.agent_merges as agent_merges
+
+    h, server, auth = rig
+    reads = []
+
+    async def saved_memory(server, key):
+        reads.append(key)
+        return ""
+
+    monkeypatch.setattr(agent_merges, "saved_memory", saved_memory)
+    bad = json.dumps({"summary": "S", "keepOpen": True}).encode()
+    assert dispatch(server, "POST", "/sessions/child/merge", auth, bad)[0] == 400
+    assert reads == []
+    assert send(rig, unique="once", keep=True)[0] == 200
+    assert reads == ["child"]
+    assert send(rig, unique="once", keep=True)[0] == 200  # retry of a delivered merge
+    assert reads == ["child"]

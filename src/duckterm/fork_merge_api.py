@@ -61,7 +61,10 @@ async def handle(
                     )
                 from duckterm.agent_merges import saved_memory
 
-                row = merges.prepare(key, request, server._can_pin, await saved_memory(server, key))
+                memory = (
+                    await saved_memory(server, key) if merges.needs_memory(key, request) else ""
+                )
+                row = merges.prepare(key, request, server._can_pin, memory)
                 close_state = None
                 if not row["keep_open"]:
                     from duckterm.merge_closing import finish

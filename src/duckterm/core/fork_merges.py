@@ -90,6 +90,30 @@ class ForkMerges:
             "reason": reason,
         }
 
+    def needs_memory(self, child_key: str, request: dict[str, Any]) -> bool:
+        """Validate a merge request; False when its message was already delivered.
+
+        Reading the fork's memory is the expensive part of a merge, so the caller
+        reads it only for a valid request that will still build a packet.
+        """
+        required = {"summary", "keepOpen", "requestKey"}
+        if not required <= set(request) or set(request) - required - {"summaryRevision"}:
+            raise APIError(400, "Expected summary, keepOpen and requestKey")
+        _text(request["summary"], "summary", 16384)
+        if request.get("summaryRevision") is not None:
+            _text(request["summaryRevision"], "summaryRevision", 128)
+        unique = _text(request["requestKey"], "requestKey", 64)
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", unique) or not isinstance(
+            request["keepOpen"], bool
+        ):
+            raise APIError(400, "Invalid request key or keepOpen flag")
+        key = f"merge:{child_key}:{unique}"
+        _text(key, "request key", 128)
+        row = self.conn.execute(
+            "SELECT message_id FROM fork_merges WHERE id = ?", (key,)
+        ).fetchone()
+        return not (row and row["message_id"])
+
     def prepare(
         self,
         child_key: str,
@@ -98,13 +122,9 @@ class ForkMerges:
         memory: str = "",
     ) -> dict[str, Any]:
         """memory: the fork's saved items and latest exchanges, sent after the summary."""
-        required = {"summary", "keepOpen", "requestKey"}
-        if not required <= set(request) or set(request) - required - {"summaryRevision"}:
-            raise APIError(400, "Expected summary, keepOpen and requestKey")
-        summary = _text(request["summary"], "summary", 16384)
+        self.needs_memory(child_key, request)
+        summary = request["summary"]
         expected = request.get("summaryRevision")
-        if expected is not None:
-            _text(expected, "summaryRevision", 128)
         from duckterm import memory_access
         from duckterm.persistence.digests import DigestStore
 
@@ -113,13 +133,7 @@ class ForkMerges:
         if not self._has_digests():
             DigestStore(conn=self.conn)
 
-        unique = _text(request["requestKey"], "requestKey", 64)
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", unique) or not isinstance(
-            request["keepOpen"], bool
-        ):
-            raise APIError(400, "Invalid request key or keepOpen flag")
-        key = f"merge:{child_key}:{unique}"
-        _text(key, "request key", 128)
+        key = f"merge:{child_key}:{request['requestKey']}"
         row = self.conn.execute("SELECT * FROM fork_merges WHERE id = ?", (key,)).fetchone()
         if row:
             if row["summary"] != summary or bool(row["keep_open"]) != request["keepOpen"]:
