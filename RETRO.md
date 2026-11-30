@@ -1,3 +1,13 @@
+## 2026-11-30 — A hand edit to AGENTS.md stopped every DuckTerm autopilot run
+
+The first DuckTerm autopilot runs (duckterm-reports #2 and #3) failed in 20
+seconds: "AGENTS.md differs from the stored rules". AGENTS.md is generated
+from .duckterm-rules.json, and 8c51d9e7 changed the terminology rule in
+AGENTS.md only. Installing the MetaHarness writes rules through the one
+writer, which rightly refuses to overwrite a hand edit. Kaho has no rules
+file, so its runs never hit this. Change rules in .duckterm-rules.json (or the
+Rules page) and let AGENTS.md be rendered from it.
+
 ## 2026-11-29 — Trigger a timeout at the phase the test exercises
 
 The OpenCode recovery test gave creation, selection, submission, and observation
