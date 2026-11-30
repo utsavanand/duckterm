@@ -57,6 +57,13 @@ export interface AutopilotRun {
   stages?: { stage: string; at: number }[];
   // every step the run is set to take: its flow's, then the server's delivery stages
   plan?: string[];
+  // the run's token budget, in millions, copied from its autopilot when it started
+  budget_m?: number;
+  sandbox?: string;
+  // what the run posted on the issue, in order
+  activity?: { kind: string; at: number; text: string }[];
+  // set when the pull request was handed to an agent to merge
+  handoff?: { key: string; name: string; asked_at: number; sent_at?: number };
   ci?: "pass" | "fail" | "timeout" | "none";
   ci_head?: string;
   ci_fixes?: number;
@@ -151,8 +158,9 @@ export interface AutopilotRunDetail extends AutopilotRun {
   // a CI fix: the failed checks' log that started it
   ci_log?: string;
   spec: string | null;
+  // where the spec file sits in the repository
+  spec_path?: string | null;
   changes: AutopilotChanges | null;
-  sandbox?: string;
 }
 
 export interface AutopilotSummary {
