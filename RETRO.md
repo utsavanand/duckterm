@@ -1,3 +1,10 @@
+## 2026-11-30 — Match utility icons to the surrounding controls
+
+The workspace terminal-colors button used a multicolor palette emoji among
+outline controls. Use the approved currentColor SVG swatch so it follows both
+app themes, while retaining the existing accessible label and appearance action.
+Review utility icons at their actual sidebar size, not only as enlarged assets.
+
 ## 2026-11-29 — Trigger a timeout at the phase the test exercises
 
 The OpenCode recovery test gave creation, selection, submission, and observation
