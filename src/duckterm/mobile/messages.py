@@ -309,6 +309,15 @@ class Messages:
                 continue
         return result
 
+    def asked_owner(self, key: str, session: dict[str, Any]) -> bool:
+        """An agent that ended its turn with a question for the owner is "waiting" at an
+        empty prompt, and the owner's answer is exactly what it waits for. A permission
+        or menu wait has no open question note, so it stays undeliverable."""
+        return session["state"] == "waiting" and any(
+            n["session_key"] == key and n["kind"] == "question"
+            for n in self.server.relay.open_notes()
+        )
+
     def ready(self, row: dict[str, Any], sup: SessionSupervisor) -> bool:
         current, _ = self.target(row["session_id"])
         session = self.server.history.session(row["session_id"])
@@ -317,7 +326,7 @@ class Messages:
             and current is sup
             and self.binding(row["session_id"], sup) == row["binding"]
             and session
-            and session["state"] == "idle"
+            and (session["state"] == "idle" or self.asked_owner(row["session_id"], session))
             and time.monotonic() - self.delivered_at.get(row["session_id"], 0) >= 2
             and time.time() * 1000 - sup.last_owner_input_ms >= QUIET_MS
             and not any(a.session_key == row["session_id"] for a in self.server.approvals.pending())

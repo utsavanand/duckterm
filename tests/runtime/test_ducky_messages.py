@@ -147,6 +147,42 @@ def test_unsafe_prompt_remains_queued(app, monkeypatch, condition):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("note", ["question", "choice", None])
+def test_waiting_on_an_owner_question_takes_the_reply(app, monkeypatch, note):
+    server, root = app
+    service, device, _, sup, writes = prepare(server, root, monkeypatch)
+
+    async def run():
+        try:
+            payload = request(service, device)
+            await service.accept(device, payload)
+            server.history.record(
+                {
+                    "_id": uuid.uuid4().hex,
+                    "_ts": int(time.time() * 1000) + 1,
+                    "event_type": "Notification",
+                    "notification_type": "owner_question",
+                    "session_key": "a",
+                    "test": True,
+                }
+            )
+            assert server.history.session("a")["state"] == "waiting"
+            if note:
+                server.relay.add({"session_key": "a", "kind": note, "question": "Start the run?"})
+            row = service.store.find(device["id"], payload["request_id"])
+            await service.attempt(row)
+            result = await service.lookup(device, payload["request_id"])
+            if note == "question":
+                assert result["status"] == "delivered"
+                assert writes[0] == b"\x1b[200~" + payload["text"].encode() + b"\x1b[201~"
+            else:
+                assert result["status"] == "queued" and writes == []
+        finally:
+            await cleanup(service, sup)
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("condition", ["revoked", "replaced", "ended", "disabled"])
 def test_target_or_authority_loss_never_writes(app, monkeypatch, condition):
     server, root = app

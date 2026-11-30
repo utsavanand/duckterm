@@ -1,3 +1,16 @@
+## 2026-11-29 — A phone reply never reached the agent that asked for it
+
+The owner answered the autopilot agent from Ducky and the message sat at
+"waiting for a safe prompt" with the Mac on. The agent had ended its turn with
+a question for the owner, so DuckTerm showed it as "waiting" (Needs you), and
+phone delivery only typed into "idle" agents. Every agent that asks the owner
+something was unreachable from the phone, the one case the phone is for. The
+test suite even listed "waiting" as unsafe, because a permission wait looked
+the same. Now an agent waiting on an open question note takes the reply; a
+permission or menu wait still doesn't, and the screen is checked as before.
+Lesson: when a state guards an action, check what produces that state, not
+only the case the guard was written for.
+
 ## 2026-11-28 — Support looked finished in screenshots and odd in use
 
 The Support chat was a 760px bordered column centred in the work area, which
