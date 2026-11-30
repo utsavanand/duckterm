@@ -417,7 +417,7 @@ public final class SessionModel: ObservableObject {
         return "Couldn’t refresh from your Mac. Try again."
     }
     public var agentActivityLabel: String {
-        let value = selectedSession?.state == "busy" ? "Working" : selectedSession?.stateLabel ?? "Unknown"
+        let value = selectedSession?.stateLabel ?? "Unknown"
         return phase == .live ? value : "Last seen " + value.lowercased()
     }
     public func receiptIsFresh(_ receipt: MessageReceipt) -> Bool {
