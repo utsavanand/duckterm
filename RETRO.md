@@ -1,3 +1,15 @@
+## 2026-11-29 — An old question let a new permission menu take the Enter
+
+#602 let a phone reply reach an agent waiting on an open question. QA drew a
+Claude Code permission menu between the paste and the Enter: the Enter picked
+"1. Yes". The check before Enter asked the runtime whether an approval prompt
+was showing, and Claude Code's runtime always says no (its permissions come
+through hooks), while the state check no longer failed because "waiting" was
+now allowed. The Enter now waits on what the screen shows for every runtime
+(no numbered menu with its first option selected) and on the session's state
+being the same as before the paste. Lesson: a check that returns a default for
+some runtimes is not a check for those runtimes; test the guard on each one.
+
 ## 2026-11-29 — A phone reply never reached the agent that asked for it
 
 The owner answered the autopilot agent from Ducky and the message sat at

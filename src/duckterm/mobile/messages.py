@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import hashlib
 import hmac
+import re
 import secrets
 import time
 import unicodedata
@@ -16,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from duckterm.mobile import delivery
 from duckterm.mobile.grants import Denied, Grants
 from duckterm.mobile.message_store import TTL_MS, MessageError, MessageStore, payload_hash, receipt
+from duckterm.runtimes.base import plain_screen
 
 if TYPE_CHECKING:
     from duckterm.core.orchestrator import SessionSupervisor
@@ -23,6 +25,28 @@ if TYPE_CHECKING:
 
 CONTEXT_SECONDS = 60
 QUIET_MS = 120000
+
+
+_MENU_FIRST = re.compile(r"^\s*[❯›]\s*(1\.\s+\S.*)$")
+_MENU_NEXT = re.compile(r"^\s*2\.\s+\S")
+
+
+def menu_visible(screen: str, text: str) -> bool:
+    """Whether the screen shows a numbered choice with its first option selected: a
+    permission or question menu. Claude Code's permission menu isn't reported by
+    approval_prompt_visible, and it can appear between the paste and the Enter that
+    would pick "1. Yes". A pasted reply that itself starts with "1." isn't a menu."""
+    lines = plain_screen(screen).splitlines()
+    pasted = text.strip().splitlines()[0].strip() if text.strip() else ""
+    for i, line in enumerate(lines):
+        first = _MENU_FIRST.match(line)
+        if (
+            first
+            and first.group(1).strip() != pasted
+            and any(_MENU_NEXT.match(rest) for rest in lines[i + 1 :])
+        ):
+            return True
+    return False
 
 
 def local_command(text: str) -> bool:
@@ -357,11 +381,18 @@ class Messages:
             return
         target = sup._tmux_target or ""
         last_input = sup.last_owner_input_ms
+        # A session that changes state between the paste and the Enter (an idle
+        # agent starting a permission wait) is no longer the one that was ready.
+        state = (self.server.history.session(key) or {}).get("state")
         configuration = self.configuration()
         loop = asyncio.get_running_loop()
 
         async def ready_now() -> bool:
-            return self.ready(row, sup) and sup.last_owner_input_ms == last_input
+            return (
+                self.ready(row, sup)
+                and sup.last_owner_input_ms == last_input
+                and (self.server.history.session(key) or {}).get("state") == state
+            )
 
         def confirm_ready() -> bool:
             check = asyncio.run_coroutine_threadsafe(ready_now(), loop)
@@ -386,6 +417,7 @@ class Messages:
                 if (
                     not sup.runtime.prompt_is_empty(screen)
                     or sup.runtime.approval_prompt_visible(screen)
+                    or menu_visible(screen, row["text"])
                     or sup.last_owner_input_ms != last_input
                     or not confirm_ready()
                 ):
@@ -407,13 +439,15 @@ class Messages:
                     )
                     # Preserve the desktop gap proven against Claude Code swallowing Enter.
                     time.sleep(self.server._SUBMIT_GAP_S)
+                    screen = delivery.screen(target)
                     if (
                         not self.enabled()
                         or self.configuration() != configuration
                         or sup._preparing
                         or delivery.identity(target) != row["pane"]
                         or sup.last_owner_input_ms != last_input
-                        or sup.runtime.approval_prompt_visible(delivery.screen(target))
+                        or sup.runtime.approval_prompt_visible(screen)
+                        or menu_visible(screen, row["text"])
                         or not confirm_ready()
                     ):
                         raise OSError("Target changed")
