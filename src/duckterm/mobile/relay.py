@@ -29,7 +29,11 @@ PING_SECONDS = 25
 # The relay pongs every ping, so silence this long means a dead connection.
 SILENT_SECONDS = 60
 RETRY_SECONDS = (1, 2, 5, 10, 30, 60)
-# Signed out, or signed in before Ducky was turned on: look again this often.
+# No account here yet: look again this often, so a phone that signs in right
+# after this Mac reaches it at once. Reading one small file costs nothing.
+ACCOUNT_POLL_SECONDS = 1
+# Refused by the service (signed out there, or signed in before Ducky was turned on):
+# ask again with the same session after this long.
 SIGNED_OUT_SECONDS = 30
 ACCEPT_LINE = re.compile(rb"accept ([0-9a-f]{32}) ([0-9a-f]{32})\n")
 CHUNK = 65536
@@ -84,7 +88,7 @@ class Connector:
         while True:
             found = await asyncio.to_thread(self.account)
             if found is None:
-                await asyncio.sleep(SIGNED_OUT_SECONDS)
+                await asyncio.sleep(ACCOUNT_POLL_SECONDS)
                 continue
             host, port, token = found
             try:
@@ -96,7 +100,7 @@ class Connector:
                 )
             except Refused:
                 # Signed out on the service, or registered under another account.
-                await asyncio.sleep(SIGNED_OUT_SECONDS)
+                await self.refused(found)
                 continue
             except (OSError, TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
                 await asyncio.sleep(RETRY_SECONDS[min(failures, len(RETRY_SECONDS) - 1)])
@@ -111,6 +115,14 @@ class Connector:
                 writer.close()
             # Spread reconnects so a relay restart isn't met by every Mac at once.
             await asyncio.sleep(random.uniform(0.5, 3))
+
+    async def refused(self, found: tuple[str, int, str]) -> None:
+        """Wait before asking with the refused session again, but go at once when
+        this Mac signs in afresh, as it does after its account is deleted."""
+        for _ in range(SIGNED_OUT_SECONDS // ACCOUNT_POLL_SECONDS):
+            await asyncio.sleep(ACCOUNT_POLL_SECONDS)
+            if await asyncio.to_thread(self.account) != found:
+                return
 
     async def listen(
         self,

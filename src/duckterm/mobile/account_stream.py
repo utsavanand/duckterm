@@ -5,8 +5,9 @@ commands on stdin, stdin EOF cancels. Three ceremonies:
 
 - signin: GitHub's device flow, showing the code in the app; with --apple, the
   address of Apple's page for the app to open in the browser.
-- claims: the account and the phones on it waiting for this Mac, re-sent
-  whenever either changes, so the app can post a notification.
+- claims: the account, the phones on it waiting for this Mac, and when
+  account pairing resumes if unfinished requests paused it; re-sent whenever
+  any of them changes, so the app can post a notification.
 - claim: the owner allows or denies one waiting phone. Allowing needs a Touch ID
   signature over the window's challenge from the Mac app's Secure Enclave key
   (the same key that approves merges), so an agent that runs this command
@@ -125,6 +126,7 @@ def claims_json(directory: Path) -> int:
         stamps: tuple[int | None, int | None] | None = None
         login: str | None = None
         waiting: list[dict[str, Any]] = []
+        paused_until: int | None = None
         sent: dict[str, Any] | None = None
         while True:
             # Reread only when a file changed; the app keeps this running.
@@ -134,8 +136,13 @@ def claims_json(directory: Path) -> int:
                 signed_in = account.load(directory)
                 login = signed_in["login"] if signed_in else None
                 waiting = _waiting(grants)
+                paused_until = grants.account_paused_until()
             now = time.time()
-            frame = {"login": login, "devices": [d for d in waiting if d["expires_at"] > now]}
+            frame = {
+                "login": login,
+                "devices": [d for d in waiting if d["expires_at"] > now],
+                "paused_until": paused_until if paused_until and paused_until > now else None,
+            }
             if frame != sent:
                 emit("claims", **frame)
                 sent = frame

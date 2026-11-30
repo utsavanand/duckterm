@@ -4,6 +4,7 @@ import base64
 import json
 import secrets
 import subprocess
+import time
 from functools import partial
 
 import pytest
@@ -88,7 +89,7 @@ def test_watcher_reports_sign_in_and_each_waiting_phone_until_the_app_closes(
 
     reactions[:] = [sign_in_and_claim, pipe.close]
     assert account_stream.claims_json(tmp_path) == 0
-    assert events[0] == {"state": "claims", "login": None, "devices": []}
+    assert events[0] == {"state": "claims", "login": None, "devices": [], "paused_until": None}
     [phone] = events[1]["devices"]
     assert events[1]["login"] == "octo"
     assert phone == {
@@ -227,3 +228,23 @@ def test_closing_the_window_cancels_sign_in_and_service_failures_have_fixed_code
     monkeypatch.setenv("DUCKY_GITHUB_CLIENT_ID", "")
     assert account_stream.signin_json(tmp_path, "Studio Mac") == 1
     assert events == [{"state": "error", "code": "signin_unavailable"}]
+
+
+def test_watcher_says_when_unfinished_requests_paused_account_pairing(
+    tmp_path, pipe, frames  # noqa: F811
+):
+    events, reactions = frames
+    grants = account_stream.Grants(tmp_path)
+    private_write(tmp_path / account.ACCOUNT_FILE, json.dumps({"login": "octo"}))
+    now = int(time.time())
+    # Three requests in the last hour were never revealed.
+    with grants.locked(write=True) as state:
+        state["claim_strikes"] = [now - 3600, now - 3000, now - 2400]
+    reactions[:] = [pipe.close]
+    assert account_stream.claims_json(tmp_path) == 0
+    assert events[0]["login"] == "octo"
+    # Pairing resumes once the oldest strike is a day old.
+    assert events[0]["paused_until"] == now - 3600 + 86400
+    with grants.locked(write=True) as state:
+        state["claim_strikes"] = [now - 3600, now - 3000]
+    assert grants.account_paused_until() is None

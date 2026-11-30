@@ -466,7 +466,11 @@ class Bridge:
             await asyncio.sleep(REVOCATION_CHECK_SECONDS)
 
     async def handle(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, peer: str | None = None
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        peer: str | None = None,
+        tls: ssl.SSLContext | None = None,
     ) -> None:
         if peer is None:
             peername = writer.get_extra_info("peername")
@@ -480,6 +484,14 @@ class Bridge:
         if handler is not None:
             self.handlers.add(handler)
         try:
+            if tls is not None:
+                # The handshake runs here, after the caps and inside the header budget,
+                # so a socket that never sends a ClientHello still holds a counted slot.
+                try:
+                    async with asyncio.timeout(HEADER_SECONDS):
+                        await writer.start_tls(tls)
+                except (TimeoutError, OSError):
+                    return
             for served in range(REQUESTS_PER_CONNECTION):
                 if not await self.serve_one(reader, writer, first=served == 0, peer=peer):
                     break
@@ -632,7 +644,8 @@ async def start(
     context.load_cert_chain(directory / "ducky-cert.pem", directory / "ducky-key.pem")
     bridge = Bridge(server, directory, messages, analysis)
     bridge.context = context
+    # Plain TCP accept: asyncio's own handshake would run before handle() and its caps.
     bridge.listener = await asyncio.start_server(
-        bridge.handle, host, config["port"], ssl=context, ssl_handshake_timeout=5, limit=8192
+        functools.partial(bridge.handle, tls=context), host, config["port"], limit=8192
     )
     return bridge
