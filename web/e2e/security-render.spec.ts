@@ -14,7 +14,7 @@ test("patched diagram dependencies render while message HTML stays sanitized", a
   expect(launched.status).toBe(200);
   const key = launched.body.session_key as string;
   const remote: string[] = [];
-  await page.route("https://render.invalid/**", (route) => { remote.push(route.request().url()); return route.abort(); });
+  await page.route(/^https?:\/\/render\.invalid\//, (route) => { remote.push(route.request().url()); return route.abort(); });
   await page.route(`**/sessions/${key}/messages`, (route) => route.fulfill({
     json: {
       messages: [{
@@ -37,6 +37,9 @@ test("patched diagram dependencies render while message HTML stays sanitized", a
             // Security on #590: mermaid loads an actor icon while measuring, so it stays as source.
             '```mermaid\nsequenceDiagram\n  participant A\n  A->>B: hi\n  properties A: {"icon": "https://render.invalid/actor-icon"}\n```',
             '```mermaid\nsequenceDiagram\n  participant A\n  loop x\n  A->>A: hi\n  end properties A: {"icon": "https://render.invalid/end-icon"}\n```',
+            '```mermaid\nsequenceDiagram\n  participant A B\n  properties A B: {"icon": "https://render.invalid/space-icon"}\n  A B->>A B: y\n```',
+            // QA on #590: C4 styles through UpdateElementStyle, and Chromium decodes \\75rl( to url(.
+            '```mermaid\nC4Context\n  Person(A, "A", "User")\n  UpdateElementStyle(A, $bgColor="\\75rl(//render.invalid/c4fill)")\n```',
           ].join("\n\n"),
         }],
       }],
@@ -52,6 +55,8 @@ test("patched diagram dependencies render while message HTML stays sanitized", a
     await expect(page.locator(".rd-msg-text")).toContainText("@import url(https://render.invalid/stereotype)");
     await expect(page.locator(".rd-msg-text")).toContainText("https://render.invalid/actor-icon");
     await expect(page.locator(".rd-msg-text")).toContainText("https://render.invalid/end-icon");
+    await expect(page.locator(".rd-msg-text")).toContainText("https://render.invalid/space-icon");
+    await expect(page.locator(".rd-msg-text")).toContainText("render.invalid/c4fill");
     await expect(page.locator(".rd-mermaid-svg").nth(2)).toContainText("Duck");
     await expect(page.locator(".rd-mermaid-svg").nth(3)).toContainText("Done");
     await expect(page.locator(".rd-mermaid-svg").first()).toContainText("Safe");

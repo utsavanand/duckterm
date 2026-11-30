@@ -20,6 +20,8 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     ["a two-way sequence arrow", "sequenceDiagram\n  A <<->> B: sync"],
     // QA on #590: labels break lines with \n, and Windows paths carry backslashes.
     ["the cross-computer collaboration doc diagram", "flowchart LR\n    L[Mac agents] --> M[Mac DuckTerm service\\nlocal inbox and durable outbox]\n    M <-->|Authenticated sync over SSH| C[duckterm-dev\\nshared directory, grants and durable mailbox]\n    R[Agents on duckterm-dev] --> C\n    O[Other remote agents] --> S[Their DuckTerm service]\n    S <-->|Authenticated sync over SSH| C"],
+    // Security on #590: the properties rule must not catch the word in text.
+    ["properties in a message", "sequenceDiagram\n  A->>B: set properties x\n  note over A: properties of x"],
     ["a Windows path label", "graph LR\n  A[\"C:\\\\Users\\\\duck\"] --> B"],
   ])("renders %s", (_, source) => {
     expect(diagramSourceSafe(source)).toBe(true);
@@ -59,6 +61,18 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     ["actor properties after a loop's end", 'sequenceDiagram\n  participant A\n  loop x\n  A->>A: hi\n  end properties A: {"icon": "https://evil.example/an"}'],
     ["actor properties after END and a tab", 'sequenceDiagram\n  participant A\n  rect rgb(0,0,0)\n  A->>A: hi\n  END\tProperties A: {"icon": "https://evil.example/ao"}'],
     ["actor details after a box's end", "sequenceDiagram\n  box Team\n  participant A\n  end details A: page-element-id"],
+    // Security and QA on #590 at 5db9609d: actor names can hold spaces, and C4
+    // styles through UpdateElementStyle and $params, not a `style` statement.
+    ["actor properties with a space in the name", 'sequenceDiagram\n participant A B\n properties A B: {"icon": "https://evil.example/spc"}\n A B->>A B: y'],
+    ["actor properties with a space after end", 'sequenceDiagram\n participant A B\n loop x\n A B->>A B: hi\n end properties A B: {"icon": "https://evil.example/spcend"}'],
+    ["actor properties with a no-break space in the name", 'sequenceDiagram\n participant A\u00a0B\n properties A\u00a0B: {"icon": "https://evil.example/nbspin"}'],
+    ["actor properties with U+2000 in the name", 'sequenceDiagram\n participant A\u2000B\n properties A\u2000B: {"icon": "https://evil.example/u2000in"}'],
+    ["actor properties after an ideographic space", 'sequenceDiagram\n participant A\n properties\u3000A: {"icon": "https://evil.example/u3000kw"}'],
+    ["actor properties with a JSON-escaped URL", 'sequenceDiagram\n participant A B\n properties A B: {"icon": "https:\\/\\/evil.example/bs"}'],
+    ["actor details with a space in the name", "sequenceDiagram\n participant A B\n details A B: x"],
+    ["a C4 element style with a CSS escape", 'C4Context\n  Person(A, "A", "User")\n  UpdateElementStyle(A, $bgColor="\\75rl(//evil.example/c4fill)")'],
+    ["a C4 relationship style with a CSS escape", 'C4Context\n  Person(A, "A")\n  Person(B, "B")\n  Rel(A, B, "uses")\n  UpdateRelStyle(A, B, $lineColor="\\75rl(//evil.example/c4rel)")'],
+    ["a C4 diagram with any backslash", 'C4Context\n  Person(A, "u\\rl")'],
     ["actor properties after ;", 'sequenceDiagram; participant A; properties A: {"icon": "https://evil.example/am"}'],
     ["a class diagram HTML label", "classDiagram\n  class A[\"<img srcset='https://evil.example/q 1x'>\"]"],
     ["a closing tag", "graph LR\n  A[\"</text><img src='https://evil.example/x'>\"] --> B"],
