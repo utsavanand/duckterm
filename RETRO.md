@@ -1,3 +1,13 @@
+## 2026-11-29 — Every autopilot run failed on 0.4.230 because the wheel dropped the exec bit
+
+The first Kaho run on 0.4.230 refused to start: the kit's scripts/*.py were
+"not executable". Git had them at 755, but setuptools found the kit folders as
+namespace packages and copied the scripts as modules, which drops file modes.
+Every test, gate and QA pass ran from a source tree, where the bit was set, so
+nothing exercised the installed wheel. The kits are now excluded from package
+discovery and build_package.sh validates the kits from the installed wheel.
+Check what ships, not the tree it was built from.
+
 ## 2026-11-28 — Support looked finished in screenshots and odd in use
 
 The Support chat was a 760px bordered column centred in the work area, which
