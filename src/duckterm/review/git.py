@@ -213,6 +213,14 @@ def run(
     (launch_facts)."""
     pinned = scope(path, timeout) if launched_only else {}
     where = pinned.get("GIT_WORK_TREE", path)
+    # Known race, kept (security LOW on #591): the repository's filters and
+    # merge drivers are blanked from this read, and a clean or smudge filter
+    # added before the command below starts would still run on racy index
+    # entries (diff-files, status, apply). merge-tree is moved into a
+    # repository DuckTerm owns (see conflicts); these commands read the work
+    # tree and index, so they can't be. Only a launched repository is read
+    # here, and the agent that could add the filter runs as the same user and
+    # can already run the same program itself.
     pairs = _config_pairs(where, timeout, pinned) + (_LOCAL_FOLDER if local_folder else [])
     result = _git(
         where, list(args), timeout, pairs, ("file",) if local_folder else (), scope=pinned
@@ -236,22 +244,27 @@ def launched_scope() -> tuple[set[Path], set[Path]]:
     roots: set[Path] = set()
     commons: set[Path] = set()
     for record in kits_api.launch_records():
+        # Stored resolved; resolving again would follow a symlink swapped in
+        # since, so a record whose paths no longer resolve to themselves has
+        # been tampered with and counts for nothing.
+        recorded = [Path(record[k]) for k in ("folder", "repo", "common") if record.get(k)]
+        if any(_moved(p) for p in recorded):
+            continue
+        own = {
+            r
+            for r in _roots_of(Path(record["folder"]), record.get("repo"))
+            if not (r == home or home.is_relative_to(r))
+        }
+        roots |= own
         if record.get("common"):
-            # Recorded resolved at launch. Resolving again would follow a
-            # symlink swapped in since; a folder that no longer resolves to
-            # itself has been swapped, and counts for nothing.
-            recorded = [Path(record[k]) for k in ("folder", "repo", "common")]
-            if any(_moved(p) for p in recorded):
-                continue
-            commons.add(recorded[2])
-        roots.update(_roots_of(Path(record["folder"]), record.get("repo")))
-    roots = {r for r in roots if not (r == home or home.is_relative_to(r))}
-    # A checkout's own .git folder, for records from before the launcher
-    # recorded the common dir. Never a symlink or a .git file: those name a
-    # git dir somewhere the agent chose.
-    commons |= {
-        r / ".git" for r in roots if (r / ".git").is_dir() and not (r / ".git").is_symlink()
-    }
+            commons.add(Path(record["common"]))
+        else:
+            # A record from before the launcher recorded the common dir: its
+            # own checkouts' .git folders. Never a symlink or a .git file, which
+            # name a git dir the agent chose, and never another record's roots.
+            commons |= {
+                r / ".git" for r in own if (r / ".git").is_dir() and not (r / ".git").is_symlink()
+            }
     return roots, commons
 
 

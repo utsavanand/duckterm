@@ -922,11 +922,12 @@ def remember_launch(
     where a session lives that its hooks never touch: the session row's
     repo_path and cwd follow every hook event, so a `claude` the agent starts
     in another repository moves them there. `repo` (the main repository's
-    working tree) and `common` (its git common dir) are read by the launcher
-    before the agent starts, so review never takes them from the folder's .git
-    later, which the agent can rewrite."""
-    if common:
-        folder = str(Path(folder).resolve())
+    working tree) and `common` (its git common dir) come from the owner's
+    launch request, read before any agent ran there, or are copied from an
+    earlier record for the same folder; review never takes them from the
+    folder's .git later, which the agent can rewrite. The folder is stored
+    resolved, so a symlink swapped in later is noticed."""
+    folder = str(Path(folder).resolve())
     record = {"folder": folder, **({"repo": repo} if repo else {})}
     record |= {"common": common} if common else {}
     _write_private(_launch_file(session_key), json.dumps(record) + "\n")
@@ -969,6 +970,25 @@ def launch_records() -> list[dict[str, str]]:
         return []
     found = (_read_launch(path) for path in directory.glob("*.json"))
     return [record for record in found if record]
+
+
+def launch_facts_for(folder: str | Path) -> tuple[str, str] | None:
+    """The main repository and git common dir the oldest record for `folder`
+    holds. A later session in that folder copies them rather than reading a
+    .git that an agent working there may have rewritten (security on #591)."""
+    directory = _launch_file("_").parent
+    if directory.is_symlink():
+        return None
+    try:
+        resolved = str(Path(folder).resolve())
+        paths = sorted(directory.glob("*.json"), key=lambda p: p.lstat().st_mtime)
+    except (OSError, RuntimeError):
+        return None
+    for path in paths:
+        record = _read_launch(path)
+        if record and record["folder"] == resolved and record.get("repo") and record.get("common"):
+            return record["repo"], record["common"]
+    return None
 
 
 def launch_folders() -> set[str]:

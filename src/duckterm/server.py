@@ -3001,10 +3001,11 @@ class Server:
         """The launcher is the only writer of where a session lives. Kits
         install only there, and the review platform runs git only in launched
         repositories, so it is recorded in every edition, with the main
-        repository and git common dir read now, before the agent can rewrite
-        the folder's .git (security on #591). `facts` is that pair when the
-        caller read it earlier: from the owner's chosen repository, or from a
-        forked parent's own record."""
+        repository and git common dir. `facts` is that pair from the owner's
+        launch request (_owner_facts) or a forked parent's record. Otherwise
+        it is copied from an earlier record for the same folder, and never
+        read from the folder: a flow step runs in its parent's folder, whose
+        .git the parent agent can rewrite (security on #591)."""
         if not folder:
             return
         from duckterm.kits import api as kits_api
@@ -3012,11 +3013,21 @@ class Server:
         # The first launch is the record.
         if kits_api.launch_folder(key) is not None:
             return
-        main, common = facts or git_review.launch_facts(str(folder)) or (None, None)
+        main, common = facts or kits_api.launch_facts_for(str(folder)) or (None, None)
         try:
             kits_api.remember_launch(key, str(folder), main, common)
         except (OSError, kits_api.KitApiError) as exc:  # never fail a launch over it
             print(f"[duckterm] launch record for {key}: {exc}", file=sys.stderr)
+
+    @staticmethod
+    def _owner_facts(folder: str) -> tuple[str, str] | None:
+        """Main repository and git common dir for the folder the owner picked
+        in a launch request, read before the new session's agent runs. A
+        folder DuckTerm already launched a session in keeps that record's
+        pair: an agent may have worked there since and rewritten its .git."""
+        from duckterm.kits import api as kits_api
+
+        return kits_api.launch_facts_for(folder) or git_review.launch_facts(folder)
 
     def _apply_kit_policies(self, event: dict[str, Any], before: dict[str, Any] | None) -> None:
         """A session started: kits enabled for its workspace (or for all) are
@@ -3160,7 +3171,7 @@ class Server:
         # Headless: Duckterm supervises the agent invisibly (automation / CI).
         if os.environ.get("DUCKTERM_HOSTED") or not req.get("in_terminal", True):
             # Read before the agent starts in it.
-            facts = await asyncio.to_thread(git_review.launch_facts, repo_path or cwd or ".")
+            facts = await asyncio.to_thread(self._owner_facts, repo_path or cwd or ".")
             try:
                 key = await self.orchestrator.launch(
                     runtime=_build_runtime(req.get("runtime"), command),
@@ -3252,7 +3263,9 @@ class Server:
                 "command": command,
             }
         )
-        self._remember_launch(key, run_cwd)
+        self._remember_launch(
+            key, run_cwd, self._owner_facts(repo_path if worktree_path else run_cwd)
+        )
         opened = open_in_terminal(
             str(run_cwd),
             argv,
@@ -3289,6 +3302,11 @@ class Server:
             )
             return
         facts = (launch["repo"], launch["common"])
+        if not self._git_common_is(launch["repo"], launch["common"]):
+            await _write_json(
+                writer, 409, {"error": "The parent's repository no longer matches its launch"}
+            )
+            return
         try:
             req: Any = json.loads(body or b"{}")
         except json.JSONDecodeError:
@@ -7471,6 +7489,16 @@ class Server:
             },
         )
 
+    @staticmethod
+    def _git_common_is(folder: str, common: str | None) -> bool:
+        """Whether git, checked by review's scope, uses the recorded common
+        dir at `folder`: a launched root alone isn't enough when the record
+        came from a folder an agent could rewrite."""
+        try:
+            return bool(common) and git_review.scope(folder)["GIT_COMMON_DIR"] == common
+        except GitErrorReview:
+            return False
+
     async def _spotlight(self, writer: asyncio.StreamWriter, session_key: str) -> None:
         from duckterm.kits import api as kits_api
 
@@ -7479,6 +7507,16 @@ class Server:
         launch = kits_api.launch_record(session_key) or {}
         if not launch.get("repo") or Path(launch["folder"]) == Path(launch["repo"]):
             await _write_json(writer, 400, {"error": "session has no worktree/repo"})
+            return
+        if not all(
+            self._git_common_is(folder, launch.get("common"))
+            for folder in (launch["repo"], launch["folder"])
+        ):
+            await _write_json(
+                writer,
+                409,
+                {"error": "The worktree or its repository no longer matches its launch"},
+            )
             return
         try:
             files = spotlight_to_main(repo=Path(launch["repo"]), worktree=Path(launch["folder"]))

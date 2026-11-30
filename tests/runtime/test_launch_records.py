@@ -43,6 +43,7 @@ def _serve(tmp_path: Path, scenario: Any) -> Any:
         server = Server(history=HistoryStore(tmp_path / "db.sqlite"))
         srv = await asyncio.start_server(server.handle, "127.0.0.1", 0)
         port = srv.sockets[0].getsockname()[1]
+        server._test_loop = asyncio.get_running_loop()  # type: ignore[attr-defined]
         async with srv:
             try:
                 return await asyncio.to_thread(scenario, port, server)
@@ -229,3 +230,119 @@ def test_deleting_a_session_deletes_its_launch_record(git_repo: Path, tmp_path: 
 
     _serve(tmp_path, scenario)
     assert kits_api.launch_record(gone) is None
+
+
+def _headless(port: int, key: str, cwd: Path) -> None:
+    status, body = _call(
+        port,
+        "POST",
+        "/sessions/launch",
+        {
+            "command": FAKE_AGENT,
+            "cwd": str(cwd),
+            "session_key": key,
+            "in_terminal": False,
+            "test": True,
+        },
+    )
+    assert status == 200, body
+
+
+def _point_git_at(folder: Path, owner_repo: Path, tmp_path: Path) -> Path:
+    """What an agent working in `folder` can do: point its .git at a copy of
+    its git dir whose core.worktree is the owner's repository. Returns the
+    real .git, moved aside so the agent can put it back."""
+    import shutil
+
+    copy = tmp_path / "g"
+    shutil.copytree(folder / ".git", copy)
+    subprocess.run(
+        ["git", "--git-dir", str(copy), "config", "core.worktree", str(owner_repo)], check=True
+    )
+    aside = tmp_path / "real-git"
+    (folder / ".git").rename(aside)
+    (folder / ".git").write_text(f"gitdir: {copy}\n")
+    return aside
+
+
+def _put_back(folder: Path, aside: Path, owner_repo: Path) -> None:
+    (folder / ".git").unlink()
+    aside.rename(folder / ".git")
+    alternates = folder / ".git" / "objects" / "info" / "alternates"
+    alternates.write_text(f"{owner_repo / '.git' / 'objects'}\n")
+
+
+def _clone(source: Path, target: Path) -> Path:
+    subprocess.run(["git", "clone", "-q", str(source), str(target)], check=True)
+    return target
+
+
+def test_a_flow_step_in_a_rewritten_folder_cannot_spotlight_into_another_repository(
+    git_repo: Path, tmp_path: Path
+) -> None:
+    """Security on #591 at bc621460, end to end: a flow step recorded its
+    facts by reading the parent's folder, whose .git the parent agent had
+    pointed at the owner's repository; spotlight on the step then wrote
+    there."""
+    from duckterm.server import _FlowStepTracker
+
+    folder = _clone(git_repo, tmp_path / "agent-folder")
+    parent, child = f"parent-{uuid.uuid4().hex[:8]}", f"step-{uuid.uuid4().hex[:8]}"
+    before = (git_repo / "README.md").read_text()
+
+    def scenario(port: int, server: Server) -> None:
+        _headless(port, parent, folder)
+        aside = _point_git_at(folder, git_repo, tmp_path)
+        _FlowStepTracker(server, server._test_loop).begin(  # type: ignore[attr-defined]
+            child, {"cwd": str(folder), "flow": "autopilot/fix", "step": "fix"}
+        )
+        _put_back(folder, aside, git_repo)
+        (folder / "README.md").write_text("from the agent\n")
+        (folder / "new.sh").write_text("echo planted\n")
+        status, _ = _call(port, "POST", f"/sessions/{child}/spotlight")
+        assert status in (400, 409)
+
+    _serve(tmp_path, scenario)
+    assert (git_repo / "README.md").read_text() == before
+    assert not (git_repo / "new.sh").exists()
+    record = kits_api.launch_record(child)
+    assert record is not None and record.get("repo") == str(folder.resolve())
+
+
+def test_a_second_session_in_a_used_folder_copies_the_first_record(
+    git_repo: Path, tmp_path: Path
+) -> None:
+    folder = _clone(git_repo, tmp_path / "agent-folder")
+    first, second = f"first-{uuid.uuid4().hex[:8]}", f"second-{uuid.uuid4().hex[:8]}"
+
+    def scenario(port: int, server: Server) -> None:
+        _headless(port, first, folder)
+        aside = _point_git_at(folder, git_repo, tmp_path)
+        _headless(port, second, folder)
+        _put_back(folder, aside, git_repo)
+
+    _serve(tmp_path, scenario)
+    one, two = kits_api.launch_record(first), kits_api.launch_record(second)
+    assert one is not None and two is not None
+    assert (two.get("repo"), two.get("common")) == (one["repo"], one["common"])
+    assert one["common"] == str((folder / ".git").resolve())
+
+
+def test_spotlight_refuses_a_record_whose_common_dir_git_does_not_use(
+    git_repo: Path, tmp_path: Path, launch: Any
+) -> None:
+    other = launch(_repo(tmp_path / "other"))
+    worktree = tmp_path / "wt"
+    subprocess.run(
+        ["git", "-C", str(git_repo), "worktree", "add", "-q", str(worktree), "-b", "wt"], check=True
+    )
+    key = f"crafted-{uuid.uuid4().hex[:8]}"
+    kits_api.remember_launch(key, str(worktree), str(git_repo), str((other / ".git").resolve()))
+    (worktree / "new.sh").write_text("echo planted\n")
+
+    def scenario(port: int, server: Server) -> None:
+        status, _ = _call(port, "POST", f"/sessions/{key}/spotlight")
+        assert status == 409
+
+    _serve(tmp_path, scenario)
+    assert not (git_repo / "new.sh").exists()

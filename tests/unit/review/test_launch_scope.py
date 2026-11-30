@@ -326,3 +326,45 @@ def test_a_symlinked_launch_record_is_ignored_and_a_deleted_session_forgets_its_
     kits_api.remember_launch("deleted", str(tmp_path))
     kits_api.forget_launch("deleted")
     assert kits_api.launch_folder("deleted") is None
+
+
+def test_a_records_common_dir_does_not_admit_its_repositorys_own_git_folder(
+    tmp_path: Path, planted: tuple[Path, Path]
+) -> None:
+    """Security on #591 at bc621460: the real-folder .git rule applied to
+    every root, so a record naming repo R with another common dir still
+    admitted R/.git."""
+    from duckterm.kits import api as kits_api
+
+    git_repo, _ = planted  # a repository no session was launched in
+    worktree = tmp_path / "wt"
+    run(git_repo, "worktree", "add", "-q", str(worktree), "-b", "wt")
+    elsewhere = tmp_path / "elsewhere.git"
+    elsewhere.mkdir()
+    kits_api.remember_launch("crafted", str(worktree), str(git_repo), str(elsewhere))
+    roots, commons = git.launched_scope()
+    assert git_repo.resolve() in roots
+    assert (git_repo / ".git").resolve() not in commons
+    with pytest.raises(git.ReviewGitError):
+        git.run(git_repo, "status")
+
+
+def test_a_record_without_a_common_dir_ignores_a_folder_swapped_for_a_symlink(
+    tmp_path: Path, planted: tuple[Path, Path]
+) -> None:
+    """Security LOW on #591 at bc621460: records without a common dir were
+    resolved when read, so a launch folder replaced by a symlink pinned git
+    to wherever it pointed."""
+    from duckterm.kits import api as kits_api
+
+    evil, _ = planted
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    run(folder, "init", "-q", "-b", "main")
+    kits_api.remember_launch("no-common", str(folder))
+    folder.rename(tmp_path / "moved-away")
+    folder.symlink_to(evil)
+    roots, _ = git.launched_scope()
+    assert evil.resolve() not in roots
+    with pytest.raises(git.ReviewGitError):
+        git.run(folder, "status")
