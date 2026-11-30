@@ -4,6 +4,7 @@ the GitHub issues trigger decides which issues start a run."""
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -327,6 +328,48 @@ def test_a_repository_name_in_other_letter_case_is_the_same_record(tmp_path: Pat
     )
     gh.add(2, ["autopilot"])
     assert github_watch.poll(gh, "o/r", ["autopilot"], seen, 5) == []
+
+
+def test_issues_are_read_page_by_page(tmp_path: Path) -> None:
+    pages: list[str] = []
+
+    def get(path: str) -> Any:
+        page = int(parse_qs(urlsplit(path).query)["page"][0])
+        pages.append(path)
+        start = (page - 1) * github_watch.PER_PAGE
+        return [{"number": n} for n in range(start, min(start + github_watch.PER_PAGE, 150))]
+
+    assert github_watch.labelled(get, "o/r", ["autopilot"]) == set(range(150))
+    assert len(pages) == 2
+
+
+def test_an_unreadable_issue_list_cancels_nothing(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a 404 after the token lost access must not read as "no issue is labelled"
+    from duckterm import github_projects
+    from duckterm.autopilot import api, runs
+
+    entry = store.create(_body(triggers={"github-issue": {"labels": ["autopilot"]}}))
+    cancelled: list[Any] = []
+    monkeypatch.setattr(github_projects, "local_token", lambda: ("t", {}))
+    monkeypatch.setattr(github_watch, "api", lambda token: lambda path: None)
+    monkeypatch.setattr(runs, "cancel_unlabelled", lambda *a: cancelled.append(a))
+    api.tick()
+    assert cancelled == []
+    assert "Could not read the open issues in o/r" in api._watch[entry["id"]]["error"]
+
+
+def test_too_many_labelled_issues_to_read_cancels_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    pages: list[int] = []
+
+    def get(path: str) -> Any:
+        pages.append(int(parse_qs(urlsplit(path).query)["page"][0]))
+        return [{"number": pages[-1] * 1000 + n} for n in range(github_watch.PER_PAGE)]
+
+    # None, not a set: a partial list would cancel the runs on pages unread
+    assert github_watch.labelled(get, "o/r", ["autopilot"]) is None
+    assert pages == list(range(1, github_watch.PAGES + 1))
 
 
 def test_autopilot_routes_belong_to_the_autopilot_flag() -> None:
