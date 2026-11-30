@@ -84,6 +84,7 @@ export function AutopilotPage() {
   const [setup, setSetup] = useState<{ flow: AutopilotFlow; editing: AutopilotEntry | null } | null>(null);
   const [runOnce, setRunOnce] = useState<AutopilotEntry | null>(null);
   const [openRun, setOpenRun] = useState<OpenRun | null>(null);
+  const [filter, setFilter] = useState<RunFilter>("all");
 
   const load = useCallback(async () => {
     try {
@@ -122,19 +123,11 @@ export function AutopilotPage() {
   const paused = data.autopilots.length - on;
   const flowsById = new Map(data.flows.map(f => [f.id, f]));
   const inUse = data.autopilots.length > 0 || data.runs.length > 0;
-  const { waiting_gate, active, done_today, failed_today } = data.summary;
 
   return <div className="ap-page"><div className="ap-col">
     <h1>Autopilot</h1>
     {error && <p className="ap-error" role="alert">{error}</p>}
     {data.problems.length > 0 && <p className="ap-warn">Runs can't start yet: {data.problems.join("; ")}.</p>}
-    {inUse && <div className="ap-status">
-      <span className={`ap-pill${waiting_gate ? " ap-pill-wait" : ""}`}><b>{waiting_gate}</b> need you</span>
-      <span className="ap-pill"><b>{active}</b> running</span>
-      <span className="ap-pill"><b>{done_today}</b> done today</span>
-      <span className={`ap-pill${failed_today ? " ap-pill-bad" : ""}`}><b>{failed_today}</b> failed today</span>
-    </div>}
-    <Waiting runs={data.runs} onAnswered={load} onOpen={setOpenRun} />
 
     {data.autopilots.length > 0 && <section className="ap-sec">
       <h2>On autopilot <small>{on} on{paused ? ` · ${paused} paused` : ""}</small></h2>
@@ -144,6 +137,16 @@ export function AutopilotPage() {
         <Button size="sm" variant="ghost" disabled={!flowsById.has(entry.flow)}
           onClick={() => setSetup({ flow: flowsById.get(entry.flow)!, editing: entry })}>Edit</Button>
       </AutopilotRow>)}</div>
+    </section>}
+
+    {inUse && <StatCards summary={data.summary} filter={filter} onFilter={setFilter} />}
+    {inUse && <Waiting runs={data.runs} onAnswered={load} onOpen={setOpenRun} showEmpty />}
+
+    {inUse && <section className="ap-sec">
+      <h2>Runs</h2>
+      {data.runs.length === 0
+        ? <p className="ap-muted">No runs yet. A run starts when an issue gets the autopilot's label, or from Run once.</p>
+        : <RunList runs={data.runs} filter={filter} onFilter={setFilter} onOpen={id => setOpenRun({ id })} />}
     </section>}
 
     <section className="ap-sec">
@@ -162,13 +165,6 @@ export function AutopilotPage() {
             onClick={() => setSetup({ flow, editing: null })}>Set up</Button></div>
         </div>)}</div>}
     </section>
-
-    {inUse && <section className="ap-sec">
-      <h2>Runs</h2>
-      {data.runs.length === 0
-        ? <p className="ap-muted">No runs yet.</p>
-        : <RunTable runs={data.runs} onOpen={id => setOpenRun({ id })} />}
-    </section>}
 
     {setup && <SetupDialog overview={data} flow={setup.flow} editing={setup.editing} onClose={() => setSetup(null)}
       onSaved={() => { setSetup(null); void load(); }} />}
@@ -196,10 +192,61 @@ function AutopilotRow({ entry, flowsById, workspace, children }: {
   </div>;
 }
 
+type RunFilter = "all" | "needs" | "running" | "done" | "failed";
+
+const FILTER_LABEL: Record<RunFilter, string> = { all: "All", needs: "Needs you", running: "Running", done: "Done", failed: "Failed" };
+const FILTER_STATES: Record<Exclude<RunFilter, "all">, AutopilotRun["state"][]> = {
+  needs: ["waiting_gate"],
+  running: ["starting", "running"],
+  done: ["succeeded", "merged", "ended", "rejected", "needs_info", "declined", "cancelled"],
+  failed: ["failed", "interrupted"],
+};
+
+// The counts double as filters for the runs list below them.
+function StatCards({ summary, filter, onFilter }: {
+  summary: AutopilotSummary; filter: RunFilter; onFilter: (f: RunFilter) => void;
+}) {
+  const card = (f: RunFilter, n: ReactNode, label: string, tone = "") =>
+    <button type="button" className={`ap-stat${tone}${filter === f ? " ap-stat-on" : ""}`} aria-pressed={filter === f}
+      onClick={() => onFilter(filter === f ? "all" : f)}><strong>{n}</strong>{label}</button>;
+  // tokens count every run, so its card shows all of them; it is never the one picked out
+  const all = <button type="button" className="ap-stat" onClick={() => onFilter("all")}><strong>{tokens(summary.tokens_today)}</strong>Tokens today</button>;
+  return <section className="ap-stats" aria-label="Filter runs">
+    {card("needs", summary.waiting_gate, "Needs you", summary.waiting_gate ? " ap-stat-wait" : "")}
+    {card("running", summary.active, "Running")}
+    {card("done", summary.merged_today ?? 0, "Merged today")}
+    {card("failed", summary.failed_today, "Failed today", summary.failed_today ? " ap-stat-bad" : "")}
+    {all}
+  </section>;
+}
+
+function RunList({ runs, filter, onFilter, onOpen }: {
+  runs: AutopilotRun[]; filter: RunFilter; onFilter: (f: RunFilter) => void; onOpen: (id: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const rows = runs.filter(r => (filter === "all" || FILTER_STATES[filter].includes(r.state))
+    && (!q || `#${r.item.number ?? ""} ${r.item.title ?? ""} ${r.id} ${r.autopilot_name}`.toLowerCase().includes(q)));
+  return <>
+    <div className="ap-toolbar">
+      <input type="search" className="ap-search" placeholder="Search by issue, title or run id" aria-label="Search runs"
+        value={query} onChange={e => setQuery(e.target.value)} />
+      <div className="ap-seg" role="group" aria-label="Show">{(Object.keys(FILTER_LABEL) as RunFilter[]).map(f =>
+        <button key={f} type="button" className={filter === f ? "ap-seg-on" : ""} aria-pressed={filter === f} onClick={() => onFilter(f)}>{FILTER_LABEL[f]}</button>)}</div>
+      <span className="ap-muted ap-small">{rows.length} of {runs.length}</span>
+    </div>
+    <RunTable runs={rows} onOpen={onOpen} />
+    <p className="ap-legend">Bars: one per step, green done, blue running, amber waiting for you, red failed, dashed skipped.
+      Gates: <b>S</b> spec · <b>M</b> merge · <b>D</b> deploy. Amber outline: a person will be needed. Filled amber: waiting for you now. Green: approved. Dashed: not required.</p>
+  </>;
+}
+
 function RunTable({ runs, onOpen }: { runs: AutopilotRun[]; onOpen: (id: string) => void }) {
-  return <div className="ap-table-wrap"><table className="ap-table">
-    <thead><tr><th>Run</th><th>Autopilot</th><th>Step</th><th>State</th><th title="Spec · Merge">Approvals</th><th className="ap-num-col">Tokens</th><th>Started</th></tr></thead>
-    <tbody>{runs.map(run => <RunRow key={run.id} run={run} onOpen={() => onOpen(run.id)} />)}</tbody>
+  return <div className="ap-table-wrap"><table className="ap-table ap-runs">
+    <thead><tr><th>Issue</th><th>Progress</th><th>State</th><th title="Spec · Merge · Deploy">Gates</th><th className="ap-num-col">Tokens</th><th>Started</th></tr></thead>
+    <tbody>{runs.length
+      ? runs.map(run => <RunRow key={run.id} run={run} onOpen={() => onOpen(run.id)} />)
+      : <tr><td colSpan={6} className="ap-muted">No runs match.</td></tr>}</tbody>
   </table></div>;
 }
 
@@ -207,14 +254,16 @@ type OpenRun = { id: string; tab?: RunTab };
 
 // Runs stopped at a gate, each with why the policy asked and what it asks
 // about. The spec itself is read on the run's Spec tab.
-function Waiting({ runs, onAnswered, onOpen }: {
-  runs: AutopilotRun[]; onAnswered: () => void | Promise<void>; onOpen: (open: OpenRun) => void;
+function Waiting({ runs, onAnswered, onOpen, showEmpty }: {
+  runs: AutopilotRun[]; onAnswered: () => void | Promise<void>; onOpen: (open: OpenRun) => void; showEmpty?: boolean;
 }) {
   const waiting = runs.filter(r => r.state === "waiting_gate" && r.gate);
-  if (waiting.length === 0) return null;
+  if (waiting.length === 0 && !showEmpty) return null;
   return <section className="ap-sec">
-    <h2>Needs you <small>{waiting.length}</small></h2>
-    <div className="ap-gates">{waiting.map(run => <GateCard key={run.id} run={run} onAnswered={onAnswered} onOpen={onOpen} />)}</div>
+    <h2>Needs you {waiting.length > 0 && <small>{waiting.length}</small>}</h2>
+    {waiting.length
+      ? <div className="ap-gates">{waiting.map(run => <GateCard key={run.id} run={run} onAnswered={onAnswered} onOpen={onOpen} />)}</div>
+      : <p className="ap-empty">Nothing is waiting for you. Runs that need an approval appear here.</p>}
   </section>;
 }
 
@@ -225,7 +274,7 @@ function GateCard({ run, onAnswered, onOpen }: {
   const spec = gate.step === "spec-gate";
   const merge = gate.step === "merge-gate";
   return <article className="ap-gate">
-    <div className="ap-gate-kind">{spec ? "Spec approval" : merge ? <>Merge approval{run.pr ? ` · PR #${run.pr.number}` : ""}{gate.shadow ? " · shadow mode" : ""}</> : gate.question || gate.step}</div>
+    <div className="ap-gate-kind">{spec ? "Spec approval" : merge ? <>Merge approval{run.pr ? ` · PR #${run.pr.number}` : ""}</> : gate.question || gate.step}</div>
     <h3><button type="button" className="ap-gate-title" onClick={() => onOpen({ id: run.id })}>
       {run.item.number ? <span className="ap-num">#{run.item.number}</span> : null} {run.item.title ?? run.id}
     </button></h3>
@@ -241,7 +290,7 @@ function Why({ run }: { run: AutopilotRun }) {
   const gate = run.gate!;
   const ci = run.ci === "none" ? "This repository has no CI." : gate.head ? <>CI green on <code>{gate.head.slice(0, 7)}</code>.</> : null;
   if (gate.shadow) return <p className="ap-why">
-    The policy would <b>auto-merge</b> this. Shadow mode stops it for you (run {gate.shadow_run} of 10). {ci}
+    No rule needs a person here; it waits because merges are not approved automatically. {ci}
   </p>;
   return <p className="ap-why">
     {gate.why ? <>Required because: <b>{gate.why}</b>. </> : null}
@@ -357,22 +406,123 @@ function RiskChips({ c }: { c?: AutopilotRun["classification"] }) {
 }
 
 function RunRow({ run, onOpen }: { run: AutopilotRun; onOpen: () => void }) {
-  const live = run.state === "running" || run.state === "starting";
-  const step = live ? (run.stage === "ci" || run.stage === "merging" ? run.stage : run.current) ?? "starting" : "—";
+  const started = new Date(run.started_at);
+  const today = started.toDateString() === new Date().toDateString();
   return <tr className="ap-row" onClick={onOpen} tabIndex={0}
     onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } }}>
-    <td>{run.item.number ? <span className="ap-num">#{run.item.number}</span> : null} {run.item.title ?? run.id}
-      <RiskChips c={run.classification} /></td>
-    <td className="ap-muted">{run.autopilot_name}{run.workspace ? <span className="ap-small"> · {run.workspace}</span> : null}</td>
-    <td>{step}</td>
+    <td className="ap-issue-cell">
+      <div className="ap-issue">{run.item.number ? <span className="ap-num">#{run.item.number}</span> : null} {run.item.title ?? run.id}</div>
+      <div className="ap-sub">{run.autopilot_name}{run.workspace ? ` · ${run.workspace}` : ""}</div>
+      <RiskChips c={run.classification} />
+    </td>
+    <td><Bars run={run} /><div className="ap-sub">{runNote(run)}</div></td>
     <td><RunState run={run} /></td>
     <td><GateMarks run={run} /></td>
     <td className="ap-mono ap-num-col">{tokens(run.tokens)}</td>
-    <td className="ap-muted">{new Date(run.started_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</td>
+    <td className="ap-sub ap-nowrap">{today
+      ? started.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      : started.toLocaleDateString([], { month: "short", day: "numeric" })}</td>
   </tr>;
 }
 
-const STAGE_LABEL: Record<string, string> = { ci: "Waiting for CI", "fixing-ci": "Fixing CI", merging: "Merging" };
+type Bar = "done" | "now" | "gate" | "fail" | "skip" | "todo";
+
+// What the server does after the flow, so a flow step of the same name is never mistaken for one.
+const DELIVERY_STEPS = ["pr", "ci", "merge-gate", "merging", "handoff"];
+const LIVE: AutopilotRun["state"][] = ["starting", "running", "waiting_gate"];
+
+// One bar per step attempt in the order they ran (a loop shows its repeats),
+// a dashed bar for a planned step the flow went past, then the delivery
+// stages, then grey bars for what is still to come. Finished runs drop the
+// steps they never reached.
+function progress(run: AutopilotRun): Bar[] {
+  const plan = run.plan ?? [];
+  const flow = plan.filter(s => !DELIVERY_STEPS.includes(s));
+  const live = LIVE.includes(run.state);
+  const out: Bar[] = [];
+  let reached = -1;
+  const steps = (run.steps ?? []).filter(s => !flow.length || flow.includes(s.step));
+  steps.forEach((s, i) => {
+    const at = flow.indexOf(s.step);
+    for (let k = reached + 1; k < at; k++) out.push("skip");
+    reached = Math.max(reached, at);
+    const last = i === steps.length - 1;
+    out.push(s.exit ? "fail"
+      : run.state === "waiting_gate" && last && run.gate?.step === s.step ? "gate"
+      : live && last && s.step === run.current && s.exit == null ? "now"
+      : s.choice === "skipped" ? "skip" : "done");
+  });
+  const gateStep = run.state === "waiting_gate" ? run.gate?.step : undefined;
+  if (gateStep && flow.includes(gateStep) && out.at(-1) !== "gate") {
+    for (let k = reached + 1; k < flow.indexOf(gateStep); k++) out.push("skip");
+    reached = flow.indexOf(gateStep);
+    out.push("gate");
+  }
+  const delivery = plan.filter(s => DELIVERY_STEPS.includes(s)).map(s => deliveryBar(run, s));
+  const flowDone = delivery.some(b => b !== "todo") || run.state === "succeeded" || run.state === "merged";
+  for (let k = reached + 1; k < flow.length; k++) out.push(flowDone ? "skip" : "todo");
+  out.push(...delivery);
+  if (!live) while (out.at(-1) === "todo") out.pop();
+  // a run that failed outside any step (installing the kit, cloning) still ends in red
+  if ((run.state === "failed" || run.state === "interrupted") && !out.includes("fail")) out.push("fail");
+  return out;
+}
+
+function deliveryBar(run: AutopilotRun, step: string): Bar {
+  const stage = run.stage;
+  const merged = run.state === "merged";
+  switch (step) {
+    case "pr": return run.pr ? "done" : run.pr_error ? "fail" : "todo";
+    case "ci":
+      if (stage === "ci" || stage === "fixing-ci") return "now";
+      return run.ci === "pass" || run.ci === "none" ? "done" : run.ci ? "fail" : "todo";
+    case "merge-gate": {
+      if (run.gate?.step === "merge-gate") return "gate";
+      const answer = (run.answers ?? []).filter(a => a.step === "merge-gate").at(-1)?.answer;
+      if (answer) return answer === "approve" ? "done" : "fail";
+      return merged ? "skip" : stage === "merging" ? "done" : "todo";
+    }
+    case "merging": return merged ? "done" : stage === "merging" ? "now" : "todo";
+    case "handoff":
+      return stage === "handoff" ? "now" : (run.stages ?? []).some(e => e.stage === "handoff") ? "done" : "todo";
+  }
+  return "todo";
+}
+
+const BAR_TITLE: Record<Bar, string> = { done: "done", now: "running", gate: "waiting for you", fail: "failed", skip: "skipped", todo: "to come" };
+
+function Bars({ run }: { run: AutopilotRun }) {
+  const bars = progress(run);
+  if (!bars.length) return null;
+  const done = bars.filter(b => b === "done" || b === "skip").length;
+  return <div className="ap-bars" role="img" aria-label={`${done} of ${bars.length} steps done`}>
+    {bars.map((b, i) => <i key={i} className={`ap-bar-${b}`} title={BAR_TITLE[b]} />)}
+  </div>;
+}
+
+const stepName = (step: string) => step.replace(/-/g, " ");
+
+// The line under the bars: what the run is doing now, or how it ended.
+function runNote(run: AutopilotRun): string {
+  if (run.state === "waiting_gate") {
+    const step = run.gate?.step;
+    return step === "merge-gate" ? `merge approval${run.pr ? ` · PR #${run.pr.number}` : ""}`
+      : step === "spec-gate" ? "spec approval" : run.gate?.question || stepName(step ?? "approval");
+  }
+  if (run.state === "running" || run.state === "starting") {
+    if (run.stage && STAGE_LABEL[run.stage]) return STAGE_LABEL[run.stage] + (run.stage === "ci" && run.pr ? ` · PR #${run.pr.number}` : "");
+    if (!run.current) return "starting";
+    const tries = (run.steps ?? []).filter(s => s.step === run.current).length;
+    return stepName(run.current) + (tries > 1 ? ` · attempt ${tries}` : "");
+  }
+  if (run.state === "merged") return run.pr ? `PR #${run.pr.number} merged` : "merged";
+  if (run.state === "succeeded" && run.pr) return run.outcome ? `PR #${run.pr.number} ${run.outcome}` : `PR #${run.pr.number} open`;
+  const why = run.error || run.outcome || run.cancel_reason || "";
+  const line = why.replace(/\s+/g, " ").trim();
+  return line.length > 120 ? `${line.slice(0, 119)}…` : line;
+}
+
+const STAGE_LABEL: Record<string, string> = { ci: "Waiting for CI", "fixing-ci": "Fixing CI", merging: "Merging", handoff: "Handing over" };
 
 function RunState({ run }: { run: AutopilotRun }) {
   const label = run.state === "running" && run.stage && STAGE_LABEL[run.stage] ? STAGE_LABEL[run.stage]
@@ -407,10 +557,12 @@ function GateMarks({ run }: { run: AutopilotRun }) {
   const ci = run.trigger === "github-ci";
   return <span className="ap-gate-marks">{(["S", "M"] as const).map(k => ci && k === "S"
     ? <span key={k} className="ap-g-gap" />
-    : <span key={k} className={`ap-g ap-g-${marks[k]}`} title={`${k === "S" ? "spec" : "merge"}: ${MARK_TITLE[marks[k]]}`}>{k}</span>)}</span>;
+    : <span key={k} className={`ap-g ap-g-${marks[k]}`} title={`${k === "S" ? "spec" : "merge"}: ${MARK_TITLE[marks[k]]}`}>{k}</span>)}
+    {/* no flow deploys yet; the column is kept so a deploy gate has a place */}
+    <span className="ap-g ap-g-skip" title="deploy: this flow has no deploy step">D</span></span>;
 }
 
-const tokens = (n: number | undefined) => n != null ? `${Math.round(n / 1000)}k` : "—";
+const tokens = (n: number | undefined) => n == null ? "—" : n === 0 ? "0" : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}k`;
 
 function duration(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
@@ -1045,6 +1197,7 @@ export function WorkspaceFlows({ workspace }: { workspace: string }) {
   const [data, setData] = useState<AutopilotOverview | null>(null);
   const [error, setError] = useState("");
   const [openRun, setOpenRun] = useState<OpenRun | null>(null);
+  const [filter, setFilter] = useState<RunFilter>("all");
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -1078,7 +1231,7 @@ export function WorkspaceFlows({ workspace }: { workspace: string }) {
       <h2>Runs</h2>
       {data.runs.length === 0
         ? <p className="ap-muted">No runs in this workspace yet.</p>
-        : <RunTable runs={data.runs} onOpen={id => setOpenRun({ id })} />}
+        : <RunList runs={data.runs} filter={filter} onFilter={setFilter} onOpen={id => setOpenRun({ id })} />}
     </section>
   </div></div>;
 }
