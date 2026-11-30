@@ -23,6 +23,23 @@ MAX_LABELS = 20
 AUTO_MERGE = ("off", "shadow", "on")
 SHADOW_RUNS = 10
 RULE_FIELDS = ("security", "data", "ai")
+# Who merges a pull request once CI passes: the autopilot (with the owner's
+# approval where the policy asks), the owner on GitHub, or an agent session
+# the PR is handed to (owner, 2026-11-30).
+MERGE_BY = ("autopilot", "owner", "agent")
+# Paths a new autopilot asks the owner about before merging, filled into the
+# one path-rules box; the owner edits them from there. Matched with fnmatch,
+# where * also crosses folders.
+DEFAULT_PATH_RULES = (
+    "*auth*",
+    "*secret*",
+    "*credential*",
+    "*migrations/*",
+    "*.sql",
+    ".github/*",
+    "*Dockerfile*",
+    "*.lock",
+)
 
 
 def root() -> Path:
@@ -197,6 +214,17 @@ def validated(body: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
         mode = "shadow" if mode == "on" else mode
     raw_approvals = body.get("approvals")
     approvals = raw_approvals if isinstance(raw_approvals, dict) else {}
+    merge_by = str(body.get("merge_by") or base.get("merge_by") or "autopilot")
+    if merge_by not in MERGE_BY:
+        raise ValueError("Choose who merges the pull requests")
+    agent = body.get("merge_agent") if merge_by == "agent" else None
+    agent = agent if isinstance(agent, dict) else {}
+    merge_agent = {
+        "key": str(agent.get("key") or "").strip()[:128],
+        "name": str(agent.get("name") or "").strip()[:80],
+    }
+    if merge_by == "agent" and not merge_agent["key"]:
+        raise ValueError("Choose the agent that merges the pull requests")
     return {
         "id": base["id"],
         "on": bool(base.get("on", True)),
@@ -208,10 +236,13 @@ def validated(body: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
         "issue_repo": issue_repo,
         "triggers": triggers,
         "approvals": {
-            "spec_on_visible": bool(approvals.get("spec_on_visible")),
+            # on unless the owner turns it off (owner, 2026-11-30)
+            "spec_on_visible": bool(approvals.get("spec_on_visible", True)),
             "keep_merge_approval": bool(approvals.get("keep_merge_approval")),
         },
         "test_command": test_command,
+        "merge_by": merge_by,
+        **({"merge_agent": merge_agent} if merge_by == "agent" else {}),
         "auto_merge": mode,
         # counted by the server as shadow merges are approved, never from a request
         "shadow_done": shadow_done,
