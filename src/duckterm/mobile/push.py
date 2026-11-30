@@ -34,15 +34,29 @@ SILENT_NOTICES = {"idle_prompt"}
 # Several agents finishing together make one push, not a buzzing phone. Each
 # agent that needs the owner still gets its own, once per window.
 QUIET_SECONDS = 30
-# Keeps a sealed push well inside APNs' 4 KB payload.
 REASON_CHARS = 180
+# The sealed plaintext in UTF-8 bytes, name included: inside the relay's 2048-character
+# sealed limit and well inside APNs' 4 KB payload whatever the script.
+PLAINTEXT_BYTES = 1400
+NAME_CHARS = 80
 
 Send = Callable[[Path, list[str], str, dict[str, dict[str, str]]], None]
 
 
-def _short(text: str) -> str:
+def _short(text: str, limit: int = REASON_CHARS) -> str:
     text = " ".join(text.split())
-    return text if len(text) <= REASON_CHARS else text[: REASON_CHARS - 1] + "…"
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _plaintext(content: dict[str, Any]) -> bytes:
+    """The content as UTF-8 JSON of at most PLAINTEXT_BYTES, shortening the reason first."""
+    content = {**content, "name": _short(content["name"], NAME_CHARS)}
+    while True:
+        data = json.dumps(content, separators=(",", ":"), ensure_ascii=False).encode()
+        if len(data) <= PLAINTEXT_BYTES or len(content["reason"]) <= 1:
+            return data
+        excess = len(data) - PLAINTEXT_BYTES
+        content["reason"] = _short(content["reason"], max(1, len(content["reason"]) - excess))
 
 
 class Notifier:
@@ -53,11 +67,14 @@ class Notifier:
         *,
         send: Send = account.notify,
         clock: Callable[[], float] = time.monotonic,
+        wall: Callable[[], float] = time.time,
     ) -> None:
         self.server = server
         self.directory = directory
         self.send = send
         self.clock = clock
+        # Sealed into each push so the phone can refuse a replayed old one.
+        self.wall = wall
         self.last_push: float | None = None
         self.last_attention: dict[str, float] = {}
 
@@ -104,22 +121,23 @@ class Notifier:
         self, targets: list[dict[str, Any]], about: dict[str, Any]
     ) -> dict[str, dict[str, str]]:
         """One sealed message per phone with a key, saying only what its grant may read."""
+        now = self.wall()
+        day = time.strftime("%Y-%m-%d", time.gmtime(now))
         messages = {}
         for target in targets:
             if not target["push_key"]:
                 continue
             key = sealed.decode_key(target["push_key"])
-            content = dict(about)
+            content = {**about, "at": int(now)}
             if "conversation:read" not in target["capabilities"]:
                 content["reason"] = (
                     "Finished its turn" if about["kind"] == "finished" else "Needs you"
                 )
             if "session:send" not in target["capabilities"]:
                 content["reply"] = False
-            plaintext = json.dumps(content, separators=(",", ":")).encode()
             messages[target["phone_id"]] = {
-                "sealed": sealed.seal(key, plaintext),
-                "thread": sealed.thread(key, about["session"]),
+                "sealed": sealed.seal(key, _plaintext(content)),
+                "thread": sealed.thread(key, about["session"], day),
             }
         return messages
 

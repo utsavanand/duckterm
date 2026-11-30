@@ -51,8 +51,9 @@ public enum PushSeal {
         return Data(zip(ciphertext, keystream(key, nonce: Data(nonce), count: ciphertext.count)).map { $0 ^ $1 })
     }
 
-    static func thread(_ sessionKey: String, key: Data) -> String {
-        let tag = HMAC<SHA256>.authenticationCode(for: Data(sessionKey.utf8), using: derive(key, "ducky push thread v1"))
+    /// The Mac's per-agent tag for `day` (UTC, YYYY-MM-DD); it changes daily (sealed.py).
+    static func thread(_ sessionKey: String, key: Data, day: String) -> String {
+        let tag = HMAC<SHA256>.authenticationCode(for: Data(sessionKey.utf8), using: derive(key, "ducky push thread v1 " + day))
         return tag.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 }
@@ -64,12 +65,26 @@ public struct PushContent: Codable, Equatable {
     public let name: String
     public let reason: String
     public let reply: Bool
+    /// The Mac's clock when it sealed the push, in seconds.
+    public let at: Int64
 
     public static let replyCategory = "ducky.reply"
     public static let openCategory = "ducky.open"
+    /// Older than this, a sealed push is treated as a replay: fixed words, no actions.
+    public static let maxAge: TimeInterval = 600
 
     public static func open(_ sealed: String, key: Data) throws -> PushContent {
         try JSONDecoder().decode(PushContent.self, from: PushSeal.unseal(sealed, key: key))
+    }
+
+    /// The only source of which agent a push names, for the extension and for taps and
+    /// replies alike. The relay controls everything else in the payload (its own alert,
+    /// category and any plain "session"), so nothing but the sealed message is trusted,
+    /// and only when it was sealed recently relative to `now` (when the push arrived).
+    public static func trusted(_ userInfo: [AnyHashable: Any], key: Data?, now: Date) -> PushContent? {
+        guard let sealed = userInfo["sealed"] as? String, let key, let push = try? open(sealed, key: key) else { return nil }
+        let age = now.timeIntervalSince1970 - TimeInterval(push.at)
+        return (-60...maxAge).contains(age) ? push : nil
     }
 
     /// Replaces the relay's fixed words; Reply is offered only when the Mac said a typed answer can land.
@@ -78,8 +93,13 @@ public struct PushContent: Codable, Equatable {
         content.body = reason
         content.threadIdentifier = session
         content.categoryIdentifier = reply ? Self.replyCategory : Self.openCategory
-        content.userInfo["session"] = session
-        content.userInfo["name"] = name
+    }
+
+    /// For a push that isn't trusted: no actions, and nothing the relay added that names an agent.
+    public static func distrust(_ content: UNMutableNotificationContent) {
+        content.categoryIdentifier = ""
+        content.userInfo["session"] = nil
+        content.userInfo["name"] = nil
     }
 }
 

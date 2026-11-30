@@ -74,7 +74,12 @@ def unseal(key: bytes, sealed: str) -> bytes:
     return bytes(a ^ b for a, b in zip(ciphertext, stream, strict=True))
 
 
-def thread(key: bytes, session_key: str) -> str:
-    """A per-agent tag that groups and replaces pushes without telling the relay which agent."""
-    tag = hmac.digest(_hkdf(key, b"ducky push thread v1"), session_key.encode(), hashlib.sha256)
+def thread(key: bytes, session_key: str, day: str) -> str:
+    """A per-agent tag that groups and replaces pushes without telling the relay which agent.
+
+    It changes every UTC day (`day` is YYYY-MM-DD), so the relay can tell that pushes
+    belong to the same agent only within one day, not across the owner's whole history.
+    """
+    label = b"ducky push thread v1 " + day.encode()
+    tag = hmac.digest(_hkdf(key, label), session_key.encode(), hashlib.sha256)
     return tag[:8].hex()

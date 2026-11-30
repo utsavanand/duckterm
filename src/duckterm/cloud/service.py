@@ -350,7 +350,12 @@ class AccountService:
             or not isinstance(phones, list)
             or not 0 < len(phones) <= NOTIFY_PHONES
             or not all(isinstance(phone, str) and HEX32.fullmatch(phone) for phone in phones)
-            or not isinstance(messages, dict)
+        ):
+            raise Refused(400, "invalid_request")
+        # Its own error: a Mac drops to the fixed words only for a service that
+        # doesn't know sealed messages (invalid_request), never for a bad one.
+        if (
+            not isinstance(messages, dict)
             or not set(messages) <= set(phones)
             or not all(
                 isinstance(message, dict)
@@ -362,7 +367,7 @@ class AccountService:
                 for message in messages.values()
             )
         ):
-            raise Refused(400, "invalid_request")
+            raise Refused(400, "invalid_messages")
         if self.apns is None:
             raise Refused(503, "push_unavailable")
         if self.limited(device["id"], "notify", NOTIFIES_PER_MINUTE):

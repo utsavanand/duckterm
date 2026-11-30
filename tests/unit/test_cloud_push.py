@@ -273,7 +273,7 @@ def test_the_service_forwards_only_well_formed_messages_for_listed_phones(cloud)
         answer = call(
             service, "POST", "/v1/notify", {**body, "messages": messages}, mac["session_token"]
         )
-        assert answer[:2] == (400, {"error": "invalid_request"})
+        assert answer[:2] == (400, {"error": "invalid_messages"})
     body["messages"] = {phone["device_id"]: message}
     assert call(service, "POST", "/v1/notify", body, mac["session_token"])[1] == {"sent": 1}
     assert service.apns.sent == [(TOKEN, "production", "attention", message)]

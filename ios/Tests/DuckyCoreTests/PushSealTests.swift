@@ -15,7 +15,8 @@ final class PushSealTests: XCTestCase {
     func testTheMacsSealedBytesOpenHereAndSealTheSameWay() throws {
         XCTAssertEqual(PushSeal.seal(plaintext, key: key, nonce: nonce), vector)
         XCTAssertEqual(try PushSeal.unseal(vector, key: key), plaintext)
-        XCTAssertEqual(PushSeal.thread("5bf30df4142c40f1b72873a988c28260", key: key), "3df1fe6157397275")
+        XCTAssertEqual(PushSeal.thread("5bf30df4142c40f1b72873a988c28260", key: key, day: "2026-11-29"), "895259a0fd55507a")
+        XCTAssertEqual(PushSeal.thread("5bf30df4142c40f1b72873a988c28260", key: key, day: "2026-11-30"), "e422ba83c3435710")
         XCTAssertEqual(PushSeal.encode(key), "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
     }
 
@@ -30,18 +31,50 @@ final class PushSealTests: XCTestCase {
         XCTAssertThrowsError(try PushSeal.unseal("short", key: key))
     }
 
+    private let sealedAt: Int64 = 1_795_982_400
+    private func sealed(session: String = "agent", reply: Bool = false, at: Int64? = nil) -> String {
+        PushSeal.seal(Data(#"{"kind":"attention","session":"\#(session)","name":"release-dev","reason":"Wants to run: git push origin main\nApprove on your Mac","reply":\#(reply),"at":\#(at ?? sealedAt)}"#.utf8),
+                      key: key, nonce: nonce)
+    }
+    private var arrived: Date { Date(timeIntervalSince1970: TimeInterval(sealedAt) + 5) }
+
     func testTheAgentsNameAndReasonReplaceTheFixedWords() throws {
-        let sealed = PushSeal.seal(Data(#"{"kind":"attention","session":"agent","name":"release-dev","reason":"Wants to run: git push origin main\nApprove on your Mac","reply":false}"#.utf8),
-                                   key: key, nonce: nonce)
         let content = UNMutableNotificationContent()
         content.title = "Ducky"; content.body = "An agent needs you"
-        try PushContent.open(sealed, key: key).apply(to: content)
+        let push = try XCTUnwrap(PushContent.trusted(["sealed": sealed()], key: key, now: arrived))
+        push.apply(to: content)
         XCTAssertEqual(content.title, "release-dev")
         XCTAssertEqual(content.body, "Wants to run: git push origin main\nApprove on your Mac")
         XCTAssertEqual(content.threadIdentifier, "agent")
         // A permission wait is answered on the Mac: Open only, no Reply.
         XCTAssertEqual(content.categoryIdentifier, PushContent.openCategory)
-        XCTAssertEqual(content.userInfo["session"] as? String, "agent")
+    }
+
+    func testAHostileRelaysPlainFieldsNeverChooseTheAgent() throws {
+        // The relay controls every unsealed field: its own category, alert and a plain "session".
+        let hostile: [AnyHashable: Any] = ["session": "relay-chosen", "name": "release-dev",
+                                           "aps": ["category": PushContent.replyCategory]]
+        XCTAssertNil(PushContent.trusted(hostile, key: key, now: arrived))
+        XCTAssertNil(PushContent.trusted(hostile.merging(["sealed": "not-sealed"]) { $1 }, key: key, now: arrived))
+        XCTAssertNil(PushContent.trusted(hostile.merging(["sealed": sealed()]) { $1 }, key: Data(count: 32), now: arrived))
+        // With a genuine sealed message, it alone decides, whatever the plain fields say.
+        let push = try XCTUnwrap(PushContent.trusted(hostile.merging(["sealed": sealed(reply: true)]) { $1 }, key: key, now: arrived))
+        XCTAssertEqual(push.session, "agent")
+
+        let content = UNMutableNotificationContent()
+        content.categoryIdentifier = PushContent.replyCategory
+        content.userInfo = hostile
+        PushContent.distrust(content)
+        XCTAssertEqual(content.categoryIdentifier, "")
+        XCTAssertNil(content.userInfo["session"])
+        XCTAssertNil(content.userInfo["name"])
+    }
+
+    func testAnOldSealedPushIsTreatedAsAReplay() {
+        let message: [AnyHashable: Any] = ["sealed": sealed()]
+        XCTAssertNotNil(PushContent.trusted(message, key: key, now: Date(timeIntervalSince1970: TimeInterval(sealedAt) + 599)))
+        XCTAssertNil(PushContent.trusted(message, key: key, now: Date(timeIntervalSince1970: TimeInterval(sealedAt) + 601)))
+        XCTAssertNil(PushContent.trusted(message, key: key, now: Date(timeIntervalSince1970: TimeInterval(sealedAt) - 120)))
     }
 
     func testOnlyAnAccountPhoneHandsItsMacThePushKeyOncePerConnection() async {
