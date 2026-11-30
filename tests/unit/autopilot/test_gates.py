@@ -495,24 +495,21 @@ def _approve(run_id: str, signature: str = "touch-id") -> None:
     runs.merge_approve(run_id, {"payload": payload, "signature": signature})
 
 
-def test_a_routine_fix_waits_for_ci_then_asks_before_merging_in_shadow_mode(
+def test_a_routine_fix_waits_for_ci_then_asks_before_merging_while_auto_approve_is_off(
     merging: _GitHub,
 ) -> None:
     entry = _autopilot()
+    assert entry["auto_merge"] == "off"
     run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
     assert run["state"] == "waiting_gate"
     gate = run["gate"]
-    assert (gate["step"], gate["shadow"], gate["shadow_run"], gate["why"]) == (
-        "merge-gate",
-        True,
-        1,
-        "",
-    )
+    assert (gate["step"], gate["why"]) == ("merge-gate", "auto-approve is off")
+    assert "shadow" not in gate
     assert gate["head"] == run["ci_head"]
     assert merging.merged == []
 
 
-def test_approving_with_touch_id_merges_at_the_approved_head_and_counts_it(
+def test_approving_with_touch_id_merges_at_the_approved_head(
     merging: _GitHub,
 ) -> None:
     entry = _autopilot()
@@ -526,39 +523,24 @@ def test_approving_with_touch_id_merges_at_the_approved_head_and_counts_it(
     assert run["state"] == "merged"
     assert merging.merged == [run["ci_head"]]
     assert run["answers"][-1]["touch_id"] is True
-    assert store.get(entry["id"])["shadow_done"] == 1
 
 
-def test_a_push_after_approval_stops_the_merge_and_starts_the_count_over(
+def test_a_push_after_approval_stops_the_merge_and_turns_auto_approve_off(
     merging: _GitHub,
 ) -> None:
-    entry = _autopilot()
-    store.set_shadow(entry["id"], 4)
+    entry = _autopilot(paths=["fix.txt"])  # asks even with auto-approve on
+    _auto_on(entry)
     run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
     merging.moved_to = "f" * 40
     _approve(run_id)
     run = runs.get(run_id)
     assert run["state"] == "failed" and "moved" in run["error"]
     assert merging.merged == []
-    assert store.get(entry["id"])["shadow_done"] == 0
-
-
-def test_approving_a_run_started_before_a_repo_change_does_not_count_for_the_new_repo(
-    merging: _GitHub,
-) -> None:
-    entry = _autopilot()
-    store.set_shadow(entry["id"], 2)
-    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
-    store.update(entry["id"], {"repo": "o/other"})
-    assert store.get(entry["id"])["shadow_done"] == 0
-    _approve(run_id)
-    assert runs.get(run_id)["state"] == "merged"
-    assert store.get(entry["id"])["shadow_done"] == 0
+    assert store.get(entry["id"])["auto_merge"] == "off"
 
 
 def test_rejecting_a_merge_ends_the_run_with_the_pull_request_open(merging: _GitHub) -> None:
     entry = _autopilot()
-    store.set_shadow(entry["id"], 3)
     run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
     runs.answer(run_id, {"step": "merge-gate", "answer": "reject"})
     run = runs.get(run_id)
@@ -566,7 +548,7 @@ def test_rejecting_a_merge_ends_the_run_with_the_pull_request_open(merging: _Git
         "ended",
         "Merge rejected; the pull request stays open",
     )
-    assert store.get(entry["id"])["shadow_done"] == 0 and merging.merged == []
+    assert merging.merged == []
 
 
 def test_a_failed_ci_is_fixed_in_a_sandbox_pushed_and_checked_again(merging: _GitHub) -> None:
@@ -608,11 +590,11 @@ def test_ci_that_keeps_failing_ends_the_run_after_three_fixes(merging: _GitHub) 
 
 
 def test_a_fix_a_path_rule_names_asks_even_with_auto_merge_on(merging: _GitHub) -> None:
-    entry = _autopilot(rules={"security": ["fix.txt"]})
-    store.set_shadow(entry["id"], 10, mode="on")
+    entry = _autopilot(paths=["fix.txt"])
+    _auto_on(entry)
     run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
     assert run["state"] == "waiting_gate"
-    assert run["gate"]["why"] == "path rule (security): fix.txt"
+    assert run["gate"]["why"] == "path rule: fix.txt"
 
 
 def test_a_run_for_a_repository_the_autopilot_no_longer_watches_asks_before_merging(
@@ -620,7 +602,7 @@ def test_a_run_for_a_repository_the_autopilot_no_longer_watches_asks_before_merg
 ) -> None:
     # auto-merge and path rules were set for the autopilot's repository now
     entry = _autopilot()
-    store.set_shadow(entry["id"], 10, mode="on")
+    _auto_on(entry)
 
     def repointed_while_ci_runs(*_: Any, **__: Any) -> tuple[str, str]:
         # written past store.update, which would also reset auto-merge
@@ -634,27 +616,30 @@ def test_a_run_for_a_repository_the_autopilot_no_longer_watches_asks_before_merg
     assert run["state"] == "waiting_gate" and merging.merged == []
 
 
+def _auto_on(entry: dict[str, Any]) -> None:
+    """Auto-approve on, as a Touch ID approval would leave it."""
+    store.turn_on_auto_merge(entry["id"], lambda _: None)
+
+
 def _turn_on(entry: dict[str, Any], signature: str = "touch-id") -> dict[str, Any]:
     payload = runs.auto_merge_challenge(entry["id"])["payload"]
     return runs.auto_merge_approve(entry["id"], {"payload": payload, "signature": signature})
 
 
-def test_auto_merge_turns_on_only_with_touch_id_after_10_approved_merges(
+def test_auto_approve_turns_on_only_with_touch_id(
     merging: _GitHub,
 ) -> None:
     entry = _autopilot()
-    store.set_shadow(entry["id"], 10)
+    # no merges have to be approved first (owner, 2026-11-30)
     # the install token alone, which any local session holds, cannot
     with pytest.raises(ValueError, match="Touch ID"):
         store.update(entry["id"], {"auto_merge": "on"})
     with pytest.raises(ValueError, match="signature"):
         _turn_on(entry, signature="forged")
     # signed for the setup as it was, then the path rules were loosened
-    store.update(entry["id"], {"rules": {"security": ["src/auth/*"]}})
-    store.set_shadow(entry["id"], 10)
+    store.update(entry["id"], {"paths": ["src/auth/*"]})
     payload = runs.auto_merge_challenge(entry["id"])["payload"]
-    store.update(entry["id"], {"rules": {"security": []}})
-    store.set_shadow(entry["id"], 10)
+    store.update(entry["id"], {"paths": []})
     with pytest.raises(ValueError, match="another setup"):
         runs.auto_merge_approve(entry["id"], {"payload": payload, "signature": "touch-id"})
     assert _turn_on(entry)["auto_merge"] == "on"
@@ -809,7 +794,7 @@ def test_a_ci_failure_is_fixed_reviewed_and_always_waits_for_the_owner_to_merge(
     _Steps.triage = "fix"
     entry = _ci_autopilot()
     # even an autopilot allowed to merge alone asks for a CI fix
-    store.set_shadow(entry["id"], 10, mode="on")
+    _auto_on(entry)
     run = runs.get(runs.start(entry, "github-ci", FAILURE))
     assert run["state"] == "waiting_gate"
     assert run["base"] == "main" and run["item"]["sha"] == FAILURE["sha"]
@@ -819,7 +804,7 @@ def test_a_ci_failure_is_fixed_reviewed_and_always_waits_for_the_owner_to_merge(
     build = _Steps.prompts[1]
     assert "kaho.py says 2.4.7" in build and "cause.md" in build
     gate = run["gate"]
-    assert (gate["step"], gate["shadow"]) == ("merge-gate", False)
+    assert gate["step"] == "merge-gate"
     # routine and green: nothing beyond the rule that the owner merges CI fixes
     assert run["merge_reasons"] == ["you merge every CI fix"]
     assert gate["why"] == "you merge every CI fix"
@@ -828,7 +813,6 @@ def test_a_ci_failure_is_fixed_reviewed_and_always_waits_for_the_owner_to_merge(
     assert _comments == []  # there is no issue to post on
     _approve(run["id"])
     assert runs.get(run["id"])["state"] == "merged"
-    assert store.get(entry["id"])["shadow_done"] == 10  # CI fixes never count
 
 
 def test_a_ci_fix_lists_what_keeps_it_from_low_risk_when_ci_did_not_run(
@@ -863,38 +847,44 @@ def test_a_failure_the_code_did_not_cause_ends_without_a_fix(
     assert published == []
 
 
-def test_auto_merge_waits_for_10_approved_merges(merging: _GitHub) -> None:
-    entry = _autopilot()
-    store.set_shadow(entry["id"], 9)
-    with pytest.raises(ValueError, match="after 10"):
-        runs.auto_merge_challenge(entry["id"])
-
-
 @pytest.mark.parametrize(
     "change",
-    [{"repo": "o/other"}, {"issue_repo": "o/reports"}, {"rules": {"security": []}}],
+    [{"repo": "o/other"}, {"issue_repo": "o/reports"}, {"paths": []}],
 )
-def test_another_repository_or_looser_rules_put_auto_merge_back_to_shadow(
+def test_another_repository_or_other_path_rules_turn_auto_approve_off(
     merging: _GitHub, change: dict[str, Any]
 ) -> None:
-    entry = _autopilot(rules={"security": ["src/auth/*"]})
-    store.set_shadow(entry["id"], 10, mode="on")
-    updated = store.update(entry["id"], change)
-    assert (updated["auto_merge"], updated["shadow_done"]) == ("shadow", 0)
-    # renaming touches neither
-    store.set_shadow(entry["id"], 10, mode="on")
+    entry = _autopilot(paths=["src/auth/*"])
+    _auto_on(entry)
+    assert store.update(entry["id"], change)["auto_merge"] == "off"
+    # renaming does not
+    _auto_on(entry)
     assert store.update(entry["id"], {"name": "x"})["auto_merge"] == "on"
 
 
-def test_rejecting_a_merge_puts_auto_merge_back_to_shadow(merging: _GitHub) -> None:
-    entry = _autopilot(rules={"security": ["fix.txt"]})  # gated despite "on"
-    store.set_shadow(entry["id"], 10, mode="on")
+def test_rejecting_a_merge_turns_auto_approve_off(merging: _GitHub) -> None:
+    entry = _autopilot(paths=["fix.txt"])  # gated despite "on"
+    _auto_on(entry)
     run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
     runs.answer(run_id, {"step": "merge-gate", "answer": "reject"})
-    assert {k: store.get(entry["id"])[k] for k in ("auto_merge", "shadow_done")} == {
-        "auto_merge": "shadow",
-        "shadow_done": 0,
-    }
+    assert store.get(entry["id"])["auto_merge"] == "off"
+
+
+def test_an_autopilot_saved_with_shadow_mode_and_three_rule_boxes_still_loads_and_edits(
+    merging: _GitHub,
+) -> None:
+    entry = _autopilot()
+    entries = store.load()
+    entries[0].pop("paths")
+    entries[0].update(
+        auto_merge="shadow", shadow_done=4, rules={"security": ["fix.txt"], "data": ["db/*"]}
+    )
+    store._save(entries)
+    run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
+    assert run["gate"]["why"] == "path rule: fix.txt"
+    updated = store.update(entry["id"], {"name": "renamed"})
+    assert (updated["auto_merge"], updated["paths"]) == ("off", ["fix.txt", "db/*"])
+    assert "shadow_done" not in updated and "rules" not in updated
 
 
 @pytest.mark.parametrize(
@@ -911,7 +901,7 @@ def test_with_auto_merge_on_ci_that_is_not_plainly_green_still_asks(
     for k, v in setup.items():
         setattr(merging, k, v)
     entry = _autopilot()
-    store.set_shadow(entry["id"], 10, mode="on")
+    _auto_on(entry)
     run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
     assert run["state"] == "waiting_gate" and merging.merged == []
     assert why in run["gate"]["why"]
@@ -1014,3 +1004,9 @@ def test_today_counts_merges_by_when_they_merged_and_tokens_by_run_start(
         runs._write_meta(runs.runs_root() / f"r{i}", meta)
     summary = runs.summary()
     assert (summary["merged_today"], summary["tokens_today"]) == (2, 1250)
+
+
+def test_a_new_autopilot_asks_about_the_default_paths_until_the_owner_edits_them() -> None:
+    entry = _autopilot()
+    assert entry["paths"] == list(store.DEFAULT_PATH_RULES)
+    assert store.update(entry["id"], {"paths": [" docs/* ", "", "docs/*"]})["paths"] == ["docs/*"]

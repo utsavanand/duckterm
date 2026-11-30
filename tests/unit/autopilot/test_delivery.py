@@ -113,11 +113,12 @@ def test_a_job_log_is_cut_to_what_led_to_its_first_error() -> None:
 def test_path_rules_name_each_changed_file_they_match() -> None:
     hits = delivery.path_hits(
         ["src/auth/login.py", "README.md", ".github/workflows/ci.yml"],
-        {"security": ["src/auth/*", ".github/workflows/*"], "data": ["db/*"]},
+        ["src/auth/*", ".github/*", "*.github/workflows/*", "db/*"],
     )
+    # a file two rules name is listed once
     assert hits == [
-        {"field": "security", "path": "src/auth/login.py"},
-        {"field": "security", "path": ".github/workflows/ci.yml"},
+        {"field": "path", "path": "src/auth/login.py"},
+        {"field": "path", "path": ".github/workflows/ci.yml"},
     ]
 
 
@@ -184,15 +185,14 @@ def test_the_merge_policy_asks_for_each_risk_and_never_from_the_issue(
     ("reasons", "mode", "gate"),
     [
         ([], "on", None),
-        ([], "shadow", {"shadow": True, "shadow_run": 5, "why": ""}),
-        ([], "off", {"shadow": False, "shadow_run": None, "why": "you approve every merge"}),
-        (["user visible"], "on", {"shadow": False, "shadow_run": None, "why": "user visible"}),
+        ([], "off", {"why": "auto-approve is off"}),
+        (["user visible", "path rule: a.sql"], "on", {"why": "user visible; path rule: a.sql"}),
     ],
 )
 def test_a_merge_asks_unless_auto_merge_is_on_and_nothing_needs_a_person(
     reasons: list[str], mode: str, gate: dict[str, Any] | None
 ) -> None:
-    found = delivery.merge_gate(reasons, mode, 4, "abc", {"number": 5})
+    found = delivery.merge_gate(reasons, mode, "abc", {"number": 5})
     if gate is None:
         assert found is None
     else:

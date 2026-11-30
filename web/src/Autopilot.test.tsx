@@ -74,6 +74,7 @@ async function mount() {
 }
 
 it("sets up a listed flow with only the triggers that exist, and labels as a list", async () => {
+  overview.defaults = { path_rules: ["*auth*", "*.sql"] };
   await mount();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Set up" })); });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
@@ -91,14 +92,14 @@ it("sets up a listed flow with only the triggers that exist, and labels as a lis
   expect(create?.body).toEqual({
     flow: "autopilot/issue-to-merge", name: "uv-suite issue to merge", workspace: "Team", repo: "o/uv-suite", issue_repo: "",
     triggers: { "github-issue": { labels: ["autopilot", "bug"] } },
-    approvals: { spec_on_visible: false, keep_merge_approval: false }, budget_m: 5, max_runs: 2, test_command: "",
-    auto_merge: "shadow", rules: { security: [], data: [], ai: [] },
+    approvals: { spec_on_visible: true }, budget_m: 5, max_runs: 2, test_command: "",
+    auto_merge: "off", paths: ["*auth*", "*.sql"], merge_by: "autopilot",
   });
 });
 
 it("takes issues from another repository and warns when another autopilot would pick up the same issue", async () => {
   overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "duckterm issues", repo: "o/duckterm",
-    workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false, keep_merge_approval: false },
+    workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false },
     budget_m: 5, max_runs: 2, active: 0, watch: {} }];
   await mount();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Set up" })); });
@@ -116,7 +117,7 @@ it("takes issues from another repository and warns when another autopilot would 
 
 it("an edit that changes the labels asks whether open issues that now match should run", async () => {
   overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "kaho reports", repo: "o/duckterm",
-    workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false, keep_merge_approval: false },
+    workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false },
     budget_m: 5, max_runs: 2, active: 0, watch: {} }];
   await mount();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Edit" })); });
@@ -218,7 +219,7 @@ it("an empty page lists the flows to set up and shows no counts, runs or second 
 it("a page in use leads with counts, the waiting count marked, and lists each autopilot with its actions", async () => {
   overview.summary = { available: true, active: 1, waiting_gate: 2, done_today: 3, merged_today: 0, failed_today: 1, tokens_today: 0 };
   overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "duckterm issues", repo: "o/duckterm",
-    workspace: "Team", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false, keep_merge_approval: false },
+    workspace: "Team", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false },
     budget_m: 5, max_runs: 2, active: 0, watch: { checked_at: Date.now() - 60_000 } }];
   await mount();
   const cards = within(screen.getByRole("region", { name: "Filter runs" })).getAllByRole("button");
@@ -295,14 +296,14 @@ function mergeWaiting(shadow: boolean) {
     steps: [{ step: "spec-policy", attempt: 1, choice: "skip" }],
     merge_reasons: shadow ? [] : ["user visible"],
     gate: { step: "merge-gate", question: "Merge pull request #37?", choices: ["approve", "reject"], shown: "", asked_at: Date.now(),
-      why: shadow ? "" : "user visible", head: "abcdef1234", shadow, shadow_run: shadow ? 5 : null } });
+      why: shadow ? "auto-approve is off" : "user visible", head: "abcdef1234" } });
 }
 
 it("a merge no rule asks about still waits, and the card says why without counting runs", async () => {
   mergeWaiting(true);
   await mount();
   const card = screen.getByText("Merge approval · PR #37").closest("article")!;
-  expect(card).toHaveTextContent("No rule needs a person here; it waits because merges are not approved automatically. CI green on abcdef1.");
+  expect(card).toHaveTextContent("No rule needs a person here; it waits because auto-approve is off. CI green on abcdef1.");
   expect(within(card).getByRole("link", { name: "Open PR" })).toHaveAttribute("href", "https://github.com/o/kaho/pull/37");
   const marks = Array.from(screen.getAllByRole("row")[1].querySelectorAll(".ap-g")).map(e => e.className);
   expect(marks).toEqual(["ap-g ap-g-skip", "ap-g ap-g-wait", "ap-g ap-g-skip"]);
@@ -412,7 +413,7 @@ it("setting up Fix failing CI asks for the branch and says every merge is yours"
 it("Run once on a CI autopilot fixes its branch without asking for an issue", async () => {
   ciFlow();
   overview.autopilots = [{ id: "ap-2", on: true, created_at: 0, flow: "autopilot/fix-failing-ci", name: "duckterm CI", repo: "o/duckterm",
-    workspace: "", triggers: { "github-ci": { branch: "main" } }, approvals: { spec_on_visible: false, keep_merge_approval: false },
+    workspace: "", triggers: { "github-ci": { branch: "main" } }, approvals: { spec_on_visible: false },
     budget_m: 5, max_runs: 2, active: 0, watch: {} }];
   await mount();
   const row = screen.getByRole("heading", { name: /duckterm CI/ }).closest(".ap-item") as HTMLElement;
@@ -458,8 +459,8 @@ it("a CI fix's run shows the failed commit, the cause and the failing log", asyn
 
 function earnedAutopilot() {
   overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "duckterm issues", repo: "o/duckterm",
-    workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false, keep_merge_approval: false },
-    budget_m: 5, max_runs: 2, active: 0, watch: {}, auto_merge: "shadow", shadow_done: 10 }];
+    workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false },
+    budget_m: 5, max_runs: 2, active: 0, watch: {}, auto_merge: "off", paths: ["*auth*"] }];
 }
 
 async function openEditConfirm() {
@@ -469,28 +470,29 @@ async function openEditConfirm() {
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Next" })); });
 }
 
-it("in a browser, auto-merge cannot be turned on: it needs Touch ID in the Mac app", async () => {
+it("in a browser, auto-approve cannot be turned on: it needs Touch ID in the Mac app", async () => {
   earnedAutopilot();
   await openEditConfirm();
-  expect(screen.getByRole("checkbox", { name: /Merge low-risk changes/ })).toBeDisabled();
+  expect(screen.queryByText(/first 10/)).toBeNull();
+  expect(screen.getByRole("checkbox", { name: "Auto-approve low-risk merges" })).toBeDisabled();
   expect(screen.getByText(/Turn it on in the DuckTerm app, with Touch ID/)).toBeInTheDocument();
 });
 
-it("in the Mac app, turning auto-merge on saves the edit, then signs the setup with Touch ID", async () => {
+it("in the Mac app, turning auto-approve on saves the edit, then signs the setup with Touch ID", async () => {
   const sign = vi.fn(async () => "sig-2");
   vi.stubGlobal("webkit", { messageHandlers: { approval: { postMessage: async (m: { operation: string }) =>
     m.operation === "sign" ? sign() : "key" } } });
   vi.stubGlobal("__rubbertermDesktop", { canApprove: true, targets: [] });
   earnedAutopilot();
   await openEditConfirm();
-  fireEvent.click(screen.getByRole("checkbox", { name: /Merge low-risk changes/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Auto-approve low-risk merges" }));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   const writes = sent.filter(r => r.method !== "GET");
   expect(writes.map(r => r.path)).toEqual([
     "/api/autopilot/autopilots/ap-1", "/api/autopilot/autopilots/ap-1/auto-merge/challenge", "/api/autopilot/autopilots/ap-1/auto-merge/approve",
   ]);
-  expect(writes[0].body).toMatchObject({ auto_merge: "shadow" });  // the edit itself never sets "on"
+  expect(writes[0].body).toMatchObject({ auto_merge: "off", paths: ["*auth*"] });  // the edit itself never sets "on"
   expect(writes[2].body).toEqual({ payload: "duckterm-approve v1\npr=auto-merge", signature: "sig-2" });
 });
 
@@ -620,4 +622,68 @@ it("the gates tab shows the highest reading in each field, and Issue activity li
     `${clockOf(at + 30 * 60_000)}DuckTerm autopilot commented: Opened pull request o/duckterm#450.`]);
   expect(screen.getAllByRole("link", { name: "DuckTerm autopilot commented" })[1])
     .toHaveAttribute("href", "https://github.com/o/duckterm/issues/42#issuecomment-12");
+});
+
+it("who merges: handing to an agent picks one of the workspace's sessions", async () => {
+  earnedAutopilot();
+  overview.autopilots[0].workspace = "Team";
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input), method = init?.method ?? "GET";
+    sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const body = path === "/api/autopilot" ? overview : path === "/folders" ? { folders: ["Team"] }
+      : path === "/folders/Team/broadcast" ? { targets: [{ session_id: "9e0f", name: "release-dev", state: "idle", eligible: true, reason: null }] }
+      : path === "/api/autopilot/repositories" ? ["o/duckterm"] : {};
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  await openEditConfirm();
+  fireEvent.click(screen.getByRole("radio", { name: /Hand it to an agent/ }));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  // auto-approve belongs to the autopilot merging; an agent merges by its own judgement
+  expect(screen.queryByRole("checkbox", { name: "Auto-approve low-risk merges" })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Agent"), { target: { value: "9e0f" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
+  expect(sent.find(r => r.method === "PATCH")?.body).toMatchObject({ merge_by: "agent", merge_agent: { key: "9e0f", name: "release-dev" } });
+});
+
+it("Check repo fills the test command with the first command found and offers the others", async () => {
+  earnedAutopilot();
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input), method = init?.method ?? "GET";
+    sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const body = path === "/api/autopilot" ? overview : path === "/api/autopilot/check-repo"
+      ? { candidates: [{ command: "python -m pytest -q", source: ".github/workflows/ci.yml" }, { command: "npm test", source: "package.json" }], note: "" }
+      : path === "/folders" ? { folders: [] } : path === "/api/autopilot/repositories" ? ["o/duckterm"] : {};
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  await openEditConfirm();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Check repo" })); });
+  expect(sent.find(r => r.path === "/api/autopilot/check-repo")?.body).toEqual({ repo: "o/duckterm" });
+  expect(screen.getByLabelText("Test command")).toHaveValue("python -m pytest -q");
+  fireEvent.click(screen.getByRole("radio", { name: /npm test/ }));
+  expect(screen.getByLabelText("Test command")).toHaveValue("npm test");
+});
+
+it("the triage matrix rates risk, complexity, area and a DB migration, on the run and in the list", async () => {
+  Object.assign(overview.runs[1], { classification: { surfaces: ["web", "server"], user_visible: true, regression: { level: "none" },
+    security: { level: "none" }, ai: "deterministic", data: "schema", size: "medium" } });
+  openDetail({}, [att("spec")]);
+  await mount();
+  const chips = Array.from(screen.getByRole("row", { name: /Badge colour/ }).querySelectorAll(".ap-chip")).map(c => c.textContent);
+  expect(chips).toEqual(["high risk", "medium", "web", "server", "DB migration", "user visible"]);
+  await openRow("Badge colour");
+  const cells = Array.from(document.querySelectorAll(".ap-matrix div")).map(d => d.textContent);
+  expect(cells).toEqual(["Riskhigh", "Complexitymedium", "Areafront and back end", "DB migrationyes"]);
+});
+
+it("an autopilot saved with three path boxes edits as one, and empty ones start from the defaults", async () => {
+  earnedAutopilot();
+  overview.defaults = { path_rules: ["*auth*"] };
+  const legacy = { ...overview.autopilots[0], paths: undefined, rules: { security: ["src/auth/*"], data: ["db/*"], ai: [] } };
+  overview.autopilots = [legacy];
+  await openEditConfirm();
+  expect(screen.getByLabelText("Path rules")).toHaveValue("src/auth/*\ndb/*");
+  cleanup();
+  overview.autopilots = [{ ...legacy, rules: { security: [], data: [], ai: [] } }];
+  await openEditConfirm();
+  expect(screen.getByLabelText("Path rules")).toHaveValue("*auth*");
 });

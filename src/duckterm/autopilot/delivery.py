@@ -5,10 +5,8 @@ token; sandboxes never do.
 
 The merge policy is the kit's scripts/policy.py, run here rather than in a
 sandbox because its inputs include the autopilot's path rules, which live in
-DuckTerm. Until auto-merge is turned on, every merge asks; while it is in
-shadow mode a merge the policy would have made alone still asks, and each one
-approved as it stood counts toward the 10 that let the owner turn it on
-(issue-flow spec §10).
+DuckTerm. Every merge asks the owner unless auto-approve is on, and even
+then only a low-risk one merges alone (owner, 2026-11-30).
 """
 
 import fnmatch
@@ -19,7 +17,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from duckterm.autopilot import catalog, github_push, store
+from duckterm.autopilot import catalog, github_push
 
 CI_TIMEOUT = 60 * 60
 CI_POLL = 30
@@ -55,15 +53,13 @@ def wait_ci(
         sleep(CI_POLL)
 
 
-def path_hits(files: list[str], rules: dict[str, list[str]]) -> list[dict[str, str]]:
-    """Each changed file a path rule names, with the field it raises."""
-    hits = []
-    for field in store.RULE_FIELDS:
-        for pattern in rules.get(field) or []:
-            for f in files:
-                if fnmatch.fnmatchcase(f, pattern):
-                    hits.append({"field": field, "path": f})
-    return hits
+def path_hits(files: list[str], patterns: list[str]) -> list[dict[str, str]]:
+    """Each changed file one of the autopilot's path rules names."""
+    return [
+        {"field": "path", "path": f}
+        for f in files
+        if any(fnmatch.fnmatchcase(f, pattern) for pattern in patterns)
+    ]
 
 
 # Auto-merge is for low-risk changes only, and what is low risk is decided
@@ -187,42 +183,17 @@ def merge_policy(
 
 
 def merge_gate(
-    reasons: list[str], mode: str, shadow_done: int, head: str, pr: dict[str, Any]
+    reasons: list[str], mode: str, head: str, pr: dict[str, Any]
 ) -> dict[str, Any] | None:
     """The approval a merge waits for, or None when it merges alone."""
     if not reasons and mode == "on":
         return None
-    shadow = not reasons and mode == "shadow"
-    why = "; ".join(reasons) if reasons else "" if shadow else "you approve every merge"
     return {
         "step": "merge-gate",
         "question": f"Merge pull request #{pr['number']}?",
         "choices": ["approve", "reject"],
-        "why": why,
-        "shadow": shadow,
-        "shadow_run": shadow_done + 1 if shadow else None,
+        "why": "; ".join(reasons) if reasons else "auto-approve is off",
         "head": head,
         "asked_at": int(time.time() * 1000),
         "shown": "",
     }
-
-
-def count_shadow(autopilot_id: str, repo: str, *, approved: bool) -> None:
-    """A shadow merge approved as it stood adds one toward auto-merge; any
-    rejection, or a head that moved before merging, starts the count over and
-    turns auto-merge back to shadow. A run on `repo` earns nothing once the
-    autopilot points at another repository."""
-    try:
-        entry = store.get(autopilot_id)
-    except KeyError:  # the autopilot was removed while the run waited
-        return
-    if approved and entry.get("repo") != repo:
-        return
-    if approved:
-        store.set_shadow(
-            autopilot_id, min(store.SHADOW_RUNS, int(entry.get("shadow_done") or 0) + 1)
-        )
-    else:
-        store.set_shadow(
-            autopilot_id, 0, mode="shadow" if entry.get("auto_merge") == "on" else None
-        )
