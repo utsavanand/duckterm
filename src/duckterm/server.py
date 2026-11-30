@@ -472,6 +472,8 @@ _ROUTES: list[Route] = [
           lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.summary)),
     Route("GET", "/api/autopilot/repositories",
           lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.repositories)),
+    Route("POST", "/api/autopilot/check-repo",
+          lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.check_repo, body=b)),
     Route("POST", "/api/autopilot/autopilots",
           lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.create, body=b)),
     Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.run_once, seg, body=b),
@@ -6248,9 +6250,24 @@ class Server:
         while True:
             try:
                 await asyncio.to_thread(ap_api.tick)
+                await self._autopilot_handoffs()
             except Exception:
                 traceback.print_exc()
             await asyncio.sleep(ap_api.POLL_SECONDS)
+
+    async def _autopilot_handoffs(self) -> None:
+        """Hand each pull request waiting for its merging agent to that
+        agent's inbox, on this thread: the inbox is in the server's
+        database. Once per run, by request key."""
+        for h in await asyncio.to_thread(ap_api.handoffs):
+            message_id, error = None, ""
+            try:
+                message_id = self.history.session_api.owner_message(
+                    h["key"], h["text"], question=True, request_key=f"autopilot-{h['run_id']}"
+                )
+            except APIError as exc:
+                error = str(exc)
+            await asyncio.to_thread(ap_api.handed, h["run_id"], message_id, error)
 
     async def _list_harnesses(self, writer: asyncio.StreamWriter) -> None:
         """Registered skill kits, with manifest details re-read from disk (a kit
