@@ -82,9 +82,15 @@ public struct PushContent: Codable, Equatable {
     /// category and any plain "session"), so nothing but the sealed message is trusted,
     /// and only when it was sealed recently relative to `now` (when the push arrived).
     public static func trusted(_ userInfo: [AnyHashable: Any], key: Data?, now: Date) -> PushContent? {
-        guard let sealed = userInfo["sealed"] as? String, let key, let push = try? open(sealed, key: key) else { return nil }
+        guard let push = sealed(userInfo, key: key) else { return nil }
         let age = now.timeIntervalSince1970 - TimeInterval(push.at)
         return (-60...maxAge).contains(age) ? push : nil
+    }
+
+    /// What the Mac sealed, however old: only its kind is used for an old push's fixed words.
+    public static func sealed(_ userInfo: [AnyHashable: Any], key: Data?) -> PushContent? {
+        guard let sealed = userInfo["sealed"] as? String, let key else { return nil }
+        return try? open(sealed, key: key)
     }
 
     /// Replaces the relay's fixed words; Reply is offered only when the Mac said a typed answer can land.
@@ -95,8 +101,12 @@ public struct PushContent: Codable, Equatable {
         content.categoryIdentifier = reply ? Self.replyCategory : Self.openCategory
     }
 
-    /// For a push that isn't trusted: no actions, and nothing the relay added that names an agent.
-    public static func distrust(_ content: UNMutableNotificationContent) {
+    /// For a push that isn't trusted: the fixed words (whatever alert the relay sent), no
+    /// actions, and nothing the relay added that names an agent. `kind` comes from an old
+    /// but genuine sealed message; without one the push reads as needing the owner.
+    public static func distrust(_ content: UNMutableNotificationContent, kind: String? = nil) {
+        content.title = "Ducky"
+        content.body = kind == "finished" ? "An agent finished its turn" : "An agent needs you"
         content.categoryIdentifier = ""
         content.userInfo["session"] = nil
         content.userInfo["name"] = nil
