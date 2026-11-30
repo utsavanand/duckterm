@@ -5,6 +5,8 @@
   color-scheme: light;
   /* Flat Home-aligned surfaces. Color is reserved for semantic state. */
   --icon-muted: #666;
+  --info-muted: #3d628a;
+  --status-saved: #436e50;
   --activity-spinner: #367eb7;
   --activity-wait-fg: #181200;
   --m-add: color-mix(in srgb, var(--ok) 10%, transparent);
@@ -89,6 +91,8 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --icon-muted: #a5a5a5;
+  --info-muted: #92b0cf;
+  --status-saved: #8fb99b;
   --activity-spinner: #80b5e3;
 
   --bg: #101010;

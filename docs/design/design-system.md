@@ -92,3 +92,5 @@ Sessions retain 19px symbols in 40×34px controls for Terminal, Messages, Timeli
 Sessions and AGENTS.md use Home’s compact typography and controls: 13.5px reading text, 15px titles, 11px monospaced section labels, 12px control text, 12px/14px section insets, and quiet one-pixel dividers. Implement text sizes in rem so the interface-size preference still works. Standard desktop panes default to 264px agents and 320px context (286px/350px on large desktops); collapsed-panel widths remain independent. Preserve the existing narrow stacked layout.
 
 Rules keep their content, scope, examples, exceptions and save/review safeguards. Extra scope narration and rule rationale expand on demand. Pencil controls retain accessible labels and hover/focus hints. Terminal fonts, colors, duck poses and lifecycle behavior remain independent.
+
+AGENTS.md uses the shared `--info-muted` token for navigation/runtime labels and `--status-saved` for saved state. Pending changes use the existing amber tokens. Rule surfaces stay neutral; details and examples remain available on demand.

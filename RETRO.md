@@ -1,3 +1,7 @@
+## 2026-11-29 — Simplify rule presentation without simplifying stored instructions
+
+The rules editor repeated identity, scope labels and metadata before the actual instructions. Keep one file heading, compact section filters, and details behind an expander. Editing a title must preserve hidden examples, exceptions and evidence. Verify draft/discard/save and conflict behavior against the real API, including older untitled rules; use subtle state colors rather than tinting entire panels.
+
 ## 2026-11-29 — Verify the installed release before announcing a UI change
 
 An accepted candidate was described as released while its PR still conflicted with main. Read the installed build stamp and bundled styles before introducing shipped UI. During integration, preserve newer navigation and security assertions, and bridge Glass through canonical tokens rather than creating a second palette.
