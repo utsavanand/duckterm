@@ -52,7 +52,11 @@ export interface AutopilotRun {
   branch: string;
   state: "starting" | "running" | "waiting_gate" | "succeeded" | "merged" | "ended" | "rejected" | "needs_info" | "declined" | "failed" | "cancelled" | "interrupted";
   // After the pull request opens: waiting for CI, fixing it, at the merge gate, merging.
-  stage?: "ci" | "fixing-ci" | "merge-gate" | "merging" | null;
+  stage?: "ci" | "fixing-ci" | "merge-gate" | "merging" | "handoff" | null;
+  // when each delivery stage began (and the pull request opened, merged)
+  stages?: { stage: string; at: number }[];
+  // every step the run is set to take: its flow's, then the server's delivery stages
+  plan?: string[];
   ci?: "pass" | "fail" | "timeout" | "none";
   ci_head?: string;
   ci_fixes?: number;
@@ -156,7 +160,9 @@ export interface AutopilotSummary {
   active: number;
   waiting_gate: number;
   done_today: number;
+  merged_today: number;
   failed_today: number;
+  tokens_today: number;
 }
 
 export interface AutopilotOverview {
