@@ -44,7 +44,7 @@ struct DuckyApp: App {
         // when each connection starts so signing in or out applies to the next one.
         let devices = SessionModel(makeTransport: { host in
             try DuckyClient(host: host, relay: RelayRoute(cloudURL: cloudURL, session: try? AccountStore().load()))
-        })
+        }, pushKey: { try? PushKeyStore().ensure() })
         _model = StateObject(wrappedValue: devices)
         _account = StateObject(wrappedValue: AccountModel(cloudURL: cloudURL, devices: devices))
     }
@@ -63,6 +63,7 @@ struct DuckyApp: App {
                         #endif
                         Task { await account.registerPush(deviceToken: token, environment: environment) }
                     }
+                    PushDelegate.open = { id in model.selectSession(id) }
                     await model.restore()
                     await PushDelegate.register(asking: false)
                 }
@@ -92,9 +93,24 @@ struct DuckyApp: App {
     }
 }
 
-/// APNs registration and how a push behaves while Ducky is open.
+/// APNs registration, how a push behaves while Ducky is open, and what its actions do.
 final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     @MainActor static var onToken: ((Data) -> Void)?
+    /// Shows an agent's conversation. A tap that launched Ducky waits here until the app is ready.
+    @MainActor static var open: ((String) -> Void)? {
+        didSet { if let open, let waiting = waitingToOpen { waitingToOpen = nil; open(waiting) } }
+    }
+    @MainActor private static var waitingToOpen: String?
+
+    /// Reply needs the phone unlocked, so the device credential is readable. There is no
+    /// Approve here: a permission request is answered on the Mac.
+    static let categories: Set<UNNotificationCategory> = {
+        let open = UNNotificationAction(identifier: "open", title: "Open", options: [.foreground])
+        let reply = UNTextInputNotificationAction(identifier: "reply", title: "Reply", options: [.authenticationRequired],
+                                                  textInputButtonTitle: "Send", textInputPlaceholder: "Message agent")
+        return [UNNotificationCategory(identifier: PushContent.replyCategory, actions: [reply, open], intentIdentifiers: []),
+                UNNotificationCategory(identifier: PushContent.openCategory, actions: [open], intentIdentifiers: [])]
+    }()
 
     /// Registers for pushes when allowed; `asking` shows iOS's permission prompt if it never has.
     @MainActor static func register(asking: Bool) async {
@@ -111,11 +127,48 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        UNUserNotificationCenter.current().setNotificationCategories(Self.categories)
         return true
     }
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
         Task { @MainActor in Self.onToken?(token) }
     }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let info = response.notification.request.content.userInfo
+        guard let session = info["session"] as? String else { return }
+        if let reply = response as? UNTextInputNotificationResponse {
+            let name = info["name"] as? String ?? "the agent"
+            await Self.send(reply.userText, to: session, name: name)
+            return
+        }
+        await MainActor.run {
+            if let open = Self.open { open(session) } else { Self.waitingToOpen = session }
+        }
+    }
+
+    /// Sends a reply typed on the notification through the same queued message route as the
+    /// conversation screen, on its own connection: Ducky may have been woken just for this.
+    private static func send(_ text: String, to session: String, name: String) async {
+        let task = await UIApplication.shared.beginBackgroundTask(withName: "Reply")
+        defer { Task { @MainActor in UIApplication.shared.endBackgroundTask(task) } }
+        let cloudURL = AccountPairing.cloudURL(Bundle.main.object(forInfoDictionaryKey: "DuckyCloudURL"))
+        do {
+            guard OutgoingMessage.validText(text), let host = try CredentialStore().load() else { throw DuckyError.invalidResponse }
+            let client = try DuckyClient(host: host, relay: RelayRoute(cloudURL: cloudURL, session: try? AccountStore().load()))
+            defer { client.close() }
+            let snapshot = try await client.snapshot(cursor: nil)
+            guard let context = snapshot.sessions.first(where: { $0.id == session })?.sendContext else { throw DuckyError.unavailable(404) }
+            _ = try await client.send(OutgoingMessage(sessionID: session, sendContext: context, text: text))
+        } catch {
+            let failed = UNMutableNotificationContent()
+            failed.title = "Couldn't send to \(name)"
+            failed.body = text
+            failed.threadIdentifier = session
+            failed.userInfo = ["session": session, "name": name]
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: failed, trigger: nil))
+        }
+    }
+
     // Open, Ducky already shows the agent live; a banner on top would only repeat it.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
