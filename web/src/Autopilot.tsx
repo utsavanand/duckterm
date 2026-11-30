@@ -1,7 +1,7 @@
 import { ReactNode, useCallback, useEffect, useState } from "react";
 import {
   AutopilotAttempt, AutopilotChanges, AutopilotDraft, AutopilotEntry, AutopilotFlow, AutopilotOverview, AutopilotRun,
-  AutopilotRunDetail, AutopilotSummary, AutopilotTranscript, autopilotApi, Classification, TriggerType,
+  AutopilotRunDetail, AutopilotSummary, AutopilotTranscript, autopilotApi, Classification, TriggerSettings, TriggerType,
 } from "./autopilotApi";
 import { modelHtml } from "./render";
 import { api } from "./api";
@@ -52,7 +52,7 @@ const STATE_LABEL: Record<AutopilotRun["state"], string> = {
 const RULE_LABEL = { security: "Security", data: "Data", ai: "AI behaviour" } as const;
 const RULE_HINT = { security: "src/auth/*\n.github/workflows/*", data: "migrations/*", ai: "prompts/*" } as const;
 
-const flowTitle = (name: string) => name.charAt(0).toUpperCase() + name.slice(1).replace(/-/g, " ");
+const flowTitle = (name: string) => (name.charAt(0).toUpperCase() + name.slice(1).replace(/-/g, " ")).replace(/\bci\b/g, "CI");
 
 function ago(ms: number): string {
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
@@ -61,7 +61,8 @@ function ago(ms: number): string {
   return `${Math.round(s / 3600)} h ago`;
 }
 
-function triggerLine(kind: TriggerType, settings: { labels: string[] } | undefined): string {
+function triggerLine(kind: TriggerType, settings: TriggerSettings | undefined): string {
+  if (kind === "github-ci") return `Failed CI on ${settings?.branch ?? "main"}`;
   if (kind === "github-issue") {
     const labels = settings?.labels ?? [];
     return labels.length ? `GitHub issues labelled ${labels.join(", ")}` : "Every new GitHub issue";
@@ -182,7 +183,9 @@ function AutopilotRow({ entry, flowsById, workspace, children }: {
   const where = entry.workspace && entry.workspace !== workspace ? <> · in {entry.workspace}</> : null;
   const status = entry.watch.error ? <span className="ap-error-text">{entry.watch.error}</span>
     : entry.active ? `${entry.active} running` : entry.watch.checked_at ? `checked ${ago(entry.watch.checked_at)}` : "not checked yet";
-  const merges = { shadow: `asks before merging (${entry.shadow_done ?? 0} of 10 so far)`, on: "merges when checks pass", off: "asks before every merge" }[entry.auto_merge ?? "shadow"];
+  // a flow without gates (fixing CI) never earns auto-merge: every merge is the owner's
+  const merges = flowsById.get(entry.flow)?.gated === false ? "you merge every fix"
+    : { shadow: `asks before merging (${entry.shadow_done ?? 0} of 10 so far)`, on: "merges when checks pass", off: "asks before every merge" }[entry.auto_merge ?? "shadow"];
   return <div className="ap-item">
     <div className="ap-item-main">
       <h3>{entry.name} <span className={entry.on ? "ap-on" : "ap-paused"}>{entry.on ? "On" : "Paused"}</span></h3>
@@ -195,7 +198,7 @@ function AutopilotRow({ entry, flowsById, workspace, children }: {
 
 function RunTable({ runs, onOpen }: { runs: AutopilotRun[]; onOpen: (id: string) => void }) {
   return <div className="ap-table-wrap"><table className="ap-table">
-    <thead><tr><th>Issue</th><th>Autopilot</th><th>Step</th><th>State</th><th title="Spec · Merge">Approvals</th><th className="ap-num-col">Tokens</th><th>Started</th></tr></thead>
+    <thead><tr><th>Run</th><th>Autopilot</th><th>Step</th><th>State</th><th title="Spec · Merge">Approvals</th><th className="ap-num-col">Tokens</th><th>Started</th></tr></thead>
     <tbody>{runs.map(run => <RunRow key={run.id} run={run} onOpen={() => onOpen(run.id)} />)}</tbody>
   </table></div>;
 }
@@ -400,8 +403,11 @@ const MARK_TITLE: Record<GateMark, string> = {
 
 function GateMarks({ run }: { run: AutopilotRun }) {
   const marks = gateMarks(run);
-  return <span className="ap-gate-marks">{(["S", "M"] as const).map(k =>
-    <span key={k} className={`ap-g ap-g-${marks[k]}`} title={`${k === "S" ? "spec" : "merge"}: ${MARK_TITLE[marks[k]]}`}>{k}</span>)}</span>;
+  // a CI fix has no spec, so only its merge approval shows, kept in the M column
+  const ci = run.trigger === "github-ci";
+  return <span className="ap-gate-marks">{(["S", "M"] as const).map(k => ci && k === "S"
+    ? <span key={k} className="ap-g-gap" />
+    : <span key={k} className={`ap-g ap-g-${marks[k]}`} title={`${k === "S" ? "spec" : "merge"}: ${MARK_TITLE[marks[k]]}`}>{k}</span>)}</span>;
 }
 
 const tokens = (n: number | undefined) => n != null ? `${Math.round(n / 1000)}k` : "—";
@@ -471,6 +477,7 @@ function RunDetail({ id, tab: firstTab, back, onBack }: { id: string; tab?: RunT
   const files = run.changes?.files ?? [];
   const shown = picked ?? run.attempts.length - 1;
   const attempt = run.attempts[shown];
+  const isCi = run.trigger === "github-ci";
 
   return <div className="ap-run">
     {crumb}
@@ -482,7 +489,7 @@ function RunDetail({ id, tab: firstTab, back, onBack }: { id: string; tab?: RunT
       </div>
       <div className="ap-meta">
         {run.pr && <><a href={run.pr.url} target="_blank" rel="noreferrer">Pull request #{run.pr.number}</a> into {run.pr.base} · </>}
-        {run.item.url && <><a href={run.item.url} target="_blank" rel="noreferrer">Issue{run.item.number ? ` #${run.item.number}` : ""}</a> · </>}
+        {run.item.url && <><a href={run.item.url} target="_blank" rel="noreferrer">{isCi ? `Failed commit ${run.item.sha?.slice(0, 7) ?? ""}` : `Issue${run.item.number ? ` #${run.item.number}` : ""}`}</a> · </>}
         Branch <code>{run.branch}</code> {run.pushed ? "on GitHub" : "on this Mac"}
       </div>
       <RiskChips c={run.classification} />
@@ -491,7 +498,7 @@ function RunDetail({ id, tab: firstTab, back, onBack }: { id: string; tab?: RunT
 
     {run.error && <p className="ap-error" role="alert">{run.error}</p>}
     {run.state === "cancelled" && <p className="ap-warn">Cancelled{run.cancel_reason ? `: ${run.cancel_reason}` : ""}. The branch{run.pr ? " and the pull request" : ""} stay.</p>}
-    {run.outcome && run.state !== "cancelled" && <p className="ap-warn">{run.state === "declined" ? "Declined at triage" : "The issue needs more information"}: {run.outcome}</p>}
+    {run.outcome && run.state !== "cancelled" && <p className="ap-warn">{run.state === "declined" ? (isCi ? "No fix" : "Declined at triage") : "The issue needs more information"}: {run.outcome}</p>}
     {run.pr_error && <p className="ap-error">Could not open the pull request: {run.pr_error}</p>}
     {run.pr_skipped && <p className="ap-warn">No pull request: {run.pr_skipped}.</p>}
     {run.gate && <section className="ap-gate">
@@ -512,7 +519,7 @@ function RunDetail({ id, tab: firstTab, back, onBack }: { id: string; tab?: RunT
     </dl>
 
     <div className="ap-tabs" role="tablist">
-      {([["steps", "Steps", run.attempts.length], ["spec", "Spec", null], ["changes", "Changes", files.length], ["gates", "Gates", null], ["issue", "Issue", null]] as const)
+      {([["steps", "Steps", run.attempts.length], ["spec", isCi ? "Cause" : "Spec", null], ["changes", "Changes", files.length], ["gates", "Gates", null], ["issue", isCi ? "Failure" : "Issue", null]] as const)
         .map(([key, label, count]) => <button key={key} type="button" role="tab" aria-selected={tab === key}
           className={tab === key ? "ap-tab-on" : ""} onClick={() => setTab(key)}>
           {label}{count ? <span className="ap-tab-count">{count}</span> : null}
@@ -554,12 +561,19 @@ function RunDetail({ id, tab: firstTab, back, onBack }: { id: string; tab?: RunT
 
     {tab === "spec" && (run.spec
       ? <div className="ap-doc ap-doc-box" dangerouslySetInnerHTML={{ __html: modelHtml(run.spec) }} />
-      : <p className="ap-muted">This run wrote no spec.</p>)}
+      : <p className="ap-muted">{isCi ? "Triage has not written the cause yet." : "This run wrote no spec."}</p>)}
 
     {tab === "changes" && <Changes changes={run.changes} />}
 
     {tab === "gates" && <GatesTab run={run} />}
-    {tab === "issue" && <div className="ap-doc-box">
+    {tab === "issue" && isCi && <div className="ap-doc-box">
+      <h3>{run.item.title ?? "CI failed"}</h3>
+      {run.ci_log
+        ? <pre className="ap-log">{run.ci_log}</pre>
+        : <p className="ap-muted">GitHub gave no log for the failed checks.</p>}
+      {run.item.url && <p className="ap-small"><a href={run.item.url} target="_blank" rel="noreferrer">Open the commit on GitHub</a></p>}
+    </div>}
+    {tab === "issue" && !isCi && <div className="ap-doc-box">
       <h3>{run.item.title ?? "Untitled"}</h3>
       {run.issue_body
         ? <div className="ap-doc" dangerouslySetInnerHTML={{ __html: modelHtml(run.issue_body) }} />
@@ -589,6 +603,7 @@ const RULE_FIELD: Record<string, string> = { security: "security", data: "data",
 // What the policy read and what it decided: the spec's classification, the
 // security review's reading of the diff, and the path rules that matched.
 function GatesTab({ run }: { run: AutopilotRunDetail }) {
+  if (run.trigger === "github-ci") return <p className="ap-muted">A CI fix has no spec gate, and always asks you before it merges.</p>;
   if (!run.spec_class) return <p className="ap-muted">No classification yet: the run has not written its spec.</p>;
   const specGate = run.attempts.filter(a => a.step === "spec-policy").at(-1);
   const hits = run.path_hits ?? [];
@@ -731,16 +746,25 @@ function RunOnceDialog({ entry, onClose, onStarted }: { entry: AutopilotEntry; o
   const [issue, setIssue] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const ci = entry.triggers["github-ci"];
   async function start() {
     setBusy(true);
     try {
-      await autopilotApi.runOnce(entry.id, Number(issue.replace(/^#/, "")));
+      await autopilotApi.runOnce(entry.id, ci ? undefined : Number(issue.replace(/^#/, "")));
       onStarted();
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
     }
   }
+  if (ci) return <Modal title={`Run ${entry.name} once`} onClose={onClose}>
+    <p className="ap-muted">Fixes CI on <code>{ci.branch}</code> if it failed on the newest commit there.</p>
+    {error && <p className="ap-error-text">{error}</p>}
+    <div className="ap-foot">
+      <Button variant="ghost" onClick={onClose}>Cancel</Button>
+      <Button onClick={() => void start()} disabled={busy}>Start</Button>
+    </div>
+  </Modal>;
   return <Modal title={`Run ${entry.name} once`} onClose={onClose}>
     <label className="ap-field"><span>Issue number in {issueRepo(entry)}</span>
       <input style={inputStyle} value={issue} onChange={e => setIssue(e.target.value)} placeholder="#42" autoFocus
@@ -767,11 +791,14 @@ function labelClash(others: AutopilotEntry[], self: string | undefined, repo: st
   return null;
 }
 
+const defaultSettings = (kind: TriggerType): TriggerSettings =>
+  kind === "github-issue" ? { labels: ["autopilot"] } : kind === "github-ci" ? { branch: "main" } : {};
+
 const emptyDraft = (flow: AutopilotFlow, overview: AutopilotOverview): AutopilotDraft => {
   const first = flow.triggers.find(k => overview.triggers[k]?.available);
   return {
     flow: flow.id, name: "", workspace: "", repo: "", issue_repo: "",
-    triggers: first ? { [first]: { labels: first === "github-issue" ? ["autopilot"] : [] } } : {},
+    triggers: first ? { [first]: defaultSettings(first) } : {},
     approvals: { spec_on_visible: false, keep_merge_approval: false }, budget_m: 5, max_runs: 2, test_command: "",
     auto_merge: "shadow", rules: { security: [], data: [], ai: [] },
   };
@@ -815,13 +842,14 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
   const finished = (): AutopilotDraft => {
     const triggers = { ...draft.triggers };
     if (triggers["github-issue"]) triggers["github-issue"] = { labels: labels() };
+    if (triggers["github-ci"]) triggers["github-ci"] = { branch: (triggers["github-ci"].branch ?? "").trim() };
     const rules = Object.fromEntries(Object.entries(draft.rules).map(([k, v]) => [k, v.map(x => x.trim()).filter(Boolean)])) as AutopilotDraft["rules"];
-    return { ...draft, triggers, rules, name: draft.name.trim() || `${draft.repo.split("/")[1] ?? draft.repo} ${flowTitle(flow.name).toLowerCase()}` };
+    return { ...draft, triggers, rules, name: draft.name.trim() || `${draft.repo.split("/")[1] ?? draft.repo} ${flowTitle(flow.name).replace(/^./, c => c.toLowerCase())}` };
   };
 
   function toggleTrigger(kind: TriggerType, checked: boolean) {
     const triggers = { ...draft.triggers };
-    if (checked) triggers[kind] = { labels: [] };
+    if (checked) triggers[kind] = kind === "github-issue" ? { labels: [] } : defaultSettings(kind);
     else delete triggers[kind];
     setDraft({ ...draft, triggers });
   }
@@ -830,7 +858,7 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
     const watched = finished().triggers["github-issue"];
     const before = editing?.triggers["github-issue"];
     const moved = editing && watched && (!before || issueRepo(editing) !== (draft.issue_repo || draft.repo)
-      || before.labels.join("\n") !== watched.labels.join("\n"));
+      || (before.labels ?? []).join("\n") !== (watched.labels ?? []).join("\n"));
     setError("");
     if (moved) {
       setBusy(true);
@@ -929,6 +957,12 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
               <p className="ap-muted ap-small">Issues with any of these labels, labelled from now on.</p>
               {clash && <p className="ap-warn">{clash.name} also watches {clash.repo} for “{clash.label}”, so both would start a run for the same issue.</p>}
             </div>}
+            {checked && kind === "github-ci" && <div className="ap-trig-fields">
+              <label className="ap-field"><span>Branch</span>
+                <input style={inputStyle} value={draft.triggers["github-ci"]?.branch ?? ""} placeholder="main"
+                  onChange={e => setDraft({ ...draft, triggers: { ...draft.triggers, "github-ci": { branch: e.target.value } } })} /></label>
+              <p className="ap-muted ap-small">When CI fails on a new commit to this branch. One fix at a time.</p>
+            </div>}
           </div>;
         })}
       </div>
@@ -940,10 +974,14 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
       <div className="ap-recap">
         {draft.repo}{draft.issue_repo && draft.issue_repo !== draft.repo ? <span className="ap-muted"> · issues from {draft.issue_repo}</span> : null}{draft.workspace ? <span className="ap-muted"> · in {draft.workspace}</span> : null}
         <ul>{(Object.keys(finished().triggers) as TriggerType[]).map(k => <li key={k}>{triggerLine(k, finished().triggers[k])}</li>)}</ul>
-        <div className="ap-small ap-muted">Each run opens a pull request and merges it after CI passes, when the approvals below allow.</div>
+        <div className="ap-small ap-muted">{flow.gated
+          ? "Each run opens a pull request and merges it after CI passes, when the approvals below allow."
+          : "Each run opens a pull request and asks you to merge it after CI passes."}</div>
         <div className="ap-small ap-muted">Runs in Docker on this Mac, on your Claude subscription. Keep the Mac awake.</div>
-        <div className="ap-small ap-muted ap-secrets">Issue text can steer what a run pushes, so keep secrets and write permissions out of {draft.repo || "repository"} workflows that run on <code>autopilot/**</code> branches.</div>
+        <div className="ap-small ap-muted ap-secrets">{flow.gated ? "Issue text" : "A CI log"} can steer what a run pushes, so keep secrets and write permissions out of {draft.repo || "repository"} workflows that run on <code>autopilot/**</code> branches.</div>
       </div>
+      {!flow.gated && <p className="ap-muted ap-small ap-lead">You approve every merge.</p>}
+      {flow.gated && <>
       <p className="ap-muted ap-small ap-lead">You approve risky specs, and every merge for the first 10 runs.</p>
       <label className="ap-opt"><input type="checkbox" checked={draft.approvals.spec_on_visible}
         onChange={e => setDraft({ ...draft, approvals: { ...draft.approvals, spec_on_visible: e.target.checked } })} />Also approve the spec for any visible change</label>
@@ -954,6 +992,7 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
           onChange={e => setDraft({ ...draft, auto_merge: e.target.checked ? "on" : "shadow" })} />Merge low-risk changes without asking when CI passes</label>
         <p className="ap-muted ap-small">Low risk: small, routine, every CI check green, no CI fix, and nothing in auth, schema, release, dependencies, CI config or your path rules.
           {editing?.auto_merge !== "on" && (signer ? " Turning it on asks for Touch ID." : " Turn it on in the DuckTerm app, with Touch ID.")}</p>
+      </>}
       </>}
       {backlog.length > 0 && <fieldset className="ap-backlog">
         <legend>{backlog.length === 1 ? "1 open issue" : `${backlog.length} open issues`} in {draft.issue_repo || draft.repo} {backlog.length === 1 ? "matches" : "match"} the new settings</legend>
@@ -974,6 +1013,7 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
           <input style={inputStyle} value={draft.test_command} placeholder="e.g. pytest -q tests/unit"
             onChange={e => setDraft({ ...draft, test_command: e.target.value })} /></label>
         <p className="ap-muted ap-small">Run after each build; its exit code decides whether tests passed. Leave empty to let QA run the tests.</p>
+        {flow.gated && <>
         <div className="ap-label">Path rules</div>
         <p className="ap-muted ap-small">A change to a file matching these patterns, one per line, always asks before merging.</p>
         <div className="ap-rules">{(["security", "data", "ai"] as const).map(field => <label key={field} className="ap-field">
@@ -982,6 +1022,7 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
             placeholder={RULE_HINT[field]}
             onChange={e => setDraft({ ...draft, rules: { ...draft.rules, [field]: e.target.value.split("\n") } })} />
         </label>)}</div>
+        </>}
       </details>
     </>}
 

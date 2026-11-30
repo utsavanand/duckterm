@@ -63,12 +63,9 @@ def changes(project: Path, base: str) -> list[tuple[str, str]]:
     return [(fields[i].split()[1], fields[i + 1]) for i in range(0, len(fields) - 1, 2)]
 
 
-def push(project: Path, repo: str, branch: str, token: str, base: str) -> None:
-    """Push the run branch. `base` is the commit the run started from; the
-    run's own changes (base..HEAD) are checked before anything is sent."""
-    repository_name(repo)
-    if not BRANCH.fullmatch(branch):
-        raise PushRefused(f"refusing to push {branch!r}: not an autopilot run branch")
+def check_changes(project: Path, base: str) -> None:
+    """Refuse a run whose own changes (base..HEAD) add a symlink or touch CI
+    configuration. Local only: push runs it again before sending anything."""
     changed = changes(project, base)
     links = [path for mode, path in changed if mode == SYMLINK]
     if links:
@@ -82,6 +79,15 @@ def push(project: Path, repo: str, branch: str, token: str, base: str) -> None:
             "the run changed CI configuration (" + ", ".join(blocked[:5]) + "), which would run "
             "with the repository's secrets; review the branch on this Mac"
         )
+
+
+def push(project: Path, repo: str, branch: str, token: str, base: str) -> None:
+    """Push the run branch. `base` is the commit the run started from; the
+    run's own changes (base..HEAD) are checked before anything is sent."""
+    repository_name(repo)
+    if not BRANCH.fullmatch(branch):
+        raise PushRefused(f"refusing to push {branch!r}: not an autopilot run branch")
+    check_changes(project, base)
     auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
     # Authentication stays out of argv, remotes and the clone's config.
     env = {
@@ -118,11 +124,14 @@ def push(project: Path, repo: str, branch: str, token: str, base: str) -> None:
         raise RuntimeError(f"push to {repo} failed: {proc.stderr.strip()[-300:]}")
 
 
-def open_pull_request(repo: str, branch: str, title: str, body: str, token: str) -> dict[str, Any]:
-    """Open a pull request from the run branch into the default branch, or
-    return the one already open for it. It is not a draft: it merges only
-    after the run's merge policy, and a person's approval where that asks."""
-    base = _api(token, "GET", f"/repos/{repo}")["default_branch"]
+def open_pull_request(
+    repo: str, branch: str, title: str, body: str, token: str, base: str | None = None
+) -> dict[str, Any]:
+    """Open a pull request from the run branch into `base` (the default branch
+    when None), or return the one already open for it. It is not a draft: it
+    merges only after the run's merge policy, and a person's approval where
+    that asks."""
+    base = base or _api(token, "GET", f"/repos/{repo}")["default_branch"]
     try:
         made = _api(
             token,

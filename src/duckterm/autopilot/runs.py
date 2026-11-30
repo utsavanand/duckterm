@@ -25,7 +25,9 @@ from duckterm.autopilot import (
     catalog,
     delivery,
     executor,
+    github_ci,
     github_push,
+    github_watch,
     issue_status,
     sandbox,
     store,
@@ -126,7 +128,10 @@ def start(autopilot: dict[str, Any], trigger: str, item: dict[str, Any]) -> str:
         "approvals": autopilot.get("approvals") or {},
         "test_command": autopilot.get("test_command") or "",
         "trigger": trigger,
-        "item": {k: item.get(k) for k in ("number", "title", "url", "started_by")},
+        "item": {k: item.get(k) for k in ("number", "title", "url", "started_by", "sha")},
+        # the branch the run starts from and its pull request goes into; the
+        # repository's default branch when empty
+        "base": str(item.get("branch") or "") if trigger == "github-ci" else "",
         "branch": f"autopilot/{run_id}",
         "state": "starting",
         "started_at": int(time.time() * 1000),
@@ -138,6 +143,19 @@ def start(autopilot: dict[str, Any], trigger: str, item: dict[str, Any]) -> str:
     return run_id
 
 
+def _at_failed_commit(project: Path, meta: dict[str, Any], item: dict[str, Any]) -> None:
+    """Start a CI fix from the commit whose CI failed, not from wherever the
+    branch has moved since, so the fix is for the failure it was given."""
+    sha = str(item.get("sha") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise RuntimeError("the failed commit is missing from the run")
+    try:
+        _git_out(project, "merge-base", "--is-ancestor", sha, "HEAD")
+    except subprocess.CalledProcessError:
+        raise RuntimeError(f"{sha[:7]} is no longer on {meta.get('base')}") from None
+    _git_out(project, "reset", "-q", "--hard", sha)
+
+
 def _execute(meta: dict[str, Any], item: dict[str, Any]) -> None:
     root = runs_root() / meta["id"]
     _announce(root, "started")
@@ -146,7 +164,9 @@ def _execute(meta: dict[str, Any], item: dict[str, Any]) -> None:
         if problems:
             raise RuntimeError("; ".join(problems))
         flow = catalog.find(meta["flow"])
-        dirs = prepare_github(meta["repo"], "", meta["branch"], root)
+        dirs = prepare_github(meta["repo"], meta.get("base") or "", meta["branch"], root)
+        if meta["trigger"] == "github-ci":
+            _at_failed_commit(dirs.project, meta, item)
         _update(root, base_sha=_git_out(dirs.project, "rev-parse", "HEAD"))
         kit = kit_manifest.load(flow.kit_path)
         # Codex reviews what Claude Code builds, so the kit goes in for both.
@@ -343,16 +363,27 @@ def _in_sandbox(
             box.destroy()
 
 
+# What triage chose when it ended the run: an issue's needs_info or decline,
+# a CI failure's flaky or outside (not a fault a change can fix).
+TRIAGE_ENDS = {
+    "needs_info": "needs_info",
+    "decline": "declined",
+    "flaky": "declined",
+    "outside": "declined",
+}
+
+
 def _triage(state: dict[str, Any]) -> tuple[str, str] | None:
-    """("needs_info" | "declined", why) when a finished run stopped at
-    triage, else None."""
+    """(state, why) when a finished run stopped at triage, else None."""
     if state.get("state") != "succeeded":
         return None
     triage = [a for a in state.get("attempts") or [] if a.get("step") == "triage"]
     choice = triage[-1].get("choice") if triage else None
-    if choice in ("needs_info", "decline"):
-        named = "needs_info" if choice == "needs_info" else "declined"
-        return named, str(triage[-1].get("reason") or "")
+    if choice in TRIAGE_ENDS:
+        reason = str(triage[-1].get("reason") or "")
+        if choice in ("flaky", "outside"):
+            reason = f"{'Flaky' if choice == 'flaky' else 'Not in the code'}: {reason}"
+        return TRIAGE_ENDS[choice], reason
     return None
 
 
@@ -411,6 +442,7 @@ def _publish(
         return
     try:
         token, _ = github_projects.local_token()
+        check_workflows(project, meta, base_sha, token)
         github_push.push(project, meta["repo"], meta["branch"], token, base_sha)
         _update(root, pushed=True)
         pr = github_push.open_pull_request(
@@ -419,6 +451,7 @@ def _publish(
             pr_title(meta, meta["item"]),
             pr_body(meta, meta["item"], project, state),
             token,
+            base=meta.get("base") or None,
         )
         _update(root, pr=pr)
         _announce(root, "pr")
@@ -426,6 +459,48 @@ def _publish(
         _update(root, pushed=False, pr_skipped=str(exc))
     except Exception as exc:  # noqa: BLE001 — the run succeeded; record why publishing did not
         _update(root, pr_error=str(exc)[:300])
+
+
+def check_workflows(project: Path, meta: dict[str, Any], base_sha: str, token: str) -> None:
+    """Refuse the push when a workflow in the run's own clone would run with a
+    secret or a writing token for its branch or pull request (see
+    github_ci.privileged_workflows). Setup and the triggers check through
+    GitHub; this covers every push, a rerun's and a CI fix's among them, at
+    the commit the branch grew from and at the base branch's head now, whose
+    workflows the pull request runs with. The run's own changes are checked
+    first: one that touches a workflow is refused as such."""
+    github_push.check_changes(project, base_sha)
+    listed = _git_out(project, "ls-tree", base_sha, ".github/workflows/")
+    files: dict[str, str | None] = {}
+    for folder in (".github", ".github/workflows"):
+        entry = _git_out(project, "ls-tree", base_sha, folder)
+        if entry and entry.split()[1] != "tree":  # a symlink or a file in its place
+            files[github_ci.UNREADABLE] = None
+    for entry in listed.splitlines():
+        mode, path = entry.split(" ", 1)[0], entry.split("\t", 1)[1]
+        name = path.rsplit("/", 1)[-1]
+        if not name.lower().endswith((".yml", ".yaml")):
+            continue
+        try:
+            # a symlink's blob is its target's path, not the workflow
+            files[name] = (
+                None if mode == "120000" else _git_out(project, "show", f"{base_sha}:{path}")
+            )
+        except subprocess.CalledProcessError:
+            files[name] = None
+    get = github_watch.api(token)
+    base = meta.get("base") or str(
+        (get(f"/repos/{meta['repo']}") or {}).get("default_branch") or ""
+    )
+    found = github_ci.privileged_workflows(files, github_ci.default_write(get, meta["repo"]))
+    if base:
+        current = github_ci.secret_workflows(get, meta["repo"], base)
+        found += [name for name in current if name not in found]
+    if found or not base:
+        raise github_push.PushRefused(
+            f"not pushed: {', '.join(found) or 'the workflows'} in {meta['repo']} would run with "
+            "secrets or a token that can write for this branch or its pull request"
+        )
 
 
 def cancel(run_id: str, reason: str = "") -> dict[str, Any]:
@@ -628,6 +703,7 @@ def _deliver(root: Path) -> None:
         _fix_ci(root, meta, log)
         if _git_out(project, "rev-parse", "HEAD") == head:
             raise RuntimeError("fixing CI changed nothing; the pull request stays open")
+        check_workflows(project, meta, meta["base_sha"], token)
         github_push.push(project, meta["repo"], meta["branch"], token, meta["base_sha"])
     receipt = _receipt(root) or {}
     changed = (changes(project, meta["base_sha"]) or {}).get("files")
@@ -647,31 +723,45 @@ def _deliver(root: Path) -> None:
     hits = delivery.path_hits(files, entry.get("rules") or {})
     spec_class = classification(project, receipt, step="spec")
     diff_class = classification(project, receipt, step="security")
-    reasons = delivery.merge_policy(
-        spec_class,
-        diff_class,
-        hits,
-        any(g.get("step") == "spec-gate" for g in receipt.get("gates") or []),
-    )
-    # Merging without a person needs low risk too, read here from the final
-    # diff and CI; a shadow merge counts only if it would have qualified.
-    reasons += delivery.not_low_risk(
-        changed,
-        result,
-        result == "pass" and github_push.all_success(meta["repo"], head, token),
-        fixes,
-        spec_class,
-        diff_class,
-        str(meta.get("test_command") or ""),
-    )
-    reasons = list(dict.fromkeys(reasons))
-    gate = delivery.merge_gate(
-        reasons,
-        str(entry.get("auto_merge") or "shadow"),
-        int(entry.get("shadow_done") or 0),
-        head,
-        pr,
-    )
+    if meta["trigger"] == "github-ci":
+        # A CI fix has no spec to weigh it by, so the owner merges every one;
+        # what would keep it from being low risk is listed too, for the owner
+        # to read before approving.
+        reasons = [
+            "you merge every CI fix",
+            *delivery.not_low_risk(
+                changed,
+                result,
+                result == "pass" and github_push.all_success(meta["repo"], head, token),
+                fixes,
+                diff_class,
+                diff_class,
+                str(meta.get("test_command") or ""),
+            ),
+        ]
+        mode = "off"
+    else:
+        reasons = delivery.merge_policy(
+            spec_class,
+            diff_class,
+            hits,
+            any(g.get("step") == "spec-gate" for g in receipt.get("gates") or []),
+        )
+        # Merging without a person needs low risk too, read here from the
+        # final diff and CI; a shadow merge counts only if it would have
+        # qualified.
+        reasons += delivery.not_low_risk(
+            changed,
+            result,
+            result == "pass" and github_push.all_success(meta["repo"], head, token),
+            fixes,
+            spec_class,
+            diff_class,
+            str(meta.get("test_command") or ""),
+        )
+        reasons = list(dict.fromkeys(reasons))
+        mode = str(entry.get("auto_merge") or "shadow")
+    gate = delivery.merge_gate(reasons, mode, int(entry.get("shadow_done") or 0), head, pr)
     _update(root, path_hits=hits, merge_reasons=reasons)
     if gate:
         _update(root, state="waiting_gate", stage="merge-gate", merge_gate=gate)
@@ -887,6 +977,8 @@ def issue_ref(meta: dict[str, Any], item: dict[str, Any]) -> str:
 
 
 def pr_title(meta: dict[str, Any], item: dict[str, Any]) -> str:
+    if meta.get("trigger") == "github-ci":
+        return f"Fix CI on {meta.get('base') or 'the default branch'} ({str(item.get('sha'))[:7]})"
     number, title = item.get("number"), str(item.get("title") or "").strip()
     head = f"Fix {issue_ref(meta, item)}: " if number else ""
     return (head + title)[:120] or "Autopilot change"
@@ -895,22 +987,31 @@ def pr_title(meta: dict[str, Any], item: dict[str, Any]) -> str:
 def pr_body(
     meta: dict[str, Any], item: dict[str, Any], project: Path, state: dict[str, Any]
 ) -> str:
-    """The spec the run wrote, a closing reference to the issue, and where it
-    came from."""
-    spec = spec_text(project, state)
-    parts = [spec[:20000].strip()] if spec else []
-    if item.get("number"):
-        parts.append(f"Closes {issue_ref(meta, item)}.")
-    parts.append(
-        f"Opened by DuckTerm autopilot ({meta['flow']}, run {meta['id']}). It merges "
-        "after CI passes, and only with the owner's approval unless auto-merge is on."
-    )
+    """The spec the run wrote, a closing reference to the issue or the failed
+    commit, and where it came from. A CI fix's diagnosis stays out: the body
+    is public, and the diagnosis is model text that the CI log can steer."""
+    parts = []
+    if meta.get("trigger") == "github-ci":
+        parts.append(f"CI failed on {meta.get('base')} at {item.get('url')}.")
+        merges = "It waits for CI, then the owner decides whether to merge it."
+    else:
+        spec = spec_text(project, state)
+        parts = [spec[:20000].strip()] if spec else []
+        if item.get("number"):
+            parts.append(f"Closes {issue_ref(meta, item)}.")
+        merges = (
+            "It waits for CI, then merges only with the owner's approval unless "
+            "auto-merge is on."
+        )
+    parts.append(f"Opened by DuckTerm autopilot ({meta['flow']}, run {meta['id']}). {merges}")
     return "\n\n".join(parts)
 
 
 def spec_text(project: Path, state: dict[str, Any]) -> str | None:
-    """The newest spec the run wrote."""
+    """The newest spec the run wrote; for a CI fix, triage's diagnosis."""
     data = _newest_output(project, state, "spec", SPEC_CAP)
+    if data is None:
+        data = _newest_output(project, state, "cause", SPEC_CAP)
     return None if data is None else data.decode(errors="replace")
 
 
@@ -1142,7 +1243,9 @@ def detail(run_id: str) -> dict[str, Any]:
         issue = json.loads(next(iter((receipt.get("inputs") or {}).values()), "") or "{}")
     except (TypeError, ValueError):
         issue = {}
-    meta["issue_body"] = str(issue.get("body") or "") if isinstance(issue, dict) else ""
+    issue = issue if isinstance(issue, dict) else {}
+    meta["issue_body"] = str(issue.get("body") or "")
+    meta["ci_log"] = str(issue.get("log") or "")
     meta["spec"] = spec_text(project, receipt) if receipt else None
     base = meta.get("base_sha") or _merge_base(project)
     meta["changes"] = changes(project, base) if base else None

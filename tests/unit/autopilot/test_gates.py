@@ -65,8 +65,9 @@ class _Steps(runner.Executor):
         self.prompts.append(" ".join(argv))
         out = Path(cwd) / env["SKILL_KIT_OUTPUT_DIR"]
         structured: dict[str, Any] = {"status": "done"}
-        if step == "triage":
+        if step == "triage":  # an issue's triage, or a CI failure's
             (out / "questions.md").write_text("Ready: the row and its toggle are named.\n")
+            (out / "cause.md").write_text("The version check reads kaho.py.\n")
             structured["verdict"] = self.triage
         if step == "spec":
             (out / "spec.md").write_text(
@@ -159,9 +160,19 @@ class _NowThread:
         self.target(*self.args)
 
 
+def _no_workflows(path: str) -> Any:
+    """GitHub for a repository whose base branch holds no workflows."""
+    if path.startswith("/repos/o/r/contents/.github/workflows"):
+        return []
+    if path == "/repos/o/r/actions/permissions/workflow":
+        return {"default_workflow_permissions": "read"}
+    return {"default_branch": "main"} if path == "/repos/o/r" else None
+
+
 @pytest.fixture
 def published(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setenv("DUCKTERM_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(runs.github_watch, "api", lambda token: _no_workflows)
     source = tmp_path / "source"
     source.mkdir()
     git = ["git", "-C", str(source), "-c", "commit.gpgsign=false"]
@@ -171,6 +182,15 @@ def published(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     subprocess.run(
         [*git, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], check=True
     )
+    # main moves on after the commit whose CI failed; a CI fix starts from that commit
+    for message in ("Bump kaho", "Later work"):
+        (source / "README.md").write_text(f"{message}\n")
+        subprocess.run(
+            [*git, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", message],
+            check=True,
+        )
+    head = subprocess.run([*git, "rev-parse", "HEAD~1"], capture_output=True, text=True)
+    monkeypatch.setitem(FAILURE, "sha", head.stdout.strip())
     monkeypatch.setattr(
         runs,
         "prepare_github",
@@ -759,6 +779,88 @@ def test_a_steps_transcript_lists_what_it_ran(published: list[str]) -> None:
     assert seen["events"] == [{"kind": "tool", "name": "Bash", "text": "run spec", "error": False}]
     with pytest.raises(ValueError):
         runs.transcript(run_id, {"step": "../x", "attempt": 1})
+
+
+FAILURE = {
+    "number": None,
+    "title": "CI failed on main: Bump kaho",
+    "url": "https://github.com/o/r/commit/" + "b" * 40,
+    "started_by": None,
+    "branch": "main",
+    "sha": "",  # the fixture's failed commit
+    "log": "## tests: failure\nversion mismatch: kaho.py says 2.4.7",
+}
+
+
+def _ci_autopilot() -> dict[str, Any]:
+    return store.create(
+        {
+            "flow": "autopilot/fix-failing-ci",
+            "repo": "o/r",
+            "triggers": {"github-ci": {"branch": "main"}},
+            "test_command": "true",
+        }
+    )
+
+
+def test_a_ci_failure_is_fixed_reviewed_and_always_waits_for_the_owner_to_merge(
+    merging: _GitHub,
+) -> None:
+    _Steps.triage = "fix"
+    entry = _ci_autopilot()
+    # even an autopilot allowed to merge alone asks for a CI fix
+    store.set_shadow(entry["id"], 10, mode="on")
+    run = runs.get(runs.start(entry, "github-ci", FAILURE))
+    assert run["state"] == "waiting_gate"
+    assert run["base"] == "main" and run["item"]["sha"] == FAILURE["sha"]
+    assert run["base_sha"] == FAILURE["sha"]  # not main's newer head
+    assert _Steps.calls[:2] == ["triage", "build"]
+    assert sorted(_Steps.calls[2:]) == ["qa", "security"]
+    build = _Steps.prompts[1]
+    assert "kaho.py says 2.4.7" in build and "cause.md" in build
+    gate = run["gate"]
+    assert (gate["step"], gate["shadow"]) == ("merge-gate", False)
+    # routine and green: nothing beyond the rule that the owner merges CI fixes
+    assert run["merge_reasons"] == ["you merge every CI fix"]
+    assert gate["why"] == "you merge every CI fix"
+    assert runs.detail(run["id"])["ci_log"] == FAILURE["log"]
+    assert runs.detail(run["id"])["spec"] == "The version check reads kaho.py.\n"
+    assert _comments == []  # there is no issue to post on
+    _approve(run["id"])
+    assert runs.get(run["id"])["state"] == "merged"
+    assert store.get(entry["id"])["shadow_done"] == 10  # CI fixes never count
+
+
+def test_a_ci_fix_lists_what_keeps_it_from_low_risk_when_ci_did_not_run(
+    merging: _GitHub,
+) -> None:
+    _Steps.triage = "fix"
+    merging.ci = [("none", "")]
+    run = runs.get(runs.start(_ci_autopilot(), "github-ci", FAILURE))
+    assert run["state"] == "waiting_gate"
+    assert run["merge_reasons"] == ["you merge every CI fix", "CI did not run"]
+
+
+def test_a_ci_fix_whose_failed_commit_left_the_branch_does_not_start(
+    published: list[str],
+) -> None:
+    _Steps.triage = "fix"
+    run = runs.get(runs.start(_ci_autopilot(), "github-ci", {**FAILURE, "sha": "c" * 40}))
+    assert run["state"] == "failed" and "is no longer on main" in run["error"]
+    assert _Steps.calls == [] and published == []
+
+
+@pytest.mark.parametrize(
+    ("choice", "said"), [("flaky", "Flaky: "), ("outside", "Not in the code: ")]
+)
+def test_a_failure_the_code_did_not_cause_ends_without_a_fix(
+    published: list[str], choice: str, said: str
+) -> None:
+    _Steps.triage = choice
+    run = runs.get(runs.start(_ci_autopilot(), "github-ci", FAILURE))
+    assert run["state"] == "declined" and run["outcome"].startswith(said)
+    assert _Steps.calls == ["triage"]
+    assert published == []
 
 
 def test_auto_merge_waits_for_10_approved_merges(merging: _GitHub) -> None:

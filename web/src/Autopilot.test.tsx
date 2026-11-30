@@ -31,7 +31,7 @@ beforeEach(() => {
   sent.length = 0;
   overview = {
     flows: [{ id: "autopilot/issue-to-merge", kit: "autopilot", name: "issue-to-merge", description: "Specs and builds a fix.",
-      triggers: ["github-issue", "jira-issue", "slack-message"], gated: false }],
+      triggers: ["github-issue", "jira-issue", "slack-message"], gated: true }],
     triggers: {
       "github-issue": { needs: "github", available: true }, "github-pr": { needs: "github", available: false },
       "github-ci": { needs: "github", available: false }, "jira-issue": { needs: "jira", available: false },
@@ -371,6 +371,81 @@ it("Read spec opens the run on its Spec tab", async () => {
 it("shows no Needs you section when nothing waits", async () => {
   await mount();
   expect(screen.queryByRole("heading", { name: /Needs you/ })).toBeNull();
+});
+
+function ciFlow() {
+  overview.flows.push({ id: "autopilot/fix-failing-ci", kit: "autopilot", name: "fix-failing-ci",
+    description: "Fixes CI when it fails on a branch.", triggers: ["github-ci"], gated: false });
+  overview.triggers["github-ci"].available = true;
+}
+
+it("setting up Fix failing CI asks for the branch and says every merge is yours", async () => {
+  ciFlow();
+  await mount();
+  const card = screen.getByRole("heading", { name: /Fix failing CI/ }).closest(".ap-item") as HTMLElement;
+  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Set up" })); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(screen.getByRole("checkbox", { name: /Failed CI runs/ })).toBeChecked();
+  expect(screen.getByLabelText("Branch")).toHaveValue("main");
+  fireEvent.change(screen.getByLabelText("Branch"), { target: { value: " release " } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Next" })); });
+  expect(screen.getByText("Failed CI on release")).toBeInTheDocument();
+  expect(screen.getByText("You approve every merge.")).toBeInTheDocument();
+  // no spec to approve and no auto-merge to earn; path rules have nothing to raise
+  expect(screen.queryByRole("checkbox", { name: /spec/ })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: /merge/i })).toBeNull();
+  expect(screen.queryByText("Path rules")).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Turn on" })); });
+  expect(sent.find(r => r.method === "POST")?.body).toMatchObject({
+    flow: "autopilot/fix-failing-ci", name: "duckterm fix failing CI", triggers: { "github-ci": { branch: "release" } },
+  });
+});
+
+it("Run once on a CI autopilot fixes its branch without asking for an issue", async () => {
+  ciFlow();
+  overview.autopilots = [{ id: "ap-2", on: true, created_at: 0, flow: "autopilot/fix-failing-ci", name: "duckterm CI", repo: "o/duckterm",
+    workspace: "", triggers: { "github-ci": { branch: "main" } }, approvals: { spec_on_visible: false, keep_merge_approval: false },
+    budget_m: 5, max_runs: 2, active: 0, watch: {} }];
+  await mount();
+  const row = screen.getByRole("heading", { name: /duckterm CI/ }).closest(".ap-item") as HTMLElement;
+  expect(within(row).getByText("Failed CI on main")).toBeInTheDocument();
+  // fixing CI never earns auto-merge, so there is no shadow count to show
+  expect(row).toHaveTextContent("you merge every fix");
+  expect(row).not.toHaveTextContent("so far");
+  await act(async () => { fireEvent.click(within(row).getByRole("button", { name: "Run once…" })); });
+  expect(screen.queryByLabelText(/Issue number/)).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start" })); });
+  expect(sent.find(r => r.path === "/api/autopilot/autopilots/ap-2/run")?.body).toEqual({});
+});
+
+it("a CI fix's run shows the failed commit, the cause and the failing log", async () => {
+  overview.runs.unshift({ id: "r4", autopilot: "ap-2", autopilot_name: "duckterm CI", workspace: "", flow: "autopilot/fix-failing-ci",
+    repo: "o/duckterm", trigger: "github-ci", base: "main",
+    item: { number: null, title: "CI failed on main: Bump kaho", url: "https://github.com/o/duckterm/commit/bbbbbbbbb", sha: "bbbbbbbbb" },
+    branch: "autopilot/r4", state: "succeeded", started_at: Date.now() });
+  const plain = detail;
+  await mount();
+  expect(screen.getAllByRole("columnheader")[0]).toHaveTextContent("Run");
+  // no spec approval on a CI fix: only the merge mark
+  const ciRow = screen.getByRole("row", { name: /CI failed on main: Bump kaho/ });
+  expect(Array.from(ciRow.querySelectorAll(".ap-g")).map(e => e.textContent)).toEqual(["M"]);
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    sent.push({ method: init?.method ?? "GET", path, body: undefined });
+    const body = path === "/api/autopilot/runs/r4"
+      ? { ...plain("r4"), spec: "The version check reads kaho.py.", issue_body: "", ci_log: "## tests: failure\nversion mismatch: kaho.py says 2.4.7" }
+      : overview;
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  await openRow("CI failed on main: Bump kaho");
+  expect(screen.getByRole("link", { name: "Failed commit bbbbbbb" })).toHaveAttribute("href", "https://github.com/o/duckterm/commit/bbbbbbbbb");
+  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Cause" })); });
+  expect(screen.getByText("The version check reads kaho.py.")).toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Failure" })); });
+  expect(screen.getByText(/version mismatch: kaho.py says 2.4.7/, { selector: "pre" })).toBeInTheDocument();
+  expect(screen.queryByText(/Posted on the issue/)).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Gates" })); });
+  expect(screen.getByText(/always asks you before it merges/)).toBeInTheDocument();
 });
 
 function earnedAutopilot() {

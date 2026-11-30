@@ -1,6 +1,7 @@
 """Flows declare their triggers; putting one on autopilot saves which are on;
 the GitHub issues trigger decides which issues start a run."""
 
+import base64
 import json
 from pathlib import Path
 from typing import Any
@@ -8,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from duckterm.autopilot import catalog, github_watch, store
+from duckterm.autopilot import catalog, github_ci, github_watch, store
 
 FLOW = "autopilot/issue-to-merge"
 
@@ -20,6 +21,7 @@ def test_built_in_flow_lists_the_triggers_it_declares() -> None:
         "jira-issue": "issue",
         "slack-message": "issue",
     }
+    assert catalog.find("autopilot/fix-failing-ci").triggers == {"github-ci": "failure"}
 
 
 def _kit(tmp_path: Path, flow: dict[str, Any]) -> Path:
@@ -153,6 +155,8 @@ class FakeGitHub:
                 {"event": "labeled", "label": lb, "actor": {"login": self.labeled_by[n]}}
                 for lb in self.issues[n]["labels"]
             ]
+        if "/contents/.github/workflows" in path:  # no workflows in these repositories
+            return []
         if "/collaborators/" in path:
             login = path.split("/")[5]
             return {"permission": "write" if login in self.writers else "read"}
@@ -412,6 +416,322 @@ def test_a_test_command_is_kept_and_one_that_cannot_be_split_is_refused(home: Pa
     assert entry["test_command"] == "pytest -q tests/unit"
     with pytest.raises(ValueError, match="unclosed quote"):
         store.create(_body(test_command="pytest -k 'broken"))
+
+
+CI_FLOW = "autopilot/fix-failing-ci"
+
+
+class FakeBranch:
+    """A branch's newest commit and CI's result on each commit."""
+
+    def __init__(self) -> None:
+        self.sha = "a" * 40
+        self.ci: dict[str, str] = {}
+        self.looked: list[str] = []
+        self.workflows: dict[str, str | None] = {}  # None: a file GitHub won't return
+        self.default = "read"  # the workflow token's default permissions
+        self.read_at: list[str] = []
+
+    def __call__(self, path: str) -> Any:
+        if path == "/repos/o/r/branches/main":
+            return {"commit": {"sha": self.sha, "commit": {"message": "Bump kaho\n\nbody"}}}
+        listing, _, query = path.partition("?")
+        if listing == "/repos/o/r/contents/.github/workflows":
+            self.read_at.append(query.removeprefix("ref=") or "default branch")
+            return [{"name": n} for n in self.workflows]
+        if path == "/repos/o/r/actions/permissions/workflow":
+            return {"default_workflow_permissions": self.default}
+        if path.startswith("/repos/o/r/contents/.github/workflows/"):
+            text = self.workflows[path.rsplit("/", 1)[1].split("?")[0]]
+            return None if text is None else {"content": base64.b64encode(text.encode()).decode()}
+        return None
+
+    def checks(self, sha: str) -> tuple[str, str]:
+        self.looked.append(sha)
+        result = self.ci.get(sha, "pending")
+        return result, "## tests: failure" if result == "fail" else ""
+
+
+def _ci_poll(gh: FakeBranch, seen: Path) -> dict[str, Any] | None:
+    return github_ci.poll(gh, gh.checks, "o/r", "main", seen)
+
+
+def test_a_ci_autopilot_keeps_its_branch_and_refuses_a_bad_one(home: Path) -> None:
+    entry = store.create(_body(flow=CI_FLOW, triggers={"github-ci": {"branch": " main "}}))
+    assert entry["triggers"] == {"github-ci": {"branch": "main"}}
+    for bad in ("", "-main", "a..b", "main branch"):
+        with pytest.raises(ValueError, match="branch"):
+            store.create(_body(flow=CI_FLOW, triggers={"github-ci": {"branch": bad}}))
+    with pytest.raises(ValueError, match="cannot be started by github-issue"):
+        store.create(_body(flow=CI_FLOW))
+
+
+def test_turning_on_never_fixes_a_failure_already_on_the_branch(tmp_path: Path) -> None:
+    gh, seen = FakeBranch(), tmp_path / "seen.json"
+    gh.ci[gh.sha] = "fail"
+    assert _ci_poll(gh, seen) is None
+    assert _ci_poll(gh, seen) is None
+    assert gh.looked == []  # the recorded commit is never looked at again
+
+
+def test_a_new_commit_that_fails_starts_one_run_once_its_ci_has_finished(tmp_path: Path) -> None:
+    gh, seen = FakeBranch(), tmp_path / "seen.json"
+    _ci_poll(gh, seen)
+    gh.sha = "b" * 40
+    assert _ci_poll(gh, seen) is None  # still running: look again next time
+    gh.ci[gh.sha] = "fail"
+    failure = _ci_poll(gh, seen)
+    assert failure is not None
+    assert {k: failure[k] for k in ("title", "branch", "sha", "log", "url")} == {
+        "title": "CI failed on main: Bump kaho",
+        "branch": "main",
+        "sha": "b" * 40,
+        "log": "## tests: failure",
+        "url": f"https://github.com/o/r/commit/{'b' * 40}",
+    }
+    assert _ci_poll(gh, seen) is None
+    gh.sha = "c" * 40
+    gh.ci[gh.sha] = "pass"
+    assert _ci_poll(gh, seen) is None
+    assert gh.looked == ["b" * 40, "b" * 40, "c" * 40]
+
+
+def test_run_once_fixes_the_branch_only_when_its_newest_commit_failed(tmp_path: Path) -> None:
+    gh, seen = FakeBranch(), tmp_path / "seen.json"
+    _ci_poll(gh, seen)
+    gh.ci[gh.sha] = "pass"
+    with pytest.raises(ValueError, match="CI on main passed at aaaaaaa"):
+        github_ci.current(gh, gh.checks, "o/r", "main", seen)
+    gh.sha = "b" * 40
+    gh.ci[gh.sha] = "fail"
+    assert github_ci.current(gh, gh.checks, "o/r", "main", seen)["sha"] == "b" * 40
+    assert _ci_poll(gh, seen) is None  # the poll does not fix it a second time
+    with pytest.raises(ValueError, match="no branch dev"):
+        github_ci.current(gh, gh.checks, "o/r", "dev", seen)
+
+
+DEPLOY = (
+    "on: push\njobs:\n  d:\n    steps:\n      - run: npm publish\n"
+    "        env:\n          T: ${{ secrets.NPM_TOKEN }}\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("on", "runs"),
+    [
+        ("on: workflow_dispatch", False),
+        ("on: [workflow_dispatch, schedule]  # manual and nightly", False),
+        ("on: workflow_call\njobs:\n  b:\n    runs-on: x\n", False),
+        ("on: push", True),
+        ("on: create", True),
+        ("on: [workflow_dispatch, push]", True),
+        # branch filters aren't read: a filtered push still counts
+        ("on:\n  push:\n    branches: [main]\n", True),
+        # or a block of only those: Kaho's download stats
+        ('on:\n  schedule:\n    - cron: "15 6 * * *"\n  workflow_dispatch:\n\njobs: {}\n', False),
+        ("on:  # nightly\n# and by hand\n  schedule:\n    - cron: '0 0 * * 1-5'\n", False),
+        ("on:\n  workflow_dispatch:\n    inputs:\n      x:\n", True),
+        ('on:\n  schedule:\n    - cron: "0 0 * * *"\n  push:\n', True),
+        ('on:\n  schedule:\n    - cron: "0 0\n  push: *"\n', True),
+        ("on:\n  workflow_dispatch:\r  push:\n", True),
+        ("on:\n", True),
+        ("name: no trigger it can find\n", True),
+        # release-dev's probes: a safe first line that doesn't hold the whole `on`
+        ("on: [workflow_dispatch,\n  push]\n", True),
+        ("on: workflow_dispatch\n  push\n", True),
+        ("on: workflow_dispatch\njobs: {}\n---\non: push\n", True),
+        ("on: workflow_dispatch\non: push\n", True),
+        ('on: workflow_dispatch\n"on": push\n', True),
+        ("on: workflow_dispatch\n? on\n: push\n", True),
+        ("on: workflow_dispatch\n!!str on: push\n", True),
+        ("on: workflow_dispatch\ntrue: push\n", True),
+        ('on: workflow_dispatch\nrun-name: "a\non: push"\n', True),
+    ],
+)
+def test_a_workflow_runs_for_a_run_unless_its_whole_on_is_one_line_of_safe_events(
+    on: str, runs: bool
+) -> None:
+    assert github_ci.runs_for_a_run(f"name: w\n{on}") is runs
+
+
+@pytest.mark.parametrize(
+    ("body", "default_write", "privileged"),
+    [
+        ("jobs:\n  t:\n    env:\n      K: ${{ secrets.NPM_TOKEN }}\n", False, True),
+        ("jobs:\n  t:\n    env:\n      K: ${{ SECRETS.NPM }}\n", False, True),
+        ("jobs:\n  s:\n    secrets: inherit\n", False, True),
+        # the workflow token alone counts only when it can write
+        ("jobs:\n  t:\n    env:\n      T: ${{ secrets.GITHUB_TOKEN }}\n", False, False),
+        ("jobs:\n  t:\n    env:\n      T: ${{ Secrets.github_token }}\n", False, False),
+        ("permissions: read-all\njobs:\n  t:\n    runs-on: ubuntu-latest\n", False, False),
+        # `write` anywhere counts, however the permissions are written
+        ("permissions: write-all\njobs: {}\n", False, True),
+        ("jobs:\n  b: {runs-on: x, permissions: write-all}\n", False, True),
+        ("jobs: {b: {permissions: {id-token: write}}}\n", False, True),
+        ("jobs:\n  b:\n    ? permissions\n    : write-all\n", False, True),
+        ("jobs:\n  b:\n    !!str permissions: write-all\n", False, True),
+        ("jobs:\n  b:\n    permissions: WRITE-ALL\n", False, True),
+        # a repository whose token writes by default makes every workflow count
+        ("permissions:\n  contents: read\njobs:\n  t:\n    runs-on: ubuntu-latest\n", True, True),
+        # a runner that may be self-hosted runs the branch with that machine's access
+        ("jobs:\n  t:\n    runs-on: 'macos-15'  # mac\n", False, False),
+        ("jobs: {t: {runs-on: windows-2025, steps: []}}\n", False, False),
+        ("jobs:\n  t:\n    runs-on: self-hosted\n", False, True),
+        ("jobs:\n  t:\n    runs-on: [self-hosted, linux]\n", False, True),
+        ("jobs:\n  t:\n    runs-on: my-mac\n", False, True),
+        ("jobs:\n  t:\n    runs-on: ${{ matrix.os }}\n", False, True),
+        ("jobs:\n  t:\n    runs-on:\n      group: builders\n", False, True),
+        ("jobs:\n  t:\n    ? runs-on\n    : ubuntu-latest\n", False, True),
+        ("jobs:\n  t:\n    uses: ./.github/workflows/build.yml\n", False, True),
+        ("jobs:\n  t:\n    uses: o/r/.github/workflows/build.yml@v1\n", False, True),
+        ("on:\n  push:\n    paths: ['.github/workflows/w.yml']\n", False, False),
+        # hidden: escapes in a double-quoted string, a tag, an odd line break
+        ('jobs:\n  t:\n    steps:\n      - run: "echo ${{ \\x73ecrets.K }}"\n', False, True),
+        ('jobs:\n  t:\n    steps:\n      - run: "${{ sec\\\n          rets.K }}"\n', False, True),
+        ("jobs:\n  t:\n    env:\n      K: !!binary c2VjcmV0cw==\n", False, True),
+        ("jobs:\n  t:\n    runs-on: x\r    permissions: x\n", False, True),
+        ("jobs:\n  t:\n    runs-on: x\u2028\n", False, True),
+    ],
+)
+def test_a_workflow_is_privileged_when_it_mentions_a_secret_or_write(
+    body: str, default_write: bool, privileged: bool
+) -> None:
+    found = github_ci.privileged_workflows({"w.yml": f"on: push\n{body}"}, default_write)
+    assert (found == ["w.yml"]) is privileged
+
+
+def test_a_one_line_safe_on_clears_a_secret_but_an_odd_line_break_never_does() -> None:
+    files = {
+        "release.yml": "on: workflow_dispatch\njobs:\n  r:\n    env:\n      K: ${{ secrets.K }}\n",
+        "lone-cr.yml": "on: workflow_dispatch\r  push:\njobs: {}\n",
+    }
+    assert github_ci.privileged_workflows(files, False) == ["lone-cr.yml"]
+
+
+def test_a_workflows_folder_github_lists_as_something_else_counts_and_case_is_ignored() -> None:
+    def get(path: str) -> Any:
+        if path.endswith("/contents/.github/workflows"):
+            return listing
+        if path.endswith("/ci.YML"):
+            return {"content": base64.b64encode(DEPLOY.encode()).decode()}
+        return {"default_workflow_permissions": "read"}
+
+    listing: Any = {"type": "symlink", "target": "ci"}
+    assert github_ci.secret_workflows(get, "o/r", "") == [github_ci.UNREADABLE]
+    listing = None  # no folder at all
+    assert github_ci.secret_workflows(get, "o/r", "") == []
+    listing = [{"name": "ci.YML"}]
+    assert github_ci.secret_workflows(get, "o/r", "") == ["ci.YML"]
+
+
+def test_privileged_workflows_are_read_at_the_given_commit_and_named(tmp_path: Path) -> None:
+    gh = FakeBranch()
+    gh.workflows = {
+        "deploy.yml": DEPLOY,
+        "ci.yml": "on: push\njobs:\n  t:\n    env:\n      T: ${{ secrets.GITHUB_TOKEN }}\n",
+        "release.yaml": (
+            "on: workflow_dispatch\njobs:\n  r:\n    env:\n      K: ${{ secrets.KEY }}\n"
+        ),
+        "unreadable.yml": None,
+        "README.md": None,
+    }
+    found = github_ci.secret_workflows(gh, "o/r", "c" * 40)
+    assert found == ["deploy.yml", "unreadable.yml"]
+    assert set(gh.read_at) == {"c" * 40}
+    # with a token that can write by default, the plain CI workflow counts too
+    gh.default = "write"
+    assert "ci.yml" in github_ci.secret_workflows(gh, "o/r", "main")
+
+
+def test_a_ci_autopilot_on_a_branch_whose_workflows_would_leak_secrets_is_refused(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from duckterm import github_projects
+    from duckterm.autopilot import api, runs
+
+    gh = FakeBranch()
+    gh.workflows = {"deploy.yml": DEPLOY}
+
+    def github(path: str) -> Any:  # the token can push to and read issues in o/r
+        if path == "/repos/o/r":
+            return {"permissions": {"push": True}}
+        return [] if path.startswith("/repos/o/r/issues?") else gh(path)
+
+    monkeypatch.setattr(api, "_github", lambda: github)
+    body = _body(flow=CI_FLOW, triggers={"github-ci": {"branch": "main"}})
+    with pytest.raises(ValueError, match="deploy.yml in o/r would run with secrets"):
+        api.create(body)
+    assert store.load() == []
+    # workflows can change after setup: the trigger reads them again before a fix
+    gh.workflows = {}
+    entry = api.create(body)
+    started: list[Any] = []
+    monkeypatch.setattr(github_projects, "local_token", lambda: ("t", {}))
+    monkeypatch.setattr(github_watch, "api", lambda token: gh)
+    monkeypatch.setattr(api, "_checks", lambda repo, token: gh.checks)
+    monkeypatch.setattr(runs, "start", lambda e, trigger, item: started.append(item) or "r")
+    api.tick()
+    gh.sha, gh.workflows = "b" * 40, {"deploy.yml": DEPLOY}
+    gh.ci[gh.sha] = "fail"
+    api.tick()
+    assert started == []
+    assert "deploy.yml in o/r would run with secrets" in api._watch[entry["id"]]["error"]
+    with pytest.raises(ValueError, match="deploy.yml in o/r would run with secrets"):
+        api.run_once(entry["id"], {})
+    assert started == []
+    assert gh.read_at[-1] == "b" * 40  # read at the failed commit, not the branch
+    # a refused failure isn't used up: once the workflow is fixed, it's fixed
+    gh.workflows = {}
+    api.tick()
+    assert [f["sha"] for f in started] == ["b" * 40]
+
+
+def test_an_issue_autopilot_is_checked_against_its_default_branch_workflows(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # issue runs push autopilot/** branches and open pull requests too
+    from duckterm.autopilot import api
+
+    gh, branch = FakeGitHub(), FakeBranch()
+    branch.workflows = {"deploy.yml": DEPLOY}
+
+    def github(path: str) -> Any:
+        if path == "/repos/o/r":
+            return {"permissions": {"push": True}, "default_branch": "main"}
+        if "/contents/" in path or "/actions/" in path:
+            return branch(path)
+        return gh(path)
+
+    monkeypatch.setattr(api, "_github", lambda: github)
+    with pytest.raises(ValueError, match="deploy.yml in o/r would run with secrets"):
+        api.create(_body(triggers={"github-issue": {"labels": ["autopilot"]}}))
+    assert store.load() == []
+
+
+def test_the_ci_trigger_waits_while_a_fix_is_open(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from duckterm import github_projects
+    from duckterm.autopilot import api, runs
+
+    gh = FakeBranch()
+    entry = store.create(_body(flow=CI_FLOW, triggers={"github-ci": {"branch": "main"}}))
+    started: list[dict[str, Any]] = []
+    monkeypatch.setattr(github_projects, "local_token", lambda: ("t", {}))
+    monkeypatch.setattr(github_watch, "api", lambda token: gh)
+    monkeypatch.setattr(api, "_checks", lambda repo, token: gh.checks)
+    monkeypatch.setattr(runs, "start", lambda e, trigger, item: started.append(item) or "r")
+    api.tick()
+    gh.sha = "b" * 40
+    gh.ci[gh.sha] = "fail"
+    meta = {"id": "r0", "autopilot": entry["id"], "state": "waiting_gate", "started_at": 1}
+    runs._write_meta(runs.runs_root() / "r0", meta)
+    api.tick()
+    assert started == [] and gh.looked == []
+    runs._write_meta(runs.runs_root() / "r0", {**meta, "state": "ended"})
+    api.tick()
+    assert [f["sha"] for f in started] == ["b" * 40]
+    assert api._watch[entry["id"]] == {"checked_at": api._watch[entry["id"]]["checked_at"]}
 
 
 def test_moving_to_another_issue_repository_and_back_starts_nothing_again(

@@ -109,6 +109,7 @@
 .ap-doc h1 { font-size: 1rem; }
 .ap-doc code { font-size: 0.75rem; }
 .ap-doc pre { overflow-x: auto; padding: 10px 12px; border-radius: 6px; background: var(--bg-soft); }
+.ap-log { margin: 0; max-height: 480px; overflow: auto; padding: 10px 12px; border-radius: 6px; background: var(--bg-soft); font: 0.75rem/1.55 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ap-doc-box { border: 1px solid var(--border); border-radius: 10px; padding: 18px 22px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .ap-changes { display: flex; flex-direction: column; gap: 14px; }
 .ap-add { color: var(--brand-green-strong); }
@@ -156,6 +157,7 @@
 .ap-g-ok { border-color: var(--brand-green); background: var(--brand-green); color: var(--on-green, #fff); }
 .ap-g-rej { border-color: var(--danger); color: var(--danger); }
 .ap-g-skip { border-style: dashed; opacity: .55; }
+.ap-g-gap { width: 20px; }
 .ap-higher { color: var(--amber-text); font-weight: 600; }
 .ap-state-merged { color: var(--brand-green-strong); }
 .ap-state-ended { color: var(--text-soft); }

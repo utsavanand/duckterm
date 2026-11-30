@@ -1,3 +1,14 @@
+## 2026-11-28 — A zsh variable left DuckTerm's env in the test run
+
+Running the full unit suite for the Fix failing CI flow gave 171 failures in
+untouched areas (history, connectors, editions). The command scrubbed
+DUCKTERM_* by putting `-u NAME` pairs in a variable and passing it to `env`,
+but zsh does not split an unquoted variable, so nothing was unset and the
+installed app's DUCKTERM_DESKTOP_PROFILE broke every test that reads the
+instance. Unsetting each variable in a loop gave a clean pass. Lesson: when
+a change fails tests it never touched, check the harness before the change;
+in zsh, split explicitly (`${=VAR}`) or unset in a loop.
+
 ## 2026-11-28 — A cancelled run could come back to life
 
 Adding Cancel to autopilot runs: the run's thread is still inside a step when
