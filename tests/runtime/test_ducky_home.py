@@ -15,7 +15,12 @@ ALLOWED = push_fixtures.ALLOWED
 
 @pytest.fixture
 def app(tmp_path, monkeypatch):
-    yield from push_fixtures.app.__wrapped__(tmp_path, monkeypatch)
+    for server, directory in push_fixtures.app.__wrapped__(tmp_path, monkeypatch):
+        # Home is a development flag on the Mac; the phone's Home route follows it.
+        server.edition = dataclasses.replace(
+            server.edition, features=server.edition.features | {"home"}
+        )
+        yield server, directory
 
 
 def status_only_phone(server, directory):
@@ -104,9 +109,6 @@ def test_home_lists_pull_requests_merged_in_the_last_day(app, monkeypatch):
         return pulse
 
     monkeypatch.setattr(server, "pulse_events", events)
-    monkeypatch.setattr(
-        server, "edition", dataclasses.replace(server.edition, features=frozenset({"home"}))
-    )
     status, body = home(server, directory, server.phone_tokens[ALLOWED])
     assert status == 200
     assert body["merged"] == [
@@ -117,3 +119,12 @@ def test_home_lists_pull_requests_merged_in_the_last_day(app, monkeypatch):
             "at": now - 60_000,
         }
     ]
+
+
+def test_home_is_off_when_the_macs_home_flag_is(app):
+    server, directory = app
+    server.edition = dataclasses.replace(
+        server.edition, features=server.edition.features - {"home"}
+    )
+    status, body = home(server, directory, server.phone_tokens[ALLOWED])
+    assert status == 404 and "needs" not in body

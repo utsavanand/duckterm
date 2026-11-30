@@ -3,6 +3,8 @@ from the phone lands in that agent's inbox, its answer comes back into the chat,
 and Clear empties the same history the dashboard clears."""
 
 import asyncio
+import contextlib
+import dataclasses
 import json
 import secrets
 import uuid
@@ -114,7 +116,17 @@ def test_a_phone_without_oracle_access_can_neither_read_nor_clear(phone) -> None
 
 @pytest.mark.parametrize(
     ("text", "status"),
-    [("stop\x1b[2J", 400), ("bell\x07", 400), ("c1\x9b", 400), ("   ", 400), ("x" * 4097, 413)],
+    [
+        ("stop\x1b[2J", 400),
+        ("bell\x07", 400),
+        ("nul\x00", 400),
+        ("del\x7f", 400),
+        ("c1\x85", 400),
+        ("c1\x9f", 400),
+        ("   ", 400),
+        ("x" * 4097, 413),
+        ("🦆" * 1024 + "x", 413),
+    ],
 )
 def test_an_at_send_refuses_control_characters_and_long_text(phone, text, status) -> None:
     server, owner, _, device, send = phone
@@ -138,3 +150,70 @@ def test_a_phone_send_has_its_own_key_namespace(phone) -> None:
     ]
     # Both were sent: the phone's key can't collide with the dashboard's.
     assert len(keys) == 2 and sum(key.startswith("ducky:") for key in keys) == 1
+
+
+def test_a_revoke_at_the_write_writes_nothing(phone, monkeypatch) -> None:
+    server, owner, history, device, send = phone
+    headers = device(ALL)
+    original = Grants.authorized_device
+
+    @contextlib.contextmanager
+    def revoked_first(self, identifier, required, **kw):
+        if required == "session:send":
+            self.revoke(identifier)
+        with original(self, identifier, required, **kw) as live:
+            yield live
+
+    monkeypatch.setattr(Grants, "authorized_device", revoked_first)
+    request = {"session_id": "pm", "text": "rebase #446", "request_id": str(uuid.uuid4())}
+    assert send(headers, "POST", "/v2/oracle-chat", request)[0] in (401, 403)
+    assert history._conn.execute("SELECT count(*) FROM session_questions").fetchone()[0] == 0
+    assert server.oracle_chat() == []
+
+
+def test_reading_access_dropped_during_the_read_hides_the_owners_text(phone, monkeypatch, tmp_path):
+    """QA's case: re-paired without conversation:read after the chat was read but
+    before the answer went back."""
+    server, owner, _, device, send = phone
+    headers = device(ALL)
+    request = {"session_id": "pm", "text": "PRIVATE-OWNER-TEXT", "request_id": str(uuid.uuid4())}
+    assert send(headers, "POST", "/v2/oracle-chat", request)[0] == 200
+    grants = Grants(tmp_path / "ducky")
+    token = headers["authorization"].removeprefix("Ducky ")
+    identity = grants.authenticate(token)["id"]
+    read = server.oracle_chat
+
+    def read_then_downgrade(*args, **kw):
+        messages = read(*args, **kw)
+        invite = grants.invite()["invite"]
+        grants.claim(invite, token, "same phone")
+        grants.approve_invitation(
+            invite, identity, capabilities=[c for c in ALL if c != "conversation:read"]
+        )
+        return messages
+
+    monkeypatch.setattr(server, "oracle_chat", read_then_downgrade)
+    status, body = send(headers, "GET", "/v2/oracle-chat")
+    assert status == 200 and "PRIVATE-OWNER-TEXT" not in json.dumps(body)
+    assert body["messages"][0]["q"] == "@product-manager"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("GET", "/v2/oracle-chat", None),
+        ("POST", "/v2/oracle-chat/clear", {}),
+        (
+            "POST",
+            "/v2/oracle-chat",
+            {"session_id": "pm", "text": "hi", "request_id": str(uuid.uuid4())},
+        ),
+    ],
+)
+def test_with_oracle_off_the_routes_refuse_and_write_nothing(phone, method, path, body) -> None:
+    server, _, history, device, send = phone
+    server.edition = dataclasses.replace(
+        server.edition, features=server.edition.features - {"oracle", "oracle_messages"}
+    )
+    assert send(device(ALL), method, path, body)[0] in (403, 404)
+    assert history._conn.execute("SELECT count(*) FROM session_questions").fetchone()[0] == 0

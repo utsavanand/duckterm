@@ -270,7 +270,7 @@ struct HomeView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if merged.isEmpty {
-                        Text(model.home == nil && model.snapshot != nil ? "Update DuckTerm on your Mac to list merges here." : "Nothing merged today.")
+                        Text(model.home == nil && model.snapshot != nil ? "Merges show here when Home is on in DuckTerm on your Mac." : "Nothing merged today.")
                             .font(Mono.sans(14)).foregroundStyle(Mono.muted).padding(.vertical, 12)
                             .accessibilityIdentifier("merged-empty")
                     }

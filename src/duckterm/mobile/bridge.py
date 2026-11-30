@@ -358,13 +358,14 @@ class Bridge:
                     raise ValueError("Invalid analysis receipt query")
                 return 200, await self.analysis.lookup(device, query["request_id"][0])
             if parsed.path == "/v2/home":
+                # The same feature as the dashboard's Home (editions: /home/pulse).
+                if not self.server.edition.includes("home"):
+                    return 404, {"error": "Endpoint unavailable"}
                 if "status:read" not in device["capabilities"]:
                     raise Denied("Mac status permission required")
                 if query:
                     raise ValueError("Unexpected query")
-                pulse = (
-                    await self.server.pulse_events() if self.server.edition.includes("home") else []
-                )
+                pulse = await self.server.pulse_events()
                 # Questions and commands are conversation content; status alone
                 # shows only who is waiting and for what kind of answer.
                 readable = "conversation:read" in device["capabilities"]
@@ -578,8 +579,10 @@ class Bridge:
         else:
             # On the loop thread, like the dashboard's read: it reads the server's SQLite.
             messages = self.server.oracle_chat()
-        readable = "conversation:read" in device["capabilities"]
-        await self.recheck(device, "analysis:oracle")
+        # Decided by the grant after the read, so access dropped meanwhile (a re-pair
+        # without conversation:read) can't let the read return the owner's messages.
+        live = await self.recheck(device, "analysis:oracle")
+        readable = "conversation:read" in live["capabilities"]
         return {
             "version": 1,
             "host_id": device["host_id"],
@@ -588,12 +591,14 @@ class Bridge:
             ],
         }
 
-    async def recheck(self, device: dict[str, Any], required: str) -> None:
-        await asyncio.to_thread(
+    async def recheck(self, device: dict[str, Any], required: str) -> dict[str, Any]:
+        """The device's grant as it stands now; Denied if `required` is gone."""
+        live = await asyncio.to_thread(
             self.grants.authenticated_by_id, device["id"], required, host_id=device["host_id"]
         )
         if not (self.directory / "ducky-bridge.json").is_file():
             raise MessageError(503, "disabled")
+        return live
 
     async def watch_revocations(self) -> None:
         stamp = None
