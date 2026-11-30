@@ -401,26 +401,36 @@ struct TeamsView: View {
 
 // MARK: Ask DuckTerm
 
-/// DuckTerm's fleet questions (the same Oracle questions as the map), in Mono lab. A line
-/// starting "@agent" goes to that agent instead, as on the desktop chat.
+/// DuckTerm's fleet questions (the same Oracle questions as the map) beside the history the
+/// dashboard's Ask Oracle keeps. A line starting "@agent" goes to that agent's inbox, as on
+/// the desktop chat, and the agent's answer appears under it.
 @MainActor
 struct AskView: View {
     @ObservedObject var model: SessionModel
     @ObservedObject var analysis: AnalysisModel
     let back: () -> Void
     @FocusState private var focused: Bool
-    @State private var routed: [Routed] = []
     @State private var routeError: String?
+    @State private var sending = false
+    /// The Mac's Clear empties the shared chat; this phone's own Oracle answers live in a
+    /// separate store with no clear, so they are hidden up to this moment instead.
+    /// "<host id> <seconds>": a clear on one Mac doesn't hide another Mac's answers.
+    @AppStorage("ducky.ask.cleared") private var cleared = ""
 
-    struct Routed: Identifiable {
-        let id = UUID()
-        let name: String
-        let text: String
-        var status: String
+    private enum Entry: Identifiable {
+        case analysis(AnalysisReceipt), chat(OracleExchange)
+        var id: String { switch self { case .analysis(let r): return "a:" + r.id; case .chat(let e): return "c:" + e.id } }
+        var at: Int64 { switch self { case .analysis(let r): return r.createdAt; case .chat(let e): return e.at } }
     }
 
     private var current: Bool { analysis.scope == .oracle }
     private var denied: Bool { current && (!analysis.allowed || analysis.state == .denied) }
+    private var entries: [Entry] {
+        let parts = cleared.split(separator: " ")
+        let since = parts.count == 2 && String(parts[0]) == model.host?.hostID ? Int64((Double(parts[1]) ?? 0) * 1000) : 0
+        let asked = current ? analysis.history.filter { $0.createdAt > since }.map(Entry.analysis) : []
+        return (asked + model.oracleChat.map(Entry.chat)).sorted { $0.at < $1.at }
+    }
     private var target: AgentStatus? {
         let draft = analysis.draft.trimmingCharacters(in: .whitespaces)
         guard draft.hasPrefix("@"), let space = draft.firstIndex(of: " ") else { return nil }
@@ -428,13 +438,17 @@ struct AskView: View {
         return model.snapshot?.sessions.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
     }
     private var canSubmit: Bool {
-        if analysis.draft.hasPrefix("@") { return analysis.live && target?.canSend == true }
+        if analysis.draft.hasPrefix("@") { return analysis.live && !sending && target != nil && model.snapshot?.allows("session:send") == true }
         return current && analysis.canAsk
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            BackBar(title: "Ask DuckTerm", back: back) { Color.clear.frame(width: 1, height: 44) }
+            BackBar(title: "Ask DuckTerm", back: back) {
+                Button("Clear") { Task { await clear() } }
+                    .font(Mono.sans(13)).foregroundStyle(Mono.muted).frame(minWidth: 44, minHeight: 44).buttonStyle(.plain)
+                    .disabled(denied || entries.isEmpty || !analysis.live).accessibilityIdentifier("ask-clear")
+            }
             if denied {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Questions are off for this iPhone").font(Mono.sans(15, .medium)).foregroundStyle(Mono.text)
@@ -449,6 +463,14 @@ struct AskView: View {
         }
         .background(Mono.background)
         .task { await analysis.select(.oracle) }
+        // An agent answers in its own time: check while something is waiting and Ask is open.
+        .task {
+            await model.refreshOracleChat()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                if model.oracleChat.contains(where: \.awaitingReply) { await model.refreshOracleChat() }
+            }
+        }
         .accessibilityIdentifier("ask-panel")
     }
 
@@ -456,23 +478,23 @@ struct AskView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if current && analysis.history.isEmpty && analysis.receipt == nil && analysis.submission == nil && routed.isEmpty {
+                    if entries.isEmpty && analysis.receipt == nil && analysis.submission == nil {
                         Text(analysis.state == .loading ? "Loading…" : "Ask about every session on this Mac, or start with @ and an agent's name to message it.")
                             .font(Mono.sans(14)).foregroundStyle(Mono.muted)
                     }
+                    ForEach(entries) { entry in
+                        switch entry {
+                        case .analysis(let receipt): exchange(receipt)
+                        case .chat(let item): chat(item)
+                        }
+                    }
                     if current {
-                        ForEach(analysis.history) { exchange($0) }
                         if let receipt = analysis.receipt { exchange(receipt) }
                         else if let submission = analysis.submission {
                             question(submission.question)
                             Text(analysis.state == .submitting ? "Sending to your Mac…" : "Receipt unconfirmed. Check your Mac before asking again.")
                                 .font(Mono.sans(13)).foregroundStyle(Mono.muted)
                         }
-                    }
-                    ForEach(routed) { item in
-                        question("@\(item.name) \(item.text)")
-                        (Text("Sent to ") + Text(item.name).font(Mono.mono(12)).foregroundColor(Mono.text) + Text(". \(item.status)"))
-                            .font(Mono.sans(14)).foregroundStyle(Mono.body)
                     }
                     if let error = routeError ?? (current ? analysis.error : nil) {
                         Text(error).font(Mono.sans(13)).foregroundStyle(Mono.amber)
@@ -481,8 +503,9 @@ struct AskView: View {
                 }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollDismissesKeyboard(.interactively)
+            .onAppear { proxy.scrollTo("ask-bottom", anchor: .bottom) }
             .onChange(of: analysis.revision) { _ in withAnimation { proxy.scrollTo("ask-bottom", anchor: .bottom) } }
-            .onChange(of: routed.count) { _ in withAnimation { proxy.scrollTo("ask-bottom", anchor: .bottom) } }
+            .onChange(of: model.oracleChat) { _ in withAnimation { proxy.scrollTo("ask-bottom", anchor: .bottom) } }
         }
     }
 
@@ -505,6 +528,30 @@ struct AskView: View {
                 Text("Your Mac couldn’t answer this question.").font(Mono.sans(13)).foregroundStyle(Mono.amber)
             }
         }.accessibilityElement(children: .contain).accessibilityIdentifier("analysis-exchange:" + receipt.id)
+    }
+
+    private func chat(_ item: OracleExchange) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            question(item.q)
+            FormattedReply(text: item.a, messageID: "chat-" + item.id).equatable()
+                .foregroundStyle(Mono.body).tint(Mono.text)
+            if let to = item.to {
+                if let reply = item.reply, reply.status == "answered" {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(to) answered").monoLabel()
+                        Text(reply.answer ?? "Open \(to) to read the answer.").font(Mono.sans(14))
+                            .foregroundStyle(reply.answer == nil ? Mono.muted : Mono.body).textSelection(.enabled)
+                    }.padding(.horizontal, 12).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
+                        .overlay(Rectangle().stroke(Mono.hairline, lineWidth: 1))
+                        .accessibilityIdentifier("chat-reply:" + item.id)
+                } else if let reply = item.reply, reply.settled {
+                    Text("\(to)'s message was \(reply.status); it will not answer.").font(Mono.sans(13)).foregroundStyle(Mono.muted)
+                } else {
+                    Text("Waiting for \(to) to answer\(item.reply?.status == "accepted" ? " (it has started)" : "")…")
+                        .font(Mono.sans(13)).foregroundStyle(Mono.muted)
+                }
+            }
+        }.accessibilityElement(children: .contain).accessibilityIdentifier("chat-exchange:" + item.id)
     }
 
     private var suggestions: some View {
@@ -535,20 +582,28 @@ struct AskView: View {
         }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 10).hairline(.top)
     }
 
+    private func clear() async {
+        do {
+            try await model.clearOracleChat()
+            if let host = model.host?.hostID { cleared = "\(host) \(Date().timeIntervalSince1970)" }
+            routeError = nil
+        } catch { routeError = "Couldn’t clear the chat. Try again." }
+    }
+
     private func submit() async {
         guard analysis.draft.hasPrefix("@") else { await analysis.ask(); return }
         guard let session = target else { routeError = "No agent by that name on this Mac."; return }
         let draft = analysis.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = String(draft[(draft.firstIndex(of: " ") ?? draft.endIndex)...]).trimmingCharacters(in: .whitespaces)
-        var item = Routed(name: session.name, text: text, status: "Sending…")
-        routed.append(item)
-        analysis.setDraft("")
+        sending = true
+        defer { sending = false }
         do {
-            let receipt = try await model.send(text, to: session.id)
-            item.status = receipt.status == "delivered" ? "It has it." : "It's queued until the agent is ready."
+            try await model.askAgent(text, sessionID: session.id)
+            analysis.setDraft("")
+        } catch DuckyError.unavailable(409) {
+            routeError = "\(session.name) has ended or has no inbox. Nothing was sent."
         } catch {
-            item.status = "Not sent. Open the agent and try again."
+            routeError = "Not sent. Check the connection and try again."
         }
-        if let index = routed.firstIndex(where: { $0.id == item.id }) { routed[index] = item }
     }
 }

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
+from duckterm.core.session_api import APIError
 from duckterm.helpers import instance
 from duckterm.helpers.private_files import private_read
 from duckterm.mobile import account, home
@@ -78,6 +79,8 @@ LOGGED_ROUTES = frozenset(
         "/v2/analysis/questions",
         "/v2/push-key",
         "/v2/home",
+        "/v2/oracle-chat",
+        "/v2/oracle-chat/clear",
     }
 )
 
@@ -127,6 +130,24 @@ def record(directory: Path, line: str) -> None:
         finally:
             if fd is not None:
                 os.close(fd)
+
+
+def _chat_entry(entry: dict[str, Any], index: int, *, readable: bool) -> dict[str, Any]:
+    result = {
+        "id": str(entry.get("key") or f"at-{entry.get('at')}-{index}"),
+        "q": str(entry.get("q") or ""),
+        "a": str(entry.get("a") or ""),
+        "at": int(entry.get("at") or 0),
+    }
+    if entry.get("to"):
+        result["to"] = str(entry["to"])
+    reply = entry.get("reply")
+    if isinstance(reply, dict):
+        result["reply"] = {
+            "status": str(reply.get("status") or ""),
+            "answer": str(reply["answer"]) if readable and reply.get("answer") else None,
+        }
+    return result
 
 
 def _spent(window: deque[float], limit: int) -> bool:
@@ -261,6 +282,7 @@ class Bridge:
                 "/v2/messages",
                 "/v2/analysis/questions",
                 "/v2/home",
+                "/v2/oracle-chat",
             }
             if not (
                 (method == "GET" and parsed.path in reads)
@@ -272,6 +294,8 @@ class Bridge:
                         "/v2/analysis/context",
                         "/v2/analysis/questions",
                         "/v2/push-key",
+                        "/v2/oracle-chat",
+                        "/v2/oracle-chat/clear",
                     }
                 )
             ):
@@ -350,6 +374,8 @@ class Bridge:
                 if readable:
                     await self.recheck(device, "conversation:read")
                 return 200, result
+            if parsed.path in {"/v2/oracle-chat", "/v2/oracle-chat/clear"}:
+                return 200, await self.oracle_chat(device, method, parsed.path, query, body)
             if parsed.path == "/v2/push-key":
                 # Any allowed account phone may receive pushes; what each push says
                 # still depends on its capabilities (push.py).
@@ -481,6 +507,70 @@ class Bridge:
                 return False
         await asyncio.sleep(EVENTS_COALESCE_SECONDS)
         return True
+
+    async def oracle_chat(
+        self,
+        device: dict[str, Any],
+        method: str,
+        path: str,
+        query: dict[str, list[str]],
+        body: bytes,
+    ) -> dict[str, Any]:
+        """Ask DuckTerm's shared history, the same one the dashboard's Ask Oracle shows:
+        read it, clear it, or send "@agent text" into that agent's inbox, where the
+        agent's answer is filled in later. Oracle access covers the history; an agent's
+        answer is conversation content, and sending needs session:send."""
+        if not self.analysis.effective_access(device)["oracle_questions"]:
+            raise Denied("Oracle questions are off for this iPhone")
+        if query:
+            raise ValueError("Unexpected query")
+        if path == "/v2/oracle-chat/clear":
+            if body.strip() not in (b"", b"{}"):
+                raise ValueError("Unexpected body")
+            await self.recheck(device, "analysis:oracle")
+            messages = self.server.oracle_chat(clear=True)
+        elif method == "POST":
+            if "session:send" not in device["capabilities"]:
+                raise Denied("Mac conversation permission required")
+            if not self.server.edition.includes("oracle_messages"):
+                raise MessageError(404, "unavailable")
+            if len(body) > 32768:
+                raise MessageError(413, "message_too_large")
+            request = json.loads(body)
+            if (
+                not isinstance(request, dict)
+                or set(request) != {"session_id", "text", "request_id"}
+                or not all(isinstance(value, str) for value in request.values())
+                or not HEX32.fullmatch(request["request_id"].replace("-", ""))
+            ):
+                raise ValueError("Expected session, text and request id")
+            row = self.server.history.session(request["session_id"])
+            if row is None or row.get("test") or row["state"] in {"archived", "merged"}:
+                raise ConversationNotFound()
+            name = str(row.get("name") or row["session_key"])
+            await self.recheck(device, "session:send")
+            try:
+                self.server.inbox_message(
+                    request["session_id"],
+                    request["text"],
+                    request_key=request["request_id"].replace("-", ""),
+                    asked=f"@{name} {request['text']}",
+                )
+            except APIError as exc:
+                raise MessageError(exc.status, str(exc)) from exc
+            messages = self.server.oracle_chat()
+        else:
+            # On the loop thread, like the dashboard's read: it reads the server's SQLite.
+            messages = self.server.oracle_chat()
+        readable = "conversation:read" in device["capabilities"]
+        await self.recheck(device, "analysis:oracle")
+        return {
+            "version": 1,
+            "host_id": device["host_id"],
+            "messages": [
+                _chat_entry(entry, i, readable=readable) for i, entry in enumerate(messages)
+            ],
+        }
 
     async def recheck(self, device: dict[str, Any], required: str) -> None:
         await asyncio.to_thread(

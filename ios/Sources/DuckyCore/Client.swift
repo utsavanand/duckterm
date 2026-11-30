@@ -131,6 +131,24 @@ public final class DuckyClient {
         try result.validate(hostID: host.hostID)
         return result
     }
+    public func oracleChat() async throws -> OracleChat {
+        let result: OracleChat = try await request(path: "/v2/oracle-chat")
+        try result.validate(hostID: host.hostID)
+        return result
+    }
+    /// "@agent text" from Ask DuckTerm: into that agent's inbox, kept in the shared chat.
+    public func sendOracleChat(sessionID: String, text: String, requestID: String) async throws -> OracleChat {
+        let body = try JSONSerialization.data(withJSONObject: ["session_id": sessionID, "text": text, "request_id": requestID])
+        let result: OracleChat = try await request(path: "/v2/oracle-chat", body: body)
+        try result.validate(hostID: host.hostID)
+        return result
+    }
+    /// The dashboard's Clear: empties the chat history on the Mac.
+    public func clearOracleChat() async throws -> OracleChat {
+        let result: OracleChat = try await request(path: "/v2/oracle-chat/clear", body: Data("{}".utf8))
+        try result.validate(hostID: host.hostID)
+        return result
+    }
     /// Hands the Mac the key it seals this phone's pushes under, over the pinned connection.
     public func registerPushKey(_ key: String) async throws {
         struct Answer: Decodable { let push: Bool }

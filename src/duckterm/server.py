@@ -5990,6 +5990,49 @@ class Server:
             },
         )
 
+    def inbox_message(
+        self,
+        session_key: str,
+        text: object,
+        *,
+        request_key: Any = None,
+        merged_from: object = None,
+        priority: bool = False,
+        asked: str = "",
+    ) -> dict[str, Any]:
+        """Owner message into one session's inbox. `asked` is the Ask Oracle line
+        it came from: then the send is kept in the chat history, where the
+        session's answer is filled in later (oracle_chat)."""
+        chat = asked != "" and self.edition.includes("oracle_messages")
+        row = self.history.session(session_key) or {}
+        name = str(row.get("name") or session_key)
+        if chat and row.get("state") in _ENDED_STATES:
+            # Home's chat waits under the question for the answer, and an
+            # ended session never gives one.
+            raise APIError(409, f"{name} has ended. Nothing was sent.")
+        message_id = self.history.session_api.owner_message(
+            session_key,
+            text,
+            request_key=request_key,
+            merged_from=merged_from,
+            priority=priority,
+        )
+        if priority:
+            self._oracle_soon()  # an idle agent shouldn't wait for the next pass
+        reply: dict[str, Any] = {"delivered": "inbox", "message_id": message_id}
+        if chat:
+            # Sent from Ask Oracle: keep it in the chat history like a
+            # plain-language send, so it survives a reload.
+            reply["exchange"] = oracle.append_chat(
+                paths.home() / "oracle-chat.json",
+                asked[:8000],
+                _sent_line(name, str(text)),
+                int(time.time() * 1000),
+                key=message_id,
+                to=name,
+            )
+        return reply
+
     async def _session_message(
         self, writer: asyncio.StreamWriter, session_key: str, body: bytes
     ) -> None:
@@ -6010,39 +6053,18 @@ class Server:
                 return
             raw_asked = req.get("oracle_chat")
             asked = raw_asked.strip() if isinstance(raw_asked, str) else ""
-            chat = asked != "" and self.edition.includes("oracle_messages")
-            row = self.history.session(session_key) or {}
-            name = str(row.get("name") or session_key)
-            if chat and row.get("state") in _ENDED_STATES:
-                # Home's chat waits under the question for the answer, and an
-                # ended session never gives one.
-                await _write_json(writer, 409, {"error": f"{name} has ended. Nothing was sent."})
-                return
             try:
-                message_id = self.history.session_api.owner_message(
+                reply = self.inbox_message(
                     session_key,
                     req.get("text"),
                     request_key=req.get("request_key"),
                     merged_from=req.get("merged_from"),
                     priority=priority,
+                    asked=asked,
                 )
             except APIError as exc:
                 await _write_json(writer, exc.status, {"error": str(exc)})
                 return
-            if priority:
-                self._oracle_soon()  # an idle agent shouldn't wait for the next pass
-            reply: dict[str, Any] = {"delivered": "inbox", "message_id": message_id}
-            if chat:
-                # Sent from Ask Oracle: keep it in the chat history like a
-                # plain-language send, so it survives a reload.
-                reply["exchange"] = oracle.append_chat(
-                    paths.home() / "oracle-chat.json",
-                    asked[:8000],
-                    _sent_line(name, str(req.get("text"))),
-                    int(time.time() * 1000),
-                    key=message_id,
-                    to=name,
-                )
             await _write_json(writer, 200, reply)
             return
         text = req.get("text")
@@ -6151,11 +6173,15 @@ class Server:
         return None
 
     async def _oracle_chat(self, writer: asyncio.StreamWriter, *, clear: bool = False) -> None:
+        await _write_json(writer, 200, {"messages": self.oracle_chat(clear=clear)})
+
+    def oracle_chat(self, *, clear: bool = False) -> list[dict[str, Any]]:
+        """Ask Oracle's history, shared by the dashboard and Ducky, with each sent
+        message's reply copied in."""
         path = paths.home() / "oracle-chat.json"
         if clear:
             oracle.clear_chat(path)
-            await _write_json(writer, 200, {"messages": oracle.load_chat(path)})
-            return
+            return oracle.load_chat(path)
         self.history.session_api._sweep()
 
         def lookup(message_id: str) -> dict[str, Any] | None:
@@ -6165,7 +6191,7 @@ class Server:
             ).fetchone()
             return dict(row) if row else None
 
-        await _write_json(writer, 200, {"messages": oracle.refresh_replies(path, lookup)})
+        return oracle.refresh_replies(path, lookup)
 
     async def _support_ask(self, writer: asyncio.StreamWriter, body: bytes) -> None:
         try:

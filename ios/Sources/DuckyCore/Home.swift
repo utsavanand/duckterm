@@ -68,3 +68,39 @@ public struct MergedPullRequest: Decodable, Identifiable, Equatable {
     public var id: String { "\(repo)#\(number.map(String.init) ?? title)@\(at)" }
     public var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
 }
+
+/// Ask DuckTerm's history, shared with the dashboard's Ask Oracle. An exchange with
+/// `to` was sent to that agent's inbox; its reply fills in when the agent answers.
+public struct OracleChat: Decodable, Equatable {
+    public let version: Int
+    public let hostID: String
+    public let messages: [OracleExchange]
+    enum CodingKeys: String, CodingKey { case version, messages; case hostID = "host_id" }
+    public init(version: Int = 1, hostID: String, messages: [OracleExchange]) {
+        self.version = version; self.hostID = hostID; self.messages = messages
+    }
+    public func validate(hostID expected: String) throws {
+        guard version == 1, hostID == expected else { throw DuckyError.invalidResponse }
+    }
+}
+
+public struct OracleExchange: Decodable, Identifiable, Equatable {
+    public struct Reply: Decodable, Equatable {
+        public let status: String
+        /// Nil until the agent answers, and always for a phone that can't read conversations.
+        public let answer: String?
+        public init(status: String, answer: String?) { self.status = status; self.answer = answer }
+        /// The broker's final states: the chat stops waiting for an answer.
+        public var settled: Bool { ["answered", "declined", "expired", "cancelled"].contains(status) }
+    }
+    public let id: String
+    public let q: String
+    public let a: String
+    public let at: Int64
+    public let to: String?
+    public let reply: Reply?
+    public init(id: String, q: String, a: String, at: Int64, to: String? = nil, reply: Reply? = nil) {
+        self.id = id; self.q = q; self.a = a; self.at = at; self.to = to; self.reply = reply
+    }
+    public var awaitingReply: Bool { to != nil && reply?.settled != true }
+}

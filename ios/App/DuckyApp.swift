@@ -704,6 +704,12 @@ private enum HomeUIFixture {
 
 private final class HomeUIFixtureTransport: DuckyTransport {
     private let now = Int64(Date().timeIntervalSince1970 * 1000)
+    private lazy var chat: [OracleExchange] = HomeUIFixture.empty ? [] : [
+        OracleExchange(id: "4f0c9d2b8e7a4c1d9b3e6f5a2c1d0e9f", q: "@release-dev is 0.4.230 going out tonight?",
+                       a: "Sent to **release-dev**: “is 0.4.230 going out tonight?”. It's in its inbox.", at: now - 120_000,
+                       to: "release-dev", reply: .init(status: "answered", answer: "Not tonight. It waits for main-qa-2 to pass build 12, then ships with #600."))]
+    func oracleChat() async throws -> OracleChat { OracleChat(hostID: HomeUIFixture.hostID, messages: chat) }
+    func clearOracleChat() async throws -> OracleChat { chat = []; return try await oracleChat() }
     func claim(_ invitation: Invitation, name: String) async throws -> PairStatus { throw DuckyError.unavailable(403) }
     func pairingStatus() async throws -> PairStatus {
         try ChatUIFixture.decode(["id": "home-ui-device", "status": "active", "host_id": HomeUIFixture.hostID])

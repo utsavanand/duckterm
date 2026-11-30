@@ -16,6 +16,9 @@ public protocol DuckyTransport: AnyObject {
     func analysisReceipt(requestID: String, scope: AnalysisScope) async throws -> AnalysisReceipt
     func registerPushKey(_ key: String) async throws
     func home() async throws -> HomeDigest
+    func oracleChat() async throws -> OracleChat
+    func sendOracleChat(sessionID: String, text: String, requestID: String) async throws -> OracleChat
+    func clearOracleChat() async throws -> OracleChat
     func close()
 }
 public extension DuckyTransport {
@@ -29,6 +32,9 @@ public extension DuckyTransport {
     func receipt(requestID: String, sessionID: String) async throws -> MessageReceipt { throw DuckyError.unavailable(404) }
     func registerPushKey(_ key: String) async throws { throw DuckyError.unavailable(404) }
     func home() async throws -> HomeDigest { throw DuckyError.unavailable(404) }
+    func oracleChat() async throws -> OracleChat { throw DuckyError.unavailable(404) }
+    func sendOracleChat(sessionID: String, text: String, requestID: String) async throws -> OracleChat { throw DuckyError.unavailable(404) }
+    func clearOracleChat() async throws -> OracleChat { throw DuckyError.unavailable(404) }
 }
 extension DuckyClient: DuckyTransport {}
 
@@ -63,6 +69,8 @@ public final class SessionModel: ObservableObject {
     @Published public private(set) var snapshotAt: Date?
     /// Nil until the Mac answers, and on a Mac from before Home (it answers 404).
     @Published public private(set) var home: HomeDigest?
+    /// Ask DuckTerm's shared history; empty until read, and on a Mac without it.
+    @Published public private(set) var oracleChat: [OracleExchange] = []
     /// Notices not shown before in this run; the UI clears them once shown.
     @Published public private(set) var notices: [Notice] = []
     @Published public private(set) var error: String?
@@ -321,14 +329,27 @@ public final class SessionModel: ObservableObject {
         }
     }
 
-    /// Sends to any agent, not only the open conversation: Ask DuckTerm's "@agent" lines.
-    public func send(_ text: String, to sessionID: String) async throws -> MessageReceipt {
-        guard let transport, let context = snapshot?.sessions.first(where: { $0.id == sessionID })?.sendContext,
-              OutgoingMessage.validText(text) else { throw DuckyError.unavailable(409) }
-        let message = OutgoingMessage(sessionID: sessionID, sendContext: context, text: text)
-        let receipt = try await transport.send(message)
-        try receipt.validate(sessionID: sessionID, requestID: message.requestID)
-        return receipt
+    public func refreshOracleChat() async {
+        guard let transport, let hostID = host?.hostID else { return }
+        let mine = generation
+        guard let chat = try? await transport.oracleChat(), mine == generation, host?.hostID == hostID else { return }
+        oracleChat = chat.messages
+    }
+    /// Ask DuckTerm's "@agent text": into that agent's inbox, like the dashboard's chat,
+    /// so the agent's answer comes back under it.
+    public func askAgent(_ text: String, sessionID: String) async throws {
+        guard let transport, let hostID = host?.hostID, OutgoingMessage.validText(text) else { throw DuckyError.unavailable(409) }
+        let mine = generation
+        let chat = try await transport.sendOracleChat(sessionID: sessionID, text: text, requestID: UUID().uuidString.lowercased())
+        guard mine == generation, host?.hostID == hostID else { return }
+        oracleChat = chat.messages
+    }
+    public func clearOracleChat() async throws {
+        guard let transport, let hostID = host?.hostID else { return }
+        let mine = generation
+        let chat = try await transport.clearOracleChat()
+        guard mine == generation, host?.hostID == hostID else { return }
+        oracleChat = chat.messages
     }
 
     /// Refreshes now and keeps refreshing until the app leaves the foreground.
@@ -699,7 +720,7 @@ public final class SessionModel: ObservableObject {
         transport = nil
         eventsSupported = true
         pushKeySent = false
-        homeTask?.cancel(); homeTask = nil; home = nil
+        homeTask?.cancel(); homeTask = nil; home = nil; oracleChat = []
         host = nil; deviceID = nil
         snapshot = nil; snapshotAt = nil
         notices = []; tracker = NoticeTracker(); cursor = nil
