@@ -447,6 +447,16 @@ class Grants:
                 return
         raise Denied("No account claim is waiting for this phone")
 
+    def account_paused_until(self, *, now: int | None = None) -> int | None:
+        """When account claims resume, while unfinished requests have paused them."""
+        now = int(time.time()) if now is None else now
+        with self.locked() as state:
+            strikes = sorted(at for at in state.get("claim_strikes", []) if at > now - 86400)
+        if len(strikes) < STRIKES_PER_DAY:
+            return None
+        # Claims resume once fewer than STRIKES_PER_DAY strikes are under a day old.
+        return int(strikes[-STRIKES_PER_DAY]) + 86400
+
     def devices(self) -> list[dict[str, Any]]:
         with self.locked() as state:
             return [

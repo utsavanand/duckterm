@@ -1,5 +1,5 @@
 [Unit]
-Description=Ducky account service (GitHub sign-in, Mac list, phone tickets)
+Description=Ducky account service (sign-in, Mac list, phone tickets, relay, pushes)
 After=network-online.target
 Wants=network-online.target
 
@@ -19,6 +19,9 @@ RestartSec=3
 # The service caps itself at 512 connections; leave room for the database,
 # the certificate files and GitHub calls rather than the 1024 default.
 LimitNOFILE=4096
+# Port 443 without root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 UMask=0077
 NoNewPrivileges=true
 ProtectSystem=strict
@@ -30,6 +33,19 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LimitCORE=0
+PrivateDevices=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+LockPersonality=true
+SystemCallArchitectures=native
+# TLS, GitHub/Apple/APNs over HTTPS, and the resolver's local socket.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# The metadata server hands out instance credentials; the service never needs it.
+# DNS still works: the service asks systemd-resolved on 127.0.0.53.
+IPAddressDeny=169.254.169.254
 
 [Install]
 WantedBy=multi-user.target

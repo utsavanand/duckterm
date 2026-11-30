@@ -38,6 +38,25 @@ struct AppleSignInButton: View {
     @ObservedObject var account: AccountModel
 
     var body: some View {
+        #if DEBUG
+        // The joined UI test (scripts/ducky_journey.sh) has no Apple ID in the simulator:
+        // it hands over the code Apple's sheet would, and everything after is production.
+        if let code = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--ducky-apple-code=") })?
+            .components(separatedBy: "=").last {
+            Button("Sign in with Apple") {
+                account.beginAppleSignIn()
+                Task { await account.finishAppleSignIn(code: Data(code.utf8), name: UIDevice.current.name) }
+            }.frame(maxWidth: .infinity, minHeight: 48).background(.white).foregroundStyle(.black)
+                .accessibilityIdentifier("account-sign-in-apple")
+        } else {
+            appleButton
+        }
+        #else
+        appleButton
+        #endif
+    }
+
+    private var appleButton: some View {
         SignInWithAppleButton(.signIn) { request in
             account.beginAppleSignIn()
             request.requestedScopes = []

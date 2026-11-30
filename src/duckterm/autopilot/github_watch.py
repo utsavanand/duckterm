@@ -46,6 +46,10 @@ def api(token: str) -> Get:
     return get
 
 
+PER_PAGE = 100
+PAGES = 10
+
+
 def poll(
     get: Get,
     repo: str,
@@ -151,6 +155,13 @@ def check_access(get: Get, repo: str, issue_repo: str) -> None:
         raise ValueError(f"The GitHub token can't read the issues in {issue_repo}")
 
 
+def labelled(get: Get, repo: str, labels: list[str]) -> set[int] | None:
+    """Open issues that carry any of the labels now, or None when there are
+    too many to read them all, so nothing is cancelled on a partial list."""
+    found, complete = _listed(get, repo, labels)
+    return set(found) if complete else None
+
+
 def issue(get: Get, repo: str, number: int) -> dict[str, Any]:
     """One issue, for a run started by hand from the app."""
     found = get(f"/repos/{repo}/issues/{number}")
@@ -160,16 +171,34 @@ def issue(get: Get, repo: str, number: int) -> dict[str, Any]:
 
 
 def _open_issues(get: Get, repo: str, labels: list[str]) -> dict[int, dict[str, Any]]:
+    found, _ = _listed(get, repo, labels)
+    return found
+
+
+def _listed(get: Get, repo: str, labels: list[str]) -> tuple[dict[int, dict[str, Any]], bool]:
+    """Open issues with any of the labels, and whether that is all of them
+    (at most PAGES pages per label are read). An answer that is not a list,
+    such as a 404 after the token lost access, raises: read as "no issues",
+    it would cancel every run a label started."""
     found: dict[int, dict[str, Any]] = {}
+    complete = True
     # GitHub's `labels` filter means all of them; a flow means any of them.
     for label in labels or [""]:
-        query = {"state": "open", "per_page": "50", "sort": "created", "direction": "desc"}
-        if label:
-            query["labels"] = label
-        for item in get(f"/repos/{repo}/issues?{urllib.parse.urlencode(query)}") or []:
-            if "pull_request" not in item:
-                found[int(item["number"])] = item
-    return found
+        for page in range(1, PAGES + 1):
+            query = {"state": "open", "per_page": str(PER_PAGE), "page": str(page)}
+            if label:
+                query["labels"] = label
+            items = get(f"/repos/{repo}/issues?{urllib.parse.urlencode(query)}")
+            if not isinstance(items, list):
+                raise ValueError(f"Could not read the open issues in {repo}")
+            for item in items:
+                if "pull_request" not in item:
+                    found[int(item["number"])] = item
+            if len(items) < PER_PAGE:
+                break
+        else:
+            complete = False
+    return found, complete
 
 
 def _starter(get: Get, repo: str, issue: dict[str, Any], labels: list[str]) -> str | None:

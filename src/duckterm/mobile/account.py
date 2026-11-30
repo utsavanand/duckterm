@@ -24,9 +24,9 @@ from typing import Any
 from duckterm.cloud import tickets
 from duckterm.helpers.private_files import private_read, private_write
 
-CLOUD_URL = "https://relay.duckterm.utsava.xyz"
+CLOUD_URL = "https://relay.duckterm.dev"
 # The public client id of DuckTerm's GitHub OAuth app. Device flow needs no secret.
-GITHUB_CLIENT_ID = ""
+GITHUB_CLIENT_ID = "Ov23li9EcA60z5k6PP8I"
 ACCOUNT_FILE = "ducky-account.json"
 # Apple's page in the browser: poll this often, for as long as the service keeps the sign-in.
 APPLE_POLL_SECONDS = 3

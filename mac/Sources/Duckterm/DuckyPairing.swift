@@ -58,7 +58,8 @@ enum DuckyPairingEvent: Equatable {
     case invitation(DuckyPairingInvitation), pending(DuckyPairingDevice)
     case approved(DuckyPairingDevice), denied(DuckyPairingDevice)
     case expired(pending: Bool), error(String), cancelled
-    case signInCode(String, URL), signInBrowser(URL), signedIn(String), claims(login: String?, devices: [DuckyPairingDevice])
+    case signInCode(String, URL), signInBrowser(URL), signedIn(String)
+    case claims(login: String?, devices: [DuckyPairingDevice], pausedUntil: Int? = nil)
 
     static func decode(_ data: Data) throws -> Self {
         struct Frame: Decodable {
@@ -74,6 +75,7 @@ enum DuckyPairingEvent: Equatable {
             var url: String?
             var login: String?
             var devices: [DuckyPairingDevice]?
+            var paused_until: Int?
         }
         guard data.count <= 8192 else { throw Failure.invalid }
         let frame = try JSONDecoder().decode(Frame.self, from: data)
@@ -125,8 +127,9 @@ enum DuckyPairingEvent: Equatable {
         case "claims":
             guard let devices = frame.devices, devices.count <= 4,
                   devices.allSatisfy({ $0.valid && $0.code != nil && $0.login != nil && $0.expiresAt != nil }),
-                  frame.login.map(DuckyAccount.validLogin) ?? true else { throw Failure.invalid }
-            return .claims(login: frame.login, devices: devices)
+                  frame.login.map(DuckyAccount.validLogin) ?? true,
+                  (frame.paused_until ?? 1) > 0 else { throw Failure.invalid }
+            return .claims(login: frame.login, devices: devices, pausedUntil: frame.paused_until)
         default: throw Failure.invalid
         }
     }

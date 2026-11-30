@@ -14,6 +14,17 @@ enum DuckyAccount {
         login == appleLogin ||
             login.range(of: "^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\\z", options: .regularExpression) != nil
     }
+    /// "4:12 PM", or "tomorrow at 4:12 PM": a pause lasts up to a day.
+    static func resumes(_ time: Int, now: Date, calendar: Calendar = .current) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(time))
+        let clock = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDate(date, inSameDayAs: now) { return clock }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
+            return "tomorrow at " + clock
+        }
+        return date.formatted(date: .abbreviated, time: .shortened)
+    }
+
     static func signedIn(_ login: String) -> String {
         login == appleLogin ? "Signed in with Apple" : "Signed in to GitHub as \(login)"
     }
@@ -21,7 +32,8 @@ enum DuckyAccount {
 
 /// What the Pair iPhone window shows under the QR code.
 enum DuckyAccountStatus: Equatable {
-    case signedOut, signedIn(String)
+    /// `pausedUntil`: unfinished requests paused account pairing until this Unix time.
+    case signedOut, signedIn(String, pausedUntil: Int? = nil)
 }
 
 @MainActor
@@ -126,8 +138,8 @@ final class DuckyAccountWatcher {
     }
 
     func receive(_ event: DuckyPairingEvent) {
-        guard case .claims(let login, let devices) = event else { ended(); return }
-        status = login.map(DuckyAccountStatus.signedIn) ?? .signedOut
+        guard case .claims(let login, let devices, let pausedUntil) = event else { ended(); return }
+        status = login.map { DuckyAccountStatus.signedIn($0, pausedUntil: pausedUntil) } ?? .signedOut
         waiting = devices
         onChange?()
     }

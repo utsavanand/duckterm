@@ -184,5 +184,8 @@
 
 /* Preserve the existing one-line navigation in short desktop windows. */
 @media (max-height: 820px) {
-  .rd-workspace-panes :is(.rd-oracle-row,.rd-autopilot-row,.rd-support-row) { padding:7px 14px; }
+  .rd-workspace-panes .rd-sidebar-tops-single > button { padding:7px 14px; }
 }
+
+/* Keep the current compact icon strip above the agent tree. */
+.rd-workspace-panes .rd-sidebar-tops > button { padding:8px; gap:0; }

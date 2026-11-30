@@ -164,9 +164,13 @@ final class DuckyPairingView: NSView {
                     addSubview(button); scopeControls.append(button)
                 }
                 y += 28
-            case .signedIn(let login):
+            case .signedIn(let login, let pausedUntil):
                 y = addLabel("\(DuckyAccount.signedIn(login)). iPhones on this account find this Mac without the QR code.",
                              y: y, font: .systemFont(ofSize: 11), color: PairingColors.body)
+                if let pausedUntil {
+                    y = addLabel("Account pairing is paused until \(DuckyAccount.resumes(pausedUntil, now: now)): 3 requests from your account didn’t finish in the last day, which can mean someone is misusing your sign-in. Pair with the QR code meanwhile.",
+                                 y: y + 8, font: .systemFont(ofSize: 11), color: PairingColors.warning)
+                }
             }
         }
         y += 14
@@ -327,6 +331,7 @@ private enum PairingColors {
     static let text = color(light: 0x1d1d1f, dark: 0xf5f5f7)
     static let body = color(light: 0x3c3c43, dark: 0xc7c7cc)
     static let button = color(light: 0xffffff, dark: 0x4a4a4c)
+    static let warning = color(light: 0xa84f00, dark: 0xffb340)
     private static func color(light: UInt32, dark: UInt32) -> NSColor {
         NSColor(name: nil) { appearance in
             let rgb = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
