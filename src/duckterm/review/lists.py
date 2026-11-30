@@ -29,6 +29,10 @@ from duckterm.persistence.folder_chats import within
 from duckterm.review import git, github, status
 
 CACHE_SECONDS = 60
+# A copy older than this is read again before it is served: by then origin's
+# default branch and the PR heads may have moved, and a review would diff
+# against commits that already merged (release-dev on #566).
+STALE_SECONDS = 600
 PUSH_DAYS = 14
 
 _BRANCH = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._/-]*")
@@ -41,6 +45,17 @@ _PUSH_VALUE_OPTIONS = {"-o", "--push-option", "--repo", "--receive-pack", "--exe
 
 _lock = threading.Lock()
 _cache: dict[str, dict[str, Any]] = {}
+# One lock per repository, held while its state is read from git and GitHub.
+_reading: dict[str, threading.Lock] = {}
+# Every branch a caller has asked about, per repository. Each read fetches all
+# of them that origin still has: a review asks for none, and the PR list's
+# pushed branches would stop being fetched while review tabs did the refreshing.
+_wanted: dict[str, list[str]] = {}
+# PR numbers that one re-read didn't find, per repository, so an unknown number
+# costs one blocking read rather than one per request (release-dev on #566).
+# Past MISSING_CAP numbers, a new one is answered from the copy without a read.
+missing_pulls: dict[str, set[int]] = {}
+MISSING_CAP = 64
 # Rows that can no longer change, by (repo, PR number, head sha): closed PRs,
 # and merged ones once a release tag contains them. A folder lists dozens of
 # these from its push history, and rebuilding them each poll cost seconds.
@@ -374,22 +389,91 @@ def branch_owners(commands: list[tuple[str, int, str, str]]) -> dict[tuple[str, 
     return owners
 
 
+def _repo_lock(repo: str) -> threading.Lock:
+    with _lock:
+        return _reading.setdefault(repo, threading.Lock())
+
+
 def _repo_state(repo: str, branches: list[str], *, refresh: bool) -> dict[str, Any]:
-    """GitHub pulls and remote heads for one repository, refreshed at most
-    once per CACHE_SECONDS unless the owner asked."""
-    now = time.time()
+    """GitHub pulls and remote heads for one repository. Reading them takes
+    seconds, so once a repository has been read every caller gets that copy at
+    once, and a copy older than CACHE_SECONDS is refreshed on a thread behind
+    them. The first read, a copy past STALE_SECONDS and a refresh the owner
+    asked for wait. A read that fails keeps the last copy with its error, and
+    the next try waits CACHE_SECONDS. One read per repository runs at a time: a
+    review page's parallel requests used to each read it, which took a cold
+    open from 3 s to 9 s (owner, 2026-11-28)."""
+    asked = time.time()
     with _lock:
         entry = _cache.get(repo)
-        fresh = entry is not None and now - entry["at"] < CACHE_SECONDS
-        if entry is not None and not refresh and fresh:
+        _wanted[repo] = list(dict.fromkeys([*_wanted.get(repo, []), *branches]))
+    failed_recently = entry is not None and asked - entry.get("failed_at", 0) < CACHE_SECONDS
+    if entry is not None and not refresh and failed_recently:
+        return entry
+    if entry is not None and not refresh and asked - entry["at"] < STALE_SECONDS:
+        tried = max(entry["at"], entry.get("failed_at", 0))
+        if asked - tried >= CACHE_SECONDS and not _repo_lock(repo).locked():
+            threading.Thread(target=_refresh_behind, args=(repo,), daemon=True).start()
+        return entry
+    with _repo_lock(repo):
+        with _lock:
+            entry = _cache.get(repo)
+        # Another caller read it while this one waited. A refresh only takes a
+        # read that started after it was asked for.
+        # A read that failed after this caller asked has its answer too.
+        if entry is not None and (
+            (entry["started"] if refresh else entry["at"]) >= asked
+            or entry.get("failed_at", 0) >= asked
+        ):
             return entry
+        return _read_or_keep(repo)
+
+
+def _refresh_behind(repo: str) -> None:
+    lock = _repo_lock(repo)
+    if not lock.acquire(blocking=False):
+        return
+    try:
+        _read_or_keep(repo)
+    finally:
+        lock.release()
+
+
+def _read_or_keep(repo: str) -> dict[str, Any]:
+    try:
+        return _read_repo_state(repo)
+    except Exception as exc:  # noqa: BLE001 - keep serving the last copy, and say why it's old
+        with _lock:
+            entry = _cache.get(repo)
+            if entry is None:
+                raise
+            kept = {
+                **entry,
+                "failed_at": time.time(),
+                "error": f"Couldn't refresh from origin: {exc}",
+            }
+            _cache[repo] = kept
+            return kept
+
+
+def _read_repo_state(repo: str) -> dict[str, Any]:
+    started = time.time()
+    with _lock:
+        last = _cache.get(repo)
+        branches = list(_wanted.get(repo, []))
     slug = git.github_slug(repo)
     default = git.default_branch(repo)
     heads = git.remote_heads(repo)
+    reached = heads is not None
     fetch_error = None
     if heads is not None:
         wanted = [b for b in dict.fromkeys([default, *branches]) if b in heads]
         fetch_error = git.fetch(repo, wanted)
+    elif last is not None:
+        # Origin unreachable this time: the last heads are still the best known,
+        # but the list must say they're old (release-dev on #566).
+        heads = last["heads"]
+        fetch_error = "The remote is unreachable, so these heads are from the last read"
     pulls: list[dict[str, Any]] = []
     error: str | None = None
     token: str | None = None
@@ -400,9 +484,15 @@ def _repo_state(repo: str, branches: list[str], *, refresh: bool) -> dict[str, A
                 pulls = github.pulls(slug, token)
             except github.GitHubError as exc:
                 error = str(exc)
-    elif heads is None:
+        if error and last is not None:
+            # GitHub failed this time; an empty list would close every PR row.
+            pulls = last["pulls"]
+    elif not reached and git.origin_unsupported(repo):
+        error = "The origin isn't an https or ssh URL, so review can't fetch it"
+    elif not reached:
         error = "The remote is unreachable"
     entry = {
+        "started": started,
         "at": time.time(),
         "slug": slug,
         "default": default,
@@ -416,6 +506,9 @@ def _repo_state(repo: str, branches: list[str], *, refresh: bool) -> dict[str, A
     }
     with _lock:
         _cache[repo] = entry
+        if not error:
+            # Numbers that have since opened stop counting as missing.
+            missing_pulls.get(repo, set()).difference_update(p["number"] for p in pulls)
     return entry
 
 
@@ -552,10 +645,13 @@ def build(
     *,
     owners: dict[tuple[str, str], str] | None = None,
     refresh: bool = False,
+    deadline: float | None = None,
 ) -> dict[str, Any]:
     """Rows for `sessions`. `owners` ({branch: session key}, from
     branch_owners) adds the branches each session pushed beyond the one it
-    is on; those are listed only when they have a pull request."""
+    is on; those are listed only when they have a pull request. Repositories
+    are read one after another, so per-call timeouts don't bound the whole
+    build: past `deadline` (time.monotonic()) the rest are listed unread."""
     owners = owners or {}
     by_repo: dict[str, list[tuple[dict[str, Any], str]]] = {}
     for row in sessions:
@@ -571,6 +667,19 @@ def build(
     rows: list[dict[str, Any]] = []
     repos: list[dict[str, Any]] = []
     for repo, members in by_repo.items():
+        if deadline is not None and time.monotonic() > deadline:
+            repos.append(
+                {
+                    "path": repo,
+                    "name": Path(repo).name,
+                    "github": None,
+                    "default_branch": None,
+                    "connected": False,
+                    "error": "the PR list ran out of time before reaching it",
+                    "fetched_at": 0,
+                }
+            )
+            continue
         current = {branch for _, branch in members if branch}
         pushed = [
             (session_row, branch)

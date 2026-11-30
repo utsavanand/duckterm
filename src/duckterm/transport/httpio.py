@@ -21,15 +21,19 @@ REQUEST_TIMEOUT_SECONDS = 10
 _REASON = {
     200: "OK",
     202: "Accepted",
+    302: "Found",
     303: "See Other",
     400: "Bad Request",
     401: "Unauthorized",
     403: "Forbidden",
     404: "Not Found",
     409: "Conflict",
+    410: "Gone",
     413: "Payload Too Large",
     429: "Too Many Requests",
     500: "Internal Server Error",
+    502: "Bad Gateway",
+    503: "Service Unavailable",
 }
 
 _CONTENT_TYPES = {
@@ -102,13 +106,15 @@ async def write_response(
     text: str,
     extra_headers: dict[str, str] | None = None,
     content_type: str = "text/plain",
+    *,
+    keep_alive: bool = False,
 ) -> None:
     body = text.encode()
     head = f"HTTP/1.1 {status} {_REASON.get(status, 'OK')}\r\n"
     head += f"Content-Length: {len(body)}\r\nContent-Type: {content_type}\r\n"
     for name, value in (extra_headers or {}).items():
         head += f"{name}: {value}\r\n"
-    head += "Connection: close\r\n\r\n"
+    head += f"Connection: {'keep-alive' if keep_alive else 'close'}\r\n\r\n"
     writer.write(head.encode() + body)
     await writer.drain()
 

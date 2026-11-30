@@ -850,3 +850,132 @@ final class AnalysisUITests: XCTestCase {
         capture("analysis-lite-no-questions")
     }
 }
+
+/// Account screens on the synthetic service: never reaches Apple, GitHub or a Mac.
+final class AccountUITests: XCTestCase {
+    private let app = XCUIApplication()
+    override func setUpWithError() throws { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }
+    override func tearDownWithError() throws { app.terminate() }
+    @MainActor private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+    @MainActor private func capture(_ name: String) {
+        let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        item.name = name; item.lifetime = .keepAlways; add(item)
+    }
+    @MainActor func testSignInOffersAppleBesideGitHub() {
+        app.launchArguments = ["--ducky-account-ui-fixture", "--ducky-account-mode=signin"]
+        app.launch()
+        let apple = element("account-sign-in-apple"), github = element("account-sign-in")
+        XCTAssertTrue(apple.waitForExistence(timeout: 10)); XCTAssertTrue(github.exists)
+        XCTAssertTrue(apple.isHittable)
+        XCTAssertGreaterThanOrEqual(apple.frame.height, 44, "Apple's button at least as prominent as GitHub's")
+        capture("account-sign-in")
+    }
+    @MainActor func testSettingsDeletesTheAccountOnlyAfterConfirming() {
+        app.launchArguments = ["--ducky-account-ui-fixture", "--ducky-account-mode=apple"]
+        app.launch()
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Signed in with Apple"].waitForExistence(timeout: 10))
+        let delete = element("account-delete")
+        app.swipeUp()
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        capture("account-settings")
+        delete.tap()
+        XCTAssertTrue(app.staticTexts["This can’t be undone."].waitForExistence(timeout: 5))
+        capture("account-delete-confirm")
+        element("account-delete-confirm").tap()
+        // The fixture service deletes it: the iPhone is signed out and offers sign-in again.
+        app.buttons["Agents"].firstMatch.tap()
+        XCTAssertTrue(element("account-sign-in-apple").waitForExistence(timeout: 5))
+        capture("account-deleted")
+    }
+}
+
+/// The joined journey: the production app against a real account service, Mac and relay
+/// (scripts/ducky_journey.sh). Only GitHub's and Apple's sign-in and the Mac's Touch ID are
+/// stand-ins; the Mac is reachable only through the relay.
+@available(iOS 17, *)
+final class AccountJourneyTests: XCTestCase {
+    private var control: URL!
+    private let app = XCUIApplication()
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        guard let value = ProcessInfo.processInfo.environment["DUCKY_JOURNEY_CONTROL"],
+              let url = URL(string: value), url.host == "127.0.0.1" else {
+            throw XCTSkip("Run scripts/ducky_journey.sh, which starts the fixture and sets DUCKY_JOURNEY_CONTROL.")
+        }
+        control = url
+    }
+
+    override func tearDownWithError() throws { app.terminate() }
+
+    private func fixture(_ path: String) async throws -> String {
+        let (data, response) = try await URLSession.shared.data(from: URL(string: control.absoluteString + "/" + path)!)
+        let body = String(decoding: data, as: UTF8.self)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "\(path): \(body)")
+        return body
+    }
+
+    @MainActor private func element(_ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    @MainActor private func capture(_ name: String) {
+        let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        item.name = name; item.lifetime = .keepAlways; add(item)
+    }
+
+    @MainActor func testSignInOnBothAllowOnTheMacSeeAgentsThenDeleteTheAccount() async throws {
+        try await journey("github")
+        try await journey("apple")
+    }
+
+    @MainActor private func journey(_ provider: String) async throws {
+        _ = try await fixture("mac/signin?provider=" + provider)
+        app.launchArguments = provider == "apple" ? ["--ducky-apple-code=" + (try await fixture("apple/code"))] : []
+        app.launch()
+        if provider == "github" {
+            element("account-sign-in").tap()
+            // iOS asks before the app opens a sign-in page.
+            let proceed = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Continue"]
+            XCTAssertTrue(proceed.waitForExistence(timeout: 15)); proceed.tap()
+        } else {
+            element("account-sign-in-apple").tap()
+        }
+        // One Mac on the account, so the app asks it straight away and shows the code.
+        let code = element("account-matching-code")
+        XCTAssertTrue(code.waitForExistence(timeout: 30), "\(provider): no matching code")
+        let digits = code.label.filter(\.isNumber)
+        XCTAssertEqual(digits.count, 4)
+        capture(provider + "-matching-code")
+        // Allowed only if the Mac shows the same code; the fixture signs as Touch ID would.
+        let allowed = try await fixture("mac/allow?code=" + digits)
+        XCTAssertTrue(allowed.contains("\"approved\""), allowed)
+        // The first pairing asks to send notifications.
+        let notify = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
+        if notify.waitForExistence(timeout: 10) { notify.tap() }
+        let folder = element("folder:Journey")
+        XCTAssertTrue(folder.waitForExistence(timeout: 30), "\(provider): the Mac's agents not shown")
+        if !app.staticTexts["test-agent"].exists { folder.tap() }
+        XCTAssertTrue(app.staticTexts["test-agent"].waitForExistence(timeout: 10), "\(provider): agent not shown")
+        capture(provider + "-agents")
+
+        app.buttons["Settings"].firstMatch.tap()
+        let delete = element("account-delete")
+        app.swipeUp()
+        XCTAssertTrue(delete.waitForExistence(timeout: 10))
+        delete.tap()
+        element("account-delete-confirm").tap()
+        app.buttons["Agents"].firstMatch.tap()
+        XCTAssertTrue(element("account-sign-in").waitForExistence(timeout: 15), "\(provider): still signed in after deleting")
+        capture(provider + "-deleted")
+        let state = try await fixture("state")
+        XCTAssertTrue(state.contains("\"accounts\": 0"), state)
+        // Apple's grant to both clients is revoked: the Mac's browser sign-in and the iPhone's.
+        if provider == "apple" {
+            XCTAssertTrue(state.contains("\"apple_revoked\": [\"com.rubberduckhq.ducky\", \"com.rubberduckhq.ducky.signin\"]"), state)
+        }
+        app.terminate()
+    }
+}

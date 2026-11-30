@@ -1,39 +1,80 @@
 import DuckyCore
 import SwiftUI
 import UIKit
+import UserNotifications
 
 @main
 @MainActor
 struct DuckyApp: App {
     @StateObject private var model: SessionModel
+    @StateObject private var account: AccountModel
     @Environment(\.scenePhase) private var scene
+    @UIApplicationDelegateAdaptor(PushDelegate.self) private var push
 
     init() {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ducky-status-ui-fixture") {
-            _model = StateObject(wrappedValue: StatusUIFixture.model())
+            let fixture = StatusUIFixture.model()
+            _model = StateObject(wrappedValue: fixture)
+            _account = StateObject(wrappedValue: AccountModel(cloudURL: nil, devices: fixture))
             return
         }
         if ProcessInfo.processInfo.arguments.contains("--ducky-map-ui-fixture") || ProcessInfo.processInfo.arguments.contains("--ducky-analysis-ui-fixture") {
-            _model = StateObject(wrappedValue: MapUIFixture.model())
+            let fixture = MapUIFixture.model()
+            _model = StateObject(wrappedValue: fixture)
+            _account = StateObject(wrappedValue: AccountModel(cloudURL: nil, devices: fixture))
             return
         }
         if ProcessInfo.processInfo.arguments.contains("--ducky-chat-ui-fixture") {
-            _model = StateObject(wrappedValue: ChatUIFixture.model())
+            let fixture = ChatUIFixture.model()
+            _model = StateObject(wrappedValue: fixture)
+            _account = StateObject(wrappedValue: AccountModel(cloudURL: nil, devices: fixture))
+            return
+        }
+        if ProcessInfo.processInfo.arguments.contains("--ducky-account-ui-fixture") {
+            let (fixture, account) = AccountUIFixture.models()
+            _model = StateObject(wrappedValue: fixture)
+            _account = StateObject(wrappedValue: account)
             return
         }
         #endif
-        _model = StateObject(wrappedValue: SessionModel())
+        // Empty unless the build sets DUCKY_CLOUD_URL; without it Ducky offers invitations only.
+        let cloudURL = AccountPairing.cloudURL(Bundle.main.object(forInfoDictionaryKey: "DuckyCloudURL"))
+        // Signed in, the phone can also reach its Mac through the account relay, read
+        // when each connection starts so signing in or out applies to the next one.
+        let devices = SessionModel(makeTransport: { host in
+            try DuckyClient(host: host, relay: RelayRoute(cloudURL: cloudURL, session: try? AccountStore().load()))
+        })
+        _model = StateObject(wrappedValue: devices)
+        _account = StateObject(wrappedValue: AccountModel(cloudURL: cloudURL, devices: devices))
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentView(model: model)
+            ContentView(model: model, account: account)
                 .preferredColorScheme(.dark)
                 .task {
+                    account.restore()
+                    PushDelegate.onToken = { token in
+                        #if DEBUG
+                        let environment = "development"
+                        #else
+                        let environment = "production"
+                        #endif
+                        Task { await account.registerPush(deviceToken: token, environment: environment) }
+                    }
                     await model.restore()
+                    await PushDelegate.register(asking: false)
+                }
+                .onChange(of: model.phase) { phase in
+                    // Asked once the Mac has allowed this phone through the account, the first
+                    // moment a push could arrive; QR pairings have no account to push through.
+                    guard phase == .live, model.host?.accountLogin != nil, account.session != nil else { return }
+                    Task { await PushDelegate.register(asking: true) }
                 }
                 .onOpenURL { url in
+                    // Sign-in callbacks belong to the web sheet that started them, never to pairing.
+                    guard url.host != "signed-in" else { return }
                     Task {
                         await model.pair(link: url.absoluteString, name: UIDevice.current.name)
                     }
@@ -48,6 +89,37 @@ struct DuckyApp: App {
                     else { model.enterBackground() }
                 }
         }
+    }
+}
+
+/// APNs registration and how a push behaves while Ducky is open.
+final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    @MainActor static var onToken: ((Data) -> Void)?
+
+    /// Registers for pushes when allowed; `asking` shows iOS's permission prompt if it never has.
+    @MainActor static func register(asking: Bool) async {
+        let center = UNUserNotificationCenter.current()
+        var status = await center.notificationSettings().authorizationStatus
+        if status == .notDetermined && asking {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+            status = await center.notificationSettings().authorizationStatus
+        }
+        guard status == .authorized else { return }
+        UIApplication.shared.registerForRemoteNotifications()
+    }
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        Task { @MainActor in Self.onToken?(token) }
+    }
+    // Open, Ducky already shows the agent live; a banner on top would only repeat it.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([])
     }
 }
 
@@ -194,9 +266,67 @@ private enum ChatUIFixture {
     }
 }
 
+/// Account screens with a synthetic service and Macs: signed out, the Mac list,
+/// waiting for the Mac, denied, and apple (signed in with Apple) (`--ducky-account-mode=`). No network or Keychain.
+private enum AccountUIFixture {
+    static let mode = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--ducky-account-mode=") })?.components(separatedBy: "=").last ?? "signin"
+    static let studio = AccountMac(id: "d1", name: "Studio Mac", lastSeenAt: Int(Date().timeIntervalSince1970) - 120,
+        hostID: String(repeating: "4", count: 32), certificateSHA256: String(repeating: "c", count: 64),
+        tlsName: nil, url: URL(string: "https://192.168.1.24:4430")!)
+    static let air = AccountMac(id: "d2", name: "MacBook Air", lastSeenAt: Int(Date().timeIntervalSince1970) - 7200,
+        hostID: String(repeating: "5", count: 32), certificateSHA256: String(repeating: "d", count: 64),
+        tlsName: nil, url: URL(string: "https://192.168.1.25:4430")!)
+
+    @MainActor static func models() -> (SessionModel, AccountModel) {
+        let paired = ["waiting", "denied"].contains(mode)
+            ? PairedHost(mac: studio, token: String(repeating: "t", count: 43), login: "octo", phoneNonce: String(repeating: "1", count: 32))
+                .with(macNonce: String(repeating: "2", count: 32)) : nil
+        let domain = "com.rubberduckhq.ducky.account-ui-fixture"
+        let defaults = UserDefaults(suiteName: domain)!
+        defaults.removePersistentDomain(forName: domain)
+        let devices = SessionModel(credentials: ChatUIFixtureStore(paired), makeTransport: { _ in AccountUIFixtureMac() },
+            pause: { try await Task.sleep(nanoseconds: 60_000_000_000) }, onLocalNetwork: { true },
+            expansionStore: FolderExpansionStore(defaults: defaults))
+        let session = mode == "signin" ? nil : AccountSession(accountID: String(repeating: "e", count: 32),
+            login: mode == "apple" ? AccountSession.appleLogin : "octo",
+            deviceID: String(repeating: "f", count: 32), sessionToken: String(repeating: "s", count: 43))
+        let account = AccountModel(cloudURL: URL(string: "https://duckterm.utsava.xyz"), devices: devices,
+            store: AccountUIFixtureStore(session), makeTransport: { _ in AccountUIFixtureCloud() })
+        return (devices, account)
+    }
+}
+
+private final class AccountUIFixtureStore: AccountStoring {
+    private var session: AccountSession?
+    init(_ session: AccountSession?) { self.session = session }
+    func save(_ session: AccountSession) { self.session = session }
+    func load() -> AccountSession? { session }
+    func forget() { session = nil }
+}
+
+private final class AccountUIFixtureCloud: AccountTransport {
+    func redeem(code: String, verifier: String, name: String) async throws -> AccountSession { throw AccountError.github }
+    func signInWithApple(code: String, name: String) async throws -> AccountSession { throw AccountError.apple }
+    func macs(token: String) async throws -> [AccountMac] { [AccountUIFixture.studio, AccountUIFixture.air] }
+    func ticket(hostID: String, token: String) async throws -> String { throw AccountError.service }
+    func registerPush(deviceToken: String, environment: String, token: String) async throws {}
+    func signOut(token: String) async throws {}
+    func deleteAccount(token: String) async throws {}
+}
+
+private final class AccountUIFixtureMac: DuckyTransport {
+    func claim(_ invitation: Invitation, name: String) async throws -> PairStatus { throw DuckyError.unavailable(403) }
+    func pairingStatus() async throws -> PairStatus {
+        if AccountUIFixture.mode == "denied" { throw DuckyError.unavailable(403) }
+        return try ChatUIFixture.decode(["id": "account-fixture-device", "status": "pending", "host_id": AccountUIFixture.studio.hostID])
+    }
+    func snapshot(cursor: String?) async throws -> HostSnapshot { throw DuckyError.unavailable(403) }
+    func close() {}
+}
+
 private final class ChatUIFixtureStore: CredentialStoring {
     private var host: PairedHost?
-    init(_ host: PairedHost) { self.host = host }
+    init(_ host: PairedHost?) { self.host = host }
     func save(_ host: PairedHost) { self.host = host }
     func load() -> PairedHost? { host }
     func forget() { host = nil }

@@ -18,8 +18,9 @@ final class DuckyPairingProcess: DuckyPairingTransport {
     private var cancelled = false
     private var invitationReceived = false
 
-    init(command: @escaping () async throws -> Command = DuckyPairingProcess.bundledCommand) {
+    init(command: @escaping () async throws -> Command = DuckyPairingProcess.bundledCommand, unbounded: Bool = false) {
         self.command = command
+        if unbounded { frames.limit = .max }
     }
 
     static func environment(inheriting inherited: [String: String], home: URL, profile: AppProfile?) -> [String: String] {
@@ -35,6 +36,11 @@ final class DuckyPairingProcess: DuckyPairingTransport {
     }
 
     static func bundledCommand() async throws -> Command {
+        try await bundledCommand(["ducky", "pair", "--json"])
+    }
+
+    /// The same owner-only process for the account screens' `ducky` subcommands.
+    static func bundledCommand(_ arguments: [String]) async throws -> Command {
         guard let resources = Bundle.main.resourceURL else { throw DuckyPairingEvent.Failure.invalid }
         let bundle = Bundle.main.bundleURL
         let bundled = Bundle.main.object(forInfoDictionaryKey: "DucktermBundledRuntime") as? Bool == true
@@ -45,7 +51,7 @@ final class DuckyPairingProcess: DuckyPairingTransport {
         }.value
         let env = runtime.environment(inheriting: environment(inheriting: ProcessInfo.processInfo.environment, home: home, profile: profile))
         return Command(executable: runtime.python,
-                       arguments: ["-I", "-B", "-m", "duckterm.cli", "ducky", "pair", "--json"], environment: env)
+                       arguments: ["-I", "-B", "-m", "duckterm.cli"] + arguments, environment: env)
     }
 
     func start() async throws {
@@ -79,7 +85,7 @@ final class DuckyPairingProcess: DuckyPairingTransport {
         }
     }
 
-    func send(action: String, deviceID: String?, capabilities: [String]? = nil) throws {
+    func send(action: String, deviceID: String?, capabilities: [String]?, signature: String?) throws {
         guard !cancelled, !terminal, process?.isRunning == true, let input else { throw DuckyPairingEvent.Failure.invalid }
         var body: [String: Any] = ["action": action]
         if let deviceID { body["device_id"] = deviceID }
@@ -88,6 +94,10 @@ final class DuckyPairingProcess: DuckyPairingTransport {
             guard action == "approve", Set(capabilities).count == capabilities.count,
                   Set(capabilities).isSubset(of: DuckyPairingModel.knownCapabilities) else { throw DuckyPairingEvent.Failure.invalid }
             body["capabilities"] = capabilities
+        }
+        if let signature {
+            guard action == "approve", signature.utf8.count <= 200 else { throw DuckyPairingEvent.Failure.invalid }
+            body["signature"] = signature
         }
         var data = try JSONSerialization.data(withJSONObject: body)
         data.append(10)
@@ -120,7 +130,7 @@ final class DuckyPairingProcess: DuckyPairingTransport {
                 guard !terminal else { failed(); return }
                 switch event {
                 case .invitation: invitationReceived = true
-                case .approved, .denied, .expired, .error, .cancelled: terminal = true
+                case .approved, .denied, .expired, .error, .cancelled, .signedIn: terminal = true
                 default: break
                 }
                 onEvent?(event)

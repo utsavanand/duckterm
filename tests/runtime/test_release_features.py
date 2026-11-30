@@ -115,10 +115,15 @@ def test_inventory_and_local_override_survive_restart(isolated):
         try:
             server = Server(history=history, edition=editions.FULL)
             code, inventory = request(server, "GET", "/feature-flags")
-            assert code == 200 and len(inventory["flags"]) == 12
-            assert {"autopilot", "oracle_messages", "fleet_monitor", "support"} <= {
-                f["id"] for f in inventory["flags"]
-            }
+            assert code == 200 and len(inventory["flags"]) == 16
+            assert {
+                "autopilot",
+                "oracle_messages",
+                "fleet_monitor",
+                "support",
+                "idle_stopping",
+                "ducky_remote",
+            } <= {f["id"] for f in inventory["flags"]}
             assert all(
                 f["enabled"] == (f["id"] in release_features.FLAGS) and not f["default"]
                 for f in inventory["flags"]

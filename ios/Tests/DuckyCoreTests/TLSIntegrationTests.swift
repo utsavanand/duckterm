@@ -1,4 +1,6 @@
+import CryptoKit
 import Darwin
+import Network
 import XCTest
 @testable import DuckyCore
 
@@ -42,6 +44,10 @@ private final class TLSFixture {
     @discardableResult func command(_ text: String) throws -> String {
         try input.fileHandleForWriting.write(contentsOf: Data((text + "\n").utf8))
         return try line()
+    }
+    func relayed() throws -> Int {
+        let object = try JSONSerialization.jsonObject(with: Data(command("stats -").utf8)) as! [String: Any]
+        return object["relayed"] as! Int
     }
     func counts() throws -> (requests: Int, handshakes: Int) {
         let raw = try command("stats -")
@@ -179,6 +185,68 @@ final class TLSIntegrationTests: XCTestCase {
         XCTAssertEqual(try fixture.counts().requests, 3)
     }
 
+    @available(macOS 14, *)
+    private func relayRoute(_ fixture: TLSFixture) throws -> (RelayRoute, ticket: String) {
+        let info = try JSONSerialization.jsonObject(with: Data(fixture.line().utf8)) as! [String: Any]
+        var route = RelayRoute(host: "127.0.0.1", port: info["port"] as! Int,
+                               deviceID: info["device_id"] as! String, token: info["token"] as! String)
+        // The fixture relay's certificate stands in for the public one the system would check.
+        let pin = info["pin"] as! String
+        let tls = NWProtocolTLS.Options()
+        sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trust, done in
+            let chain = SecTrustCopyCertificateChain(sec_trust_copy_ref(trust).takeRetainedValue()) as? [SecCertificate]
+            let leaf = chain?.first.map { SHA256.hash(data: SecCertificateCopyData($0) as Data).map { String(format: "%02x", $0) }.joined() }
+            done(leaf == pin)
+        }, DispatchQueue.global())
+        route.proxyTLS = tls
+        return (route, info["ticket"] as! String)
+    }
+
+    func testAwayFromTheLANThePhoneReadsAndPairsThroughTheRelayAndTheMacStillDecides() async throws {
+        guard #available(macOS 14, *) else { throw XCTSkip("The relay needs proxyConfigurations") }
+        let fixture = try TLSFixture(mode: "relay")
+        defer { fixture.close() }
+        let invitation = fixture.invitation!
+        let (route, ticket) = try relayRoute(fixture)
+        let host = PairedHost(invitation: invitation, token: try DuckyClient.newCredential())
+        // On the same network the LAN wins the race and nothing passes through the relay.
+        let home = try DuckyClient(host: host, resolver: { _ in [] }, relay: route)
+        let paired = try await home.claim(invitation, name: "Test iPhone")
+        XCTAssertEqual(try fixture.command("approve \(paired.id)"), "ok")
+        _ = try await home.snapshot(cursor: nil)
+        home.close()
+        XCTAssertEqual(try fixture.relayed(), 0)
+
+        XCTAssertEqual(try fixture.command("stop-v4 -"), "ok")
+        let away = try DuckyClient(host: host, resolver: { _ in [] }, relay: route)
+        defer { away.close() }
+        let snapshot = try await away.snapshot(cursor: nil)
+        XCTAssertEqual(snapshot.sessions.first?.name, "Native protocol test")
+        XCTAssertGreaterThan(try fixture.relayed(), 0)
+        let events = try await away.events(cursor: "stale")
+        XCTAssertTrue(events.changed)
+
+        // A second phone on the account pairs from afar: its send finds the LAN refused
+        // before any byte left, goes through the relay once, and waits for the owner.
+        let mac = AccountMac(id: "mac", name: "Studio Mac", lastSeenAt: 0, hostID: invitation.hostID,
+                             certificateSHA256: invitation.certificateSHA256, tlsName: invitation.tlsName, url: invitation.url)
+        let second = PairedHost(mac: mac, token: try DuckyClient.newCredential(), login: "octo", phoneNonce: try AccountPairing.newNonce())
+        let newcomer = try DuckyClient(host: second, resolver: { _ in [] }, relay: route)
+        defer { newcomer.close() }
+        let pending = try await newcomer.claimAccount(ticket: ticket)
+        XCTAssertEqual(pending.status, "pending")
+        // After commit and reveal, the Mac's window and this phone show the same four digits.
+        let shown = try XCTUnwrap(second.with(macNonce: try XCTUnwrap(pending.macNonce)).matchingCode)
+        XCTAssertEqual(try fixture.command("code \(pending.id)"), shown)
+        do { _ = try await newcomer.snapshot(cursor: nil); XCTFail("Unapproved device read status") }
+        catch DuckyError.unavailable(let code) { XCTAssertEqual(code, 403) }
+
+        XCTAssertEqual(try fixture.command("revoke \(paired.id)"), "ok")
+        do { _ = try await away.snapshot(cursor: nil); XCTFail("Revoked device read status through the relay") }
+        catch DuckyError.unavailable(let code) { XCTAssertEqual(code, 403) }
+        catch let error as URLError { XCTAssertEqual(error.code, .networkConnectionLost, "Revocation may also cut the open connection") }
+    }
+
     func testMissedLocalNameLookupReusesOnlyTheLastPinnedAddress() async throws {
         let fixture = try TLSFixture(mode: "local")
         defer { fixture.close() }
@@ -223,6 +291,25 @@ final class TLSIntegrationTests: XCTestCase {
             XCTAssertEqual(after.requests, before.requests, "No HTTP credential/body may reach a rejected TLS host")
             XCTAssertEqual(after.handshakes, before.handshakes + 1, "TLS rejection must not retry another address")
         }
+    }
+
+    func testReadsShareOneKeptConnectionAndEventsAnswerAStaleCursor() async throws {
+        let fixture = try TLSFixture(mode: "local")
+        defer { fixture.close() }
+        let invitation = fixture.invitation!
+        let client = try DuckyClient(host: PairedHost(invitation: invitation, token: try DuckyClient.newCredential()),
+                                     resolver: { _ in ["127.0.0.1"] })
+        defer { client.close() }
+        let pending = try await client.claim(invitation, name: "Test iPhone")
+        XCTAssertEqual(try fixture.command("approve \(pending.id)"), "ok")
+        let before = try fixture.counts()
+        let first = try await client.snapshot(cursor: nil)
+        _ = try await client.snapshot(cursor: first.cursor)
+        let events = try await client.events(cursor: "stale0cursor")
+        XCTAssertTrue(events.changed)
+        let after = try fixture.counts()
+        XCTAssertEqual(after.requests, before.requests + 3)
+        XCTAssertEqual(after.handshakes, before.handshakes + 1, "Reads reuse one kept-alive TLS connection")
     }
 
     func testRedirectNeverForwardsTheDeviceCredential() async throws {
