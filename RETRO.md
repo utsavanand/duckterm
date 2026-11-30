@@ -6,7 +6,9 @@ old identical message hid a new one. The dictation fallback read a changed
 opening word as a new phrase, so "recognize" corrected to "Recognise" kept
 both. Now a transcript message only stands for a send if it was not on the
 phone's screen when the message went (or is dated after it), and a phrase
-only restarts on the recognizer's mark or a shorter result sharing no words.
+only ends on the recognizer's own mark. A second guess from the words ("a
+nice cream" revised to "icecream" shares none) failed QA again, so there is
+no word-based fallback at all.
 Lesson: a missing value is not evidence either way; make the rule require a
 positive signal and test the case where the signal is absent.
 

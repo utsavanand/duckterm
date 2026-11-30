@@ -83,27 +83,14 @@ public final class DictationLifecycle: ObservableObject {
         audio.recognize { [weak self] text, phraseEnded, final in
             guard let self, mine == self.attempt else { return }
             if let text {
-                // The recognizer marks a phrase's end (phraseEnded). If a mark is ever missed,
-                // a result sharing no words with a longer phrase is a restart, not a revision.
-                if Self.restarted(text, after: phrase) { said += phrase + " " }
+                // Each result revises the current phrase, however much it changes; only the
+                // recognizer's own mark (phraseEnded) closes a phrase. Guessing a boundary from
+                // the words kept both versions of a correction.
                 phrase = text
                 update(prefix + said + phrase)
             }
             if phraseEnded, !phrase.isEmpty { said += phrase + " "; phrase = "" }
             if final { self.stop() }
         }
-    }
-
-    /// Revisions rewrite words in place ("recognize" becomes "Recognise"), so they keep
-    /// the phrase's length and most of its words. Only a shorter result with none of the
-    /// phrase's words is a new phrase. Before, a changed opening word counted as a new
-    /// phrase and a correction kept both versions.
-    static func restarted(_ text: String, after phrase: String) -> Bool {
-        let before = words(phrase), now = words(text)
-        return before.count >= 3 && now.count < before.count && before.isDisjoint(with: now)
-    }
-
-    private static func words(_ text: String) -> Set<String> {
-        Set(text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
     }
 }
