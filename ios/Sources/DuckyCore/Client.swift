@@ -1,11 +1,36 @@
 import CryptoKit
 import Foundation
+import Network
 import Security
+
+/// The account relay: an HTTPS CONNECT proxy that joins this iPhone to its Mac away from the LAN.
+/// The phone's TLS to the Mac runs inside it, pinned exactly as on the LAN, so the relay sees only ciphertext.
+public struct RelayRoute {
+    let host: String
+    let port: Int
+    let deviceID: String
+    let token: String
+    /// TLS to the relay itself, checked against the system's trusted roots.
+    var proxyTLS: NWProtocolTLS.Options? = NWProtocolTLS.Options()
+
+    public init?(cloudURL: URL?, session: AccountSession?) {
+        guard let cloudURL, cloudURL.scheme == "https", let host = cloudURL.host, let session else { return nil }
+        self.init(host: host, port: cloudURL.port ?? 443, deviceID: session.deviceID, token: session.sessionToken)
+    }
+    init(host: String, port: Int, deviceID: String, token: String) {
+        self.host = host; self.port = port; self.deviceID = deviceID; self.token = token
+    }
+    /// The name the relay maps to the Mac; it never resolves, the relay reads it from CONNECT.
+    static func target(hostID: String) -> String { hostID + ".ducky.invalid" }
+}
 
 /// A pinned local host and three fixed protocol routes; no generic command API.
 public final class DuckyClient {
     public let host: PairedHost
     private let resolver: LocalEndpoint.Resolver
+    private let relay: RelayRoute?
+    /// Whichever route answered last; sends and the long poll use it without racing.
+    private var preferRelay = false
     private let lock = NSLock()
     private var sessions: [UUID: URLSession] = [:]
     // Reads share one kept-alive connection per address instead of a TLS handshake each.
@@ -15,15 +40,15 @@ public final class DuckyClient {
     private var lastAddress: String?
     private struct AnalysisRejection: Decodable { let error: String }
 
-    public convenience init(host: PairedHost) throws {
-        try self.init(host: host, resolver: LocalEndpoint.resolve)
+    public convenience init(host: PairedHost, relay: RelayRoute? = nil) throws {
+        try self.init(host: host, resolver: LocalEndpoint.resolve, relay: relay)
     }
 
-    init(host: PairedHost, resolver: @escaping LocalEndpoint.Resolver) throws {
+    init(host: PairedHost, resolver: @escaping LocalEndpoint.Resolver, relay: RelayRoute? = nil) throws {
         guard Invitation.validEndpoint(host.url), LocalEndpoint.validTLSName(host.tlsName, for: host.url),
               host.certificateSHA256.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
               host.token.range(of: "^[A-Za-z0-9_-]{43,128}$", options: .regularExpression) != nil else { throw DuckyError.invalidInvitation }
-        self.host = host; self.resolver = resolver
+        self.host = host; self.resolver = resolver; self.relay = relay
     }
     public static func newCredential() throws -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
@@ -38,6 +63,28 @@ public final class DuckyClient {
         let body = try JSONSerialization.data(withJSONObject: ["invite": invitation.invite, "token": host.token, "name": name])
         let status: PairStatus = try await request(path: "/v1/pair", body: body)
         guard status.hostID == host.hostID else { throw DuckyError.invalidResponse }
+        return status
+    }
+    /// Asks a Mac on the signed-in account to list this iPhone as pending; the owner still approves it there.
+    /// Commit, learn the Mac's nonce, then reveal: the Mac shows its code only after the reveal.
+    public func claimAccount(ticket: String) async throws -> PairStatus {
+        guard AccountPairing.validTicket(ticket), let phoneNonce = host.phoneNonce, AccountPairing.validNonce(phoneNonce)
+        else { throw DuckyError.invalidResponse }
+        var fields: [String: Any] = ["ticket": ticket, "token": host.token, "commit": AccountPairing.commitment(phoneNonce: phoneNonce)]
+        // Holding the Mac's nonce means this is a retry: the Mac answers 410 rather than
+        // starting a new claim if the old one is gone.
+        if host.macNonce != nil { fields["retry"] = true }
+        let body = try JSONSerialization.data(withJSONObject: fields)
+        let status: PairStatus = try await request(path: "/v1/pair/account", body: body)
+        guard status.hostID == host.hostID else { throw DuckyError.invalidResponse }
+        if status.status == "pending" {
+            guard AccountPairing.validNonce(status.macNonce) else { throw DuckyError.invalidResponse }
+            // Checked before the reveal, so the phone nonce never goes out against a new Mac nonce.
+            if let saved = host.macNonce, status.macNonce != saved { throw DuckyError.macNonceChanged }
+            struct Revealed: Decodable { let status: String }
+            let reveal = try JSONSerialization.data(withJSONObject: ["token": host.token, "nonce": phoneNonce])
+            let _: Revealed = try await request(path: "/v1/pair/account/reveal", body: reveal)
+        }
         return status
     }
     public func pairingStatus() async throws -> PairStatus {
@@ -123,27 +170,34 @@ public final class DuckyClient {
         guard !closed else { throw CancellationError() }
         sessions[id] = session
     }
-    private func readSession(address: String, delegate: PinnedConnection) throws -> URLSession {
+    private func readSession(address: String, delegate: PinnedConnection, relay: RelayRoute?) throws -> URLSession {
         lock.lock(); defer { lock.unlock() }
         guard !closed else { throw CancellationError() }
         if let session = readSessions[address] { return session }
-        let config = Self.configuration()
+        let config = Self.configuration(relay: relay)
         config.timeoutIntervalForRequest = Self.eventsDeadline
         config.timeoutIntervalForResource = Self.eventsDeadline + 5
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         readSessions[address] = session
         return session
     }
-    private static func configuration() -> URLSessionConfiguration {
+    private static func configuration(relay: RelayRoute?) -> URLSessionConfiguration {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCache = nil
         config.urlCredentialStorage = nil
         config.waitsForConnectivity = false
-        // An explicit empty dictionary selects a direct connection. Proxy-disable
-        // keys such as HTTPSEnable are macOS-only; nil would instead inherit the
-        // device's proxy settings.
-        config.connectionProxyDictionary = [:]
+        if let relay, #available(iOS 17, macOS 14, *) {
+            var proxy = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: .init(relay.host), port: .init(integerLiteral: UInt16(relay.port))),
+                                           tlsOptions: relay.proxyTLS)
+            proxy.applyCredential(username: relay.deviceID, password: relay.token)
+            config.proxyConfigurations = [proxy]
+        } else {
+            // An explicit empty dictionary selects a direct connection. Proxy-disable
+            // keys such as HTTPSEnable are macOS-only; nil would instead inherit the
+            // device's proxy settings.
+            config.connectionProxyDictionary = [:]
+        }
         return config
     }
     private func remove(_ id: UUID) {
@@ -152,6 +206,60 @@ public final class DuckyClient {
     }
     private func request<T: Decodable>(path: String, body: Data? = nil, query: [URLQueryItem] = [],
                                        deadline budget: TimeInterval = 10) async throws -> T {
+        guard let relay, #available(iOS 17, macOS 14, *) else {
+            return try await local(path: path, body: body, query: query, deadline: budget)
+        }
+        let started = ProcessInfo.processInfo.systemUptime
+        func remaining() throws -> TimeInterval {
+            let left = budget - (ProcessInfo.processInfo.systemUptime - started)
+            guard left > 0 else { throw URLError(.timedOut) }
+            return left
+        }
+        func via(_ relayed: Bool) async throws -> T {
+            let result: T = relayed
+                ? try await attempt(path: path, body: body, query: query, address: RelayRoute.target(hostID: host.hostID),
+                                    relay: relay, timeout: try remaining())
+                : try await local(path: path, body: body, query: query, deadline: try remaining())
+            lock.withLock { preferRelay = relayed }
+            return result
+        }
+        // A send must reach the Mac at most once, and a long poll on both routes would
+        // double the wait: both use the last route that worked, and try the other only
+        // when this one never connected.
+        if body != nil || path == "/v2/events" {
+            let relayFirst = lock.withLock { preferRelay }
+            do { return try await via(relayFirst) }
+            catch let error as URLError where Self.neverConnected.contains(error.code) {
+                return try await via(!relayFirst)
+            }
+        }
+        // Reads race: the LAN gets a head start so it wins on the same Wi-Fi, and any
+        // answer from the Mac itself, even a refusal, settles the race.
+        let headStart: UInt64 = lock.withLock { preferRelay } ? 300_000_000 : 1_000_000_000
+        return try await withThrowingTaskGroup(of: Result<T, Error>.self) { group in
+            group.addTask { await Self.outcome { try await via(false) } }
+            group.addTask {
+                try await Task.sleep(nanoseconds: headStart)
+                return await Self.outcome { try await via(true) }
+            }
+            var failure: Error?
+            for try await outcome in group {
+                switch outcome {
+                case .success(let value): group.cancelAll(); return value
+                case .failure(let error as URLError): failure = failure ?? error
+                case .failure(let error): group.cancelAll(); throw error
+                }
+            }
+            throw failure ?? URLError(.cannotConnectToHost)
+        }
+    }
+    private static func outcome<T>(_ body: () async throws -> T) async -> Result<T, Error> {
+        do { return .success(try await body()) } catch { return .failure(error) }
+    }
+    /// Errors raised before any request byte left the phone, so the other route can't deliver twice.
+    static let neverConnected: Set<URLError.Code> = [.cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet]
+
+    private func local<T: Decodable>(path: String, body: Data?, query: [URLQueryItem], deadline budget: TimeInterval) async throws -> T {
         try Task.checkCancellation()
         let addresses: [String]
         do {
@@ -169,7 +277,7 @@ public final class DuckyClient {
             guard remaining > 0 else { throw URLError(.timedOut) }
             do {
                 let result: T = try await attempt(path: path, body: body, query: query, address: address,
-                                                  timeout: remaining)
+                                                  relay: nil, timeout: remaining)
                 lock.withLock { lastAddress = address }
                 return result
             } catch let error as URLError where index + 1 < addresses.count &&
@@ -181,27 +289,29 @@ public final class DuckyClient {
         }
         throw URLError(.cannotConnectToHost)
     }
-    private func attempt<T: Decodable>(path: String, body: Data?, query: [URLQueryItem], address: String, timeout: TimeInterval) async throws -> T {
+    private func attempt<T: Decodable>(path: String, body: Data?, query: [URLQueryItem], address: String,
+                                       relay: RelayRoute?, timeout: TimeInterval) async throws -> T {
         var parts = URLComponents(url: host.url, resolvingAgainstBaseURL: false)!
         parts.host = address.contains(":") ? "[\(address)]" : address
         parts.path = path
         parts.queryItems = query.isEmpty ? nil : query
-        guard let url = parts.url, LocalEndpoint.privateLiteral(LocalEndpoint.hostname(url)) != nil else { throw DuckyError.invalidInvitation }
+        guard let url = parts.url,
+              relay != nil || LocalEndpoint.privateLiteral(LocalEndpoint.hostname(url)) != nil else { throw DuckyError.invalidInvitation }
         var request = URLRequest(url: url)
         request.httpMethod = body == nil ? "GET" : "POST"
         request.httpBody = body
         request.setValue("Ducky " + host.token, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = path == "/v2/events" ? timeout : min(8, timeout)
-        let delegate = PinnedConnection(address: address, port: host.url.port!,
+        let delegate = PinnedConnection(address: address, relayed: relay != nil, port: host.url.port!,
                                         tlsName: host.tlsName ?? LocalEndpoint.hostname(host.url),
                                         certificateSHA256: host.certificateSHA256)
         let session: URLSession
         let id = UUID()
         if body == nil {
-            session = try readSession(address: address, delegate: delegate)
+            session = try readSession(address: address, delegate: delegate, relay: relay)
         } else {
-            let config = Self.configuration()
+            let config = Self.configuration(relay: relay)
             config.timeoutIntervalForRequest = min(8, timeout)
             config.timeoutIntervalForResource = timeout
             session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
@@ -249,11 +359,13 @@ public final class DuckyClient {
 /// another refresh runs concurrently. No credential is sent before this succeeds.
 private final class PinnedConnection: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
     let address: String
+    /// Through the relay the challenge names the relay target, which never resolves to an address.
+    let relayed: Bool
     let port: Int
     let tlsName: String
     let certificateSHA256: String
-    init(address: String, port: Int, tlsName: String, certificateSHA256: String) {
-        self.address = address; self.port = port; self.tlsName = tlsName; self.certificateSHA256 = certificateSHA256
+    init(address: String, relayed: Bool, port: Int, tlsName: String, certificateSHA256: String) {
+        self.address = address; self.relayed = relayed; self.port = port; self.tlsName = tlsName; self.certificateSHA256 = certificateSHA256
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
@@ -264,7 +376,8 @@ private final class PinnedConnection: NSObject, URLSessionDelegate, URLSessionTa
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let challenged = challenge.protectionSpace.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              LocalEndpoint.privateLiteral(challenged) == address, challenge.protectionSpace.port == port,
+              (relayed ? challenged == address : LocalEndpoint.privateLiteral(challenged) == address),
+              challenge.protectionSpace.port == port,
               let trust = challenge.protectionSpace.serverTrust,
               let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let certificate = chain.first else {
             completionHandler(.cancelAuthenticationChallenge, nil); return

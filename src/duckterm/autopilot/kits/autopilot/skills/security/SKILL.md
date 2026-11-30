@@ -46,11 +46,22 @@ it (a trade-off, a policy). Do not report style.
 ## Classify the change as written
 
 Write `classification.json` from the diff itself, not from the spec, with the
-same fields the spec step uses: `surfaces`, `user_visible`, `regression`
-(`level`, `features`), `security` (`level`: `none` or `touches`, `areas`),
-`ai` (`deterministic` or `model_dependent`), `data` (`none`, `schema`,
-`migration`, `deletion`), `size` (`small`, `medium`, `large`). Pick the higher
-value when unsure.
+same fields and the same words the spec step uses, so the two can be compared
+field by field. A value outside these lists reads as the riskiest one:
+
+- `surfaces`: product parts, not files: `web`, `server`, `mac`, `cli`, `docs`,
+  `infra`. Use the spec's names for the parts it already named.
+- `user_visible`: `true` or `false`.
+- `regression`: `level` is `none`, `contained` (one named feature could
+  break) or `broad` (shared code many features use); `features` names them.
+- `security`: `level` is `none` or `touches`; `areas` from `auth`,
+  `credentials`, `permissions`, `network`, `untrusted_input`, `dependencies`,
+  `sandbox`.
+- `ai`: `deterministic` or `model_dependent`.
+- `data`: `none`, `schema`, `migration` or `deletion`.
+- `size`: `small` (under 100 changed lines), `medium` (under 500), `large`.
+
+Pick the higher value when unsure.
 
 ## Verdict
 
