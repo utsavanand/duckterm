@@ -8,7 +8,7 @@ import pytest
 
 from duckterm.core import events
 from duckterm.editions import LITE
-from duckterm.mobile import account, sealed
+from duckterm.mobile import account, push, sealed
 from duckterm.mobile.bridge import Bridge
 from duckterm.mobile.grants import Grants
 from duckterm.mobile.push import PLAINTEXT_BYTES, QUIET_SECONDS, Notifier
@@ -299,3 +299,45 @@ def test_only_a_service_that_predates_sealed_pushes_gets_the_fixed_words(
     assert [set(body) for body in bodies] == [{"phones", "kind", "messages"}] + (
         [{"phones", "kind"}] if retried else []
     )
+
+
+def test_a_long_reason_is_cut_by_bytes_to_fill_the_limit():
+    # A CJK character is three bytes: cutting by bytes keeps the reason near the limit
+    # instead of losing two thirds of it.
+    content = {"kind": "attention", "session": "agent", "name": "a", "reason": "確認" * 600}
+    plaintext = push._plaintext({**content, "reply": True, "at": 1})
+    assert PLAINTEXT_BYTES - 8 <= len(plaintext) <= PLAINTEXT_BYTES
+    assert json.loads(plaintext)["reason"].endswith("…")
+
+
+def test_a_lone_surrogate_is_replaced_and_a_failed_push_stops_nothing(app):
+    server, directory = app
+    give_key(server, directory)
+    server.relay.add(
+        {"session_key": "agent", "kind": "question", "question": json.loads('"rm \\ud800"')}
+    )
+    calls = []
+
+    def send(_directory, phones, kind, messages):
+        calls.append(messages)
+        if len(calls) == 1:
+            raise RuntimeError("relay answered nonsense")
+
+    ticks = iter(range(1000, 2000, QUIET_SECONDS))
+    notifier = Notifier(server, directory, send=send, clock=lambda: next(ticks), wall=lambda: WALL)
+
+    async def run():
+        task = asyncio.create_task(notifier.run())
+        await asyncio.sleep(0)
+        for event in (
+            {"event_type": events.NOTIFICATION, "session_key": "agent"},
+            {"event_type": events.STOP, "session_key": "agent"},
+        ):
+            server.bus.publish(event)
+            await asyncio.sleep(0.05)
+        task.cancel()
+
+    asyncio.run(run())
+    asked, finished = (opened(m)[0] for m in calls)
+    assert asked["reason"] == "Asked: rm ?"
+    assert finished["reason"] == "Finished its turn"

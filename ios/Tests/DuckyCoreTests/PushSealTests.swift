@@ -62,9 +62,13 @@ final class PushSealTests: XCTestCase {
         XCTAssertEqual(push.session, "agent")
 
         let content = UNMutableNotificationContent()
+        content.title = "relay-chosen-agent"; content.body = "relay-chosen-instruction"
         content.categoryIdentifier = PushContent.replyCategory
         content.userInfo = hostile
         PushContent.distrust(content)
+        // The relay's own words go too: an untrusted push says only what the fixed words say.
+        XCTAssertEqual(content.title, "Ducky")
+        XCTAssertEqual(content.body, "An agent needs you")
         XCTAssertEqual(content.categoryIdentifier, "")
         XCTAssertNil(content.userInfo["session"])
         XCTAssertNil(content.userInfo["name"])
@@ -72,6 +76,14 @@ final class PushSealTests: XCTestCase {
 
     func testAnOldSealedPushIsTreatedAsAReplay() {
         let message: [AnyHashable: Any] = ["sealed": sealed()]
+        // Shown with the fixed words for its kind, not the relay's text.
+        let old = UNMutableNotificationContent()
+        old.title = "relay-chosen-agent"; old.body = "relay-chosen-instruction"
+        PushContent.distrust(old, kind: PushContent.sealed(message, key: key)?.kind)
+        XCTAssertEqual([old.title, old.body], ["Ducky", "An agent needs you"])
+        let finished = UNMutableNotificationContent()
+        PushContent.distrust(finished, kind: "finished")
+        XCTAssertEqual(finished.body, "An agent finished its turn")
         XCTAssertNotNil(PushContent.trusted(message, key: key, now: Date(timeIntervalSince1970: TimeInterval(sealedAt) + 599)))
         XCTAssertNil(PushContent.trusted(message, key: key, now: Date(timeIntervalSince1970: TimeInterval(sealedAt) + 601)))
         XCTAssertNil(PushContent.trusted(message, key: key, now: Date(timeIntervalSince1970: TimeInterval(sealedAt) - 120)))

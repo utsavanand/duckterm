@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -44,7 +45,9 @@ Send = Callable[[Path, list[str], str, dict[str, dict[str, str]]], None]
 
 
 def _short(text: str, limit: int = REASON_CHARS) -> str:
-    text = " ".join(text.split())
+    # Agent text can hold lone surrogates (a JSON "\ud800" in a tool input), which UTF-8
+    # can't encode; they become "?" here, before anything is sealed.
+    text = " ".join(text.encode("utf-8", "replace").decode().split())
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
@@ -53,10 +56,12 @@ def _plaintext(content: dict[str, Any]) -> bytes:
     content = {**content, "name": _short(content["name"], NAME_CHARS)}
     while True:
         data = json.dumps(content, separators=(",", ":"), ensure_ascii=False).encode()
-        if len(data) <= PLAINTEXT_BYTES or len(content["reason"]) <= 1:
+        reason = content["reason"].encode()
+        if len(data) <= PLAINTEXT_BYTES or len(reason) <= 4:
             return data
-        excess = len(data) - PLAINTEXT_BYTES
-        content["reason"] = _short(content["reason"], max(1, len(content["reason"]) - excess))
+        # Cut the reason's bytes (an ellipsis is 3), on a character boundary.
+        keep = max(1, len(reason) - (len(data) - PLAINTEXT_BYTES) - 3)
+        content["reason"] = reason[:keep].decode(errors="ignore").rstrip() + "…"
 
 
 class Notifier:
@@ -168,5 +173,9 @@ class Notifier:
         with self.server.bus.subscribe() as feed:
             while True:
                 event = await feed.next()
-                if kind := self.kind(event):
-                    await self.push(kind, event)
+                try:
+                    if kind := self.kind(event):
+                        await self.push(kind, event)
+                except Exception as exc:
+                    # One bad event must not end every later push.
+                    print(f"[duckterm] Ducky push failed: {exc!r}", file=sys.stderr)

@@ -1,3 +1,15 @@
+## 2026-11-30 — One odd character could stop every Ducky push
+
+Sealing pushes as UTF-8 JSON (ensure_ascii=False) made a lone surrogate in an
+agent's question (a JSON "\ud800" in a tool input) raise UnicodeEncodeError.
+The notifier only caught AccountError, so its loop ended and no phone got
+another push until DuckTerm restarted. Release-dev caught it; QA also found
+that an untrusted push kept the relay's own title and body. Now text is made
+encodable before sealing, one failed event is logged and skipped, and an
+untrusted push shows only the fixed words. Lesson: a long-running loop that
+handles outside data must survive any single item, not just the errors its
+author expected.
+
 ## 2026-11-29 — The sealed push trusted the unsealed fields beside it
 
 Ducky's smart notifications sealed which agent and why so the relay couldn't

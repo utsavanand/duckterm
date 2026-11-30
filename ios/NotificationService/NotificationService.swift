@@ -9,10 +9,11 @@ import UserNotifications
 final class NotificationService: UNNotificationServiceExtension {
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
         guard let content = request.content.mutableCopy() as? UNMutableNotificationContent else { contentHandler(request.content); return }
-        if let push = PushContent.trusted(content.userInfo, key: PushKeyStore().load(), now: Date()) {
+        let key = PushKeyStore().load()
+        if let push = PushContent.trusted(content.userInfo, key: key, now: Date()) {
             push.apply(to: content)
         } else {
-            PushContent.distrust(content)
+            PushContent.distrust(content, kind: PushContent.sealed(content.userInfo, key: key)?.kind)
         }
         contentHandler(content)
     }
