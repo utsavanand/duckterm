@@ -41,7 +41,10 @@ def prepare(server, root, monkeypatch, capabilities=None):
         extra={"test": True},
     )
     sup.runtime = SimpleNamespace(
-        name="codex", prompt_is_empty=lambda _: True, approval_prompt_visible=lambda _: False
+        name="codex",
+        prompt_marker="›",
+        prompt_is_empty=lambda _: True,
+        approval_prompt_visible=lambda _: False,
     )
     sup._tmux_target = "rd_test_mobile"
     server.orchestrator._supervisors["a"] = sup
@@ -56,11 +59,17 @@ def prepare(server, root, monkeypatch, capabilities=None):
     )
     writes = []
     monkeypatch.setattr(delivery, "identity", lambda _: "%1:123:0")
-    monkeypatch.setattr(delivery, "screen", lambda _: "empty prompt")
+    monkeypatch.setattr(delivery, "screen", lambda _: typed_screen(writes))
     monkeypatch.setattr(delivery, "write", lambda target, data: writes.append(data))
     service = Messages(server, root)
     monkeypatch.setattr(service, "ensure_worker", lambda: None)
     return service, device, token, sup, writes
+
+
+def typed_screen(writes):
+    """An input box that shows a bracketed paste until Enter, like the real ones."""
+    pasted = writes[-1] if writes and writes[-1].startswith(b"\x1b[200~") else b""
+    return "› " + pasted[6:-6].decode()
 
 
 def request(service, device, text="Please summarize the current changes"):

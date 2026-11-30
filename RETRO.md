@@ -1,3 +1,15 @@
+## 2026-11-30 — Exempting the reply's own text let "1. Yes" pick "1. Yes"
+
+The first fix for the post-paste menu race refused a numbered menu unless its
+selected line equalled the pasted reply, so a reply could be told apart from a
+menu that happened to echo it. QA replied "1. Yes" while Claude's permission
+menu appeared: the menu line equalled the reply and the Enter went through. A
+check that trusts content the attacker or the coincidence controls is no check.
+Now the Enter needs positive evidence against the screen captured before the
+paste: the input line holds the reply, and every line above it is unchanged
+apart from scrolling. Lesson: compare against a known-good snapshot, don't
+whitelist by value.
+
 ## 2026-11-29 — An old question let a new permission menu take the Enter
 
 #602 let a phone reply reach an agent waiting on an open question. QA drew a

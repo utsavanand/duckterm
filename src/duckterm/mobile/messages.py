@@ -25,28 +25,47 @@ if TYPE_CHECKING:
 
 CONTEXT_SECONDS = 60
 QUIET_MS = 120000
+PASTE_ECHO_S = 1.0
 
 
-_MENU_FIRST = re.compile(r"^\s*[❯›]\s*(1\.\s+\S.*)$")
+_MENU_FIRST = re.compile(r"^\s*[❯›]\s*1\.\s+\S")
 _MENU_NEXT = re.compile(r"^\s*2\.\s+\S")
 
 
-def menu_visible(screen: str, text: str) -> bool:
+def menu_visible(screen: str) -> bool:
     """Whether the screen shows a numbered choice with its first option selected: a
     permission or question menu. Claude Code's permission menu isn't reported by
-    approval_prompt_visible, and it can appear between the paste and the Enter that
-    would pick "1. Yes". A pasted reply that itself starts with "1." isn't a menu."""
+    approval_prompt_visible."""
     lines = plain_screen(screen).splitlines()
-    pasted = text.strip().splitlines()[0].strip() if text.strip() else ""
-    for i, line in enumerate(lines):
-        first = _MENU_FIRST.match(line)
-        if (
-            first
-            and first.group(1).strip() != pasted
-            and any(_MENU_NEXT.match(rest) for rest in lines[i + 1 :])
-        ):
-            return True
-    return False
+    return any(
+        _MENU_FIRST.match(line) and any(_MENU_NEXT.match(rest) for rest in lines[i + 1 :])
+        for i, line in enumerate(lines)
+    )
+
+
+def _input_row(lines: list[str], marker: str) -> int | None:
+    return next(
+        (i for i in reversed(range(len(lines))) if lines[i].lstrip().startswith(marker)), None
+    )
+
+
+def pasted_into_prompt(marker: str | None, before: str, after: str, text: str) -> bool:
+    """Positive evidence that the paste landed in the input box seen before it, and
+    nothing else changed: the input line now starts with the reply (or the harness's
+    "[Pasted …]" stand-in), and every line above it is the pre-paste screen, at most
+    scrolled up by a growing box. A menu drawn after the paste moves or replaces the
+    input line and adds its own lines above, whatever its options say."""
+    if marker is None:
+        return False
+    old, new = plain_screen(before).splitlines(), plain_screen(after).splitlines()
+    old_row, new_row = _input_row(old, marker), _input_row(new, marker)
+    if old_row is None or new_row is None or new_row > old_row:
+        return False
+    if new[:new_row] != old[old_row - new_row : old_row]:
+        return False
+    typed = " ".join(new[new_row].lstrip()[len(marker) :].split())
+    first = " ".join(text.strip().splitlines()[0].split()) if text.strip() else ""
+    return bool(typed) and (first.startswith(typed) or typed.startswith("[Pasted"))
 
 
 def local_command(text: str) -> bool:
@@ -413,11 +432,11 @@ class Messages:
                     or delivery.identity(target) != row["pane"]
                 ):
                     return False
-                screen = delivery.screen(target)
+                before = delivery.screen(target)
                 if (
-                    not sup.runtime.prompt_is_empty(screen)
-                    or sup.runtime.approval_prompt_visible(screen)
-                    or menu_visible(screen, row["text"])
+                    not sup.runtime.prompt_is_empty(before)
+                    or sup.runtime.approval_prompt_visible(before)
+                    or menu_visible(before)
                     or sup.last_owner_input_ms != last_input
                     or not confirm_ready()
                 ):
@@ -439,15 +458,24 @@ class Messages:
                     )
                     # Preserve the desktop gap proven against Claude Code swallowing Enter.
                     time.sleep(self.server._SUBMIT_GAP_S)
-                    screen = delivery.screen(target)
+                    marker = getattr(sup.runtime, "prompt_marker", None)
+                    # The agent draws the paste a moment later; wait briefly for it.
+                    deadline = time.monotonic() + PASTE_ECHO_S
+                    after = delivery.screen(target)
+                    while (
+                        not pasted_into_prompt(marker, before, after, row["text"])
+                        and time.monotonic() < deadline
+                    ):
+                        time.sleep(0.02)
+                        after = delivery.screen(target)
                     if (
                         not self.enabled()
                         or self.configuration() != configuration
                         or sup._preparing
                         or delivery.identity(target) != row["pane"]
                         or sup.last_owner_input_ms != last_input
-                        or sup.runtime.approval_prompt_visible(screen)
-                        or menu_visible(screen, row["text"])
+                        or sup.runtime.approval_prompt_visible(after)
+                        or not pasted_into_prompt(marker, before, after, row["text"])
                         or not confirm_ready()
                     ):
                         raise OSError("Target changed")
