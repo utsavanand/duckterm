@@ -1,3 +1,14 @@
+## 2026-11-30 — Permission read once, used after a slow read
+
+Ask DuckTerm's chat route decided whether a phone could see the owner's @
+messages from the grant it had when the request started, then read the chat,
+then rechecked only Oracle access. A re-pair that dropped conversation:read
+in between still got the full text (QA reproduced it over TLS). Now the
+route decides from the grant as it stands after its last check. Home's route
+also answered with the Mac's Home flag off; it now follows the flag.
+Lesson: decide what a response may contain from the last authorization
+check, not the first.
+
 ## 2026-11-30 — One odd character could stop every Ducky push
 
 Sealing pushes as UTF-8 JSON (ensure_ascii=False) made a lone surrogate in an
@@ -9,6 +20,16 @@ encodable before sealing, one failed event is logged and skipped, and an
 untrusted push shows only the fixed words. Lesson: a long-running loop that
 handles outside data must survive any single item, not just the errors its
 author expected.
+## 2026-11-29 — A status-only phone could read what the owner told an agent
+
+Ask DuckTerm's new phone route hid an agent's answer from a phone without
+conversation:read, but still sent the "@agent text" line and the "Sent to"
+echo, which carry the owner's message. Release-dev's review also asked that
+the inbox write happen while the phone's grant is held (as messages.accept
+does), that the text pass the same control-character and 4096-byte check as
+other phone messages, and that phone request keys live in their own
+namespace. Lesson: when gating content by capability, gate every field that
+repeats it, not only the one named "answer".
 
 ## 2026-11-29 — The sealed push trusted the unsealed fields beside it
 
@@ -22,6 +43,15 @@ notification and is opened again for every tap and reply; nothing unsealed
 names an agent, and a push sealed over ten minutes earlier gets no actions.
 Lesson: when part of a message is authenticated, act only on that part, and
 check every consumer, not just the one that decrypts.
+## 2026-11-29 — Ducky's Home fixture hid two layout bugs until screenshotted
+
+Building the Mono lab Home for Ducky, the first simulator screenshot showed the
+Teams and Map tiles stretched to a third of the screen (a Spacer inside a
+button grows without a fixed height) and the carousel clipping its cards' top
+hairline. Both compiled and passed every test. The Ask screen also never
+opened from its launch argument, because connecting to the Mac resets Ask, the
+same reset a real Mac switch needs. Lesson: for UI work the screenshot is the
+test; take it before reporting, at real size, with the fixture's real data.
 
 ## 2026-11-29 — A push said "An agent needs you" and nothing else
 

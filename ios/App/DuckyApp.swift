@@ -25,6 +25,12 @@ struct DuckyApp: App {
             _account = StateObject(wrappedValue: AccountModel(cloudURL: nil, devices: fixture))
             return
         }
+        if ProcessInfo.processInfo.arguments.contains("--ducky-home-ui-fixture") {
+            let fixture = HomeUIFixture.model()
+            _model = StateObject(wrappedValue: fixture)
+            _account = StateObject(wrappedValue: AccountModel(cloudURL: nil, devices: fixture))
+            return
+        }
         if ProcessInfo.processInfo.arguments.contains("--ducky-chat-ui-fixture") {
             let fixture = ChatUIFixture.model()
             _model = StateObject(wrappedValue: fixture)
@@ -662,6 +668,97 @@ private final class MapUIFixtureTransport: DuckyTransport {
             "updated_at": Int64(Date().timeIntervalSince1970 * 1000), "expires_at": created + 240_000,
             "captured_at": complete ? created : NSNull(), "source_count": scope == .oracle ? 40 : 8,
             "truncated": scope == .oracle]
+    }
+    func close() {}
+}
+/// Home, Teams and Ask DuckTerm with the fleet from the owner's mock (`--ducky-home-mode=empty`
+/// for a Mac with nothing waiting or merged). Synthetic: no network or Keychain.
+private enum HomeUIFixture {
+    static let hostID = "66666666666666666666666666666666"
+    static let empty = ProcessInfo.processInfo.arguments.contains("--ducky-home-mode=empty")
+    static let agents: [(String, String, String, String)] = [
+        ("main-qa-2", "DuckTerm", "codex", "waiting"), ("release-dev", "DuckTerm", "claude-code", "waiting"),
+        ("perf-dev", "DuckTerm", "claude-code", "waiting"), ("ducky", "DuckTerm", "claude-code", "busy"),
+        ("autopilot", "DuckTerm", "claude-code", "busy"), ("main-dev", "DuckTerm", "codex", "busy"),
+        ("docs-keeper", "DuckTerm", "claude-code", "idle"), ("meta-harness-dev", "DuckTerm", "claude-code", "idle"),
+        ("site-dev", "rubber-duck", "claude-code", "idle"), ("launch-qa", "rubber-duck", "codex", "busy"),
+        ("kaho-dev", "workspace-2026", "claude-code", "busy"), ("notes", "workspace-2026", "claude-code", "idle"),
+    ]
+    @MainActor static func model() -> SessionModel {
+        let invitation = Invitation(version: 1, hostID: hostID, invite: String(repeating: "i", count: 43),
+            expiresAt: Int(Date().timeIntervalSince1970) + 600, url: URL(string: "https://127.0.0.1:9")!,
+            certificateSHA256: String(repeating: "e", count: 64))
+        let domain = "com.rubberduckhq.ducky.home-ui-fixture"
+        let defaults = UserDefaults(suiteName: domain)!
+        defaults.removePersistentDomain(forName: domain)
+        // The list reads expansion from the standard store; open DuckTerm so its agents show.
+        FolderExpansionStore().save(["DuckTerm"], hostID: hostID)
+        return SessionModel(credentials: ChatUIFixtureStore(PairedHost(invitation: invitation, token: String(repeating: "t", count: 43))),
+            makeTransport: { _ in HomeUIFixtureTransport() }, pause: { try await Task.sleep(nanoseconds: 60_000_000_000) },
+            onLocalNetwork: { true }, expansionStore: FolderExpansionStore(defaults: defaults))
+    }
+    static func today(_ hour: Int, _ minute: Int) -> Int64 {
+        let date = Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: Date())!
+        return Int64(min(date, Date()).timeIntervalSince1970 * 1000)
+    }
+}
+
+private final class HomeUIFixtureTransport: DuckyTransport {
+    private let now = Int64(Date().timeIntervalSince1970 * 1000)
+    private lazy var chat: [OracleExchange] = HomeUIFixture.empty ? [] : [
+        OracleExchange(id: "4f0c9d2b8e7a4c1d9b3e6f5a2c1d0e9f", q: "@release-dev is 0.4.230 going out tonight?",
+                       a: "Sent to **release-dev**: “is 0.4.230 going out tonight?”. It's in its inbox.", at: now - 120_000,
+                       to: "release-dev", reply: .init(status: "answered", answer: "Not tonight. It waits for main-qa-2 to pass build 12, then ships with #600."))]
+    func oracleChat() async throws -> OracleChat { OracleChat(hostID: HomeUIFixture.hostID, messages: chat) }
+    func clearOracleChat() async throws -> OracleChat { chat = []; return try await oracleChat() }
+    func claim(_ invitation: Invitation, name: String) async throws -> PairStatus { throw DuckyError.unavailable(403) }
+    func pairingStatus() async throws -> PairStatus {
+        try ChatUIFixture.decode(["id": "home-ui-device", "status": "active", "host_id": HomeUIFixture.hostID])
+    }
+    func snapshot(cursor: String?) async throws -> HostSnapshot {
+        let sessions: [[String: Any]] = HomeUIFixture.agents.enumerated().map { index, agent in
+            ["id": "home-agent-\(index)", "name": agent.0, "folder": agent.1, "runtime": agent.2,
+             "state": HomeUIFixture.empty && agent.3 == "waiting" ? "idle" : agent.3,
+             "observed_at": now, "approval_visibility": "observed", "can_read": true, "can_send": true,
+             "send_context": "home-context-\(index)"]
+        }
+        let result: HostSnapshot = try ChatUIFixture.decode([
+            "version": 2, "host_id": HomeUIFixture.hostID, "read_only": true, "generated_at": now,
+            "truncated": false, "reset": false, "notices": [], "notification_delivery": "foreground_refresh",
+            "folders": ["DuckTerm", "rubber-duck", "workspace-2026"], "features": ["conversations", "analysis_jobs"],
+            "capabilities": ["status:read", "conversation:read", "session:send", "analysis:oracle"],
+            "analysis": ["folder_questions": false, "oracle_questions": true], "sessions": sessions])
+        try result.validate(hostID: HomeUIFixture.hostID)
+        return result
+    }
+    func home() async throws -> HomeDigest {
+        if HomeUIFixture.empty { return HomeDigest(hostID: HomeUIFixture.hostID, needs: [], merged: []) }
+        return HomeDigest(hostID: HomeUIFixture.hostID, needs: [
+            NeedsYou(id: "n-1", sessionID: "home-agent-0", name: "main-qa-2", folder: "DuckTerm", kind: "question",
+                     text: "Run the full journey again on build 12, or only the chat tests?", createdAt: now - 120_000),
+            NeedsYou(id: "n-2", sessionID: "home-agent-1", name: "release-dev", folder: "DuckTerm", kind: "approval",
+                     text: "git push origin main", createdAt: now - 20_000),
+            NeedsYou(id: "n-3", sessionID: "home-agent-2", name: "perf-dev", folder: "DuckTerm", kind: "question",
+                     text: "Profile the snapshot route under 65 sessions, or wait for the next release?", createdAt: now - 540_000),
+        ], merged: [
+            MergedPullRequest(number: 599, title: "Release 0.4.229", repo: "duckterm", at: HomeUIFixture.today(16, 1)),
+            MergedPullRequest(number: 593, title: "Ducky: joined acceptance run, and the three bugs it found", repo: "duckterm", at: HomeUIFixture.today(15, 46)),
+            MergedPullRequest(number: 597, title: "Release 0.4.228", repo: "duckterm", at: HomeUIFixture.today(14, 52)),
+            MergedPullRequest(number: 595, title: "Dashboard page sends a Content-Security-Policy that blocks remote loads", repo: "duckterm", at: HomeUIFixture.today(14, 24)),
+            MergedPullRequest(number: 592, title: "Merge packet kept the oldest saved items and cut the newest", repo: "duckterm", at: HomeUIFixture.today(12, 18)),
+        ])
+    }
+    func analysisContext(scope: AnalysisScope) async throws -> AnalysisContext {
+        let scopeObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(scope))
+        let created = now - 300_000
+        let answer = "Three: **main-qa-2** asked which tests to run on build 12, **release-dev** wants to push to main, and **perf-dev** asked when to profile the snapshot route."
+        let history: [[String: Any]] = HomeUIFixture.empty ? [] : [[
+            "request_id": "6f1c2c1e-6a43-4b7e-9d7c-0e6c3f8b2a10", "context_id": "home-ui-context", "scope": scopeObject,
+            "status": "complete", "reason": NSNull(), "question": "Which sessions are waiting on me?", "answer": answer,
+            "created_at": created, "updated_at": created + 4000, "expires_at": created + 240_000,
+            "captured_at": created, "source_count": 12, "truncated": false]]
+        return try ChatUIFixture.decode(["version": 1, "host_id": HomeUIFixture.hostID, "scope": scopeObject,
+            "context_id": "home-ui-context", "expires_at": now + 600_000, "history": history, "pending": NSNull()])
     }
     func close() {}
 }
