@@ -136,6 +136,22 @@ def answer(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
     return runs.answer(run_id, body)
 
 
+def merge_challenge(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    return runs.merge_challenge(run_id)
+
+
+def merge_approve(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    return runs.merge_approve(run_id, body)
+
+
+def auto_merge_challenge(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    return runs.auto_merge_challenge(autopilot_id)
+
+
+def auto_merge_approve(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    return runs.auto_merge_approve(autopilot_id, body)
+
+
 def summary() -> dict[str, Any]:
     return runs.summary()
 

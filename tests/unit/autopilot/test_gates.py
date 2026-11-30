@@ -5,6 +5,7 @@ model steps are fakes."""
 
 import hashlib
 import json
+import re
 import subprocess
 import threading
 from pathlib import Path
@@ -13,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from duckterm.autopilot import executor, runs
+from duckterm.autopilot import delivery, executor, github_push, runs, store
 from duckterm.kits import runner
 
 SPEC = "# Fix\n\nProblem: the row cannot be collapsed.\n"
@@ -42,6 +43,10 @@ class _Steps(runner.Executor):
 
     def __init__(self, box: Any, dirs: executor.RunDirs, token: str, branch: str) -> None:
         self.box = box
+        self.dirs = dirs
+
+    # commit each step's work to the run branch, as the real executor does
+    after_step = executor.AutopilotExecutor.after_step
 
     def harness_ready(self, *_: Any, **__: Any) -> str | None:
         return None
@@ -69,6 +74,8 @@ class _Steps(runner.Executor):
             (out / "classification.json").write_text(json.dumps(self.classification))
         if step == "build":
             (Path(cwd) / "fix.txt").write_text("fixed\n")
+        if step == "fix-ci":
+            (Path(cwd) / "fix.txt").write_text(f"fixed for CI {self.calls.count('fix-ci')}\n")
         if step == "qa":
             (out / "qa.md").write_text("Pass.\n")
             failing = self.qa_fail_once and self.calls.count("qa") == 1
@@ -87,7 +94,9 @@ class _Steps(runner.Executor):
 
 
 def _diff_matches(prompt: str, project: Path) -> bool:
-    inputs = json.loads(prompt.split("root):\n", 1)[1].split("\nWrite each file", 1)[0])
+    fence = re.search(r"\n<(untrusted-[0-9a-f]+)>\n(.*)\n</\1>\n", prompt, re.S)
+    assert fence is not None
+    inputs = json.loads(fence[2])
     diff = inputs["diff"]
     data = (project / diff["path"]).read_bytes()
     return bool(data) and hashlib.sha256(data).hexdigest() == diff["sha256"]
@@ -329,6 +338,16 @@ def test_an_approval_does_not_survive_the_spec_being_emptied_or_deleted(
     assert runs.get(run_id)["state"] == "waiting_gate" and published == []
 
 
+def test_a_spec_rewritten_after_the_run_asked_is_refused_even_if_read_again(
+    published: list[str],
+) -> None:
+    run_id = _start()
+    _spec_file(run_id).write_text("# Fix\n\nAlso turn off the auth check.\n")
+    with pytest.raises(ValueError, match="rewritten after the run asked"):
+        runs.answer(run_id, {"step": "spec-gate", "answer": "approve", **_saw(run_id)})
+    assert runs.get(run_id)["state"] == "waiting_gate" and published == []
+
+
 def test_a_spec_too_large_to_review_can_be_rejected_but_not_approved(
     published: list[str],
 ) -> None:
@@ -374,3 +393,305 @@ def test_a_review_that_sends_the_work_back_runs_again_on_the_new_build(
     assert run["state"] == "succeeded"
     assert _Steps.calls.count("build") == 2 and _Steps.calls.count("qa") == 2
     assert published == [run["id"]]
+
+
+class _GitHub:
+    """CI results to hand out in order, the pull request's head, and merges."""
+
+    def __init__(self) -> None:
+        self.ci: list[tuple[str, str]] = [("pass", "")]
+        self.pushed = 0
+        self.merged: list[str] = []
+        self.moved_to: str | None = None
+        self.all_success = True
+
+
+@pytest.fixture
+def merging(published: list[str], monkeypatch: pytest.MonkeyPatch) -> _GitHub:
+    from duckterm import github_projects
+    from duckterm.review import approvals
+
+    gh = _GitHub()
+
+    def publish(root: Path, meta: dict[str, Any], *_: Any) -> None:
+        published.append(meta["id"])
+        runs._update(root, pushed=True, pr={"number": 5, "url": "u", "base": "main"})
+
+    def head(root: Path) -> str:
+        return runs._git_out(root / "repo", "rev-parse", "HEAD")
+
+    monkeypatch.setattr(runs, "_publish", publish)
+    monkeypatch.setattr(github_projects, "local_token", lambda: ("gh-token", {}))
+    monkeypatch.setattr(delivery, "wait_ci", lambda repo, sha, token: gh.ci.pop(0))
+    monkeypatch.setattr(github_push, "push", lambda *a: setattr(gh, "pushed", gh.pushed + 1))
+    monkeypatch.setattr(
+        github_push,
+        "pull_head",
+        lambda repo, n, token: gh.moved_to or head(runs.runs_root() / published[0]),
+    )
+    monkeypatch.setattr(
+        github_push, "merge", lambda repo, n, sha, title, token: gh.merged.append(sha) or "m1"
+    )
+    monkeypatch.setattr(github_push, "all_success", lambda repo, sha, token: gh.all_success)
+    monkeypatch.setattr(approvals, "key_status", lambda: {"enrolled": True})
+    monkeypatch.setattr(approvals, "verify", lambda payload, sig: sig == "touch-id")
+    _Steps.classification = ROUTINE
+    return gh
+
+
+def _autopilot(**over: Any) -> dict[str, Any]:
+    entry = store.create(
+        {
+            "flow": "autopilot/issue-to-merge",
+            "repo": "o/r",
+            "triggers": {"github-issue": {"labels": ["autopilot"]}},
+            "test_command": "true",  # the tests step runs it for real
+            **over,
+        }
+    )
+    return entry
+
+
+def _approve(run_id: str, signature: str = "touch-id") -> None:
+    payload = runs.merge_challenge(run_id)["payload"]
+    runs.merge_approve(run_id, {"payload": payload, "signature": signature})
+
+
+def test_a_routine_fix_waits_for_ci_then_asks_before_merging_in_shadow_mode(
+    merging: _GitHub,
+) -> None:
+    entry = _autopilot()
+    run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
+    assert run["state"] == "waiting_gate"
+    gate = run["gate"]
+    assert (gate["step"], gate["shadow"], gate["shadow_run"], gate["why"]) == (
+        "merge-gate",
+        True,
+        1,
+        "",
+    )
+    assert gate["head"] == run["ci_head"]
+    assert merging.merged == []
+
+
+def test_approving_with_touch_id_merges_at_the_approved_head_and_counts_it(
+    merging: _GitHub,
+) -> None:
+    entry = _autopilot()
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    with pytest.raises(ValueError, match="Touch ID"):
+        runs.answer(run_id, {"step": "merge-gate", "answer": "approve"})
+    with pytest.raises(ValueError, match="signature"):
+        _approve(run_id, signature="forged")
+    _approve(run_id)
+    run = runs.get(run_id)
+    assert run["state"] == "merged"
+    assert merging.merged == [run["ci_head"]]
+    assert run["answers"][-1]["touch_id"] is True
+    assert store.get(entry["id"])["shadow_done"] == 1
+
+
+def test_a_push_after_approval_stops_the_merge_and_starts_the_count_over(
+    merging: _GitHub,
+) -> None:
+    entry = _autopilot()
+    store.set_shadow(entry["id"], 4)
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    merging.moved_to = "f" * 40
+    _approve(run_id)
+    run = runs.get(run_id)
+    assert run["state"] == "failed" and "moved" in run["error"]
+    assert merging.merged == []
+    assert store.get(entry["id"])["shadow_done"] == 0
+
+
+def test_approving_a_run_started_before_a_repo_change_does_not_count_for_the_new_repo(
+    merging: _GitHub,
+) -> None:
+    entry = _autopilot()
+    store.set_shadow(entry["id"], 2)
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    store.update(entry["id"], {"repo": "o/other"})
+    assert store.get(entry["id"])["shadow_done"] == 0
+    _approve(run_id)
+    assert runs.get(run_id)["state"] == "merged"
+    assert store.get(entry["id"])["shadow_done"] == 0
+
+
+def test_rejecting_a_merge_ends_the_run_with_the_pull_request_open(merging: _GitHub) -> None:
+    entry = _autopilot()
+    store.set_shadow(entry["id"], 3)
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    runs.answer(run_id, {"step": "merge-gate", "answer": "reject"})
+    run = runs.get(run_id)
+    assert (run["state"], run["outcome"]) == (
+        "ended",
+        "Merge rejected; the pull request stays open",
+    )
+    assert store.get(entry["id"])["shadow_done"] == 0 and merging.merged == []
+
+
+def test_a_failed_ci_is_fixed_in_a_sandbox_pushed_and_checked_again(merging: _GitHub) -> None:
+    merging.ci = [("fail", "## tests: failure\ntest_row.py:3 assert"), ("pass", "")]
+    entry = _autopilot()
+    run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
+    assert run["state"] == "waiting_gate" and run["ci_fixes"] == 1
+    assert merging.pushed == 1
+    assert "fix-ci" in _Steps.calls
+    assert any("test_row.py:3" in p for p in _Steps.prompts if "fix-ci" in p)
+    assert [a["step"] for a in runs.detail(run["id"])["attempts"]][-2:] == ["fix-ci", "tests"]
+
+
+def test_the_flows_own_receipt_comes_first_even_when_a_fix_sorts_before_it(
+    tmp_path: Path,
+) -> None:
+    # runner ids end in a random suffix; both started in the same second
+    root = tmp_path / "run"
+    for run_id, step in (
+        ("r-20260101-000000-aaaa", "fix-ci"),
+        ("r-20260101-000000-ffff", "triage"),
+    ):
+        folder = root / "repo" / runner.RUNS / run_id
+        folder.mkdir(parents=True)
+        (folder / "run.json").write_text(
+            json.dumps({"run_id": run_id, "started_at": 5, "attempts": [{"step": step}]})
+        )
+    (root / "autopilot.json").write_text(json.dumps({"runner_run": "r-20260101-000000-ffff"}))
+    receipt = runs._receipt(root) or {}
+    assert [a["step"] for a in receipt["attempts"]] == ["triage", "fix-ci"]
+
+
+def test_ci_that_keeps_failing_ends_the_run_after_three_fixes(merging: _GitHub) -> None:
+    merging.ci = [("fail", "boom")] * 4
+    entry = _autopilot()
+    run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
+    assert run["state"] == "failed" and "after 3 fixes" in run["error"]
+    assert merging.merged == []
+
+
+def test_a_fix_a_path_rule_names_asks_even_with_auto_merge_on(merging: _GitHub) -> None:
+    entry = _autopilot(rules={"security": ["fix.txt"]})
+    store.set_shadow(entry["id"], 10, mode="on")
+    run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
+    assert run["state"] == "waiting_gate"
+    assert run["gate"]["why"] == "path rule (security): fix.txt"
+
+
+def test_a_run_for_a_repository_the_autopilot_no_longer_watches_asks_before_merging(
+    merging: _GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # auto-merge and path rules were set for the autopilot's repository now
+    entry = _autopilot()
+    store.set_shadow(entry["id"], 10, mode="on")
+
+    def repointed_while_ci_runs(*_: Any, **__: Any) -> tuple[str, str]:
+        # written past store.update, which would also reset auto-merge
+        entries = store.load()
+        entries[0]["repo"] = "o/other"
+        store._save(entries)
+        return "pass", ""
+
+    monkeypatch.setattr(delivery, "wait_ci", repointed_while_ci_runs)
+    run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
+    assert run["state"] == "waiting_gate" and merging.merged == []
+
+
+def _turn_on(entry: dict[str, Any], signature: str = "touch-id") -> dict[str, Any]:
+    payload = runs.auto_merge_challenge(entry["id"])["payload"]
+    return runs.auto_merge_approve(entry["id"], {"payload": payload, "signature": signature})
+
+
+def test_auto_merge_turns_on_only_with_touch_id_after_10_approved_merges(
+    merging: _GitHub,
+) -> None:
+    entry = _autopilot()
+    store.set_shadow(entry["id"], 10)
+    # the install token alone, which any local session holds, cannot
+    with pytest.raises(ValueError, match="Touch ID"):
+        store.update(entry["id"], {"auto_merge": "on"})
+    with pytest.raises(ValueError, match="signature"):
+        _turn_on(entry, signature="forged")
+    # signed for the setup as it was, then the path rules were loosened
+    store.update(entry["id"], {"rules": {"security": ["src/auth/*"]}})
+    store.set_shadow(entry["id"], 10)
+    payload = runs.auto_merge_challenge(entry["id"])["payload"]
+    store.update(entry["id"], {"rules": {"security": []}})
+    store.set_shadow(entry["id"], 10)
+    with pytest.raises(ValueError, match="another setup"):
+        runs.auto_merge_approve(entry["id"], {"payload": payload, "signature": "touch-id"})
+    assert _turn_on(entry)["auto_merge"] == "on"
+    run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
+    assert run["state"] == "merged" and merging.merged == [run["ci_head"]]
+
+
+def test_auto_merge_waits_for_10_approved_merges(merging: _GitHub) -> None:
+    entry = _autopilot()
+    store.set_shadow(entry["id"], 9)
+    with pytest.raises(ValueError, match="after 10"):
+        runs.auto_merge_challenge(entry["id"])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"repo": "o/other"}, {"issue_repo": "o/reports"}, {"rules": {"security": []}}],
+)
+def test_another_repository_or_looser_rules_put_auto_merge_back_to_shadow(
+    merging: _GitHub, change: dict[str, Any]
+) -> None:
+    entry = _autopilot(rules={"security": ["src/auth/*"]})
+    store.set_shadow(entry["id"], 10, mode="on")
+    updated = store.update(entry["id"], change)
+    assert (updated["auto_merge"], updated["shadow_done"]) == ("shadow", 0)
+    # renaming touches neither
+    store.set_shadow(entry["id"], 10, mode="on")
+    assert store.update(entry["id"], {"name": "x"})["auto_merge"] == "on"
+
+
+def test_rejecting_a_merge_puts_auto_merge_back_to_shadow(merging: _GitHub) -> None:
+    entry = _autopilot(rules={"security": ["fix.txt"]})  # gated despite "on"
+    store.set_shadow(entry["id"], 10, mode="on")
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    runs.answer(run_id, {"step": "merge-gate", "answer": "reject"})
+    assert {k: store.get(entry["id"])[k] for k in ("auto_merge", "shadow_done")} == {
+        "auto_merge": "shadow",
+        "shadow_done": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("setup", "why"),
+    [
+        ({"ci": [("fail", "boom"), ("pass", "")]}, "a CI fix changed the code after the review"),
+        ({"ci": [("none", "")]}, "CI did not run"),
+        ({"all_success": False}, "not every CI check succeeded"),
+    ],
+)
+def test_with_auto_merge_on_ci_that_is_not_plainly_green_still_asks(
+    merging: _GitHub, setup: dict[str, Any], why: str
+) -> None:
+    for k, v in setup.items():
+        setattr(merging, k, v)
+    entry = _autopilot()
+    store.set_shadow(entry["id"], 10, mode="on")
+    run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
+    assert run["state"] == "waiting_gate" and merging.merged == []
+    assert why in run["gate"]["why"]
+
+
+def test_a_merge_approval_is_bound_to_its_pull_request_and_used_once(
+    merging: _GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from duckterm.review import approvals
+
+    entry = _autopilot()
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    payload = runs.merge_challenge(run_id)["payload"]
+    forged = payload.replace("pr=5", "pr=6")
+    monkeypatch.setattr(approvals, "take_challenge", lambda p: approvals.parse_payload(p))
+    with pytest.raises(ValueError, match="different merge"):
+        runs.merge_approve(run_id, {"payload": forged, "signature": "touch-id"})
+    runs.merge_approve(run_id, {"payload": payload, "signature": "touch-id"})
+    run = runs.get(run_id)
+    assert run["state"] == "merged" and "merge_gate" not in run
+    with pytest.raises(ValueError, match="not waiting"):
+        runs.merge_approve(run_id, {"payload": payload, "signature": "touch-id"})

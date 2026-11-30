@@ -8,6 +8,7 @@ import shlex
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,11 @@ from duckterm.helpers import instance
 
 _LOCK = threading.Lock()
 MAX_LABELS = 20
+# How merges are approved: "off" asks every time, "shadow" asks every time
+# but counts merges the policy would have made alone, "on" merges those alone.
+AUTO_MERGE = ("off", "shadow", "on")
+SHADOW_RUNS = 10
+RULE_FIELDS = ("security", "data", "ai")
 
 
 def root() -> Path:
@@ -84,6 +90,40 @@ def delete(autopilot_id: str) -> None:
         _save(kept)
 
 
+def set_shadow(autopilot_id: str, done: int, mode: str | None = None) -> None:
+    """Record how many shadow merges in a row the owner approved unchanged,
+    and the auto-merge mode when given. Both are the server's to set: "on"
+    only after a Touch ID approval (runs.auto_merge_approve)."""
+    with _LOCK:
+        entries = load()
+        for entry in entries:
+            if entry["id"] == autopilot_id:
+                entry["shadow_done"] = done
+                if mode is not None:
+                    entry["auto_merge"] = mode
+                _save(entries)
+                return
+
+
+def turn_on_auto_merge(
+    autopilot_id: str, refuse: Callable[[dict[str, Any]], str | None]
+) -> dict[str, Any]:
+    """Set auto-merge "on" if `refuse` finds nothing wrong with the entry as
+    stored, checked under the same lock as the write, so an edit saved
+    between an approval's check and this write cannot be turned on unseen."""
+    with _LOCK:
+        entries = load()
+        entry = next((e for e in entries if e["id"] == autopilot_id), None)
+        if entry is None:
+            raise KeyError(autopilot_id)
+        problem = refuse(entry)
+        if problem:
+            raise ValueError(problem)
+        entry["auto_merge"] = "on"
+        _save(entries)
+        return entry
+
+
 def issue_repo(entry: dict[str, Any]) -> str:
     """Where the autopilot watches issues; records saved before issue_repo
     existed watch their code repository."""
@@ -128,6 +168,27 @@ def validated(body: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("The test command has an unclosed quote") from None
     if len(test_command) > 300:
         raise ValueError("The test command is too long")
+    mode = str(body.get("auto_merge") or base.get("auto_merge") or "shadow")
+    if mode not in AUTO_MERGE:
+        raise ValueError("Choose how merges are approved")
+    if mode == "on" and base.get("auto_merge") != "on":
+        raise ValueError("Turning on auto-merge needs Touch ID in the DuckTerm app")
+    shadow_done = int(base.get("shadow_done") or 0)
+    raw_rules = body.get("rules")
+    raw_rules = raw_rules if isinstance(raw_rules, dict) else {}
+    rules = {
+        field: [str(p).strip() for p in raw_rules.get(field) or [] if str(p).strip()][:50]
+        for field in RULE_FIELDS
+    }
+    # What earned auto-merge was this repository under these rules: another
+    # one, or looser rules, start the count over (owner, 2026-11-28).
+    if "repo" in base and (repo, issue_repo, rules) != (
+        base["repo"],
+        str(base.get("issue_repo") or base["repo"]),
+        base.get("rules") or {f: [] for f in RULE_FIELDS},
+    ):
+        shadow_done = 0
+        mode = "shadow" if mode == "on" else mode
     raw_approvals = body.get("approvals")
     approvals = raw_approvals if isinstance(raw_approvals, dict) else {}
     return {
@@ -145,6 +206,10 @@ def validated(body: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
             "keep_merge_approval": bool(approvals.get("keep_merge_approval")),
         },
         "test_command": test_command,
+        "auto_merge": mode,
+        # counted by the server as shadow merges are approved, never from a request
+        "shadow_done": shadow_done,
+        "rules": rules,
         "budget_m": max(1, min(50, int(body.get("budget_m") or 5))),
         "max_runs": max(1, min(4, int(body.get("max_runs") or 2))),
     }
