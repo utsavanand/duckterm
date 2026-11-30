@@ -261,8 +261,10 @@ def notify(
             call("POST", url, {"phones": phones, "kind": kind, "messages": messages}, headers)
             return
         except AccountError as exc:
-            # A service from before sealed pushes refuses the extra field; the
-            # fixed words still reach the phone.
-            if "invalid_request" not in str(exc):
+            # Only a service from before sealed pushes answers a well-formed request
+            # with invalid_request (it refuses the extra field); the fixed words still
+            # reach the phone. A current one rejects a bad message as invalid_messages,
+            # which is a bug to see, not a reason to drop to the fixed words.
+            if "(invalid_request)" not in str(exc):
                 raise
     call("POST", url, {"phones": phones, "kind": kind}, headers)

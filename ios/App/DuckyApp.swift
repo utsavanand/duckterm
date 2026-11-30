@@ -140,11 +140,13 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         Task { @MainActor in Self.onToken?(token) }
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let info = response.notification.request.content.userInfo
-        guard let session = info["session"] as? String else { return }
+        // Only what the Mac sealed decides the agent; without it the tap just opened Ducky.
+        guard let push = PushContent.trusted(response.notification.request.content.userInfo,
+                                             key: PushKeyStore().load(), now: response.notification.date) else { return }
+        let session = push.session
         if let reply = response as? UNTextInputNotificationResponse {
-            let name = info["name"] as? String ?? "the agent"
-            await Self.send(reply.userText, to: session, name: name)
+            guard push.reply else { return }
+            await Self.send(reply.userText, to: session, name: push.name)
             return
         }
         await MainActor.run {
@@ -170,7 +172,6 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
             failed.title = "Couldn't send to \(name)"
             failed.body = text
             failed.threadIdentifier = session
-            failed.userInfo = ["session": session, "name": name]
             try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: failed, trigger: nil))
         }
     }

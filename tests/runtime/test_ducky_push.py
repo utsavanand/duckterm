@@ -11,12 +11,14 @@ from duckterm.editions import LITE
 from duckterm.mobile import account, sealed
 from duckterm.mobile.bridge import Bridge
 from duckterm.mobile.grants import Grants
-from duckterm.mobile.push import QUIET_SECONDS, Notifier
+from duckterm.mobile.push import PLAINTEXT_BYTES, QUIET_SECONDS, Notifier
 from duckterm.persistence.history import HistoryStore
 from duckterm.server import Server
 
 ALLOWED, WAITING = "a" * 32, "b" * 32
 PUSH_KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+# 2026-11-29 20:00 UTC, the Mac's clock sealed into each push.
+WALL = 1795982400.0
 
 
 @pytest.fixture
@@ -74,7 +76,7 @@ def run_notifier(server, directory, published, now):
             raise account.AccountError("Can't reach the sign-in service")
 
     server.sealed_messages = []
-    notifier = Notifier(server, directory, send=send, clock=lambda: now[0])
+    notifier = Notifier(server, directory, send=send, clock=lambda: now[0], wall=lambda: WALL)
 
     async def run():
         task = asyncio.create_task(notifier.run())
@@ -158,6 +160,7 @@ def test_the_push_names_the_agent_and_why_sealed_for_the_phone_alone(app):
         "name": "main-qa-2",
         "reason": "Asked: Start the Kaho run now?",
         "reply": True,
+        "at": int(WALL),
     }
     assert approval[0]["reason"] == "Wants to run: git push origin main\nApprove on your Mac"
     assert approval[0]["reply"] is False
@@ -166,7 +169,7 @@ def test_the_push_names_the_agent_and_why_sealed_for_the_phone_alone(app):
     assert (
         asked[1]["thread"]
         == finished[1]["thread"]
-        == sealed.thread(sealed.decode_key(PUSH_KEY), "agent")
+        == sealed.thread(sealed.decode_key(PUSH_KEY), "agent", "2026-11-29")
     )
     assert "Kaho" not in asked[1]["sealed"] and set(server.sealed_messages[0]) == {ALLOWED}
 
@@ -184,6 +187,23 @@ def test_a_phone_without_reading_or_sending_access_gets_less(app):
     )
     content, _ = opened(server.sealed_messages[0])
     assert content["reason"] == "Needs you" and content["reply"] is False
+
+
+def test_a_long_question_and_name_fit_the_sealed_limit_in_bytes(app):
+    server, directory = app
+    give_key(server, directory)
+    server.history.set_meta("agent", name="エージェント" * 40)
+    server.relay.add({"session_key": "agent", "kind": "question", "question": "確認" * 400})
+    run_notifier(
+        server, directory, [({"event_type": events.NOTIFICATION, "session_key": "agent"}, 0)], [1.0]
+    )
+    plaintext = sealed.unseal(
+        sealed.decode_key(PUSH_KEY), server.sealed_messages[0][ALLOWED]["sealed"]
+    )
+    content = json.loads(plaintext)
+    assert len(plaintext) <= PLAINTEXT_BYTES and b"\\u" not in plaintext
+    assert content["reason"].startswith("Asked: 確認") and content["reason"].endswith("…")
+    assert len(content["name"]) == 80
 
 
 def test_idle_notices_stay_quiet_and_each_agent_that_needs_you_pushes(app):
@@ -242,3 +262,40 @@ def test_only_an_allowed_account_phone_can_hand_over_a_valid_push_key(app):
     grants.revoke(identifier)
     assert Grants(directory).push_targets() == []
     assert PUSH_KEY not in (directory / "ducky-grants.json").read_text()
+
+
+@pytest.mark.parametrize(
+    ("refusal", "retried"),
+    [
+        # A service from before sealed pushes refuses the extra field: the fixed words still go.
+        ("invalid_request", True),
+        # A current service refusing a bad message must not quietly drop to the fixed words.
+        ("invalid_messages", False),
+    ],
+)
+def test_only_a_service_that_predates_sealed_pushes_gets_the_fixed_words(
+    tmp_path, refusal, retried
+):
+    from duckterm.helpers.private_files import private_write
+
+    private_write(
+        tmp_path / account.ACCOUNT_FILE,
+        json.dumps({"session_token": "s", "cloud_url": "https://relay.example"}),
+    )
+    bodies = []
+
+    def call(_method, _url, body, _headers):
+        bodies.append(body)
+        if "messages" in body:
+            raise account.AccountError(f"Sign-in service refused the request ({refusal})")
+        return {"sent": 1}
+
+    message = {"sealed": "x" * 66, "thread": "0" * 16}
+    if retried:
+        account.notify(tmp_path, [ALLOWED], "attention", {ALLOWED: message}, call=call)
+    else:
+        with pytest.raises(account.AccountError):
+            account.notify(tmp_path, [ALLOWED], "attention", {ALLOWED: message}, call=call)
+    assert [set(body) for body in bodies] == [{"phones", "kind", "messages"}] + (
+        [{"phones", "kind"}] if retried else []
+    )

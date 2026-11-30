@@ -21,7 +21,10 @@ VECTOR = (
 def test_known_answer_matches_the_phone():
     assert sealed.seal(KEY, PLAINTEXT, nonce=NONCE) == VECTOR
     assert sealed.unseal(KEY, VECTOR) == PLAINTEXT
-    assert sealed.thread(KEY, "5bf30df4142c40f1b72873a988c28260") == "3df1fe6157397275"
+    agent = "5bf30df4142c40f1b72873a988c28260"
+    # The per-agent tag changes each UTC day, so the relay can't link a day to the next.
+    assert sealed.thread(KEY, agent, "2026-11-29") == "895259a0fd55507a"
+    assert sealed.thread(KEY, agent, "2026-11-30") == "e422ba83c3435710"
 
 
 def test_the_message_hides_its_text_and_changes_every_time():

@@ -1,3 +1,15 @@
+## 2026-11-29 — The sealed push trusted the unsealed fields beside it
+
+Ducky's smart notifications sealed which agent and why so the relay couldn't
+read them, but the tap and Reply handlers read the agent from plain
+userInfo fields the extension copied out, and from the APNs category. A
+hostile relay could skip mutable-content, add its own "session" and the
+Reply category, and aim the owner's typed reply at an agent of its choice.
+Release-dev's security review caught it. Now the sealed message stays in the
+notification and is opened again for every tap and reply; nothing unsealed
+names an agent, and a push sealed over ten minutes earlier gets no actions.
+Lesson: when part of a message is authenticated, act only on that part, and
+check every consumer, not just the one that decrypts.
 ## 2026-11-29 — Ducky's Home fixture hid two layout bugs until screenshotted
 
 Building the Mono lab Home for Ducky, the first simulator screenshot showed the
