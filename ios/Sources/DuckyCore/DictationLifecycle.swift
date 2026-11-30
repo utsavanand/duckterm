@@ -83,9 +83,9 @@ public final class DictationLifecycle: ObservableObject {
         audio.recognize { [weak self] text, phraseEnded, final in
             guard let self, mine == self.attempt else { return }
             if let text {
-                // Not every iOS version marks the end of a phrase; a result that no longer
-                // starts with the phrase's first words is a new one.
-                if Self.startsNewPhrase(text, after: phrase) { said += phrase + " " }
+                // The recognizer marks a phrase's end (phraseEnded). If a mark is ever missed,
+                // a result sharing no words with a longer phrase is a restart, not a revision.
+                if Self.restarted(text, after: phrase) { said += phrase + " " }
                 phrase = text
                 update(prefix + said + phrase)
             }
@@ -94,10 +94,16 @@ public final class DictationLifecycle: ObservableObject {
         }
     }
 
-    /// Revisions rewrite the last few words, so only a phrase of three or more words whose
-    /// opening two words changed counts as a new phrase.
-    static func startsNewPhrase(_ text: String, after phrase: String) -> Bool {
-        let before = phrase.lowercased().split(separator: " "), now = text.lowercased().split(separator: " ")
-        return before.count >= 3 && Array(before.prefix(2)) != Array(now.prefix(2))
+    /// Revisions rewrite words in place ("recognize" becomes "Recognise"), so they keep
+    /// the phrase's length and most of its words. Only a shorter result with none of the
+    /// phrase's words is a new phrase. Before, a changed opening word counted as a new
+    /// phrase and a correction kept both versions.
+    static func restarted(_ text: String, after phrase: String) -> Bool {
+        let before = words(phrase), now = words(text)
+        return before.count >= 3 && now.count < before.count && before.isDisjoint(with: now)
+    }
+
+    private static func words(_ text: String) -> Set<String> {
+        Set(text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
     }
 }

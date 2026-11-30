@@ -84,6 +84,10 @@ public final class SessionModel: ObservableObject {
     }
     private var pendingMessages: [String: OutgoingMessage] = [:]
     private var sentTexts: [String: String] = [:]
+    // Transcript user messages already on screen when each request was sent. Only a message
+    // that wasn't there yet can be that request's copy; an old undated one with the same
+    // words once hid a new send.
+    private var shownAtSend: [String: Set<String>] = [:]
     private var conversationPoller: Task<Void, Never>?
     private var conversationReadID: UUID?
     private var conversationInflight: Task<Void, Never>?
@@ -255,7 +259,7 @@ public final class SessionModel: ObservableObject {
                 permissionGeneration += 1
                 invalidateConversationRead()
                 conversation = nil; conversationAt = nil; conversationError = nil
-                drafts = [:]; sends = [:]; pendingMessages = [:]; sentTexts = [:]
+                drafts = [:]; sends = [:]; pendingMessages = [:]; sentTexts = [:]; shownAtSend = [:]
                 deniedConversationDisplays = []
                 receiptConfirmations = [:]; staleReceipts = []; receiptError = nil
             }
@@ -399,7 +403,8 @@ public final class SessionModel: ObservableObject {
             receipts.append(receipt)
         }
         var seen: Set<String> = []
-        let unshown = Self.unshownDelivered(receipts, messages: conversation?.messages ?? [], text: messageText(for:))
+        let unshown = Self.unshownDelivered(receipts, messages: conversation?.messages ?? [], text: messageText(for:),
+                                             shownAtSend: { self.shownAtSend[$0.requestID] })
         return receipts.filter { receipt in
             guard seen.insert(receipt.id).inserted else { return false }
             return receipt.status != "delivered" || unshown.contains(receipt.id)
@@ -408,16 +413,22 @@ public final class SessionModel: ObservableObject {
     /// Delivered receipts whose message the agent's transcript doesn't show yet. Once it
     /// does, the transcript's copy is the one on screen; showing both printed every sent
     /// message twice. Each transcript message stands for one receipt, so the same words
-    /// sent twice stay two messages.
+    /// sent twice stay two messages. A message claims a receipt only on positive evidence
+    /// that it arrived after the send: it was missing from the transcript the phone had at
+    /// send time, or it is dated at or after the send. A missing date is never evidence.
     static func unshownDelivered(_ receipts: [MessageReceipt], messages: [ConversationMessage],
-                                 text: (MessageReceipt) -> String?) -> Set<String> {
+                                 text: (MessageReceipt) -> String?,
+                                 shownAtSend: (MessageReceipt) -> Set<String>?) -> Set<String> {
         var unclaimed = messages.filter { $0.role == "user" }
         var unshown: Set<String> = []
         for receipt in receipts.sorted(by: { $0.createdAt < $1.createdAt }) where receipt.status == "delivered" {
             guard let body = text(receipt).map(OutgoingMessage.normalize), !body.isEmpty else { continue }
-            // A transcript message from before the send is an earlier message with the same words.
-            if let match = unclaimed.firstIndex(where: {
-                OutgoingMessage.normalize($0.text) == body && ($0.at ?? .max) >= receipt.createdAt
+            let shown = shownAtSend(receipt)
+            if let match = unclaimed.firstIndex(where: { message in
+                guard OutgoingMessage.normalize(message.text) == body else { return false }
+                if let shown, shown.contains(message.id) { return false }
+                if let at = message.at { return at >= receipt.createdAt }
+                return shown != nil
             }) {
                 unclaimed.remove(at: match)
             } else {
@@ -564,6 +575,9 @@ public final class SessionModel: ObservableObject {
         let message = OutgoingMessage(sessionID: id, sendContext: context, text: draft)
         let mine = generation, permission = permissionGeneration
         pendingMessages[id] = message; sentTexts[message.requestID] = message.text; sends[id] = .sending
+        if let conversation, conversation.sessionID == id {
+            shownAtSend[message.requestID] = Set(conversation.messages.filter { $0.role == "user" }.map(\.id))
+        }
         do {
             let receipt = try await transport.send(message)
             try receipt.validate(sessionID: id, requestID: message.requestID)
@@ -629,7 +643,7 @@ public final class SessionModel: ObservableObject {
         selectedSessionID = nil; conversation = nil; conversationAt = nil; conversationFresh = false; conversationError = nil
         receiptConfirmations = [:]; staleReceipts = []; receiptError = nil; sendRefreshRequired = false
         deniedConversationDisplays = []
-        drafts = [:]; sends = [:]; pendingMessages = [:]; sentTexts = [:]
+        drafts = [:]; sends = [:]; pendingMessages = [:]; sentTexts = [:]; shownAtSend = [:]
     }
 
     /// Removes this phone's credential and drops everything from that Mac. The

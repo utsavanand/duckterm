@@ -189,6 +189,29 @@ final class ConnectionStatusTests: XCTestCase {
         XCTAssertFalse(model.conversationIsLoading)
     }
 
+    func testQAOldUndatedTranscriptDoesNotHideANewSend() async {
+        let (model, client, _) = await setup(); defer { model.forget() }
+        client.sent = [ConversationMessage(id: "known-before-send", role: "user", text: "Ship it", at: nil)]
+        await model.refreshConversation()
+        model.setDraft("Ship it"); await model.sendMessage()
+        XCTAssertEqual(client.posts.count, 1)
+        let delivered = client.makeReceipt(client.posts[0], status: "delivered", updated: 1_010_000)
+        client.receipts = [delivered]; await model.refreshConversation()
+        XCTAssertEqual(model.conversationReceipts, [delivered], "An already visible old message cannot represent this new send")
+    }
+
+    func testAnUndatedMessageThatArrivesAfterTheSendRetiresThePhoneCopy() async {
+        let (model, client, _) = await setup(); defer { model.forget() }
+        client.sent = [ConversationMessage(id: "known-before-send", role: "user", text: "Ship it", at: nil)]
+        await model.refreshConversation()
+        model.setDraft("Ship it"); await model.sendMessage()
+        let delivered = client.makeReceipt(client.posts[0], status: "delivered", updated: 1_010_000)
+        client.receipts = [delivered]
+        client.sent.append(ConversationMessage(id: "after-send", role: "user", text: "Ship it", at: nil))
+        await model.refreshConversation()
+        XCTAssertEqual(model.conversationReceipts, [], "The new transcript message is this send's copy")
+    }
+
     func testADeliveredMessageShowsOnceWhenTheTranscriptHasIt() async {
         // Before, a delivered message showed twice: the agent's transcript and the phone's own copy.
         let (model, client, _) = await setup(); defer { model.forget() }

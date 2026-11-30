@@ -1,3 +1,15 @@
+## 2026-11-29 — Both #600 fixes guessed where they needed evidence
+
+QA broke both halves of the double-message and dictation fix. The duplicate
+check read a transcript message with no timestamp as "after the send", so an
+old identical message hid a new one. The dictation fallback read a changed
+opening word as a new phrase, so "recognize" corrected to "Recognise" kept
+both. Now a transcript message only stands for a send if it was not on the
+phone's screen when the message went (or is dated after it), and a phrase
+only restarts on the recognizer's mark or a shorter result sharing no words.
+Lesson: a missing value is not evidence either way; make the rule require a
+positive signal and test the case where the signal is absent.
+
 ## 2026-11-29 — Ducky printed sent messages twice and dictation lost words after a pause
 
 The owner's first remote use found both. A delivered message showed twice because the

@@ -155,12 +155,23 @@ final class DictationLifecycleTests: XCTestCase {
         audio.result?("then ship", false, false)
         XCTAssertEqual(draft, "Note: Fix the build then ship", "A marked phrase end keeps the phrase")
 
-        // Without the mark, a result that no longer starts with the phrase is a new phrase.
+        // Without the mark, a shorter result sharing no words with the phrase is a new phrase.
         audio.result?("then ship it today", false, false)
         audio.result?("thanks", false, false)
         XCTAssertEqual(draft, "Note: Fix the build then ship it today thanks")
         audio.result?("thanks a lot", false, true)
         XCTAssertEqual(draft, "Note: Fix the build then ship it today thanks a lot")
         XCTAssertFalse(dictation.listening)
+    }
+
+    func testQAOpeningWordCorrectionReplacesPartialResult() async {
+        let audio = FakeAudio()
+        var draft = "Note:"
+        let dictation = DictationLifecycle(audio: audio, available: true)
+        dictation.toggle(draft: draft, update: { draft = $0 }); await settle()
+        audio.grant(); await settle()
+        audio.result?("recognize the speech", false, false)
+        audio.result?("Recognise the speech", false, true)
+        XCTAssertEqual(draft, "Note: Recognise the speech", "A revised partial result is not a separate phrase")
     }
 }
