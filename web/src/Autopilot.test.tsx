@@ -31,7 +31,7 @@ beforeEach(() => {
   sent.length = 0;
   overview = {
     flows: [{ id: "autopilot/issue-to-merge", kit: "autopilot", name: "issue-to-merge", description: "Specs and builds a fix.",
-      triggers: ["github-issue", "jira-issue", "slack-message"], gated: false }],
+      triggers: ["github-issue", "jira-issue", "slack-message"], gated: true }],
     triggers: {
       "github-issue": { needs: "github", available: true }, "github-pr": { needs: "github", available: false },
       "github-ci": { needs: "github", available: false }, "jira-issue": { needs: "jira", available: false },
@@ -54,7 +54,13 @@ beforeEach(() => {
       : path === "/api/autopilot/repositories" ? ["o/duckterm", "o/uv-suite"]
       : path === "/folders" ? { folders: ["Team", "Docs"] }
       : method === "POST" && path === "/api/autopilot/autopilots" ? { id: "ap-2" }
-      : path.startsWith("/api/autopilot/runs/") ? detail(path.split("/").pop()!)
+      : path.endsWith("/merge/challenge") ? { payload: "duckterm-approve v1\nhead=abc" }
+      : path.endsWith("/transcript") ? { kept: true, events: [
+        { kind: "tool", name: "Bash", text: "pytest -q tests/test_row.py", error: false },
+        { kind: "result", name: "", text: "1 failed", error: true },
+        { kind: "message", name: "", text: "<img src=x onerror=alert(1)> Fixed it.", error: false }] }
+      : path.endsWith("/auto-merge/challenge") ? { payload: "duckterm-approve v1\npr=auto-merge" }
+      : path.startsWith("/api/autopilot/runs/") && method === "GET" ? detail(path.split("/").pop()!)
       : path.endsWith("/backlog") ? { issues: [7, 8] }
       : {};
     return new Response(JSON.stringify(body), { status: 200 });
@@ -86,6 +92,7 @@ it("sets up a listed flow with only the triggers that exist, and labels as a lis
     flow: "autopilot/issue-to-merge", name: "uv-suite issue to merge", workspace: "Team", repo: "o/uv-suite", issue_repo: "",
     triggers: { "github-issue": { labels: ["autopilot", "bug"] } },
     approvals: { spec_on_visible: false, keep_merge_approval: false }, budget_m: 5, max_runs: 2, test_command: "",
+    auto_merge: "shadow", rules: { security: [], data: [], ai: [] },
   });
 });
 
@@ -171,7 +178,7 @@ it("a run row opens the run: each step with its time and output, the error and t
 it("a run's spec and changes tabs show the spec it wrote and its diff", async () => {
   await mount();
   await openRow("Badge colour");
-  expect(screen.getByRole("link", { name: "Draft pull request #450" })).toHaveAttribute("href", "https://github.com/o/duckterm/pull/450");
+  expect(screen.getByRole("link", { name: "Pull request #450" })).toHaveAttribute("href", "https://github.com/o/duckterm/pull/450");
   expect(screen.getByText(/on GitHub/)).toBeInTheDocument();
   await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Spec" })); });
   expect(screen.getByRole("heading", { name: "Problem" })).toBeInTheDocument();
@@ -257,7 +264,7 @@ it("a run's steps name what ran each one: Claude Code, Codex, a script or you", 
   const at = { status: "completed", exit: 0, choice: null, reason: "", started_at: 1, finished_at: 2 };
   const attempts = [
     { ...at, step: "spec", attempt: 1, kind: "run", harness: "claude-code", reason: "Raised `CLOSE_TIMEOUT` in **audio_capture.py**." },
-    { ...at, step: "tests", attempt: 1, kind: "exec", harness: null },
+    { ...at, step: "tests", attempt: 1, kind: "exec", harness: null, choice: "skipped", reason: "no test command set" },
     { ...at, step: "qa", attempt: 1, kind: "decide", harness: "codex" },
     { ...at, step: "spec-gate", attempt: 1, kind: "gate", harness: null },
     { ...at, step: "checks", attempt: 1, kind: "parallel", harness: null },
@@ -269,6 +276,88 @@ it("a run's steps name what ran each one: Claude Code, Codex, a script or you", 
   const labels = Array.from(document.querySelectorAll(".ap-attempts .ap-att-kind")).map(e => e.textContent);
   expect(labels).toEqual(["Claude Code", "script", "Codex · decides", "your approval", "runs the reviews together"]);
   expect(screen.getByText("Raised CLOSE_TIMEOUT in audio_capture.py.")).toBeInTheDocument();
+  // tests with no test command ran nothing: a dashed dot, not a pass
+  const dots = Array.from(document.querySelectorAll(".ap-attempts .ap-ic")).map(e => e.className);
+  expect(dots).toEqual(["ap-ic ap-ic-done", "ap-ic ap-ic-skipped", "ap-ic ap-ic-done", "ap-ic ap-ic-done", "ap-ic ap-ic-done"]);
+});
+
+function mergeWaiting(shadow: boolean) {
+  overview.runs.unshift({ id: "r4", autopilot: "ap-1", autopilot_name: "kaho reports", workspace: "", flow: "autopilot/issue-to-merge",
+    repo: "o/kaho", trigger: "github-issue", item: { number: 8, title: "Mic stuck" }, branch: "autopilot/r4", state: "waiting_gate",
+    started_at: Date.now(), ci: "pass", ci_head: "abcdef1234", pr: { number: 37, url: "https://github.com/o/kaho/pull/37", base: "main" },
+    steps: [{ step: "spec-policy", attempt: 1, choice: "skip" }],
+    merge_reasons: shadow ? [] : ["user visible"],
+    gate: { step: "merge-gate", question: "Merge pull request #37?", choices: ["approve", "reject"], shown: "", asked_at: Date.now(),
+      why: shadow ? "" : "user visible", head: "abcdef1234", shadow, shadow_run: shadow ? 5 : null } });
+}
+
+it("a merge the policy would make alone still asks in shadow mode, and says which run of 10 it is", async () => {
+  mergeWaiting(true);
+  await mount();
+  const card = screen.getByText(/Merge approval · PR #37 · shadow mode/).closest("article")!;
+  expect(card).toHaveTextContent("The policy would auto-merge this. Shadow mode stops it for you (run 5 of 10). CI green on abcdef1.");
+  expect(within(card).getByRole("link", { name: "Open PR" })).toHaveAttribute("href", "https://github.com/o/kaho/pull/37");
+  const marks = Array.from(screen.getAllByRole("row")[1].querySelectorAll(".ap-g")).map(e => e.className);
+  expect(marks).toEqual(["ap-g ap-g-skip", "ap-g ap-g-wait"]);
+});
+
+it("in a browser a merge can be rejected but not approved: Touch ID needs the Mac app", async () => {
+  mergeWaiting(false);
+  await mount();
+  const card = screen.getByText(/Merge approval · PR #37/).closest("article")!;
+  expect(card).toHaveTextContent("Required because: user visible.");
+  expect(within(card).queryByRole("button", { name: /Approve/ })).toBeNull();
+  expect(card).toHaveTextContent("Approve with Touch ID in the DuckTerm app");
+  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Reject" })); });
+  expect(sent.find(r => r.method === "POST")?.body).toEqual({ step: "merge-gate", answer: "reject" });
+});
+
+it("in the Mac app, approving a merge signs the server's challenge with Touch ID", async () => {
+  const sign = vi.fn(async () => "sig-1");
+  vi.stubGlobal("webkit", { messageHandlers: { approval: { postMessage: async (m: { operation: string; payload?: string }) =>
+    m.operation === "sign" ? sign() : "key" } } });
+  vi.stubGlobal("__rubbertermDesktop", { canApprove: true, targets: [] });
+  mergeWaiting(true);
+  await mount();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Approve with Touch ID" })); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(sign).toHaveBeenCalledTimes(1);
+  expect(sent.filter(r => r.method === "POST").map(r => [r.path, r.body])).toEqual([
+    ["/api/autopilot/runs/r4/merge/challenge", {}],
+    ["/api/autopilot/runs/r4/merge/approve", { payload: "duckterm-approve v1\nhead=abc", signature: "sig-1" }],
+  ]);
+});
+
+it("an ended run runs again from a step it reached and offers no cancel", async () => {
+  await mount();
+  const base = detail("r1");
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    sent.push({ method: init?.method ?? "GET", path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const body = path === "/api/autopilot/runs/r1" ? { ...base, state: "failed", rerun_steps: ["triage", "spec", "build"] } : overview;
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  await openRow("Inbox badge stays");
+  expect(screen.queryByRole("button", { name: "Cancel run" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Rerun from step…" }));
+  expect(screen.getByLabelText("Start again at")).toHaveValue("build");
+  fireEvent.change(screen.getByLabelText("Start again at"), { target: { value: "spec" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Rerun" })); });
+  expect(sent.find(r => r.method === "POST")).toEqual({ method: "POST", path: "/api/autopilot/runs/r1/rerun", body: { step: "spec" } });
+});
+
+it("a step's full transcript shows its tool calls and the model's words as plain text", async () => {
+  await mount();
+  await openRow("Badge colour");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Full transcript" })); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  const lines = Array.from(document.querySelectorAll(".ap-transcript li")).map(li => [li.className, li.textContent]);
+  expect(lines).toEqual([
+    ["ap-tr-tool", "Bash pytest -q tests/test_row.py"],
+    ["ap-tr-result ap-tr-bad", "1 failed"],
+    ["ap-tr-message", "<img src=x onerror=alert(1)> Fixed it."],
+  ]);
+  expect(document.querySelector(".ap-transcript img")).toBeNull();
 });
 
 it("Read spec opens the run on its Spec tab", async () => {
@@ -282,4 +371,117 @@ it("Read spec opens the run on its Spec tab", async () => {
 it("shows no Needs you section when nothing waits", async () => {
   await mount();
   expect(screen.queryByRole("heading", { name: /Needs you/ })).toBeNull();
+});
+
+function ciFlow() {
+  overview.flows.push({ id: "autopilot/fix-failing-ci", kit: "autopilot", name: "fix-failing-ci",
+    description: "Fixes CI when it fails on a branch.", triggers: ["github-ci"], gated: false });
+  overview.triggers["github-ci"].available = true;
+}
+
+it("setting up Fix failing CI asks for the branch and says every merge is yours", async () => {
+  ciFlow();
+  await mount();
+  const card = screen.getByRole("heading", { name: /Fix failing CI/ }).closest(".ap-item") as HTMLElement;
+  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Set up" })); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(screen.getByRole("checkbox", { name: /Failed CI runs/ })).toBeChecked();
+  expect(screen.getByLabelText("Branch")).toHaveValue("main");
+  fireEvent.change(screen.getByLabelText("Branch"), { target: { value: " release " } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Next" })); });
+  expect(screen.getByText("Failed CI on release")).toBeInTheDocument();
+  expect(screen.getByText("You approve every merge.")).toBeInTheDocument();
+  // no spec to approve and no auto-merge to earn; path rules have nothing to raise
+  expect(screen.queryByRole("checkbox", { name: /spec/ })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: /merge/i })).toBeNull();
+  expect(screen.queryByText("Path rules")).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Turn on" })); });
+  expect(sent.find(r => r.method === "POST")?.body).toMatchObject({
+    flow: "autopilot/fix-failing-ci", name: "duckterm fix failing CI", triggers: { "github-ci": { branch: "release" } },
+  });
+});
+
+it("Run once on a CI autopilot fixes its branch without asking for an issue", async () => {
+  ciFlow();
+  overview.autopilots = [{ id: "ap-2", on: true, created_at: 0, flow: "autopilot/fix-failing-ci", name: "duckterm CI", repo: "o/duckterm",
+    workspace: "", triggers: { "github-ci": { branch: "main" } }, approvals: { spec_on_visible: false, keep_merge_approval: false },
+    budget_m: 5, max_runs: 2, active: 0, watch: {} }];
+  await mount();
+  const row = screen.getByRole("heading", { name: /duckterm CI/ }).closest(".ap-item") as HTMLElement;
+  expect(within(row).getByText("Failed CI on main")).toBeInTheDocument();
+  // fixing CI never earns auto-merge, so there is no shadow count to show
+  expect(row).toHaveTextContent("you merge every fix");
+  expect(row).not.toHaveTextContent("so far");
+  await act(async () => { fireEvent.click(within(row).getByRole("button", { name: "Run once…" })); });
+  expect(screen.queryByLabelText(/Issue number/)).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start" })); });
+  expect(sent.find(r => r.path === "/api/autopilot/autopilots/ap-2/run")?.body).toEqual({});
+});
+
+it("a CI fix's run shows the failed commit, the cause and the failing log", async () => {
+  overview.runs.unshift({ id: "r4", autopilot: "ap-2", autopilot_name: "duckterm CI", workspace: "", flow: "autopilot/fix-failing-ci",
+    repo: "o/duckterm", trigger: "github-ci", base: "main",
+    item: { number: null, title: "CI failed on main: Bump kaho", url: "https://github.com/o/duckterm/commit/bbbbbbbbb", sha: "bbbbbbbbb" },
+    branch: "autopilot/r4", state: "succeeded", started_at: Date.now() });
+  const plain = detail;
+  await mount();
+  expect(screen.getAllByRole("columnheader")[0]).toHaveTextContent("Run");
+  // no spec approval on a CI fix: only the merge mark
+  const ciRow = screen.getByRole("row", { name: /CI failed on main: Bump kaho/ });
+  expect(Array.from(ciRow.querySelectorAll(".ap-g")).map(e => e.textContent)).toEqual(["M"]);
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    sent.push({ method: init?.method ?? "GET", path, body: undefined });
+    const body = path === "/api/autopilot/runs/r4"
+      ? { ...plain("r4"), spec: "The version check reads kaho.py.", issue_body: "", ci_log: "## tests: failure\nversion mismatch: kaho.py says 2.4.7" }
+      : overview;
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  await openRow("CI failed on main: Bump kaho");
+  expect(screen.getByRole("link", { name: "Failed commit bbbbbbb" })).toHaveAttribute("href", "https://github.com/o/duckterm/commit/bbbbbbbbb");
+  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Cause" })); });
+  expect(screen.getByText("The version check reads kaho.py.")).toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Failure" })); });
+  expect(screen.getByText(/version mismatch: kaho.py says 2.4.7/, { selector: "pre" })).toBeInTheDocument();
+  expect(screen.queryByText(/Posted on the issue/)).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Gates" })); });
+  expect(screen.getByText(/always asks you before it merges/)).toBeInTheDocument();
+});
+
+function earnedAutopilot() {
+  overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "duckterm issues", repo: "o/duckterm",
+    workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false, keep_merge_approval: false },
+    budget_m: 5, max_runs: 2, active: 0, watch: {}, auto_merge: "shadow", shadow_done: 10 }];
+}
+
+async function openEditConfirm() {
+  await mount();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Edit" })); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Next" })); });
+}
+
+it("in a browser, auto-merge cannot be turned on: it needs Touch ID in the Mac app", async () => {
+  earnedAutopilot();
+  await openEditConfirm();
+  expect(screen.getByRole("checkbox", { name: /Merge low-risk changes/ })).toBeDisabled();
+  expect(screen.getByText(/Turn it on in the DuckTerm app, with Touch ID/)).toBeInTheDocument();
+});
+
+it("in the Mac app, turning auto-merge on saves the edit, then signs the setup with Touch ID", async () => {
+  const sign = vi.fn(async () => "sig-2");
+  vi.stubGlobal("webkit", { messageHandlers: { approval: { postMessage: async (m: { operation: string }) =>
+    m.operation === "sign" ? sign() : "key" } } });
+  vi.stubGlobal("__rubbertermDesktop", { canApprove: true, targets: [] });
+  earnedAutopilot();
+  await openEditConfirm();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Merge low-risk changes/ }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  const writes = sent.filter(r => r.method !== "GET");
+  expect(writes.map(r => r.path)).toEqual([
+    "/api/autopilot/autopilots/ap-1", "/api/autopilot/autopilots/ap-1/auto-merge/challenge", "/api/autopilot/autopilots/ap-1/auto-merge/approve",
+  ]);
+  expect(writes[0].body).toMatchObject({ auto_merge: "shadow" });  // the edit itself never sets "on"
+  expect(writes[2].body).toEqual({ payload: "duckterm-approve v1\npr=auto-merge", signature: "sig-2" });
 });

@@ -2,7 +2,8 @@
 """Flow exec step: run the repository's test command and route on its exit
 code, so whether tests passed is never a model's opinion. The command comes
 from the autopilot's settings (`test_command`), split like a shell would but
-run without one. No command set: pass, and say so.
+run without one. No command set: skipped, which the flow routes like a pass,
+so the run page shows that nothing ran rather than a pass.
 
 stdin: {"settings": "<{\"test_command\": str} JSON>"}. Prints one JSON line
 with the last part of the output as `log`."""
@@ -24,7 +25,11 @@ def main() -> None:
         settings = {}
     command = str(settings.get("test_command") or "").strip()
     if not command:
-        print(json.dumps({"choice": "pass", "reason": "no test command set", "outputs": {}}))
+        print(
+            json.dumps(
+                {"choice": "skipped", "reason": "skipped: no test command set", "outputs": {}}
+            )
+        )
         return
     try:
         done = subprocess.run(shlex.split(command), capture_output=True, text=True, timeout=14 * 60)

@@ -53,7 +53,7 @@
   },
   "billingAccountSuffix": "FFA08E",
   "budgetAlert": {
-    "monthlyUsd": 50,
+    "monthlyUsd": 75,
     "thresholds": [
       0.5,
       0.8,
