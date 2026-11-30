@@ -1,3 +1,12 @@
+## 2026-11-28 — Support looked finished in screenshots and odd in use
+
+The Support chat was a 760px bordered column centred in the work area, which
+read as a gap beside the sidebar once Fleet monitor's full-width Oracle chat
+was the comparison. The three sidebar rows were also trimmed only for short
+windows when the owner wanted the height back everywhere. Both were checked in
+an empty preview, alone, never beside the screens the owner actually switches
+between. Compare a new page against its neighbours, not just the mock.
+
 ## 2026-11-28 — A zsh variable left DuckTerm's env in the test run
 
 Running the full unit suite for the Fix failing CI flow gave 171 failures in

@@ -221,20 +221,22 @@
 .rd-autopilot-badge { flex: none; display: inline-grid; place-items: center; min-width: 18px; height: 18px; border-radius: 9px; background: var(--wait); color: var(--accent-fg); font-size: 10px; font-weight: 600; padding: 0 5px; }
 
 .rd-sidebar-tops, .rd-sidebar-tops-single { display: flex; flex-direction: column; flex: none; }
-/* Short laptop windows: the three stacked rows took about 180px above the
-   agent list. One line each gives most of that back to the tree. */
+/* With Autopilot or Support on, the rows share one strip of icons so they
+   leave the height to the agent list (owner, 2026-11-28). The labels stay in
+   the DOM for screen readers; the title attribute shows them on hover.
+   "> button" outranks the Oracle and Support row rules, which load later. */
+.rd-sidebar-tops { flex-direction: row; border-bottom: 1px solid var(--border); }
+.rd-sidebar-tops > button { position: relative; flex: 1 1 0; min-width: 0; justify-content: center; gap: 0; padding: 8px; border-bottom: 0; }
+.rd-sidebar-tops > button + button { border-left: 1px solid var(--border); }
+.rd-sidebar-tops > button :is(svg, img) { width: 22px; height: 22px; }
+.rd-sidebar-tops > button > span:not(.rd-autopilot-badge) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rd-sidebar-tops > button[aria-pressed="true"] { box-shadow: inset 0 -2px var(--brand-green); }
+.rd-sidebar-tops .rd-autopilot-badge { position: absolute; top: 3px; left: calc(50% + 6px); }
+/* Short laptop windows: Oracle alone keeps its row, on one line. */
 @media (max-height: 820px) {
-  .rd-sidebar-tops > button, .rd-sidebar-tops-single > button { gap: 10px; padding: 7px 18px; }
-  /* "> button" outranks the Oracle and Support row rules, which load later. */
-  .rd-sidebar-tops > button :is(svg, img), .rd-sidebar-tops-single > button img { width: 20px; height: 20px; }
-  .rd-sidebar-tops > button small, .rd-sidebar-tops-single > button small { display: none; }
-}
-@media (max-width: 1100px) {
-  .rd-sidebar-tops { flex-direction: row; border-bottom: 1px solid var(--border); }
-  .rd-sidebar-tops > button { flex: 1 1 0; min-width: 0; padding: 8px 14px; border-bottom: 0; }
-  .rd-sidebar-tops > button + button { border-left: 1px solid var(--border); }
-  .rd-sidebar-tops > button :is(svg, img) { width: 20px; height: 20px; }
-  .rd-sidebar-tops > button small { display: none; }
+  .rd-sidebar-tops-single > button { gap: 10px; padding: 7px 18px; }
+  .rd-sidebar-tops-single > button img { width: 20px; height: 20px; }
+  .rd-sidebar-tops-single > button small { display: none; }
 }
 
 @media (max-width: 720px) {
