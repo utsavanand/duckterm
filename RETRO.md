@@ -1,3 +1,13 @@
+## 2026-11-29 — Ducky's Home fixture hid two layout bugs until screenshotted
+
+Building the Mono lab Home for Ducky, the first simulator screenshot showed the
+Teams and Map tiles stretched to a third of the screen (a Spacer inside a
+button grows without a fixed height) and the carousel clipping its cards' top
+hairline. Both compiled and passed every test. The Ask screen also never
+opened from its launch argument, because connecting to the Mac resets Ask, the
+same reset a real Mac switch needs. Lesson: for UI work the screenshot is the
+test; take it before reporting, at real size, with the fixture's real data.
+
 ## 2026-11-29 — A push said "An agent needs you" and nothing else
 
 Pushes carried fixed words so nothing about an agent passed through the relay

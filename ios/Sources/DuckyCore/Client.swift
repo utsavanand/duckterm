@@ -124,6 +124,13 @@ public final class DuckyClient {
         try result.validate(hostID: host.hostID, sessionID: message.sessionID, requestID: message.requestID)
         return result.receipt
     }
+    /// Home's waiting agents and recent merges. The Mac reads merges from local clones,
+    /// which can take a while the first time, so this waits longer than a status read.
+    public func home() async throws -> HomeDigest {
+        let result: HomeDigest = try await request(path: "/v2/home", deadline: 30)
+        try result.validate(hostID: host.hostID)
+        return result
+    }
     /// Hands the Mac the key it seals this phone's pushes under, over the pinned connection.
     public func registerPushKey(_ key: String) async throws {
         struct Answer: Decodable { let push: Bool }

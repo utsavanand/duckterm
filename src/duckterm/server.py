@@ -5918,6 +5918,9 @@ class Server:
     _PULSE_TTL_MS = 30_000
 
     async def _fleet_pulse(self, writer: asyncio.StreamWriter) -> None:
+        await _write_json(writer, 200, {"events": await self.pulse_events()})
+
+    async def pulse_events(self) -> list[dict[str, Any]]:
         """Artifacts, PR merges and releases for the Fleet monitor's Pulse.
         Git reads are cached briefly: every open dashboard polls this. One
         refresh runs at a time; polls that arrive during it wait for it."""
@@ -5941,7 +5944,7 @@ class Server:
         # is cached. They never trigger more Git work or invalidate its refresh.
         pulse = [*cached[1], *self.idle_stops.pulse(now)]
         pulse.sort(key=lambda event: event["at"], reverse=True)
-        await _write_json(writer, 200, {"events": pulse[: fleet_pulse.LIMIT]})
+        return pulse[: fleet_pulse.LIMIT]
 
     _FLEET_MAIL_MS = 10 * 60_000
 

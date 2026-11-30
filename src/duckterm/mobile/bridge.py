@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from duckterm.helpers import instance
 from duckterm.helpers.private_files import private_read
-from duckterm.mobile import account
+from duckterm.mobile import account, home
 from duckterm.mobile.analysis import Analysis, AnalysisError
 from duckterm.mobile.conversation import (
     ConversationNotFound,
@@ -77,6 +77,7 @@ LOGGED_ROUTES = frozenset(
         "/v2/analysis/context",
         "/v2/analysis/questions",
         "/v2/push-key",
+        "/v2/home",
     }
 )
 
@@ -259,6 +260,7 @@ class Bridge:
                 "/v2/events",
                 "/v2/messages",
                 "/v2/analysis/questions",
+                "/v2/home",
             }
             if not (
                 (method == "GET" and parsed.path in reads)
@@ -327,6 +329,27 @@ class Bridge:
                 if set(query) != {"request_id"} or len(query["request_id"][0]) > 64:
                     raise ValueError("Invalid analysis receipt query")
                 return 200, await self.analysis.lookup(device, query["request_id"][0])
+            if parsed.path == "/v2/home":
+                if "status:read" not in device["capabilities"]:
+                    raise Denied("Mac status permission required")
+                if query:
+                    raise ValueError("Unexpected query")
+                pulse = (
+                    await self.server.pulse_events() if self.server.edition.includes("home") else []
+                )
+                # Questions and commands are conversation content; status alone
+                # shows only who is waiting and for what kind of answer.
+                readable = "conversation:read" in device["capabilities"]
+                result = {
+                    "version": 1,
+                    "host_id": device["host_id"],
+                    "needs": home.needs(self.server, readable=readable),
+                    "merged": home.merged(self.server, pulse, int(time.time() * 1000)),
+                }
+                await self.recheck(device, "status:read")
+                if readable:
+                    await self.recheck(device, "conversation:read")
+                return 200, result
             if parsed.path == "/v2/push-key":
                 # Any allowed account phone may receive pushes; what each push says
                 # still depends on its capabilities (push.py).
