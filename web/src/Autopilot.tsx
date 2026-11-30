@@ -49,8 +49,6 @@ const STATE_LABEL: Record<AutopilotRun["state"], string> = {
   cancelled: "Cancelled", interrupted: "Interrupted",
 };
 
-const RULE_LABEL = { security: "Security", data: "Data", ai: "AI behaviour" } as const;
-const RULE_HINT = { security: "src/auth/*\n.github/workflows/*", data: "migrations/*", ai: "prompts/*" } as const;
 
 const flowTitle = (name: string) => (name.charAt(0).toUpperCase() + name.slice(1).replace(/-/g, " ")).replace(/\bci\b/g, "CI");
 
@@ -179,9 +177,11 @@ function AutopilotRow({ entry, flowsById, workspace, children }: {
   const where = entry.workspace && entry.workspace !== workspace ? <> · in {entry.workspace}</> : null;
   const status = entry.watch.error ? <span className="ap-error-text">{entry.watch.error}</span>
     : entry.active ? `${entry.active} running` : entry.watch.checked_at ? `checked ${ago(entry.watch.checked_at)}` : "not checked yet";
-  // a flow without gates (fixing CI) never earns auto-merge: every merge is the owner's
+  // a flow without gates (fixing CI) never merges alone: every merge is the owner's
   const merges = flowsById.get(entry.flow)?.gated === false ? "you merge every fix"
-    : { shadow: `asks before merging (${entry.shadow_done ?? 0} of 10 so far)`, on: "merges when checks pass", off: "asks before every merge" }[entry.auto_merge ?? "shadow"];
+    : entry.merge_by === "owner" ? "you merge on GitHub"
+    : entry.merge_by === "agent" ? `hands pull requests to ${entry.merge_agent?.name || "an agent"}`
+    : entry.auto_merge === "on" ? "merges low-risk changes alone" : "asks before every merge";
   return <div className="ap-item">
     <div className="ap-item-main">
       <h3>{entry.name} <span className={entry.on ? "ap-on" : "ap-paused"}>{entry.on ? "On" : "Paused"}</span></h3>
@@ -289,8 +289,9 @@ function GateCard({ run, onAnswered, onOpen }: {
 function Why({ run }: { run: AutopilotRun }) {
   const gate = run.gate!;
   const ci = run.ci === "none" ? "This repository has no CI." : gate.head ? <>CI green on <code>{gate.head.slice(0, 7)}</code>.</> : null;
-  if (gate.shadow) return <p className="ap-why">
-    No rule needs a person here; it waits because merges are not approved automatically. {ci}
+  // runs from before 2026-11-30 waited in "shadow mode" with no reason given
+  if (gate.step === "merge-gate" && (gate.shadow || gate.why === "auto-approve is off")) return <p className="ap-why">
+    No rule needs a person here; it waits because auto-approve is off. {ci}
   </p>;
   return <p className="ap-why">
     {gate.why ? <>Required because: <b>{gate.why}</b>. </> : null}
@@ -392,16 +393,48 @@ function RejectDialog({ busy, error, canEnd, onClose, onRevise, onEnd }: {
   </Modal>;
 }
 
+const FRONT = ["web", "mac", "ios", "android", "ui", "frontend", "desktop", "app"];
+
+// The triage matrix (owner, 2026-11-30), read from the classification the
+// run's spec and review wrote: overall risk, size, which side of the app,
+// and whether the database changes.
+function matrix(c: Classification): { risk: "high" | "medium" | "low"; size: string; area: string; migration: boolean } {
+  const high = c.security?.level === "touches" || (c.ai != null && c.ai !== "deterministic")
+    || c.regression?.level === "broad" || (c.data != null && c.data !== "none");
+  const medium = c.regression?.level === "contained" || !!c.user_visible || c.size === "medium" || c.size === "large";
+  const surfaces = c.surfaces ?? [];
+  const front = surfaces.some(x => FRONT.includes(x)), back = surfaces.some(x => !FRONT.includes(x));
+  return {
+    risk: high ? "high" : medium ? "medium" : "low",
+    size: c.size ?? "—",
+    area: front && back ? "front and back end" : front ? "front end" : back ? "back end" : "—",
+    migration: c.data === "schema" || c.data === "migration",
+  };
+}
+
+function Matrix({ c }: { c: Classification }) {
+  const m = matrix(c);
+  return <dl className="ap-matrix">
+    <div><dt>Risk</dt><dd className={`ap-risk-${m.risk}`}>{m.risk}</dd></div>
+    <div><dt>Complexity</dt><dd>{m.size}</dd></div>
+    <div><dt>Area</dt><dd>{m.area}</dd></div>
+    <div><dt>DB migration</dt><dd className={m.migration ? "ap-risk-high" : ""}>{m.migration ? "yes" : "no"}</dd></div>
+  </dl>;
+}
+
 // The classification as chips: what the fix touches, with risk in colour.
 function RiskChips({ c }: { c?: AutopilotRun["classification"] }) {
   if (!c) return null;
-  const chips: [string, string][] = (c.surfaces ?? []).map(s => [s, ""]);
+  const m = matrix(c);
+  const chips: [string, string][] = [[`${m.risk} risk`, `ap-risk-chip-${m.risk}`], ...(c.size ? [[c.size, ""] as [string, string]] : []),
+    ...(c.surfaces ?? []).map(s => [s, ""] as [string, string])];
+  if (m.migration) chips.push(["DB migration", "ap-risk-amber"]);
   if (c.user_visible) chips.push(["user visible", ""]);
   if (c.security?.level && c.security.level !== "none") chips.push(["security", "ap-risk-sec"]);
   if (c.ai && c.ai !== "deterministic") chips.push(["AI behaviour", "ap-risk-ai"]);
-  if (c.data && c.data !== "none") chips.push([`data: ${c.data}`, "ap-risk-amber"]);
+  if (c.data && c.data !== "none" && !m.migration) chips.push([`data: ${c.data}`, "ap-risk-amber"]);
   if (c.regression?.level && c.regression.level !== "none") chips.push([`regression: ${c.regression.level}`, "ap-risk-amber"]);
-  if (chips.length === (c.surfaces ?? []).length) chips.push(["routine", ""]);
+  if (m.risk === "low" && !c.user_visible) chips.push(["routine", ""]);
   return <div className="ap-chips">{chips.map(([label, cls]) => <span key={label} className={`ap-chip ${cls}`}>{label}</span>)}</div>;
 }
 
@@ -722,8 +755,8 @@ function RunTiles({ run }: { run: AutopilotRunDetail }) {
   return <section className="ap-tiles">
     <div className="ap-tile"><div className="ap-tile-lbl">Classification</div>
       {c ? <>
-        <div className="ap-tile-val">{[...(c.surfaces ?? []), ...(c.ai && c.ai !== "deterministic" ? ["AI behaviour"] : [])].join(" · ") || "—"}</div>
-        <div className="ap-sub">regression: {c.regression?.level ?? "—"} · security: {c.security?.level ?? "—"} · data: {c.data ?? "—"}{c.size ? ` · ${c.size}` : ""}</div>
+        <Matrix c={c} />
+        <div className="ap-sub">{[...(c.surfaces ?? []), ...(c.ai && c.ai !== "deterministic" ? ["AI behaviour"] : [])].join(" · ")} · regression: {c.regression?.level ?? "—"} · security: {c.security?.level ?? "—"}</div>
       </> : <div className="ap-tile-val ap-muted">{run.state === "needs_info" ? "triage asked questions" : "not classified yet"}</div>}
     </div>
     <div className="ap-tile"><div className="ap-tile-lbl">Approvals</div>
@@ -1183,10 +1216,17 @@ const emptyDraft = (flow: AutopilotFlow, overview: AutopilotOverview): Autopilot
   return {
     flow: flow.id, name: "", workspace: "", repo: "", issue_repo: "",
     triggers: first ? { [first]: defaultSettings(first) } : {},
-    approvals: { spec_on_visible: false, keep_merge_approval: false }, budget_m: 5, max_runs: 2, test_command: "",
-    auto_merge: "shadow", rules: { security: [], data: [], ai: [] },
+    approvals: { spec_on_visible: true }, budget_m: 5, max_runs: 2, test_command: "",
+    auto_merge: "off", paths: overview.defaults?.path_rules ?? [], merge_by: "autopilot",
   };
 };
+
+// An autopilot saved before the one path box: its three boxes together, or
+// the defaults when all three were empty.
+function legacyPaths(entry: AutopilotEntry, overview: AutopilotOverview): string[] {
+  const old = [...new Set(Object.values(entry.rules ?? {}).flat())];
+  return old.length ? old : overview.defaults?.path_rules ?? [];
+}
 
 function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
   overview: AutopilotOverview; flow: AutopilotFlow; editing: AutopilotEntry | null; onClose: () => void; onSaved: () => void;
@@ -1195,10 +1235,15 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
   const [draft, setDraft] = useState<AutopilotDraft>(editing ? {
     flow: editing.flow, name: editing.name, workspace: editing.workspace ?? "", repo: editing.repo,
     issue_repo: issueRepo(editing) === editing.repo ? "" : issueRepo(editing), triggers: editing.triggers,
-    approvals: editing.approvals, budget_m: editing.budget_m, max_runs: editing.max_runs,
+    approvals: { spec_on_visible: editing.approvals.spec_on_visible }, budget_m: editing.budget_m, max_runs: editing.max_runs,
     test_command: editing.test_command ?? "",
-    auto_merge: editing.auto_merge ?? "shadow", rules: editing.rules ?? { security: [], data: [], ai: [] },
+    auto_merge: editing.auto_merge === "on" ? "on" : "off", paths: editing.paths ?? legacyPaths(editing, overview),
+    merge_by: editing.merge_by ?? "autopilot", merge_agent: editing.merge_agent,
   } : emptyDraft(flow, overview));
+  const [pathsText, setPathsText] = useState(draft.paths.join("\n"));
+  const [found, setFound] = useState<{ candidates: { command: string; source: string }[]; note: string } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [agents, setAgents] = useState<{ session_id: string; name: string }[]>([]);
   const [repos, setRepos] = useState<string[] | null>(null);
   const [workspaces, setWorkspaces] = useState<string[]>([]);
   const [labelsText, setLabelsText] = useState((editing?.triggers["github-issue"]?.labels ?? ["autopilot"]).join(", "));
@@ -1227,8 +1272,8 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
     const triggers = { ...draft.triggers };
     if (triggers["github-issue"]) triggers["github-issue"] = { labels: labels() };
     if (triggers["github-ci"]) triggers["github-ci"] = { branch: (triggers["github-ci"].branch ?? "").trim() };
-    const rules = Object.fromEntries(Object.entries(draft.rules).map(([k, v]) => [k, v.map(x => x.trim()).filter(Boolean)])) as AutopilotDraft["rules"];
-    return { ...draft, triggers, rules, name: draft.name.trim() || `${draft.repo.split("/")[1] ?? draft.repo} ${flowTitle(flow.name).replace(/^./, c => c.toLowerCase())}` };
+    const paths = pathsText.split("\n").map(x => x.trim()).filter(Boolean);
+    return { ...draft, triggers, paths, name: draft.name.trim() || `${draft.repo.split("/")[1] ?? draft.repo} ${flowTitle(flow.name).replace(/^./, c => c.toLowerCase())}` };
   };
 
   function toggleTrigger(kind: TriggerType, checked: boolean) {
@@ -1267,18 +1312,43 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
         // "on" is set only by a Touch ID approval of the saved setup, never by the edit itself
         const turningOn = draft.auto_merge === "on" && editing.auto_merge !== "on";
         const edit = { ...finished(), backlog: runBacklog ? "run" as const : "new" as const };
-        await autopilotApi.update(editing.id, turningOn ? { ...edit, auto_merge: editing.auto_merge ?? "shadow" } : edit);
-        if (turningOn) {
-          const { payload } = await autopilotApi.autoMergeChallenge(editing.id);
-          await autopilotApi.autoMergeApprove(editing.id, payload, await signer!.sign(payload));
-        }
-      } else await autopilotApi.create(finished());
+        await autopilotApi.update(editing.id, turningOn ? { ...edit, auto_merge: "off" } : edit);
+        if (turningOn) await approveAutoMerge(editing.id);
+      } else {
+        const made = await autopilotApi.create({ ...finished(), auto_merge: "off" });
+        if (draft.auto_merge === "on") await approveAutoMerge(made.id);
+      }
       onSaved();
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
     }
   }
+
+  async function approveAutoMerge(id: string) {
+    const { payload } = await autopilotApi.autoMergeChallenge(id);
+    await autopilotApi.autoMergeApprove(id, payload, await signer!.sign(payload));
+  }
+
+  async function checkRepo() {
+    setChecking(true);
+    setFound(null);
+    try {
+      const result = await autopilotApi.checkRepo(draft.repo);
+      setFound(result);
+      if (result.candidates.length && !draft.test_command.trim()) setDraft(d => ({ ...d, test_command: result.candidates[0].command }));
+    } catch (e) {
+      setFound({ candidates: [], note: (e as Error).message });
+    }
+    setChecking(false);
+  }
+
+  useEffect(() => {
+    if (draft.merge_by !== "agent" || !draft.workspace) { setAgents([]); return; }
+    let stopped = false;
+    api.broadcastTargets(draft.workspace).then(r => { if (!stopped) setAgents(r.targets); }).catch(() => { if (!stopped) setAgents([]); });
+    return () => { stopped = true; };
+  }, [draft.merge_by, draft.workspace]);
 
   async function remove() {
     if (!editing) return;
@@ -1364,19 +1434,57 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
         <div className="ap-small ap-muted">Runs in Docker on this Mac, on your Claude subscription. Keep the Mac awake.</div>
         <div className="ap-small ap-muted ap-secrets">{flow.gated ? "Issue text" : "A CI log"} can steer what a run pushes, so keep secrets and write permissions out of {draft.repo || "repository"} workflows that run on <code>autopilot/**</code> branches.</div>
       </div>
+      <label className="ap-field"><span>Test command</span>
+        <span className="ap-inline">
+          <input style={inputStyle} value={draft.test_command} placeholder="Check repo finds the one your CI runs"
+            onChange={e => setDraft({ ...draft, test_command: e.target.value })} />
+          <Button size="sm" variant="ghost" disabled={!draft.repo || checking} onClick={() => void checkRepo()}>{checking ? "Checking…" : "Check repo"}</Button>
+        </span></label>
+      {found && (found.candidates.length > 1
+        ? <div className="ap-found" role="group" aria-label="Test commands found">{found.candidates.map(c =>
+          <label key={c.command} className="ap-opt"><input type="radio" name="ap-test" checked={draft.test_command === c.command}
+            onChange={() => setDraft({ ...draft, test_command: c.command })} /><code>{c.command}</code><span className="ap-muted ap-small">{c.source}</span></label>)}</div>
+        : <p className="ap-muted ap-small">{found.candidates.length ? `Found in ${found.candidates[0].source}.` : found.note}</p>)}
+      <p className="ap-muted ap-small ap-lead">Run after each build; its exit code decides whether tests passed. Leave empty to let QA run the tests.</p>
+
       {!flow.gated && <p className="ap-muted ap-small ap-lead">You approve every merge.</p>}
       {flow.gated && <>
-      <p className="ap-muted ap-small ap-lead">You approve risky specs, and every merge for the first 10 runs.</p>
+      <div className="ap-label">Approvals</div>
       <label className="ap-opt"><input type="checkbox" checked={draft.approvals.spec_on_visible}
-        onChange={e => setDraft({ ...draft, approvals: { ...draft.approvals, spec_on_visible: e.target.checked } })} />Also approve the spec for any visible change</label>
-      <label className="ap-opt"><input type="checkbox" checked={draft.auto_merge === "off"}
-        onChange={e => setDraft({ ...draft, auto_merge: e.target.checked ? "off" : "shadow" })} />Keep approving every merge after the first 10</label>
-      {(editing?.shadow_done ?? 0) >= 10 && draft.auto_merge !== "off" && <>
-        <label className="ap-opt"><input type="checkbox" checked={draft.auto_merge === "on"} disabled={!signer && editing?.auto_merge !== "on"}
-          onChange={e => setDraft({ ...draft, auto_merge: e.target.checked ? "on" : "shadow" })} />Merge low-risk changes without asking when CI passes</label>
-        <p className="ap-muted ap-small">Low risk: small, routine, every CI check green, no CI fix, and nothing in auth, schema, release, dependencies, CI config or your path rules.
-          {editing?.auto_merge !== "on" && (signer ? " Turning it on asks for Touch ID." : " Turn it on in the DuckTerm app, with Touch ID.")}</p>
+        onChange={e => setDraft({ ...draft, approvals: { spec_on_visible: e.target.checked } })} />Approve the spec for any visible change</label>
+      <p className="ap-muted ap-small ap-lead">Risky specs always ask: security, data, AI behaviour, broad or large changes.</p>
+
+      <div className="ap-label">When CI passes</div>
+      <div className="ap-choices" role="radiogroup" aria-label="Who merges">
+        {([["autopilot", "Autopilot merges", "It asks you first unless auto-approve is on and the change is low risk."],
+          ["owner", "I merge it myself", "The run ends with the pull request open for you on GitHub."],
+          ["agent", "Hand it to an agent", "An agent session gets the pull request in its inbox and merges it."]] as const).map(([value, label, hint]) =>
+          <label key={value} className="ap-choice"><input type="radio" name="ap-merge-by" checked={draft.merge_by === value}
+            onChange={() => setDraft({ ...draft, merge_by: value })} /><span><b>{label}</b><small>{hint}</small></span></label>)}
+      </div>
+      {draft.merge_by === "agent" && <label className="ap-field"><span>Agent</span>
+        {agents.length > 0
+          ? <select style={inputStyle} value={draft.merge_agent?.key ?? ""}
+            onChange={e => { const a = agents.find(x => x.session_id === e.target.value); setDraft({ ...draft, merge_agent: a ? { key: a.session_id, name: a.name } : undefined }); }}>
+            <option value="">Choose an agent</option>
+            {draft.merge_agent && !agents.some(a => a.session_id === draft.merge_agent!.key) && <option value={draft.merge_agent.key}>{draft.merge_agent.name}</option>}
+            {agents.map(a => <option key={a.session_id} value={a.session_id}>{a.name}</option>)}
+          </select>
+          : <span className="ap-muted ap-small">{draft.merge_agent ? draft.merge_agent.name
+            : draft.workspace ? "No agent sessions in this workspace." : "Choose a workspace on the first page to pick one of its agents."}</span>}
+      </label>}
+      {draft.merge_by === "autopilot" && <>
+        <label className="ap-opt"><input type="checkbox" checked={draft.auto_merge === "on"} disabled={!signer && draft.auto_merge !== "on"}
+          onChange={e => setDraft({ ...draft, auto_merge: e.target.checked ? "on" : "off" })} />Auto-approve low-risk merges</label>
+        <p className="ap-muted ap-small ap-lead">Low risk: small, routine, every CI check green, no CI fix, and nothing in auth, schema, release, dependencies, CI config or your path rules. Anything else still asks.
+          {editing?.auto_merge !== "on" && (signer ? " Turning it on asks for Touch ID." : " Turn it on in the DuckTerm app, with Touch ID.")}
+          {" "}It turns off when you reject a merge or change the repository or path rules.</p>
       </>}
+
+      <label className="ap-field"><span>Path rules</span>
+        <textarea style={{ ...inputStyle, minHeight: 96, resize: "vertical", fontFamily: "ui-monospace, SF Mono, Menlo, monospace", fontSize: 12 }}
+          value={pathsText} onChange={e => setPathsText(e.target.value)} placeholder={"src/auth/*\nmigrations/*"} /></label>
+      <p className="ap-muted ap-small ap-lead">A change to a file matching one of these patterns, one per line, always asks before merging. * also crosses folders.</p>
       </>}
       {backlog.length > 0 && <fieldset className="ap-backlog">
         <legend>{backlog.length === 1 ? "1 open issue" : `${backlog.length} open issues`} in {draft.issue_repo || draft.repo} {backlog.length === 1 ? "matches" : "match"} the new settings</legend>
@@ -1393,20 +1501,6 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
             <select style={inputStyle} value={draft.max_runs} onChange={e => setDraft({ ...draft, max_runs: Number(e.target.value) })}>
               {[1, 2, 3, 4].map(n => <option key={n} value={n}>{n}</option>)}</select></label>
         </div>
-        <label className="ap-field"><span>Test command</span>
-          <input style={inputStyle} value={draft.test_command} placeholder="e.g. pytest -q tests/unit"
-            onChange={e => setDraft({ ...draft, test_command: e.target.value })} /></label>
-        <p className="ap-muted ap-small">Run after each build; its exit code decides whether tests passed. Leave empty to let QA run the tests.</p>
-        {flow.gated && <>
-        <div className="ap-label">Path rules</div>
-        <p className="ap-muted ap-small">A change to a file matching these patterns, one per line, always asks before merging.</p>
-        <div className="ap-rules">{(["security", "data", "ai"] as const).map(field => <label key={field} className="ap-field">
-          <span>{RULE_LABEL[field]}</span>
-          <textarea style={{ ...inputStyle, minHeight: 64, resize: "vertical" }} value={(draft.rules[field] ?? []).join("\n")}
-            placeholder={RULE_HINT[field]}
-            onChange={e => setDraft({ ...draft, rules: { ...draft.rules, [field]: e.target.value.split("\n") } })} />
-        </label>)}</div>
-        </>}
       </details>
     </>}
 

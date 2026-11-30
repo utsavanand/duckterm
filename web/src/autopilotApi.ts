@@ -26,14 +26,17 @@ export interface AutopilotEntry {
   repo: string;
   issue_repo?: string;
   triggers: Partial<Record<TriggerType, TriggerSettings>>;
-  approvals: { spec_on_visible: boolean; keep_merge_approval: boolean };
+  approvals: { spec_on_visible: boolean };
   budget_m: number;
   max_runs: number;
   test_command?: string;
   auto_merge?: AutoMerge;
-  // shadow merges approved as they stood, in a row; auto-merge needs 10
-  shadow_done?: number;
-  rules?: PathRules;
+  // changed files matching these globs always ask before merging
+  paths?: string[];
+  // autopilots saved before the one path box had three (security, data, AI)
+  rules?: Record<string, string[]>;
+  merge_by?: MergeBy;
+  merge_agent?: { key: string; name: string };
   active: number;
   watch: { checked_at?: number; error?: string };
 }
@@ -95,8 +98,8 @@ export interface AutopilotRun {
   // step's reason for asking.
   gate?: {
     step: string; question: string; choices: string[]; shown: string; shown_sha256?: string; why: string; asked_at: number;
-    // merge gates: the commit to merge, and whether only shadow mode asks
-    head?: string; shadow?: boolean; shadow_run?: number | null;
+    // merge gates: the commit to merge; shadow is set on gates from before 2026-11-30
+    head?: string; shadow?: boolean;
   } | null;
   answers?: { step: string; answer: string; note?: string | null; by: string; at: number }[];
   // What the spec step judged the fix to touch; the policy reads it.
@@ -180,6 +183,8 @@ export interface AutopilotOverview {
   runs: AutopilotRun[];
   summary: AutopilotSummary;
   problems: string[];
+  // what a new autopilot's path-rules box starts with
+  defaults?: { path_rules: string[] };
 }
 
 export interface AutopilotDraft {
@@ -190,19 +195,21 @@ export interface AutopilotDraft {
   // "" when issues come from repo itself
   issue_repo: string;
   triggers: Partial<Record<TriggerType, TriggerSettings>>;
-  approvals: { spec_on_visible: boolean; keep_merge_approval: boolean };
+  approvals: { spec_on_visible: boolean };
   budget_m: number;
   max_runs: number;
   test_command: string;
   auto_merge: AutoMerge;
-  rules: PathRules;
+  paths: string[];
+  merge_by: MergeBy;
+  merge_agent?: { key: string; name: string };
 }
 
-// "off": approve every merge; "shadow": approve every merge, counting those
-// the policy would make alone; "on": those merge when CI passes.
-export type AutoMerge = "off" | "shadow" | "on";
-// Changed files matching these globs raise that field at merge.
-export type PathRules = { security: string[]; data: string[]; ai: string[] };
+// "off": you approve every merge; "on": a low-risk one merges when CI passes.
+// Turning it on takes Touch ID.
+export type AutoMerge = "off" | "on";
+// Who merges once CI passes: the autopilot (at its merge gate), you on GitHub, or an agent.
+export type MergeBy = "autopilot" | "owner" | "agent";
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
@@ -232,6 +239,9 @@ export const autopilotApi = {
   // Open issues an edit's labels and issue repository would match that have not run.
   backlog: (id: string, patch: Partial<AutopilotDraft>) =>
     call<{ issues: number[] }>("POST", `/api/autopilot/autopilots/${encodeURIComponent(id)}/backlog`, patch),
+  // Test commands the repository's own CI and project files run.
+  checkRepo: (repo: string) =>
+    call<{ candidates: { command: string; source: string }[]; note: string }>("POST", "/api/autopilot/check-repo", { repo }),
   remove: (id: string) => call<{ ok: boolean }>("DELETE", `/api/autopilot/autopilots/${encodeURIComponent(id)}`),
   run: (id: string) => call<AutopilotRunDetail>("GET", `/api/autopilot/runs/${encodeURIComponent(id)}`),
   // issue is left out for a CI autopilot: it fixes its branch's newest failed commit
