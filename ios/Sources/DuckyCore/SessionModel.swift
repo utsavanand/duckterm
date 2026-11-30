@@ -399,10 +399,32 @@ public final class SessionModel: ObservableObject {
             receipts.append(receipt)
         }
         var seen: Set<String> = []
+        let unshown = Self.unshownDelivered(receipts, messages: conversation?.messages ?? [], text: messageText(for:))
         return receipts.filter { receipt in
             guard seen.insert(receipt.id).inserted else { return false }
-            return receipt.status != "delivered" || messageText(for: receipt) != nil
+            return receipt.status != "delivered" || unshown.contains(receipt.id)
         }
+    }
+    /// Delivered receipts whose message the agent's transcript doesn't show yet. Once it
+    /// does, the transcript's copy is the one on screen; showing both printed every sent
+    /// message twice. Each transcript message stands for one receipt, so the same words
+    /// sent twice stay two messages.
+    static func unshownDelivered(_ receipts: [MessageReceipt], messages: [ConversationMessage],
+                                 text: (MessageReceipt) -> String?) -> Set<String> {
+        var unclaimed = messages.filter { $0.role == "user" }
+        var unshown: Set<String> = []
+        for receipt in receipts.sorted(by: { $0.createdAt < $1.createdAt }) where receipt.status == "delivered" {
+            guard let body = text(receipt).map(OutgoingMessage.normalize), !body.isEmpty else { continue }
+            // A transcript message from before the send is an earlier message with the same words.
+            if let match = unclaimed.firstIndex(where: {
+                OutgoingMessage.normalize($0.text) == body && ($0.at ?? .max) >= receipt.createdAt
+            }) {
+                unclaimed.remove(at: match)
+            } else {
+                unshown.insert(receipt.id)
+            }
+        }
+        return unshown
     }
     public var canEditDraft: Bool {
         guard phase == .live, foreground, !sendRefreshRequired, snapshot?.allows("session:send") == true,

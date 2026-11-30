@@ -12,8 +12,9 @@ public protocol DictationAudio: AnyObject {
     func removeTap()
     func startEngine() throws
     func stopEngine()
-    /// Reports the transcript so far; `final` means recognition ended.
-    func recognize(_ result: @escaping (_ text: String?, _ final: Bool) -> Void)
+    /// Reports the current phrase's transcript so far; `phraseEnded` means the next result
+    /// starts a new phrase, and `final` means recognition ended.
+    func recognize(_ result: @escaping (_ text: String?, _ phraseEnded: Bool, _ final: Bool) -> Void)
     func endRecognition()
 }
 
@@ -76,10 +77,27 @@ public final class DictationLifecycle: ObservableObject {
         // Dictation adds to what is already typed rather than replacing it.
         let prefix = draft.isEmpty || draft.last?.isWhitespace == true ? draft : draft + " "
         recognizing = true
-        audio.recognize { [weak self] text, final in
+        // After a pause the recognizer starts a new phrase and reports only that phrase.
+        // Before, each new phrase replaced everything said earlier in the draft.
+        var said = "", phrase = ""
+        audio.recognize { [weak self] text, phraseEnded, final in
             guard let self, mine == self.attempt else { return }
-            if let text { update(prefix + text) }
+            if let text {
+                // Not every iOS version marks the end of a phrase; a result that no longer
+                // starts with the phrase's first words is a new one.
+                if Self.startsNewPhrase(text, after: phrase) { said += phrase + " " }
+                phrase = text
+                update(prefix + said + phrase)
+            }
+            if phraseEnded, !phrase.isEmpty { said += phrase + " "; phrase = "" }
             if final { self.stop() }
         }
+    }
+
+    /// Revisions rewrite the last few words, so only a phrase of three or more words whose
+    /// opening two words changed counts as a new phrase.
+    static func startsNewPhrase(_ text: String, after phrase: String) -> Bool {
+        let before = phrase.lowercased().split(separator: " "), now = text.lowercased().split(separator: " ")
+        return before.count >= 3 && Array(before.prefix(2)) != Array(now.prefix(2))
     }
 }
