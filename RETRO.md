@@ -1,3 +1,14 @@
+## 2026-11-29 — A status-only phone could read what the owner told an agent
+
+Ask DuckTerm's new phone route hid an agent's answer from a phone without
+conversation:read, but still sent the "@agent text" line and the "Sent to"
+echo, which carry the owner's message. Release-dev's review also asked that
+the inbox write happen while the phone's grant is held (as messages.accept
+does), that the text pass the same control-character and 4096-byte check as
+other phone messages, and that phone request keys live in their own
+namespace. Lesson: when gating content by capability, gate every field that
+repeats it, not only the one named "answer".
+
 ## 2026-11-29 — The sealed push trusted the unsealed fields beside it
 
 Ducky's smart notifications sealed which agent and why so the relay couldn't

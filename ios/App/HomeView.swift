@@ -533,8 +533,10 @@ struct AskView: View {
     private func chat(_ item: OracleExchange) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             question(item.q)
-            FormattedReply(text: item.a, messageID: "chat-" + item.id).equatable()
-                .foregroundStyle(Mono.body).tint(Mono.text)
+            if let a = item.a {
+                FormattedReply(text: a, messageID: "chat-" + item.id).equatable()
+                    .foregroundStyle(Mono.body).tint(Mono.text)
+            }
             if let to = item.to {
                 if let reply = item.reply, reply.status == "answered" {
                     VStack(alignment: .leading, spacing: 4) {

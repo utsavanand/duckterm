@@ -73,9 +73,11 @@ def test_an_at_send_reaches_the_agents_inbox_and_its_answer_comes_back(phone) ->
     [answered] = send(reader, "GET", "/v2/oracle-chat")[1]["messages"]
     assert answered["reply"] == {"status": "answered", "answer": "Rebased, CI green."}
 
-    # Without conversation:read the phone sees that the agent answered, not what it said.
+    # Without conversation:read the phone sees who was messaged and that it answered,
+    # not what either said.
     status_only = device(["status:read", "analysis:oracle"])
     [hidden] = send(status_only, "GET", "/v2/oracle-chat")[1]["messages"]
+    assert (hidden["q"], hidden["a"]) == ("@product-manager", None)
     assert hidden["reply"] == {"status": "answered", "answer": None}
     # ...and can't send.
     assert (
@@ -108,3 +110,31 @@ def test_a_phone_without_oracle_access_can_neither_read_nor_clear(phone) -> None
     assert send(no_oracle, "GET", "/v2/oracle-chat")[0] == 403
     assert send(no_oracle, "POST", "/v2/oracle-chat/clear", {})[0] == 403
     assert len(dispatch(server, "GET", "/oracle/chat", owner)[1]["messages"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "status"),
+    [("stop\x1b[2J", 400), ("bell\x07", 400), ("c1\x9b", 400), ("   ", 400), ("x" * 4097, 413)],
+)
+def test_an_at_send_refuses_control_characters_and_long_text(phone, text, status) -> None:
+    server, owner, _, device, send = phone
+    request = {"session_id": "pm", "text": text, "request_id": str(uuid.uuid4())}
+    assert send(device(ALL), "POST", "/v2/oracle-chat", request)[0] == status
+    assert dispatch(server, "GET", "/oracle/chat", owner)[1]["messages"] == []
+
+
+def test_a_phone_send_has_its_own_key_namespace(phone) -> None:
+    server, owner, history, device, send = phone
+    request_id = str(uuid.uuid4())
+    # The dashboard already used the same raw id for its own send.
+    body = {"text": "first", "mode": "inbox", "request_key": request_id.replace("-", "")}
+    assert (
+        dispatch(server, "POST", "/sessions/pm/message", owner, json.dumps(body).encode())[0] == 200
+    )
+    request = {"session_id": "pm", "text": "second", "request_id": request_id}
+    assert send(device(ALL), "POST", "/v2/oracle-chat", request)[0] == 200
+    keys = [
+        row[0] for row in history._conn.execute("SELECT idempotency_key FROM session_questions")
+    ]
+    # Both were sent: the phone's key can't collide with the dashboard's.
+    assert len(keys) == 2 and sum(key.startswith("ducky:") for key in keys) == 1

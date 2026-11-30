@@ -95,11 +95,13 @@ public struct OracleExchange: Decodable, Identifiable, Equatable {
     }
     public let id: String
     public let q: String
-    public let a: String
+    /// Nil for a message to an agent on a phone that can't read conversations; then `q`
+    /// is only "@name".
+    public let a: String?
     public let at: Int64
     public let to: String?
     public let reply: Reply?
-    public init(id: String, q: String, a: String, at: Int64, to: String? = nil, reply: Reply? = nil) {
+    public init(id: String, q: String, a: String?, at: Int64, to: String? = nil, reply: Reply? = nil) {
         self.id = id; self.q = q; self.a = a; self.at = at; self.to = to; self.reply = reply
     }
     public var awaitingReply: Bool { to != nil && reply?.settled != true }

@@ -31,7 +31,7 @@ from duckterm.mobile.conversation import (
 )
 from duckterm.mobile.grants import ClaimGone, Denied, Grants
 from duckterm.mobile.message_store import MessageError
-from duckterm.mobile.messages import Messages
+from duckterm.mobile.messages import Messages, validate_text
 from duckterm.mobile.sealed import decode_key
 from duckterm.mobile.snapshot import snapshot
 from duckterm.transport.httpio import parse_request_line, read_body, read_headers, write_response
@@ -133,7 +133,7 @@ def record(directory: Path, line: str) -> None:
 
 
 def _chat_entry(entry: dict[str, Any], index: int, *, readable: bool) -> dict[str, Any]:
-    result = {
+    result: dict[str, Any] = {
         "id": str(entry.get("key") or f"at-{entry.get('at')}-{index}"),
         "q": str(entry.get("q") or ""),
         "a": str(entry.get("a") or ""),
@@ -141,6 +141,10 @@ def _chat_entry(entry: dict[str, Any], index: int, *, readable: bool) -> dict[st
     }
     if entry.get("to"):
         result["to"] = str(entry["to"])
+        if not readable:
+            # A message to an agent is conversation content: who it went to, not what it said.
+            result["q"] = "@" + result["to"]
+            result["a"] = None
     reply = entry.get("reply")
     if isinstance(reply, dict):
         result["reply"] = {
@@ -544,18 +548,30 @@ class Bridge:
                 or not HEX32.fullmatch(request["request_id"].replace("-", ""))
             ):
                 raise ValueError("Expected session, text and request id")
+            text = validate_text(request["text"])
+            # Its own namespace: a phone's key can't match a dashboard send's.
+            request_key = f"ducky:{device['id']}:{request['request_id'].replace('-', '')}"
             row = self.server.history.session(request["session_id"])
             if row is None or row.get("test") or row["state"] in {"archived", "merged"}:
                 raise ConversationNotFound()
             name = str(row.get("name") or row["session_key"])
-            await self.recheck(device, "session:send")
+            # The send happens while this phone's grant is held, as messages.accept
+            # does, so a revoke can't land between the check and the write. The
+            # grant file lock is only tried: the loop never waits on it.
             try:
-                self.server.inbox_message(
-                    request["session_id"],
-                    request["text"],
-                    request_key=request["request_id"].replace("-", ""),
-                    asked=f"@{name} {request['text']}",
-                )
+                with self.grants.authorized_device(
+                    device["id"], "session:send", host_id=device["host_id"], lock_timeout=0
+                ) as live:
+                    if "analysis:oracle" not in live["capabilities"]:
+                        raise Denied("Oracle questions are off for this iPhone")
+                    self.server.inbox_message(
+                        request["session_id"],
+                        text,
+                        request_key=request_key,
+                        asked=f"@{name} {text}",
+                    )
+            except TimeoutError as exc:
+                raise MessageError(503, "busy") from exc
             except APIError as exc:
                 raise MessageError(exc.status, str(exc)) from exc
             messages = self.server.oracle_chat()
