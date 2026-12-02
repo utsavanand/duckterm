@@ -687,3 +687,95 @@ it("an autopilot saved with three path boxes edits as one, and empty ones start 
   await openEditConfirm();
   expect(screen.getByLabelText("Path rules")).toHaveValue("*auth*");
 });
+
+it("Model calls lists each call with the step running at its time, and what a refused call was refused for", async () => {
+  const timed = (step: string, from: number, to: number, harness: string | null = "claude-code") =>
+    ({ ...att(step), started_at: from, finished_at: to, harness });
+  openDetail({
+    calls_total: 3,
+    calls: [
+      { ts: 1050, model: "claude-opus-5-5", allowed: true, status: 200, input: 1200, cache_read: 30000, output: 300, charged: 4500 },
+      { ts: 1150, model: "gpt-5.5-codex", allowed: true, status: null, input: 10, cache_read: 0, output: 0, charged: 10 },
+      { ts: 1160, allowed: false, why: "budget_exhausted" },
+    ],
+  }, [timed("build", 1000, 1100), timed("tests", 1100, 1100, null), timed("checks", 1100, 1200, null),
+    timed("qa", 1100, 1200, "codex"), timed("security", 1100, 1200, "codex")]);
+  await mount();
+  await openRow("Badge colour");
+  const tab = screen.getByRole("tab", { name: /Model calls/ });
+  expect(tab).toHaveTextContent("Model calls3");
+  await act(async () => { fireEvent.click(tab); });
+  const rows = Array.from(document.querySelectorAll(".ap-table tbody tr")).map(tr =>
+    Array.from(tr.querySelectorAll("td")).slice(1).map(td => td.textContent));
+  expect(rows).toEqual([
+    ["build", "claude-opus-5-5", "1,200", "30,000", "300", "4,500", "200"],
+    ["qa ‖ security", "gpt-5.5-codex", "10", "0", "0", "10", "cut off"],
+    ["qa ‖ security", "—", "", "", "", "", "refused: budget exhausted"],
+  ]);
+});
+
+it("an ended run with no saved calls says older runs did not keep them", async () => {
+  openDetail({}, [att("spec")]);
+  await mount();
+  await openRow("Badge colour");
+  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Model calls" })); });
+  expect(screen.getByText("No model calls were saved for this run. Older runs did not keep them.")).toBeInTheDocument();
+});
+
+it("the Sandbox tab shows its isolation settings and each sandbox the run had", async () => {
+  const at = new Date(2026, 11, 2, 9, 0).getTime();
+  openDetail({
+    sandbox_spec: { image: "duckterm/autopilot-base:dev", cpus: "4", memory: "8g", pids: 4096 },
+    sandboxes: [{ name: "sb-r2", runtime: "runc", started_at: at, ended_at: at + 120_000 },
+      { name: "sb-r2", runtime: "runc", started_at: at + 600_000, ended_at: at + 900_000 }],
+  }, [att("spec")]);
+  await mount();
+  await openRow("Badge colour");
+  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Sandbox" })); });
+  expect(screen.getByText(/^runc: Docker Desktop has no gVisor/)).toBeInTheDocument();
+  expect(screen.getByText("4 CPU · 8 GB memory · 4,096 processes")).toBeInTheDocument();
+  const items = Array.from(document.querySelectorAll(".ap-events li"));
+  expect(items.map(li => li.querySelector("span")!.textContent)).toEqual([clockOf(at), clockOf(at + 600_000)]);
+  expect(items[1]).toHaveTextContent("sb-r2 started, removed after");
+});
+
+it("the CI step lists each check with its result, linked to GitHub", async () => {
+  Object.assign(overview.runs[1], { state: "running", stage: "ci", plan: ISSUE_PLAN, ci_head: "abc1234def",
+    stages: [{ stage: "pr", at: Date.now() - 60_000 }, { stage: "ci", at: Date.now() - 30_000 }],
+    ci_checks: [{ name: "python", state: "success", url: "https://github.com/o/duckterm/runs/1" },
+      { name: "web", state: "failure", url: "https://github.com/o/duckterm/runs/2" }, { name: "browser", state: "in_progress", url: "" }] });
+  openDetail({}, ["triage", "spec", "spec-policy", "build", "tests", "checks", "verdict"].map(s => att(s)));
+  await mount();
+  await openRow("Badge colour");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /wait for CI/ })); });
+  const table = document.querySelector(".ap-checks table")!;
+  const rows = Array.from(table.querySelectorAll("tbody tr")).map(tr => Array.from(tr.querySelectorAll("td")).map(td => td.textContent));
+  expect(rows).toEqual([["python", "success"], ["web", "failure"], ["browser", "in progress"]]);
+  expect(within(table as HTMLElement).getByRole("link", { name: "web" })).toHaveAttribute("href", "https://github.com/o/duckterm/runs/2");
+  expect(table.querySelectorAll("td")[3]).toHaveClass("ap-check-bad");
+});
+
+it("Open in a terminal starts a shell in an ended run's clone and shows it; a live run has no button", async () => {
+  const opened = vi.fn();
+  let state: AutopilotRunDetail["state"] = "succeeded";
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input), method = init?.method ?? "GET";
+    sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const body = path === "/api/autopilot/runs/r2" ? { ...detail("r2"), state, clone_path: "/Users/o/.duckterm/autopilot/runs/r2/repo" }
+      : path === "/sessions/launch" ? { session_key: "s-77" } : overview;
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  render(<AutopilotPage onOpenTerminal={opened} />);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  await openRow("Badge colour");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open in a terminal" })); });
+  expect(sent.find(r => r.path === "/sessions/launch")?.body).toEqual({
+    command: "zsh", runtime: "generic", cwd: "/Users/o/.duckterm/autopilot/runs/r2/repo", name: "run r2", in_terminal: false });
+  expect(opened).toHaveBeenCalledWith("s-77");
+  cleanup();
+  state = "running";
+  render(<AutopilotPage onOpenTerminal={opened} />);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  await openRow("Badge colour");
+  expect(screen.queryByRole("button", { name: "Open in a terminal" })).toBeNull();
+});

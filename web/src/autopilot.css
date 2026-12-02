@@ -322,3 +322,10 @@
 .ap-risk-medium { color: var(--amber-text); }
 .ap-risk-chip-high { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
 .ap-risk-chip-medium { color: var(--amber-text); border-color: var(--amber-border); }
+
+.ap-check-ok { color: var(--brand-green); }
+.ap-check-bad { color: var(--danger); }
+.ap-check-soft { color: var(--text-soft); }
+.ap-checks { margin-top: 12px; }
+/* one line per call; a narrow screen scrolls the table */
+.ap-calls td { white-space: nowrap; }

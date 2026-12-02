@@ -63,12 +63,16 @@ export interface AutopilotRun {
   // the run's token budget, in millions, copied from its autopilot when it started
   budget_m?: number;
   sandbox?: string;
+  // each sandbox the run had: a new one starts after every gate
+  sandboxes?: { name: string; runtime: string; started_at: number; ended_at?: number }[];
   // what the run posted on the issue, in order
   activity?: { kind: string; at: number; text: string }[];
   // set when the pull request was handed to an agent to merge
   handoff?: { key: string; name: string; asked_at: number; sent_at?: number };
   ci?: "pass" | "fail" | "timeout" | "none";
   ci_head?: string;
+  // each check on ci_head as last read: GitHub's conclusion, or its status while running
+  ci_checks?: { name: string; state: string; url: string }[];
   ci_fixes?: number;
   merged_sha?: string;
   cancel_reason?: string;
@@ -164,6 +168,28 @@ export interface AutopilotRunDetail extends AutopilotRun {
   // where the spec file sits in the repository
   spec_path?: string | null;
   changes: AutopilotChanges | null;
+  // the latest model calls, saved from the model proxy when each sandbox stops
+  calls?: ModelCall[];
+  calls_total?: number;
+  sandbox_spec?: { image: string; cpus: string; memory: string; pids: number };
+  // the run's clone on this Mac, for Open in a terminal
+  clone_path?: string | null;
+}
+
+// One call through the model proxy. `ts` is Unix seconds; a refused call has
+// `why` and no usage.
+export interface ModelCall {
+  ts: number;
+  path?: string;
+  model?: string | null;
+  status?: number | null;
+  allowed: boolean;
+  why?: string;
+  input?: number;
+  output?: number;
+  cache_read?: number;
+  cache_write?: number;
+  charged?: number;
 }
 
 export interface AutopilotSummary {
