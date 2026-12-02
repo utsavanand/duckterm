@@ -1,3 +1,22 @@
+## 2026-11-29 — Trigger a timeout at the phase the test exercises
+
+The OpenCode recovery test gave creation, selection, submission, and observation
+100 ms in total, then assumed the timeout happened during prompt observation.
+Busy CI could correctly time out during selection instead. Drive the real
+asyncio deadline to expiry after a missing prompt read, then reopen the journal
+and verify recovery without a second prompt write. Cover startup slower than
+the old deadline. Increasing a guessed sleep would hide the race, not fix it.
+
+## 2026-11-29 — Every autopilot run failed on 0.4.230 because the wheel dropped the exec bit
+
+The first Kaho run on 0.4.230 refused to start: the kit's scripts/*.py were
+"not executable". Git had them at 755, but setuptools found the kit folders as
+namespace packages and copied the scripts as modules, which drops file modes.
+Every test, gate and QA pass ran from a source tree, where the bit was set, so
+nothing exercised the installed wheel. The kits are now excluded from package
+discovery and build_package.sh validates the kits from the installed wheel.
+Check what ships, not the tree it was built from.
+
 ## 2026-11-30 — Exempting the reply's own text let "1. Yes" pick "1. Yes"
 
 The first fix for the post-paste menu race refused a numbered menu unless its
