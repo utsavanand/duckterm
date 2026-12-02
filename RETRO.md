@@ -1,3 +1,65 @@
+## 2026-11-29 — Trigger a timeout at the phase the test exercises
+
+The OpenCode recovery test gave creation, selection, submission, and observation
+100 ms in total, then assumed the timeout happened during prompt observation.
+Busy CI could correctly time out during selection instead. Drive the real
+asyncio deadline to expiry after a missing prompt read, then reopen the journal
+and verify recovery without a second prompt write. Cover startup slower than
+the old deadline. Increasing a guessed sleep would hide the race, not fix it.
+
+## 2026-11-29 — Every autopilot run failed on 0.4.230 because the wheel dropped the exec bit
+
+The first Kaho run on 0.4.230 refused to start: the kit's scripts/*.py were
+"not executable". Git had them at 755, but setuptools found the kit folders as
+namespace packages and copied the scripts as modules, which drops file modes.
+Every test, gate and QA pass ran from a source tree, where the bit was set, so
+nothing exercised the installed wheel. The kits are now excluded from package
+discovery and build_package.sh validates the kits from the installed wheel.
+Check what ships, not the tree it was built from.
+
+## 2026-11-28 — Support looked finished in screenshots and odd in use
+
+The Support chat was a 760px bordered column centred in the work area, which
+read as a gap beside the sidebar once Fleet monitor's full-width Oracle chat
+was the comparison. The three sidebar rows were also trimmed only for short
+windows when the owner wanted the height back everywhere. Both were checked in
+an empty preview, alone, never beside the screens the owner actually switches
+between. Compare a new page against its neighbours, not just the mock.
+
+## 2026-11-28 — A zsh variable left DuckTerm's env in the test run
+
+Running the full unit suite for the Fix failing CI flow gave 171 failures in
+untouched areas (history, connectors, editions). The command scrubbed
+DUCKTERM_* by putting `-u NAME` pairs in a variable and passing it to `env`,
+but zsh does not split an unquoted variable, so nothing was unset and the
+installed app's DUCKTERM_DESKTOP_PROFILE broke every test that reads the
+instance. Unsetting each variable in a loop gave a clean pass. Lesson: when
+a change fails tests it never touched, check the harness before the change;
+in zsh, split explicitly (`${=VAR}`) or unset in a loop.
+
+## 2026-11-28 — A cancelled run could come back to life
+
+Adding Cancel to autopilot runs: the run's thread is still inside a step when
+the owner cancels, and when that step fails (its sandbox was removed) the
+thread writes "failed", and its CI wait would carry on to a merge gate. The
+run file now refuses any state change once a run is cancelled, the CI wait
+asks before each look whether to stop, and the merge checks again. First draft
+of the merge-reject path also called the settle step while holding the run
+file's lock, which takes the same lock: a deadlock the tests found at once.
+Lesson: a cancel is a race with whoever is still working; make the record
+refuse the loser rather than hoping the worker notices.
+
+## 2026-11-27 — GitHub Actions leaves a failed check's summary empty
+
+Autopilot's merge stage sends a failed CI run's log to a fix step. Read from
+the check-runs API, a real failed kaho run said only "Process completed with
+exit code 1": Actions puts nothing in a check's title, summary or text. The
+cause, a CHANGELOG version mismatch, was only in the job's own log. The fix
+step now gets the lines before the log's first ##[error], fetched from the
+job-log redirect without the token. Lesson: read a real failure through a new
+API before building on its fields; the fake that returned a summary was
+written from the docs, not from GitHub.
+
 ## 2026-11-29 — Both #600 fixes guessed where they needed evidence
 
 QA broke both halves of the double-message and dictation fix. The duplicate
