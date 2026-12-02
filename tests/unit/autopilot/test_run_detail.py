@@ -47,6 +47,7 @@ def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spec_path: str) -> Pat
                         "reason": "Wrote the spec.",
                         "started_at": 100,
                         "finished_at": 147,
+                        "harness": "claude-code",
                         "outputs": {"spec": {"path": spec_path}},
                         "inputs_sha256": {"issue": "x"},
                     }
@@ -80,12 +81,15 @@ def test_a_run_detail_has_each_attempt_the_issue_the_spec_and_the_change(
             "reason": "Wrote the spec.",
             "started_at": 100,
             "finished_at": 147,
+            "harness": "claude-code",
         }
     ]
     assert d["loops"] == {"check": 1}
     assert d["issue_body"] == "It breaks."
     assert d["spec"] == "# Spec\nFix it."
-    assert d["changes"]["files"] == [{"path": "a.py", "added": 2, "removed": 1, "binary": False}]
+    assert d["changes"]["files"] == [
+        {"path": "a.py", "added": 2, "removed": 1, "binary": False, "submodule": False}
+    ]
     assert "-two\n+2\n+three" in d["changes"]["patch"]
     assert d["changes"]["cut"] is False
 
@@ -177,3 +181,44 @@ def test_a_spec_that_is_not_a_regular_file_is_not_read(
     d = runs.detail("r1")
     assert d["spec"] is None
     assert d["attempts"][0]["step"] == "spec"
+
+
+@pytest.mark.parametrize("name", ["migrations/0042_é.py", 'auth/say "hi".py', "auth/tab\there.py"])
+def test_a_path_git_would_quote_is_listed_as_it_is_so_the_risk_checks_see_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    from duckterm.autopilot import delivery
+
+    # git's defaults, as on CI: a developer's core.quotePath=false hides the bug
+    (tmp_path / "gitconfig").write_text("")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "a.txt").write_text("a\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+    (repo / name).write_text("x = 1\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "change")
+    files = (runs.changes(repo, base) or {})["files"]
+    assert [f["path"] for f in files] == [name]
+    assert delivery.risky_area(files[0]["path"]) in ("schema", "security")
+
+
+def test_a_submodule_bump_is_marked_so_it_is_never_low_risk(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "a.txt").write_text("a\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    # a gitlink entry, as `git submodule add` writes, without cloning anything
+    _git(repo, "update-index", "--add", "--cacheinfo", f"160000,{base},vendor/lib")
+    _git(repo, "commit", "-qm", "bump")
+    files = (runs.changes(repo, base) or {})["files"]
+    assert [(f["path"], f["submodule"]) for f in files] == [("vendor/lib", True)]

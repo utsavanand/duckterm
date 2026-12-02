@@ -2,11 +2,14 @@ import Foundation
 
 public enum DuckyError: LocalizedError {
     case invalidInvitation, expiredInvitation, invalidResponse, localCommandUnavailable, unavailable(Int), credentialStorage(Int32)
+    /// An account retry got a different Mac nonce than the one this phone already revealed against.
+    case macNonceChanged
     public var errorDescription: String? {
         switch self {
         case .invalidInvitation: return "This Ducky invitation is invalid. Create a new invitation on your Mac."
         case .expiredInvitation: return "This invitation has expired. Create a new invitation on your Mac."
         case .invalidResponse: return "The Mac returned an unsupported response. Your last view may be out of date."
+        case .macNonceChanged: return "Your Mac’s request changed unexpectedly. Cancel, then ask your Mac again."
         case .localCommandUnavailable: return "Messages can’t start with !, / or #. Run commands on your Mac."
         case .unavailable(403): return "Access is unapproved, expired or revoked. Check Ducky devices on your Mac."
         case .unavailable(503): return "Ducky is unavailable on your Mac. Check whether it is enabled, then refresh."
@@ -66,9 +69,32 @@ public struct PairedHost: Codable, Equatable {
     public let certificateSHA256: String
     public let token: String
     public let tlsName: String?
+    /// Set when the Mac was found through a signed-in account rather than an invitation.
+    public let macName: String?
+    public let accountLogin: String?
+    /// Account pairing: the nonce this phone committed to, and the Mac's answer to the commitment.
+    public let phoneNonce: String?
+    public let macNonce: String?
     public init(invitation: Invitation, token: String) {
         url = invitation.url; hostID = invitation.hostID
         certificateSHA256 = invitation.certificateSHA256; self.token = token; tlsName = invitation.tlsName
+        macName = nil; accountLogin = nil; phoneNonce = nil; macNonce = nil
+    }
+    public init(mac: AccountMac, token: String, login: String, phoneNonce: String) {
+        url = mac.url; hostID = mac.hostID; certificateSHA256 = mac.certificateSHA256
+        self.token = token; tlsName = mac.tlsName; macName = mac.name; accountLogin = login
+        self.phoneNonce = phoneNonce; macNonce = nil
+    }
+    private init(_ host: PairedHost, macNonce: String) {
+        url = host.url; hostID = host.hostID; certificateSHA256 = host.certificateSHA256; token = host.token
+        tlsName = host.tlsName; macName = host.macName; accountLogin = host.accountLogin
+        phoneNonce = host.phoneNonce; self.macNonce = macNonce
+    }
+    public func with(macNonce: String) -> PairedHost { PairedHost(self, macNonce: macNonce) }
+    /// The four digits the owner compares with the Mac's approval window, once both nonces are known.
+    public var matchingCode: String? {
+        guard let phoneNonce, let macNonce else { return nil }
+        return AccountPairing.matchingCode(token: token, certificateSHA256: certificateSHA256, phoneNonce: phoneNonce, macNonce: macNonce)
     }
 }
 public struct PairStatus: Decodable {
@@ -79,7 +105,9 @@ public struct PairStatus: Decodable {
     public let apiVersion: Int?
     public let rePair: Bool?
     public let authorizationRevision: Int?
-    enum CodingKeys: String, CodingKey { case id, status, capabilities; case hostID = "host_id", apiVersion = "api_version", rePair = "re_pair", authorizationRevision = "authorization_revision" }
+    /// Account claims: the Mac's nonce, answering the phone's commitment.
+    public let macNonce: String?
+    enum CodingKeys: String, CodingKey { case id, status, capabilities; case hostID = "host_id", apiVersion = "api_version", rePair = "re_pair", authorizationRevision = "authorization_revision", macNonce = "mac_nonce" }
 }
 public struct AgentStatus: Decodable, Identifiable, Equatable {
     public let id: String
@@ -146,6 +174,17 @@ public struct HostSnapshot: Decodable {
               sessions.count <= 1000, folders.count <= 1000, notices.count <= 500,
               Set(sessions.map(\.id)).count == sessions.count,
               notices.allSatisfy({ ["attention", "turn_finished"].contains($0.kind) }) else { throw DuckyError.invalidResponse }
+    }
+}
+/// The Mac's answer to a wait for changes: whether anything follows the phone's cursor.
+public struct EventsResult: Decodable {
+    public let version: Int
+    public let hostID: String
+    public let changed: Bool
+    public let cursor: String
+    enum CodingKeys: String, CodingKey { case version, changed, cursor; case hostID = "host_id" }
+    public func validate(hostID expected: String) throws {
+        guard version == 1, hostID == expected, !cursor.isEmpty, cursor.count <= 64 else { throw DuckyError.invalidResponse }
     }
 }
 public struct NoticeTracker {
