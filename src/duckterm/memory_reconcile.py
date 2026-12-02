@@ -149,7 +149,9 @@ def apply(
                 "since": items[ids[-1]]["since"],
                 "merged_from": [items[i]["id"] for i in ids],
             }
-            merged[ids[0]] = item
+            # Its text and `since` include the newest contributing item. Keep
+            # it at that position so bounded briefs do not discard it as old.
+            merged[ids[-1]] = item
             used.update(ids)
             closed += [{**items[i], "op": "merged", "by": item["id"]} for i in ids]
             continue

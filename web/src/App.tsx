@@ -501,20 +501,20 @@ function Dashboard() {
               {(agents.length > 0 || folders.length > 0) && <SidebarFilterToggle filters={sidebarFilters.filters} expanded={sidebarFilters.expanded} onToggle={sidebarFilters.toggleExpanded} />}
               <PanelToggle side="left" collapsed={sidePanels.collapsed.left} onToggle={() => sidePanels.toggle("left")} />
             </div>
-            {/* Narrow windows stack Agents above the work area; the two rows share one strip there. */}
+            {/* With Autopilot or Support on, the rows share one strip of icons (autopilot.css). */}
             <div className={sidebarAutopilot || sidebarSupport ? "rd-sidebar-tops" : "rd-sidebar-tops-single"}>
-              {sidebarAutopilot && <button className="rd-autopilot-row" type="button" aria-label="Autopilot" aria-pressed={towerVisible && towerMode === "autopilot"}
+              {sidebarAutopilot && <button className="rd-autopilot-row" type="button" aria-label="Autopilot" title={autopilotSummary ? `Autopilot · ${autopilotSummary.active} running` : "Autopilot"} aria-pressed={towerVisible && towerMode === "autopilot"}
                 onClick={() => { setTowerMode("autopilot"); setTowerOpen(true); setAnalyticsTab(null); }}>
                 <svg viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="var(--brand-green)" /><path d="M8 17.5 13 7l5 10.5-5-2.6z" fill="#fff" /></svg>
                 <span>Autopilot<small>{autopilotSummary ? `${autopilotSummary.active} running` : "Flows on autopilot"}</small></span>
                 {autopilotSummary && autopilotSummary.waiting_gate > 0 && <span className="rd-autopilot-badge" aria-label={`${autopilotSummary.waiting_gate} need you`}>{autopilotSummary.waiting_gate}</span>}
               </button>}
-              {sidebarOracle && <button className="rd-oracle-row" type="button" aria-label="Oracle main chat" aria-pressed={towerVisible && towerMode === "oracle"}
+              {sidebarOracle && <button className="rd-oracle-row" type="button" aria-label="Oracle main chat" title={sidebarAutopilot || sidebarSupport ? "Oracle · all workspaces" : undefined} aria-pressed={towerVisible && towerMode === "oracle"}
                 onClick={() => { setTowerMode("oracle"); setTowerOpen(true); setAnalyticsTab(null); }}>
                 <img src={fullDuckMark} alt="" />
                 <span>Oracle<small>All workspaces</small></span>
               </button>}
-              {sidebarSupport && <button className="rd-oracle-row rd-support-row" type="button" aria-label="Support" aria-pressed={towerVisible && towerMode === "support"}
+              {sidebarSupport && <button className="rd-oracle-row rd-support-row" type="button" aria-label="Support" title="Support · how DuckTerm works" aria-pressed={towerVisible && towerMode === "support"}
                 onClick={() => { setTowerMode("support"); setTowerOpen(true); setAnalyticsTab(null); }}>
                 <svg viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="var(--accent)" /><path d="M10 10.2a3 3 0 1 1 4.4 2.6c-.9.5-1.4 1.1-1.4 2.1v.6" fill="none" stroke="var(--accent-fg)" strokeWidth="2" strokeLinecap="round" /><circle cx="13" cy="19" r="1.3" fill="var(--accent-fg)" /></svg>
                 <span>Support<small>How DuckTerm works</small></span>

@@ -6,9 +6,11 @@ runner's own receipt is `repo/.duckterm/runs/<runner-id>/run.json`. The list
 reads those files; there is no table (spec §7.3).
 """
 
+import contextlib
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 import threading
@@ -19,7 +21,17 @@ from pathlib import Path
 from typing import Any
 
 from duckterm import github_projects
-from duckterm.autopilot import catalog, executor, github_push, sandbox, store
+from duckterm.autopilot import (
+    catalog,
+    delivery,
+    executor,
+    github_ci,
+    github_push,
+    github_watch,
+    issue_status,
+    sandbox,
+    store,
+)
 from duckterm.autopilot.executor import AutopilotExecutor, RunDirs, prepare_github
 from duckterm.autopilot.sandbox import Gateway, Sandbox
 from duckterm.kits import install, plan, runner
@@ -116,7 +128,10 @@ def start(autopilot: dict[str, Any], trigger: str, item: dict[str, Any]) -> str:
         "approvals": autopilot.get("approvals") or {},
         "test_command": autopilot.get("test_command") or "",
         "trigger": trigger,
-        "item": {k: item.get(k) for k in ("number", "title", "url", "started_by")},
+        "item": {k: item.get(k) for k in ("number", "title", "url", "started_by", "sha")},
+        # the branch the run starts from and its pull request goes into; the
+        # repository's default branch when empty
+        "base": str(item.get("branch") or "") if trigger == "github-ci" else "",
         "branch": f"autopilot/{run_id}",
         "state": "starting",
         "started_at": int(time.time() * 1000),
@@ -128,14 +143,30 @@ def start(autopilot: dict[str, Any], trigger: str, item: dict[str, Any]) -> str:
     return run_id
 
 
+def _at_failed_commit(project: Path, meta: dict[str, Any], item: dict[str, Any]) -> None:
+    """Start a CI fix from the commit whose CI failed, not from wherever the
+    branch has moved since, so the fix is for the failure it was given."""
+    sha = str(item.get("sha") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise RuntimeError("the failed commit is missing from the run")
+    try:
+        _git_out(project, "merge-base", "--is-ancestor", sha, "HEAD")
+    except subprocess.CalledProcessError:
+        raise RuntimeError(f"{sha[:7]} is no longer on {meta.get('base')}") from None
+    _git_out(project, "reset", "-q", "--hard", sha)
+
+
 def _execute(meta: dict[str, Any], item: dict[str, Any]) -> None:
     root = runs_root() / meta["id"]
+    _announce(root, "started")
     try:
         problems = readiness()
         if problems:
             raise RuntimeError("; ".join(problems))
         flow = catalog.find(meta["flow"])
-        dirs = prepare_github(meta["repo"], "", meta["branch"], root)
+        dirs = prepare_github(meta["repo"], meta.get("base") or "", meta["branch"], root)
+        if meta["trigger"] == "github-ci":
+            _at_failed_commit(dirs.project, meta, item)
         _update(root, base_sha=_git_out(dirs.project, "rev-parse", "HEAD"))
         kit = kit_manifest.load(flow.kit_path)
         # Codex reviews what Claude Code builds, so the kit goes in for both.
@@ -171,6 +202,7 @@ def _execute(meta: dict[str, Any], item: dict[str, Any]) -> None:
                 },
             ),
         )
+        _deliver(root)
     except Exception as exc:  # noqa: BLE001 — any failure ends the run with its reason
         _update(root, state="failed", error=str(exc)[:500])
     _settle(root)
@@ -186,19 +218,27 @@ def answer(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
     note = str(body.get("note") or "").strip()[:4000] or None
     with _META_LOCK:
         meta = json.loads((root / "autopilot.json").read_text())
-        gate = pending_gate(root)
+        gate = meta.get("merge_gate") or pending_gate(root)
         if meta["state"] != "waiting_gate" or gate is None:
             raise ValueError("This run is not waiting for an answer")
         if step != gate["step"] or choice not in gate["choices"]:
             raise ValueError(
                 f"The run waits at {gate['step']} for one of: {', '.join(gate['choices'])}"
             )
-        # compared even when nothing is shown, so emptying or deleting the
-        # spec while the run waits cannot keep an earlier approval
-        if body.get("shown_sha256") != gate["shown_sha256"]:
-            raise ValueError("What this gate shows changed since you read it; read it again")
-        if gate["too_large"] and choice == "approve":
-            raise ValueError("The spec is too large to review here, so it can't be approved")
+        # A merge is bound to the head it was asked about, through Touch ID;
+        # any other gate to the file it shows. Compared even when nothing is
+        # shown, so emptying or deleting the spec while the run waits cannot
+        # keep an earlier approval.
+        if step != "merge-gate":
+            if body.get("shown_sha256") != gate["shown_sha256"]:
+                raise ValueError("What this gate shows changed since you read it; read it again")
+            if gate["too_large"] and choice == "approve":
+                raise ValueError("The spec is too large to review here, so it can't be approved")
+            if gate["changed"]:
+                raise ValueError(
+                    "The spec was rewritten after the run asked, so it can't be answered; "
+                    "cancel the run or rerun it from the spec"
+                )
         # Only the owner reaches this API today; `by` is where a person's
         # name goes once runs are shared (people-and-projects spec).
         meta.setdefault("answers", []).append(
@@ -210,8 +250,32 @@ def answer(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
                 "at": int(time.time() * 1000),
             }
         )
-        meta["state"] = "running"
+        if step != "merge-gate":
+            try:
+                limit = int(store.get(meta["autopilot"])["max_runs"])
+            except KeyError:  # the autopilot was removed; this run still finishes
+                limit = 1
+            if active(meta["autopilot"]) >= limit:
+                raise ValueError(
+                    f"{limit} of this autopilot's runs are running; answer when one finishes"
+                )
+        if step == "merge-gate":
+            if choice == "approve":
+                raise ValueError("Approving a merge needs Touch ID in the DuckTerm app")
+            # the pull request stays open for the owner to finish by hand
+            meta.update(
+                state="ended",
+                stage=None,
+                outcome="Merge rejected; the pull request stays open",
+                ended_at=int(time.time() * 1000),
+            )
+        else:
+            meta["state"] = "running"
         _write_meta(root, meta)
+    if step == "merge-gate":
+        delivery.count_shadow(meta["autopilot"], meta["repo"], approved=False)
+        _settle(root)
+        return {"ok": True}
     threading.Thread(
         target=_continue, args=(meta, step, choice, note), name=f"autopilot-{run_id}", daemon=True
     ).start()
@@ -238,6 +302,8 @@ def _continue(meta: dict[str, Any], step: str, choice: str, note: str | None) ->
         )
         if rejected and run.state["state"] == "succeeded":
             _update(root, state="rejected")
+        else:
+            _deliver(root)
     except Exception as exc:  # noqa: BLE001 — any failure ends the run with its reason
         _update(root, state="failed", error=str(exc)[:500])
     _settle(root)
@@ -249,12 +315,14 @@ def _in_sandbox(
     drive: Callable[[AutopilotExecutor], runner.Run],
     *,
     publish: bool = True,
+    main: bool = True,
 ) -> runner.Run:
     """Give the run a sandbox and a model token for as long as `drive` takes:
     to the end, a failure or a gate. Tokens a run used before a gate count
     against its budget after it. A run that succeeds is published unless the
     owner rejected it: rejecting routes the flow to its end, which the runner
-    records as success."""
+    records as success. `main` is False for a flow run on the side (fixing
+    CI), which leaves the run's state and receipt to its caller."""
     meta = json.loads((root / "autopilot.json").read_text())
     used = float(meta.get("tokens") or 0)  # the gateway weighs tokens, so a float
     left = int(meta["budget_m"] * 1_000_000 - used)
@@ -275,6 +343,8 @@ def _in_sandbox(
         token = gateway.mint(meta["id"], budget=left, ttl=TOKEN_TTL)
         _update(root, state="running", sandbox=box.name)
         run = drive(AutopilotExecutor(box, dirs, token, meta["branch"]))
+        if not main:
+            return run
         _update(root, state=run.state["state"], runner_run=run.id)
         triaged = _triage(run.state)
         if triaged:
@@ -293,29 +363,78 @@ def _in_sandbox(
             box.destroy()
 
 
+# What triage chose when it ended the run: an issue's needs_info or decline,
+# a CI failure's flaky or outside (not a fault a change can fix).
+TRIAGE_ENDS = {
+    "needs_info": "needs_info",
+    "decline": "declined",
+    "flaky": "declined",
+    "outside": "declined",
+}
+
+
 def _triage(state: dict[str, Any]) -> tuple[str, str] | None:
-    """("needs_info" | "declined", why) when a finished run stopped at
-    triage, else None."""
+    """(state, why) when a finished run stopped at triage, else None."""
     if state.get("state") != "succeeded":
         return None
     triage = [a for a in state.get("attempts") or [] if a.get("step") == "triage"]
     choice = triage[-1].get("choice") if triage else None
-    if choice in ("needs_info", "decline"):
-        named = "needs_info" if choice == "needs_info" else "declined"
-        return named, str(triage[-1].get("reason") or "")
+    if choice in TRIAGE_ENDS:
+        reason = str(triage[-1].get("reason") or "")
+        if choice in ("flaky", "outside"):
+            reason = f"{'Flaky' if choice == 'flaky' else 'Not in the code'}: {reason}"
+        return TRIAGE_ENDS[choice], reason
     return None
 
 
 def _settle(root: Path) -> None:
-    """A run waiting at a gate has not ended; anything else has."""
-    if json.loads((root / "autopilot.json").read_text())["state"] != "waiting_gate":
+    """A run waiting at a gate has not ended; anything else has. Either way
+    the issue hears where the run stands."""
+    meta = json.loads((root / "autopilot.json").read_text())
+    if meta["state"] == "waiting_gate":
+        gate = meta.get("merge_gate") or pending_gate(root) or {}
+        _announce(root, str(gate.get("step") or "spec-gate"), str(gate.get("why") or ""))
+        return
+    if not meta.get("ended_at"):
         _update(root, ended_at=int(time.time() * 1000))
+    # a cancel that lands mid-step keeps the step's outcome, which can be
+    # model text: a cancelled run says only why the server cancelled it
+    detail = str(
+        (meta.get("cancel_reason") if meta["state"] == "cancelled" else meta.get("outcome")) or ""
+    )
+    if meta["state"] == "needs_info":
+        questions = _newest_output(
+            root / "repo", _receipt(root) or {}, "questions", SPEC_CAP, step="triage"
+        )
+        detail = questions.decode(errors="replace") if questions else detail
+    if meta["state"] in ("failed", "needs_info", "declined", "rejected", "ended", "cancelled"):
+        _announce(root, meta["state"], detail)
+
+
+def _announce(root: Path, kind: str, detail: str = "") -> None:
+    """Post a status comment on the run's issue, once per kind. A failure to
+    comment is recorded and never fails the run."""
+    meta = json.loads((root / "autopilot.json").read_text())
+    number = (meta.get("item") or {}).get("number")
+    posted = meta.get("comments") or {}
+    if meta.get("trigger") != "github-issue" or not number or kind in posted:
+        return
+    body = issue_status.message(meta, kind, detail)
+    if body is None:
+        return
+    try:
+        token, _ = github_projects.local_token()
+        cid = github_push.comment(meta.get("issue_repo") or meta["repo"], int(number), body, token)
+    except Exception as exc:  # noqa: BLE001 — a status comment must not end the run
+        _update(root, comment_error=str(exc)[:200])
+        return
+    _update(root, comments={**posted, kind: cid})
 
 
 def _publish(
     root: Path, meta: dict[str, Any], project: Path, base_sha: str, state: dict[str, Any]
 ) -> None:
-    """Push the run branch and open a draft pull request for it. A run that
+    """Push the run branch and open a pull request for it. A run that
     changed nothing opens nothing. A failure here is recorded on the run; the
     branch stays on this Mac either way."""
     if _git_out(project, "rev-list", "--count", f"{base_sha}..HEAD") == "0":
@@ -323,6 +442,7 @@ def _publish(
         return
     try:
         token, _ = github_projects.local_token()
+        check_workflows(project, meta, base_sha, token)
         github_push.push(project, meta["repo"], meta["branch"], token, base_sha)
         _update(root, pushed=True)
         pr = github_push.open_pull_request(
@@ -331,12 +451,521 @@ def _publish(
             pr_title(meta, meta["item"]),
             pr_body(meta, meta["item"], project, state),
             token,
+            base=meta.get("base") or None,
         )
         _update(root, pr=pr)
+        _announce(root, "pr")
     except github_push.PushRefused as exc:
         _update(root, pushed=False, pr_skipped=str(exc))
     except Exception as exc:  # noqa: BLE001 — the run succeeded; record why publishing did not
         _update(root, pr_error=str(exc)[:300])
+
+
+def check_workflows(project: Path, meta: dict[str, Any], base_sha: str, token: str) -> None:
+    """Refuse the push when a workflow in the run's own clone would run with a
+    secret or a writing token for its branch or pull request (see
+    github_ci.privileged_workflows). Setup and the triggers check through
+    GitHub; this covers every push, a rerun's and a CI fix's among them, at
+    the commit the branch grew from and at the base branch's head now, whose
+    workflows the pull request runs with. The run's own changes are checked
+    first: one that touches a workflow is refused as such."""
+    github_push.check_changes(project, base_sha)
+    listed = _git_out(project, "ls-tree", base_sha, ".github/workflows/")
+    files: dict[str, str | None] = {}
+    for folder in (".github", ".github/workflows"):
+        entry = _git_out(project, "ls-tree", base_sha, folder)
+        if entry and entry.split()[1] != "tree":  # a symlink or a file in its place
+            files[github_ci.UNREADABLE] = None
+    for entry in listed.splitlines():
+        mode, path = entry.split(" ", 1)[0], entry.split("\t", 1)[1]
+        name = path.rsplit("/", 1)[-1]
+        if not name.lower().endswith((".yml", ".yaml")):
+            continue
+        try:
+            # a symlink's blob is its target's path, not the workflow
+            files[name] = (
+                None if mode == "120000" else _git_out(project, "show", f"{base_sha}:{path}")
+            )
+        except subprocess.CalledProcessError:
+            files[name] = None
+    get = github_watch.api(token)
+    base = meta.get("base") or str(
+        (get(f"/repos/{meta['repo']}") or {}).get("default_branch") or ""
+    )
+    found = github_ci.privileged_workflows(files, github_ci.default_write(get, meta["repo"]))
+    if base:
+        current = github_ci.secret_workflows(get, meta["repo"], base)
+        found += [name for name in current if name not in found]
+    if found or not base:
+        raise github_push.PushRefused(
+            f"not pushed: {', '.join(found) or 'the workflows'} in {meta['repo']} would run with "
+            "secrets or a token that can write for this branch or its pull request"
+        )
+
+
+def cancel(run_id: str, reason: str = "") -> dict[str, Any]:
+    """Stop a run: its sandbox is removed, which ends the step running in it,
+    and a CI wait stops at its next look. The branch and any pull request stay.
+    A merge already under way is not stopped."""
+    root = runs_root() / run_id
+    if "/" in run_id or not (root / "autopilot.json").is_file():
+        raise KeyError(run_id)
+    with _META_LOCK:
+        meta = json.loads((root / "autopilot.json").read_text())
+        if meta["state"] not in (*ACTIVE, "waiting_gate"):
+            raise ValueError("This run has already ended")
+        if meta.get("stage") == "merging":
+            raise ValueError("The pull request is being merged; it cannot be cancelled now")
+        meta.update(
+            state="cancelled", stage=None, cancel_reason=reason, ended_at=int(time.time() * 1000)
+        )
+        _write_meta(root, meta)
+    Sandbox(run_id, "runc").destroy()
+    _settle(root)
+    return {"ok": True}
+
+
+def cancel_unlabelled(autopilot_id: str, labelled: set[int]) -> None:
+    """Removing the label cancels that issue's run (issue-flow spec §1), for
+    runs the label started; a run started by hand is not the label's."""
+    for meta in list_runs():
+        if (
+            meta["autopilot"] == autopilot_id
+            and meta["state"] in (*ACTIVE, "waiting_gate")
+            and meta.get("stage") != "merging"
+            and meta["item"].get("started_by")
+            and meta["item"].get("number") not in labelled
+        ):
+            with contextlib.suppress(ValueError):  # it ended while we looked
+                cancel(meta["id"], "the label was removed")
+
+
+def rerun(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Run a run that ended (or waits at a gate) again from one of its flow's
+    steps, in a new sandbox on its branch as it stands. Steps before it keep
+    their outputs."""
+    root = runs_root() / run_id
+    if "/" in run_id or not (root / "autopilot.json").is_file():
+        raise KeyError(run_id)
+    step = str(body.get("step") or "")
+    with _META_LOCK:
+        meta = json.loads((root / "autopilot.json").read_text())
+        if meta["state"] in ACTIVE or meta["state"] == "merged":
+            raise ValueError("Only a run that ended or waits for you can run again")
+        if not meta.get("runner_run"):
+            raise ValueError("This run never started its flow; start a new run instead")
+        if step not in _rerun_steps(root):
+            raise ValueError(f"The run never reached {step!r}")
+        for field in ("error", "outcome", "stage", "merge_gate", "ended_at", "cancel_reason"):
+            meta.pop(field, None)
+        # the issue hears again how this attempt ends
+        meta["comments"] = {
+            k: v for k, v in (meta.get("comments") or {}).items() if k in ("started", "pr")
+        }
+        meta.update(state="running", rerun_from=step)
+        _write_meta(root, meta)
+    threading.Thread(
+        target=_rerun, args=(root, meta, step), name=f"autopilot-{run_id}", daemon=True
+    ).start()
+    return {"ok": True}
+
+
+def _rerun_steps(root: Path) -> list[str]:
+    """Steps of the run's own flow that it reached, in order; steps of a flow
+    run on the side (fixing CI) are not the run's to rerun."""
+    found = sorted((root / "repo" / runner.RUNS).glob("*/run.json"))
+    main = _one_receipt(root, found[0]) if found else None
+    return list(dict.fromkeys(str(a.get("step")) for a in (main or {}).get("attempts") or []))
+
+
+def _rerun(root: Path, meta: dict[str, Any], step: str) -> None:
+    dirs = RunDirs(root)
+    try:
+        _in_sandbox(
+            root,
+            dirs,
+            lambda ex: runner.rerun(
+                dirs.project, meta["runner_run"], step, executor=ex, limits=LIMITS
+            ),
+        )
+        _deliver(root)
+    except Exception as exc:  # noqa: BLE001 — any failure ends the run with its reason
+        _update(root, state="failed", error=str(exc)[:500])
+    _settle(root)
+
+
+TRANSCRIPT_CAP = 4_000_000
+EVENTS = 400
+EVENT_CHARS = 2000
+
+
+def transcript(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """What one step attempt did, from its harness's event stream: messages,
+    tool calls and their results, in order. Text is the model's and the
+    tools', so the app shows it as plain text."""
+    root = runs_root() / run_id
+    if "/" in run_id or not (root / "autopilot.json").is_file():
+        raise KeyError(run_id)
+    step, attempt = str(body.get("step") or ""), body.get("attempt")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", step) or not isinstance(attempt, int):
+        raise ValueError("Name a step and an attempt number")
+    found = sorted((root / "repo" / runner.RUNS).glob(f"*/{step}/{attempt}/{runner.TRANSCRIPT}"))
+    raw = _read_capped(root, str(found[-1].relative_to(root)), TRANSCRIPT_CAP) if found else None
+    if raw is None:
+        return {"events": [], "kept": False}
+    events: list[dict[str, Any]] = []
+    for line in raw.decode(errors="replace").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.extend(_events(event))
+    return {"events": events[-EVENTS:], "kept": True, "cut": len(events) > EVENTS}
+
+
+def _events(e: dict[str, Any]) -> list[dict[str, Any]]:
+    """One harness event as transcript lines: Claude Code's stream-json, or
+    Codex's exec --json."""
+    out: list[dict[str, Any]] = []
+
+    def add(kind: str, text: Any, name: str = "", error: bool = False) -> None:
+        out.append(
+            {"kind": kind, "name": name, "text": str(text or "")[:EVENT_CHARS], "error": error}
+        )
+
+    if e.get("type") in ("assistant", "user"):
+        for part in (e.get("message") or {}).get("content") or []:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "text":
+                add("message", part.get("text"))
+            elif part.get("type") == "tool_use":
+                args = part.get("input") or {}
+                shown = next(
+                    (args[k] for k in ("command", "file_path", "pattern", "path") if args.get(k)),
+                    json.dumps(args)[:300],
+                )
+                add("tool", shown, str(part.get("name") or ""))
+            elif part.get("type") == "tool_result":
+                content = part.get("content")
+                if isinstance(content, list):
+                    content = " ".join(
+                        str(c.get("text") or "") for c in content if isinstance(c, dict)
+                    )
+                add("result", content, error=bool(part.get("is_error")))
+    elif e.get("type") == "item.completed":
+        item = e.get("item") or {}
+        if item.get("type") == "agent_message":
+            add("message", item.get("text"))
+        elif item.get("type") == "command_execution":
+            add("tool", item.get("command"), "shell", error=bool(item.get("exit_code")))
+            add("result", item.get("aggregated_output"), error=bool(item.get("exit_code")))
+        elif item.get("type") == "error":
+            add("message", item.get("message"), error=True)
+        elif item.get("type") == "file_change":
+            paths = ", ".join(str(c.get("path")) for c in item.get("changes") or [])
+            add("tool", paths, "edit")
+    return out
+
+
+def _cancelled(root: Path) -> bool:
+    return bool(json.loads((root / "autopilot.json").read_text())["state"] == "cancelled")
+
+
+def _deliver(root: Path) -> None:
+    """Carry a run whose pull request is open on to its merge: wait for CI,
+    fix a failure (at most delivery.FIX_CI_MAX times), then merge or wait for
+    the owner's approval as the merge policy says. Also picks a CI wait up
+    again after a restart. Raises on anything that ends the run."""
+    meta = json.loads((root / "autopilot.json").read_text())
+    pr = meta.get("pr")
+    if not pr or meta["state"] not in ("succeeded", "running"):
+        return
+    project = root / "repo"
+    token, _ = github_projects.local_token()
+    fixes = int(meta.get("ci_fixes") or 0)
+    while True:
+        head = _git_out(project, "rev-parse", "HEAD")
+        _update(root, state="running", stage="ci", ci_head=head)
+        result, log = delivery.wait_ci(meta["repo"], head, token, stop=lambda: _cancelled(root))
+        if result == "stopped":
+            return
+        _update(root, ci=result)
+        if result in ("pass", "none"):
+            break
+        if result == "timeout":
+            raise RuntimeError("CI did not finish within 60 minutes; the pull request stays open")
+        if fixes >= delivery.FIX_CI_MAX:
+            raise RuntimeError(f"CI still failed after {fixes} fixes; the pull request stays open")
+        fixes += 1
+        _update(root, stage="fixing-ci", ci_fixes=fixes)
+        _fix_ci(root, meta, log)
+        if _git_out(project, "rev-parse", "HEAD") == head:
+            raise RuntimeError("fixing CI changed nothing; the pull request stays open")
+        check_workflows(project, meta, meta["base_sha"], token)
+        github_push.push(project, meta["repo"], meta["branch"], token, meta["base_sha"])
+    receipt = _receipt(root) or {}
+    changed = (changes(project, meta["base_sha"]) or {}).get("files")
+    if changed is None:
+        raise RuntimeError(
+            "could not read the change to decide the merge; the pull request stays open"
+        )
+    files = [str(f["path"]) for f in changed]
+    try:
+        entry = store.get(meta["autopilot"])
+    except KeyError:
+        entry = {}
+    if entry.get("repo") != meta["repo"]:
+        # the autopilot now points at another repository: its rules and
+        # auto-merge were set for that one, so this merge asks
+        entry = {}
+    hits = delivery.path_hits(files, entry.get("rules") or {})
+    spec_class = classification(project, receipt, step="spec")
+    diff_class = classification(project, receipt, step="security")
+    if meta["trigger"] == "github-ci":
+        # A CI fix has no spec to weigh it by, so the owner merges every one;
+        # what would keep it from being low risk is listed too, for the owner
+        # to read before approving.
+        reasons = [
+            "you merge every CI fix",
+            *delivery.not_low_risk(
+                changed,
+                result,
+                result == "pass" and github_push.all_success(meta["repo"], head, token),
+                fixes,
+                diff_class,
+                diff_class,
+                str(meta.get("test_command") or ""),
+            ),
+        ]
+        mode = "off"
+    else:
+        reasons = delivery.merge_policy(
+            spec_class,
+            diff_class,
+            hits,
+            any(g.get("step") == "spec-gate" for g in receipt.get("gates") or []),
+        )
+        # Merging without a person needs low risk too, read here from the
+        # final diff and CI; a shadow merge counts only if it would have
+        # qualified.
+        reasons += delivery.not_low_risk(
+            changed,
+            result,
+            result == "pass" and github_push.all_success(meta["repo"], head, token),
+            fixes,
+            spec_class,
+            diff_class,
+            str(meta.get("test_command") or ""),
+        )
+        reasons = list(dict.fromkeys(reasons))
+        mode = str(entry.get("auto_merge") or "shadow")
+    gate = delivery.merge_gate(reasons, mode, int(entry.get("shadow_done") or 0), head, pr)
+    _update(root, path_hits=hits, merge_reasons=reasons)
+    if gate:
+        _update(root, state="waiting_gate", stage="merge-gate", merge_gate=gate)
+        return
+    _merge(root, head)
+
+
+def _fix_ci(root: Path, meta: dict[str, Any], log: str) -> None:
+    dirs = RunDirs(root)
+    settings = json.dumps({"test_command": meta.get("test_command") or ""})
+    run = _in_sandbox(
+        root,
+        dirs,
+        lambda ex: runner.start(
+            dirs.project,
+            "autopilot/fix-ci",
+            harness=HARNESS,
+            inputs={"log": log or "CI failed with no log", "settings": settings},
+            executor=ex,
+            limits=LIMITS,
+            executor_state={"run_host": "mac", "branch": meta["branch"], "sandbox_id": ex.box.name},
+        ),
+        main=False,
+    )
+    if run.state["state"] != "succeeded":
+        why = (run.state.get("failure") or {}).get("reason") or run.state["state"]
+        raise RuntimeError(f"fixing CI failed: {why}")
+
+
+def _merge(root: Path, approved: str) -> None:
+    """Merge the pull request only at the commit CI passed on and the owner
+    approved, and only if it is still the pull request's head: a push after
+    either stops the merge (issue-flow spec §5)."""
+    meta = json.loads((root / "autopilot.json").read_text())
+    if meta["state"] == "cancelled":
+        return
+    pr = meta["pr"]
+    token, _ = github_projects.local_token()
+    _update(root, state="running", stage="merging")
+    current = github_push.pull_head(meta["repo"], int(pr["number"]), token)
+    if not meta.get("ci_head") == approved == current:
+        raise RuntimeError(
+            "the pull request moved after CI or approval; nothing was merged, it stays open"
+        )
+    try:
+        merged = github_push.merge(
+            meta["repo"], int(pr["number"]), approved, pr_title(meta, meta["item"]), token
+        )
+    except github_push.MergeRefused as exc:
+        raise RuntimeError(f"GitHub would not merge: {exc}") from None
+    _update(root, state="merged", stage=None, merged_sha=merged)
+    _announce(root, "merged")
+
+
+def merge_challenge(run_id: str) -> dict[str, Any]:
+    """A Touch ID challenge for the merge the run waits for: the Mac app signs
+    it with the Secure Enclave key, so a session holding the install token
+    still cannot approve a merge."""
+    from duckterm.review import approvals
+
+    root, meta, gate = _waiting_merge(run_id)
+    if not approvals.key_status()["enrolled"]:
+        raise ValueError("No Touch ID key is bound; open the DuckTerm app on this Mac")
+    payload = approvals.challenge(
+        {
+            "repo": str(root / "repo"),
+            "github": meta["repo"],
+            "pr": str(meta["pr"]["number"]),
+            "head": gate["head"],
+            "folder": "autopilot",
+            "release": run_id,
+        }
+    )
+    return {"payload": payload}
+
+
+def merge_approve(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Merge on a Touch ID signature over this run's challenge."""
+    from duckterm.review import approvals
+
+    try:
+        payload = str(body.get("payload") or "")
+        fields = approvals.take_challenge(payload)
+        signed = approvals.verify(payload, body.get("signature"))
+    except approvals.ApprovalError as exc:
+        raise ValueError(str(exc)) from None
+    with _META_LOCK:
+        root, meta, gate = _waiting_merge(run_id)
+        if (
+            fields["release"],
+            fields["head"],
+            fields["folder"],
+            fields["github"],
+            fields["pr"],
+        ) != (
+            run_id,
+            gate["head"],
+            "autopilot",
+            meta["repo"],
+            str(meta["pr"]["number"]),
+        ):
+            raise ValueError("That approval was for a different merge; approve again")
+        if not signed:
+            raise ValueError("The signature does not match this Mac's Touch ID key")
+        meta.pop("merge_gate", None)  # one approval, one merge
+        meta.setdefault("answers", []).append(
+            {
+                "step": "merge-gate",
+                "answer": "approve",
+                "by": "owner",
+                "touch_id": True,
+                "at": int(time.time() * 1000),
+            }
+        )
+        meta.update(state="running", stage="merging")
+        _write_meta(root, meta)
+    threading.Thread(
+        target=_merge_approved, args=(root, gate), name=f"autopilot-{run_id}", daemon=True
+    ).start()
+    return {"ok": True}
+
+
+def auto_merge_challenge(autopilot_id: str) -> dict[str, Any]:
+    """A Touch ID challenge for turning auto-merge on, bound to the autopilot
+    and to its repositories and path rules as they are now."""
+    from duckterm.review import approvals
+
+    entry = store.get(autopilot_id)
+    if int(entry.get("shadow_done") or 0) < store.SHADOW_RUNS:
+        raise ValueError(
+            f"Auto-merge turns on after {store.SHADOW_RUNS} merges you approved as they stood; "
+            f"{entry.get('shadow_done') or 0} so far"
+        )
+    if not approvals.key_status()["enrolled"]:
+        raise ValueError("No Touch ID key is bound; open the DuckTerm app on this Mac")
+    payload = approvals.challenge(
+        {
+            "repo": store.issue_repo(entry),
+            "github": entry["repo"],
+            "pr": "auto-merge",
+            "head": _setup_digest(entry),
+            "folder": "autopilot",
+            "release": autopilot_id,
+        }
+    )
+    return {"payload": payload}
+
+
+def auto_merge_approve(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Turn auto-merge on, on a Touch ID signature over this autopilot's
+    challenge. A request with the install token alone never can."""
+    from duckterm.review import approvals
+
+    try:
+        payload = str(body.get("payload") or "")
+        fields = approvals.take_challenge(payload)
+        signed = approvals.verify(payload, body.get("signature"))
+    except approvals.ApprovalError as exc:
+        raise ValueError(str(exc)) from None
+    if (fields["release"], fields["pr"], fields["folder"]) != (
+        autopilot_id,
+        "auto-merge",
+        "autopilot",
+    ):
+        raise ValueError("That approval was for another setup; approve again")
+    if not signed:
+        raise ValueError("The signature does not match this Mac's Touch ID key")
+
+    def refuse(entry: dict[str, Any]) -> str | None:
+        if (fields["github"], fields["head"]) != (entry["repo"], _setup_digest(entry)):
+            return "That approval was for another setup; approve again"
+        if int(entry.get("shadow_done") or 0) < store.SHADOW_RUNS:
+            return "Auto-merge is not earned yet"
+        return None
+
+    return store.turn_on_auto_merge(autopilot_id, refuse)
+
+
+def _setup_digest(entry: dict[str, Any]) -> str:
+    setup = [entry["repo"], store.issue_repo(entry), entry.get("rules") or {}]
+    return hashlib.sha256(json.dumps(setup, sort_keys=True).encode()).hexdigest()
+
+
+def _merge_approved(root: Path, gate: dict[str, Any]) -> None:
+    meta = json.loads((root / "autopilot.json").read_text())
+    try:
+        _merge(root, gate["head"])
+        if gate.get("shadow"):
+            delivery.count_shadow(meta["autopilot"], meta["repo"], approved=True)
+    except Exception as exc:  # noqa: BLE001 — any failure ends the run with its reason
+        _update(root, state="failed", error=str(exc)[:500])
+        delivery.count_shadow(meta["autopilot"], meta["repo"], approved=False)
+    _settle(root)
+
+
+def _waiting_merge(run_id: str) -> tuple[Path, dict[str, Any], dict[str, Any]]:
+    root = runs_root() / run_id
+    if "/" in run_id or not (root / "autopilot.json").is_file():
+        raise KeyError(run_id)
+    meta = json.loads((root / "autopilot.json").read_text())
+    gate = meta.get("merge_gate")
+    if meta["state"] != "waiting_gate" or not gate:
+        raise ValueError("This run is not waiting for a merge approval")
+    return root, meta, gate
 
 
 def issue_ref(meta: dict[str, Any], item: dict[str, Any]) -> str:
@@ -348,6 +977,8 @@ def issue_ref(meta: dict[str, Any], item: dict[str, Any]) -> str:
 
 
 def pr_title(meta: dict[str, Any], item: dict[str, Any]) -> str:
+    if meta.get("trigger") == "github-ci":
+        return f"Fix CI on {meta.get('base') or 'the default branch'} ({str(item.get('sha'))[:7]})"
     number, title = item.get("number"), str(item.get("title") or "").strip()
     head = f"Fix {issue_ref(meta, item)}: " if number else ""
     return (head + title)[:120] or "Autopilot change"
@@ -356,29 +987,41 @@ def pr_title(meta: dict[str, Any], item: dict[str, Any]) -> str:
 def pr_body(
     meta: dict[str, Any], item: dict[str, Any], project: Path, state: dict[str, Any]
 ) -> str:
-    """The spec the run wrote, a closing reference to the issue, and where it
-    came from. Draft until a person reviews it."""
-    spec = spec_text(project, state)
-    parts = [spec[:20000].strip()] if spec else []
-    if item.get("number"):
-        parts.append(f"Closes {issue_ref(meta, item)}.")
-    parts.append(
-        f"Opened as a draft by DuckTerm autopilot ({meta['flow']}, run {meta['id']}). "
-        "Review it before merging."
-    )
+    """The spec the run wrote, a closing reference to the issue or the failed
+    commit, and where it came from. A CI fix's diagnosis stays out: the body
+    is public, and the diagnosis is model text that the CI log can steer."""
+    parts = []
+    if meta.get("trigger") == "github-ci":
+        parts.append(f"CI failed on {meta.get('base')} at {item.get('url')}.")
+        merges = "It waits for CI, then the owner decides whether to merge it."
+    else:
+        spec = spec_text(project, state)
+        parts = [spec[:20000].strip()] if spec else []
+        if item.get("number"):
+            parts.append(f"Closes {issue_ref(meta, item)}.")
+        merges = (
+            "It waits for CI, then merges only with the owner's approval unless "
+            "auto-merge is on."
+        )
+    parts.append(f"Opened by DuckTerm autopilot ({meta['flow']}, run {meta['id']}). {merges}")
     return "\n\n".join(parts)
 
 
 def spec_text(project: Path, state: dict[str, Any]) -> str | None:
-    """The newest spec the run wrote."""
+    """The newest spec the run wrote; for a CI fix, triage's diagnosis."""
     data = _newest_output(project, state, "spec", SPEC_CAP)
+    if data is None:
+        data = _newest_output(project, state, "cause", SPEC_CAP)
     return None if data is None else data.decode(errors="replace")
 
 
-def classification(project: Path, state: dict[str, Any]) -> dict[str, Any] | None:
-    """The newest classification the spec step wrote (surfaces, user_visible,
-    regression, security, ai, data, size), keeping only those fields."""
-    data = _newest_output(project, state, "classification", CLASS_CAP)
+def classification(
+    project: Path, state: dict[str, Any], step: str | None = None
+) -> dict[str, Any] | None:
+    """The newest classification a step wrote (the spec's, or the security
+    review's of the diff; any step's when `step` is None), keeping only the
+    fields the policy reads."""
+    data = _newest_output(project, state, "classification", CLASS_CAP, step)
     try:
         found = json.loads(data) if data is not None else None
     except ValueError:
@@ -388,12 +1031,16 @@ def classification(project: Path, state: dict[str, Any]) -> dict[str, Any] | Non
     return {k: found[k] for k in CLASS_FIELDS if k in found}
 
 
-def _newest_output(project: Path, state: dict[str, Any], name: str, cap: int) -> bytes | None:
-    """The newest file a step wrote as output `name`. The path comes from the
-    run's receipt, which the sandbox could write, so a link or a path outside
-    the clone is not read."""
+def _newest_output(
+    project: Path, state: dict[str, Any], name: str, cap: int, step: str | None = None
+) -> bytes | None:
+    """The newest file a step (any, or `step`) wrote as output `name`. The
+    path comes from the run's receipt, which the sandbox could write, so a
+    link or a path outside the clone is not read."""
     found = None
     for attempt in state.get("attempts") or []:
+        if step is not None and attempt.get("step") != step:
+            continue
         out = (attempt.get("outputs") or {}).get(name)
         if isinstance(out, dict) and out.get("path"):
             found = str(out["path"])
@@ -446,9 +1093,18 @@ def changes(project: Path, base: str) -> dict[str, Any] | None:
     """The run's change against the commit it started from: each file's line
     counts and the patch, cut at DIFF_CAP bytes."""
     try:
-        numstat, _ = _git_capped(project, DIFF_CAP, "--numstat", base)
+        # -z: without it git quotes a path with non-ASCII, a quote, a tab or a
+        # backslash ("migrations/0042_\303\251.py"), and the risk checks miss it
+        numstat, _ = _git_capped(project, DIFF_CAP, "--numstat", "-z", base)
+        # --raw -z is ":<old mode> <new mode> <old> <new> <status>\0<path>\0"
+        raw = _git_capped(project, DIFF_CAP, "--raw", "-z", base)[0].split("\0")
+        submodules = {
+            path
+            for head, path in zip(raw[::2], raw[1::2], strict=False)
+            if "160000" in head.lstrip(":").split()[:2]
+        }
         files = []
-        for line in numstat.splitlines():
+        for line in filter(None, numstat.split("\0")):
             added, removed, path = line.split("\t", 2)
             binary = added == "-"
             files.append(
@@ -457,6 +1113,7 @@ def changes(project: Path, base: str) -> dict[str, Any] | None:
                     "added": 0 if binary else int(added),
                     "removed": 0 if binary else int(removed),
                     "binary": binary,
+                    "submodule": path in submodules,
                 }
             )
         patch, cut = _git_capped(project, DIFF_CAP, "--no-color", base)
@@ -495,11 +1152,25 @@ def _git_out(project: Path, *args: str) -> str:
 
 
 def recover() -> None:
-    """At server start: a run whose thread died with the last server is over."""
+    """At server start: a run waiting for CI waits again, since nothing of it
+    lived in the last server but the wait; any other run whose thread died
+    with the last server is over."""
     for meta in list_runs():
-        if meta["state"] in ACTIVE:
+        if meta["state"] in ACTIVE and meta.get("stage") == "ci":
+            threading.Thread(
+                target=_resume_ci, args=(runs_root() / meta["id"],), daemon=True
+            ).start()
+        elif meta["state"] in ACTIVE:
             _update(runs_root() / meta["id"], state="interrupted", error="DuckTerm restarted")
             Sandbox(meta["id"], "runc").destroy()
+
+
+def _resume_ci(root: Path) -> None:
+    try:
+        _deliver(root)
+    except Exception as exc:  # noqa: BLE001 — any failure ends the run with its reason
+        _update(root, state="failed", error=str(exc)[:500])
+    _settle(root)
 
 
 def list_runs() -> list[dict[str, Any]]:
@@ -524,8 +1195,10 @@ def list_runs() -> list[dict[str, Any]]:
             if receipt.get("failure"):
                 meta["failure"] = receipt["failure"]
             if meta["state"] == "waiting_gate":
-                meta["gate"] = pending_gate(meta_path.parent, receipt)
+                meta["gate"] = meta.get("merge_gate") or pending_gate(meta_path.parent, receipt)
             meta["classification"] = classification(meta_path.parent / "repo", receipt)
+            meta["spec_class"] = classification(meta_path.parent / "repo", receipt, step="spec")
+            meta["diff_class"] = classification(meta_path.parent / "repo", receipt, step="security")
         out.append(meta)
     return sorted(out, key=lambda m: m["started_at"], reverse=True)
 
@@ -564,12 +1237,15 @@ def detail(run_id: str) -> dict[str, Any]:
         for a in receipt.get("attempts") or []
     ]
     meta["gates"] = receipt.get("gates") or []
+    meta["rerun_steps"] = _rerun_steps(root)
     meta["loops"] = receipt.get("loops") or {}
     try:
         issue = json.loads(next(iter((receipt.get("inputs") or {}).values()), "") or "{}")
     except (TypeError, ValueError):
         issue = {}
-    meta["issue_body"] = str(issue.get("body") or "") if isinstance(issue, dict) else ""
+    issue = issue if isinstance(issue, dict) else {}
+    meta["issue_body"] = str(issue.get("body") or "")
+    meta["ci_log"] = str(issue.get("log") or "")
     meta["spec"] = spec_text(project, receipt) if receipt else None
     base = meta.get("base_sha") or _merge_base(project)
     meta["changes"] = changes(project, base) if base else None
@@ -598,7 +1274,7 @@ def summary() -> dict[str, Any]:
         "available": True,
         "active": sum(1 for m in runs if m["state"] in ACTIVE),
         "waiting_gate": sum(1 for m in runs if m["state"] == "waiting_gate"),
-        "done_today": sum(1 for m in today if m["state"] == "succeeded"),
+        "done_today": sum(1 for m in today if m["state"] in ("succeeded", "merged")),
         "failed_today": sum(1 for m in today if m["state"] == "failed"),
     }
 
@@ -630,16 +1306,38 @@ def pending_gate(root: Path, receipt: dict[str, Any] | None = None) -> dict[str,
         # reads, not only the part shown here.
         "shown_sha256": hashlib.sha256(data).hexdigest(),
         "too_large": len(data) > SPEC_CAP,
+        # rewritten since the run asked: the runner would refuse any answer
+        "changed": len(data) <= SPEC_CAP
+        and hashlib.sha256(data).hexdigest() != g.get("shown_sha256"),
         "why": str(policy[-1].get("reason") or "") if policy else "",
         "asked_at": int(g.get("asked_at") or 0) * 1000,
     }
 
 
 def _receipt(root: Path) -> dict[str, Any] | None:
+    """The run's receipt: its flow's, with the attempts of any flow run on the
+    side after it (fixing CI) added in order, and the newest one's current
+    step."""
     found = sorted((root / "repo" / runner.RUNS).glob("*/run.json"))
-    if not found:
+    receipts = [r for r in (_one_receipt(root, f) for f in found) if r is not None]
+    if not receipts:
         return None
-    raw = _read_capped(root, str(found[-1].relative_to(root)), RECEIPT_CAP + 1)
+    # Runner ids end in a random suffix, so two started in the same second
+    # sort by chance: the flow's own run comes first, the rest by start.
+    try:
+        flow_run = json.loads((root / "autopilot.json").read_text()).get("runner_run")
+    except (OSError, ValueError):
+        flow_run = None
+    receipts.sort(key=lambda r: (r.get("run_id") != flow_run, int(r.get("started_at") or 0)))
+    main, *later = receipts
+    for extra in later:
+        main["attempts"] = [*(main.get("attempts") or []), *(extra.get("attempts") or [])]
+        main["current"] = extra.get("current")
+    return main
+
+
+def _one_receipt(root: Path, path: Path) -> dict[str, Any] | None:
+    raw = _read_capped(root, str(path.relative_to(root)), RECEIPT_CAP + 1)
     if raw is None or len(raw) > RECEIPT_CAP:
         return None
     try:
@@ -662,5 +1360,9 @@ def _write_meta(root: Path, meta: dict[str, Any]) -> None:
 def _update(root: Path, **fields: Any) -> None:
     with _META_LOCK:
         meta = json.loads((root / "autopilot.json").read_text())
+        if meta.get("state") == "cancelled":
+            # a thread still finishing a cancelled run must not revive it
+            fields.pop("state", None)
+            fields.pop("stage", None)
         meta.update(fields)
         _write_meta(root, meta)

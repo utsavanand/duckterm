@@ -145,12 +145,49 @@ def test_lost_creation_never_creates_second_conversation(fixture):
     assert native.writes == ["/session"]
 
 
-def test_unobserved_prompt_survives_timeout_and_reconciles_on_restart(fixture):
+@pytest.mark.parametrize("startup_delay", [0, 0.15])
+def test_unobserved_prompt_survives_timeout_and_reconciles_on_restart(
+    fixture, monkeypatch, startup_delay
+):
     native = Native(fixture)
     native.no_message = True
-    with pytest.raises(TimeoutError):
-        run(fixture, native, timeout=0.1)
     conn, state, path = fixture
+    health = native.health
+
+    def slow_health():
+        time.sleep(startup_delay)
+        health()
+
+    native.health = slow_health
+    real_timeout = asyncio.timeout
+    deadline = None
+
+    def capture_timeout(seconds):
+        nonlocal deadline
+        deadline = real_timeout(seconds)
+        return deadline
+
+    async def expire_after_unobserved_prompt(current):
+        if native.reads:
+            # Expire the actual preparation deadline only after a missing
+            # prompt read. Startup speed must not select the tested phase.
+            deadline.reschedule(asyncio.get_running_loop().time())
+        return await selected(current)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(asyncio, "timeout", capture_timeout)
+        with pytest.raises(TimeoutError):
+            asyncio.run(
+                prepare(
+                    conn,
+                    "fixture",
+                    state.generation,
+                    native,
+                    expire_after_unobserved_prompt,
+                    lambda: True,
+                )
+            )
+    assert native.reads >= 1
     assert journal.read(conn, "fixture", state.generation).phase == "submitting"
     native.no_message = False
     restarted = sqlite3.connect(path)

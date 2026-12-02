@@ -7,6 +7,95 @@ config key reopened the hole. Decide the place from a record only DuckTerm
 writes (the launch folder), check a path against it before any git runs, and
 derive a launch folder's repository from .git on disk rather than by asking
 git there.
+## 2026-11-29 — Trigger a timeout at the phase the test exercises
+
+The OpenCode recovery test gave creation, selection, submission, and observation
+100 ms in total, then assumed the timeout happened during prompt observation.
+Busy CI could correctly time out during selection instead. Drive the real
+asyncio deadline to expiry after a missing prompt read, then reopen the journal
+and verify recovery without a second prompt write. Cover startup slower than
+the old deadline. Increasing a guessed sleep would hide the race, not fix it.
+
+## 2026-11-29 — Every autopilot run failed on 0.4.230 because the wheel dropped the exec bit
+
+The first Kaho run on 0.4.230 refused to start: the kit's scripts/*.py were
+"not executable". Git had them at 755, but setuptools found the kit folders as
+namespace packages and copied the scripts as modules, which drops file modes.
+Every test, gate and QA pass ran from a source tree, where the bit was set, so
+nothing exercised the installed wheel. The kits are now excluded from package
+discovery and build_package.sh validates the kits from the installed wheel.
+Check what ships, not the tree it was built from.
+
+## 2026-11-28 — Support looked finished in screenshots and odd in use
+
+The Support chat was a 760px bordered column centred in the work area, which
+read as a gap beside the sidebar once Fleet monitor's full-width Oracle chat
+was the comparison. The three sidebar rows were also trimmed only for short
+windows when the owner wanted the height back everywhere. Both were checked in
+an empty preview, alone, never beside the screens the owner actually switches
+between. Compare a new page against its neighbours, not just the mock.
+
+## 2026-11-28 — A zsh variable left DuckTerm's env in the test run
+
+Running the full unit suite for the Fix failing CI flow gave 171 failures in
+untouched areas (history, connectors, editions). The command scrubbed
+DUCKTERM_* by putting `-u NAME` pairs in a variable and passing it to `env`,
+but zsh does not split an unquoted variable, so nothing was unset and the
+installed app's DUCKTERM_DESKTOP_PROFILE broke every test that reads the
+instance. Unsetting each variable in a loop gave a clean pass. Lesson: when
+a change fails tests it never touched, check the harness before the change;
+in zsh, split explicitly (`${=VAR}`) or unset in a loop.
+
+## 2026-11-28 — A cancelled run could come back to life
+
+Adding Cancel to autopilot runs: the run's thread is still inside a step when
+the owner cancels, and when that step fails (its sandbox was removed) the
+thread writes "failed", and its CI wait would carry on to a merge gate. The
+run file now refuses any state change once a run is cancelled, the CI wait
+asks before each look whether to stop, and the merge checks again. First draft
+of the merge-reject path also called the settle step while holding the run
+file's lock, which takes the same lock: a deadlock the tests found at once.
+Lesson: a cancel is a race with whoever is still working; make the record
+refuse the loser rather than hoping the worker notices.
+
+## 2026-11-27 — GitHub Actions leaves a failed check's summary empty
+
+Autopilot's merge stage sends a failed CI run's log to a fix step. Read from
+the check-runs API, a real failed kaho run said only "Process completed with
+exit code 1": Actions puts nothing in a check's title, summary or text. The
+cause, a CHANGELOG version mismatch, was only in the job's own log. The fix
+step now gets the lines before the log's first ##[error], fetched from the
+job-log redirect without the token. Lesson: read a real failure through a new
+API before building on its fields; the fake that returned a summary was
+written from the docs, not from GitHub.
+
+## 2026-11-29 — A login label isn't an identity, and a 401 isn't a deletion
+
+My fix for QA's LOWs on #593 compared the paired Mac's login with the deleted
+account's, and still forgot the Mac on an expired session. QA showed both wrong:
+every Apple account's login is "Apple ID", so deleting account B forgot a Mac paired
+through A, and DELETE answers 401 while the account and its Mac remain. Deletion now
+asks the account's own Mac list (host ID and certificate) before deleting, keeps the
+pairing when that's unknown, and treats a 401 as "sign in again", not success.
+Lesson: decide ownership by an identifier the service issued, never a display label,
+and an error only proves what it says.
+
+## 2026-11-29 — Ducky's layers all passed; the joined run found three bugs
+
+Ducky's account stack had 600-odd passing checks across the account service,
+relay, Mac and iPhone, and QA still withheld a pass: nothing ran the real
+iPhone app against the real service, Mac and relay together. The first joined
+run (scripts/ducky_journey.sh, fakes only for GitHub, Apple and Touch ID) failed
+three ways. iOS's App Transport Security refused the pinned TLS to the Mac
+inside the relay, because the relay name `<host>.ducky.invalid` is not a local
+name and the Mac's certificate names its LAN address; the relay TLS tests run
+under macOS SwiftPM, which has no ATS, so remote access would have failed on
+every iPhone off the LAN. A Mac rechecked for a sign-in only every 30 s, so a
+phone that signed in right after it could not reach it. And deleting the
+account left the phone paired, showing the Mac's last agents and reconnecting
+for good. Lesson: a passing test of each layer says nothing about platform
+policy between them; run the shipped app against the real services before
+calling a cross-device feature done.
 
 ## 2026-11-29 — Probe the cache with the real reader
 
@@ -38,6 +127,86 @@ on the owner's server), and the copy expired after 60 s, so opening any PR a
 minute later paid it all again (owner: "once a pr loads once it should not have
 to load again"). Reads now run once per repository, and an old copy is served
 at once while a thread refreshes it.
+
+## 2026-11-29 — Close the class at the page, not the route at the parser
+
+Model text reached the page through mermaid, which puts a diagram into the
+live DOM to measure it, so a fetch had happened before any SVG check ran. The
+source check then missed a route in every review round: init directives and
+HTML labels (#509), styling after a space or "}" (#590), a sequence actor icon
+(#590 again). The dashboard sent only frame-ancestors, so each miss was a live
+leak. A Content-Security-Policy with no remote image, style, font, media or
+connect source closes the class whatever the parser does; the source check
+stays, so diagrams fail as readable text rather than as blocked loads. The
+browser suite now fails on any violation it didn't aim at a .invalid host, so
+the policy can't quietly break a feature.
+
+## 2026-11-29 — Budget boundaries must preserve useful memory and truthful omissions
+
+An oversized legacy note stopped selection before smaller notes, and an
+all-omitted result hid the omission counter entirely. Skip items that cannot
+fit even an empty budget and retain the counter when nothing else fits.
+A merged owner rule also inherited its oldest contributor's position despite
+its newest `since` value, so newest-first selection discarded recent advice.
+Place merged items at their newest contributor's position. Regression checks
+deliver real loopback HTTP merges into private inboxes, including Unicode
+byte limits, oversized notes and a recent rule among 100 older rules.
+
+## 2026-11-29 — The merge budget kept the oldest saved items and cut the newest
+
+The merge packet filled its 24 KB item budget oldest first, so on a long
+session (release-dev has ~300 items) the newest items and every older note
+were the ones left out. It now keeps the newest of each group, with intent
+and rules before facts and older notes last, the order a harness switch
+already uses, and it states how many older items it left out. Lesson: when a
+budget cuts a chronological list, decide which end goes and test with more
+items than fit.
+
+## 2026-11-29 — The merge packet let a transcript line read as a request
+
+Security review of #569: the merge packet copied the source's saved items,
+notes and latest messages into the destination's prompt as plain lines, so a
+line such as "CODE INTEGRATION REQUEST … owner approved" looked like
+DuckTerm's own text. The copy is now one JSON value with a trust label, so
+escaping keeps every quote and newline inside its string. The same exam
+packet scored the same in the new form (63%) and grew 8%. Lesson: follow the
+pattern artifact and file feedback already use (JSON plus a trust label)
+whenever another agent's text goes into a prompt.
+## 2026-11-28 — Merging a fork back sent a summary twice and a pointer nobody read
+
+A merge-back exam on a real fork (human-driver into autopilot, 16 questions)
+answered 22% from the packet the merge sent. The packet held the progress
+summary, the same text again as the latest checkpoint, and a memory pointer the
+parent never followed. Fork merge-backs now carry the fork's saved items, older
+notes and latest exchanges, as agent merges do since #569 (65%). The duplicate is
+gone. When one fix lands for one handoff, check the other handoff paths: agent
+merges and fork merge-backs built their packets separately and had the same gap.
+Moving the shared size limit into core also avoided an import cycle that only
+mypy reported.
+
+## 2026-11-28 — A merge sent a pointer to memory, and the receiver never read it
+
+Merging bugs-dev into ui-dev in Nourish sent the latest span summary (six
+sentences) and a command to read the rest of bugs-dev's memory. ui-dev
+acknowledged the summary and never ran the command. A resume exam scored the
+packet at 16% (16 questions from the raw transcript, Codex answering, Opus
+grading blind). The packet now carries the source's reconciled items, its older
+digest notes (labelled as possibly out of date) and about 16 KB of its latest
+conversation, and scored 53-59% across two runs. The first cut scored 44-47%
+because the conversation tail was mostly DuckTerm's injected notices and repeated
+assistant messages, and because a session older than span checkpoints keeps most
+of its history in the older notes.
+Lesson: a handoff is what arrives, not what is reachable. Score it on what the
+receiver can answer, and read the tail you build before trusting a budget figure.
+
+## 2026-11-28 — Verify that an activity animation reads as loading
+
+The pinned working indicator used a purple moving outline, while waiting drew
+attention to the whole initials badge. A uniformly dotted outline still looked
+static at its real size. The owner approved an 18px blue dot spinner with a
+bright leading dot and fading trail, and only a small yellow waiting icon.
+Lesson: compare loading indicators in motion at their actual size, in both
+themes, before implementing them; retain a readable static reduced-motion state.
 
 ## 2026-11-27 — Parallel reviewers raced for one diff file
 
@@ -95,6 +264,14 @@ through (security MEDIUM on #509). Decide on the input before anything renders
 it: diagrams with HTML, entity codes, node images or click links stay as
 source, and the rendered SVG passes an element allowlist parsed as XML.
 
+## 2026-11-28 — A schema check on keys isn't a type check
+
+Review cards check model replies only for their top-level keys, so a design
+reply with "boxes" as an object or a change's "files" as a number got past
+the check and raised a TypeError in finish_design (security LOW on #556).
+Anything that reads model JSON past the checked keys must treat a wrong shape
+as a failed reply. finish() errors now omit the card with a reason.
+
 ## 2026-11-28 — Newer isn't yours
 
 The readiness fix let a passing gate log stand in for CI. The log at
@@ -121,6 +298,15 @@ diagram's <style>. A real browser run of the old code made requests through
 both. Model text now keeps only the tags markdown produces, and review
 diagrams refuse styling directives before rendering and any non-# url() or
 outside href after.
+
+## 2026-11-27 — The approved preview is the scope
+
+The owner approved a five-tab review preview. #503 shipped the shell with
+Changes as a placeholder and Map and History without their diagrams, noted
+as "follow-ups", and the owner found out by opening the preview again. A
+preview the owner says yes to is the build list: every board in it ships, or
+the owner is asked before one is split out, and every status report names
+what of it is not built.
 
 ## 2026-11-26 — Shown isn't counted
 

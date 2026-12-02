@@ -42,9 +42,9 @@ def test_tests_never_go_through_a_shell(tmp_path: Path) -> None:
     assert not (tmp_path / "pwned").exists()
 
 
-def test_no_test_command_passes_and_says_so(tmp_path: Path) -> None:
+def test_no_test_command_skips_and_says_so(tmp_path: Path) -> None:
     done = _script("tests.py", {"settings": "{}"}, tmp_path)
-    assert (done["choice"], done["reason"]) == ("pass", "no test command set")
+    assert (done["choice"], done["reason"]) == ("skipped", "skipped: no test command set")
 
 
 @pytest.mark.parametrize(
