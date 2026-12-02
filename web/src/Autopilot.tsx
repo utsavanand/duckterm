@@ -1,7 +1,7 @@
 import { Fragment, ReactNode, useCallback, useEffect, useState } from "react";
 import {
   AutopilotAttempt, AutopilotChanges, AutopilotDraft, AutopilotEntry, AutopilotFlow, AutopilotOverview, AutopilotRun,
-  AutopilotRunDetail, AutopilotSummary, AutopilotTranscript, autopilotApi, Classification, TriggerSettings, TriggerType,
+  AutopilotRunDetail, AutopilotSummary, AutopilotTranscript, autopilotApi, Classification, ModelCall, TriggerSettings, TriggerType,
 } from "./autopilotApi";
 import { modelHtml } from "./render";
 import { api } from "./api";
@@ -76,7 +76,7 @@ function TriggerChips({ entry }: { entry: AutopilotEntry }) {
   </div>;
 }
 
-export function AutopilotPage() {
+export function AutopilotPage({ onOpenTerminal }: { onOpenTerminal?: (key: string) => void } = {}) {
   const [data, setData] = useState<AutopilotOverview | null>(null);
   const [error, setError] = useState("");
   const [setup, setSetup] = useState<{ flow: AutopilotFlow; editing: AutopilotEntry | null } | null>(null);
@@ -115,7 +115,7 @@ export function AutopilotPage() {
 
   if (!data) return <div className="ap-page"><div className="ap-col"><h1>Autopilot</h1><p className="ap-muted">{error || "Loading…"}</p></div></div>;
   if (openRun) return <div className="ap-page"><div className="ap-col">
-    <RunDetail id={openRun.id} tab={openRun.tab} back="Autopilot" onBack={() => setOpenRun(null)} />
+    <RunDetail id={openRun.id} tab={openRun.tab} back="Autopilot" onBack={() => setOpenRun(null)} onOpenTerminal={onOpenTerminal} />
   </div></div>;
   const on = data.autopilots.filter(a => a.on).length;
   const paused = data.autopilots.length - on;
@@ -623,14 +623,16 @@ function attemptStatus(a: AutopilotAttempt): "done" | "now" | "fail" | "skipped"
   return a.choice === "skipped" ? "skipped" : "done";
 }
 
-type RunTab = "steps" | "spec" | "changes" | "gates" | "issue";
+type RunTab = "steps" | "spec" | "changes" | "gates" | "calls" | "sandbox" | "issue";
 
 const CI_LABEL: Record<string, string> = { pass: "Passed", fail: "Failed", timeout: "Timed out", none: "No CI here" };
 
 // A run opened from the runs list: a header of plain chips, four tiles (what
 // it touches, its approvals, tokens against the budget, the sandbox), then
 // tabs. Laid out after mock X231mN3b.
-function RunDetail({ id, tab: firstTab, back, onBack }: { id: string; tab?: RunTab; back: string; onBack: () => void }) {
+function RunDetail({ id, tab: firstTab, back, onBack, onOpenTerminal }: {
+  id: string; tab?: RunTab; back: string; onBack: () => void; onOpenTerminal?: (key: string) => void;
+}) {
   const [run, setRun] = useState<AutopilotRunDetail | null>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<RunTab>(firstTab ?? "steps");
@@ -668,7 +670,7 @@ function RunDetail({ id, tab: firstTab, back, onBack }: { id: string; tab?: RunT
     <header className="ap-run-head">
       <div className="ap-run-title">
         <h1>{run.item.number ? <span className="ap-num">#{run.item.number}</span> : null} {run.item.title ?? run.id}</h1>
-        <RunControls run={run} onChanged={() => setReload(n => n + 1)} />
+        <RunControls run={run} onChanged={() => setReload(n => n + 1)} onOpenTerminal={onOpenTerminal} />
       </div>
       <RunMeta run={run} />
     </header>
@@ -693,6 +695,7 @@ function RunDetail({ id, tab: firstTab, back, onBack }: { id: string; tab?: RunT
     <div className="ap-tabs" role="tablist">
       {([["steps", "Steps", rows.filter(r => r.status !== "todo").length], ["spec", isCi ? "Cause" : "Spec", null],
         ["changes", "Changes", files.length ? `${files.length} files` : null], ["gates", "Why these gates", null],
+        ["calls", "Model calls", run.calls_total || null], ["sandbox", "Sandbox", null],
         ["issue", isCi ? "Failure" : "Issue activity", isCi ? null : activity.length || null]] as const)
         .map(([key, label, count]) => <button key={key} type="button" role="tab" aria-selected={tab === key}
           className={tab === key ? "ap-tab-on" : ""} onClick={() => setTab(key)}>
@@ -704,6 +707,8 @@ function RunDetail({ id, tab: firstTab, back, onBack }: { id: string; tab?: RunT
     {tab === "spec" && <SpecTab run={run} />}
     {tab === "changes" && <Changes changes={run.changes} />}
     {tab === "gates" && <GatesTab run={run} />}
+    {tab === "calls" && <CallsTab run={run} />}
+    {tab === "sandbox" && <SandboxTab run={run} />}
     {tab === "issue" && isCi && <div className="ap-doc-box">
       <h3>{run.item.title ?? "CI failed"}</h3>
       {run.ci_log
@@ -773,7 +778,7 @@ function RunTiles({ run }: { run: AutopilotRunDetail }) {
     </div>
     <div className="ap-tile"><div className="ap-tile-lbl">Sandbox</div>
       <div className="ap-tile-val ap-mono">{run.sandbox ?? "—"}</div>
-      <div className="ap-sub">Docker on this Mac · {!live ? "removed" : run.state === "waiting_gate" || run.stage ? "stopped while it waits" : "running"}</div>
+      <div className="ap-sub">Docker on this Mac{run.sandboxes?.length ? ` (${run.sandboxes.at(-1)!.runtime})` : ""} · {!live ? "removed" : run.state === "waiting_gate" || run.stage ? "stopped while it waits" : "running"}</div>
     </div>
   </section>;
 }
@@ -898,10 +903,19 @@ function StagePanel({ run, step, at }: { run: AutopilotRunDetail; step: string; 
     ["Into", run.pr?.base ?? "—"],
     ["Body", "built from the run: the spec, classification, approvals and review findings"],
     ["Opened by", "DuckTerm, outside the sandbox; the sandbox never held a GitHub token"]]);
-  if (step === "ci") body = kv([
-    ["Result", stageLine(run, "ci")],
-    ["Commit", run.ci_head ? <code>{run.ci_head.slice(0, 7)}</code> : "—"],
-    ["While waiting", "the sandbox is stopped; DuckTerm reads the checks on the pull request's head"]]);
+  if (step === "ci") body = <>
+    {kv([
+      ["Result", stageLine(run, "ci")],
+      ["Commit", run.ci_head ? <code>{run.ci_head.slice(0, 7)}</code> : "—"],
+      ["While waiting", "the sandbox is stopped; DuckTerm reads the checks on the pull request's head"]])}
+    {(run.ci_checks ?? []).length > 0 && <div className="ap-table-wrap ap-checks"><table className="ap-table">
+      <thead><tr><th>Check</th><th>Result</th></tr></thead>
+      <tbody>{run.ci_checks!.map((c, i) => <tr key={i}>
+        <td>{c.url ? <a href={c.url} target="_blank" rel="noreferrer">{c.name}</a> : c.name}</td>
+        <td className={`ap-check-${checkTone(c.state)}`}>{c.state.replace("_", " ")}</td>
+      </tr>)}</tbody>
+    </table></div>}
+  </>;
   if (step === "merge-gate") {
     const a = (run.answers ?? []).filter(x => x.step === "merge-gate").at(-1);
     body = kv([
@@ -1052,9 +1066,89 @@ const COMMENT_LABEL: Record<string, string> = {
   declined: "Declined the issue", rejected: "Spec rejected", ended: "Merge not approved", cancelled: "Cancelled",
 };
 
+const CHECK_TONE: Record<string, string> = {
+  success: "ok", failure: "bad", error: "bad", timed_out: "bad", cancelled: "bad", action_required: "bad",
+};
+const checkTone = (state: string) => CHECK_TONE[state] ?? "soft";
+
+// Which step made a call: the harness step running at its time (a step a
+// script runs, or one that only groups others, calls no model). The two
+// review steps run side by side, so a call then names both.
+function callStep(run: AutopilotRunDetail, call: ModelCall): string {
+  const at = run.attempts.filter(a => a.harness && a.started_at != null && a.started_at <= call.ts && (a.finished_at == null || call.ts <= a.finished_at + 1));
+  return at.map(a => `${stepName(a.step)}${a.attempt > 1 ? ` #${a.attempt}` : ""}`).join(" ‖ ") || "—";
+}
+
+const count = (n?: number) => (n ?? 0).toLocaleString();
+
+function CallsTab({ run }: { run: AutopilotRunDetail }) {
+  const calls = run.calls ?? [];
+  const total = run.calls_total ?? calls.length;
+  const live = LIVE.includes(run.state) && run.state !== "waiting_gate";
+  if (!calls.length) return <p className="ap-muted">{live
+    ? "No model calls saved yet. A sandbox's calls are saved when it stops: at a gate, or when the flow's steps end."
+    : "No model calls were saved for this run. Older runs did not keep them."}</p>;
+  return <div className="ap-changes">
+    <div className="ap-table-wrap"><table className="ap-table ap-calls">
+      <thead><tr><th>Time</th><th>Step</th><th>Model</th><th className="ap-num-col">Input</th><th className="ap-num-col">Cache read</th>
+        <th className="ap-num-col">Output</th><th className="ap-num-col">Charged</th><th>Status</th></tr></thead>
+      <tbody>{calls.map((c, i) => <tr key={i}>
+        <td>{new Date(c.ts * 1000).toLocaleTimeString()}</td>
+        <td>{callStep(run, c)}</td>
+        <td className="ap-mono">{c.model ?? "—"}</td>
+        <td className="ap-num-col">{c.allowed ? count(c.input) : ""}</td>
+        <td className="ap-num-col">{c.allowed ? count(c.cache_read) : ""}</td>
+        <td className="ap-num-col">{c.allowed ? count(c.output) : ""}</td>
+        <td className="ap-num-col">{c.allowed ? count(c.charged) : ""}</td>
+        <td className={c.allowed && c.status === 200 ? "" : "ap-check-bad"}>{c.allowed ? c.status ?? "cut off" : `refused: ${(c.why ?? "").replace(/_/g, " ")}`}</td>
+      </tr>)}</tbody>
+    </table></div>
+    <p className="ap-muted ap-small">{total > calls.length ? `The latest ${calls.length} of ${total.toLocaleString()} calls. ` : ""}
+      Every call went through the model proxy with this run's token; the sandbox never held a key. Cache reads count at a tenth.
+      {live ? " Calls in the running sandbox appear when it stops." : ""}</p>
+  </div>;
+}
+
+const RUNTIME_LABEL: Record<string, string> = {
+  runsc: "gVisor (runsc)",
+  runc: "runc: Docker Desktop has no gVisor, so the kernel is shared with other containers",
+};
+
+function SandboxTab({ run }: { run: AutopilotRunDetail }) {
+  const boxes = run.sandboxes ?? [];
+  const spec = run.sandbox_spec;
+  const runtime = boxes.at(-1)?.runtime;
+  const when = (ms: number) => new Date(ms).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  return <div className="ap-row2">
+    <div className="ap-panel"><h3>Settings</h3>
+      <dl className="ap-kv">
+        <dt>Run host</dt><dd>this Mac, Docker</dd>
+        <dt>Runtime</dt><dd>{runtime ? RUNTIME_LABEL[runtime] ?? runtime : "—"}</dd>
+        <dt>User</dt><dd>non-root (uid 1000) · every capability dropped · no new privileges</dd>
+        {spec && <><dt>Image</dt><dd><code>{spec.image}</code></dd>
+          <dt>Limits</dt><dd>{spec.cpus} CPU · {spec.memory.replace(/g$/, " GB")} memory · {spec.pids.toLocaleString()} processes</dd></>}
+        <dt>Network</dt><dd>its own internal network, shared only with the model proxy: no internet, no GitHub</dd>
+        <dt>Files</dt><dd>the run's clone{run.clone_path ? <> at <code>{run.clone_path}</code></> : null}</dd>
+      </dl>
+    </div>
+    <div className="ap-panel"><h3>Sandboxes</h3>
+      {boxes.length
+        ? <ul className="ap-events">{boxes.map((b, i) => <li key={i}>
+          <span>{clock(b.started_at)}</span>
+          <span><code>{b.name}</code> started{b.ended_at ? `, removed after ${duration((b.ended_at - b.started_at) / 1000)}` : ", running"}
+            <span className="ap-muted"> · {when(b.started_at)}</span></span>
+        </li>)}</ul>
+        : <p className="ap-muted">No record. Older runs kept only the last sandbox's name{run.sandbox ? <>: <code>{run.sandbox}</code></> : null}.</p>}
+      <p className="ap-muted ap-small">A run gets a new sandbox when it starts and after each approval. It is removed while the run waits for you or for CI.</p>
+    </div>
+  </div>;
+}
+
 // Cancel stops a run that is going or waiting; Rerun starts an ended one again
 // from a step it reached.
-function RunControls({ run, onChanged }: { run: AutopilotRunDetail; onChanged: () => void }) {
+function RunControls({ run, onChanged, onOpenTerminal }: {
+  run: AutopilotRunDetail; onChanged: () => void; onOpenTerminal?: (key: string) => void;
+}) {
   const [asking, setAsking] = useState<"cancel" | "rerun" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -1076,8 +1170,17 @@ function RunControls({ run, onChanged }: { run: AutopilotRunDetail; onChanged: (
   }
   const canRerun = (!live || run.state === "waiting_gate") && run.state !== "merged" && reached.length > 0;
   const canCancel = live && run.stage !== "merging";
-  if (!canRerun && !canCancel) return null;
+  // only once the run has ended: a step reads the clone while it runs, and the
+  // next one after a gate
+  const canOpen = !live && !!run.clone_path && !!onOpenTerminal;
+  if (!canRerun && !canCancel && !canOpen) return null;
   return <div className="ap-run-actions">
+    {!asking && error && <p className="ap-error-text">{error}</p>}
+    {canOpen && <Button size="sm" variant="ghost" disabled={busy}
+      onClick={() => void act(async () => {
+        const { session_key } = await api.launch({ command: "zsh", runtime: "generic", cwd: run.clone_path!, name: `run ${run.id}`, in_terminal: false });
+        onOpenTerminal!(session_key);
+      })}>Open in a terminal</Button>}
     {canRerun && <Button size="sm" variant="ghost" onClick={() => setAsking("rerun")}>Rerun from step…</Button>}
     {canCancel && <Button size="sm" variant="danger" onClick={() => setAsking("cancel")}>Cancel run</Button>}
     {asking === "cancel" && <Modal title="Cancel this run?" onClose={() => setAsking(null)}>

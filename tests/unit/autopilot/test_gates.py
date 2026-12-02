@@ -127,8 +127,8 @@ class _Gateway:
         self.minted.append(budget)
         return "tok"
 
-    def usage(self, token: str) -> dict[str, float]:
-        return {"used": 1_000_000.5}
+    def usage(self, token: str) -> dict[str, Any]:
+        return {"used": 1_000_000.5, "calls": [{"ts": 1.0, "model": "claude-x", "charged": 10}]}
 
     def revoke(self, token: str) -> None:
         pass
@@ -138,7 +138,7 @@ class _Box:
     live = 0
 
     def __init__(self, *_: Any) -> None:
-        self.name = "box"
+        self.name, self.runtime = "box", "runc"
 
     @classmethod
     def create(cls, *_: Any, **__: Any) -> "_Box":
@@ -273,6 +273,21 @@ def test_approving_builds_in_a_new_sandbox_on_what_is_left_of_the_budget(
     assert [(a["answer"], a["by"]) for a in run["answers"]] == [("approve", "owner")]
     assert published == [run_id]
     assert _Box.live == 0
+
+
+def test_each_sandbox_and_the_model_calls_made_in_it_are_kept_for_the_run_page(
+    published: list[str],
+) -> None:
+    run_id = _start()
+    runs.answer(run_id, {"step": "spec-gate", "answer": "approve", **_saw(run_id)})
+    d = runs.detail(run_id)
+    # one sandbox up to the spec gate, a new one after the approval
+    assert [(b["name"], b["runtime"]) for b in d["sandboxes"]] == [("box", "runc")] * 2
+    assert all(b["ended_at"] >= b["started_at"] for b in d["sandboxes"])
+    assert [c["model"] for c in d["calls"]] == ["claude-x", "claude-x"]
+    assert d["calls_total"] == 2
+    assert d["sandbox_spec"]["image"] == runs.sandbox.IMAGE
+    assert d["clone_path"].endswith(f"{run_id}/repo")
 
 
 def test_rejecting_ends_the_run_without_building_or_publishing(published: list[str]) -> None:
@@ -460,7 +475,12 @@ def merging(published: list[str], monkeypatch: pytest.MonkeyPatch) -> _GitHub:
 
     monkeypatch.setattr(runs, "_publish", publish)
     monkeypatch.setattr(github_projects, "local_token", lambda: ("gh-token", {}))
-    monkeypatch.setattr(delivery, "wait_ci", lambda repo, sha, token, stop: gh.ci.pop(0))
+
+    def wait_ci(repo: str, sha: str, token: str, stop: Any, seen: Any) -> tuple[str, str]:
+        seen([{"name": "python", "state": "success", "url": "https://ci/1"}])
+        return gh.ci.pop(0)
+
+    monkeypatch.setattr(delivery, "wait_ci", wait_ci)
     monkeypatch.setattr(github_push, "push", lambda *a: setattr(gh, "pushed", gh.pushed + 1))
     monkeypatch.setattr(
         github_push,
@@ -506,6 +526,7 @@ def test_a_routine_fix_waits_for_ci_then_asks_before_merging_while_auto_approve_
     assert (gate["step"], gate["why"]) == ("merge-gate", "auto-approve is off")
     assert "shadow" not in gate
     assert gate["head"] == run["ci_head"]
+    assert run["ci_checks"] == [{"name": "python", "state": "success", "url": "https://ci/1"}]
     assert merging.merged == []
 
 
@@ -729,7 +750,7 @@ def test_removing_the_label_cancels_only_runs_the_label_started(published: list[
 def test_a_cancelled_ci_wait_stops_and_merges_nothing(
     merging: _GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def wait(repo: str, sha: str, token: str, stop: Any) -> tuple[str, str]:
+    def wait(repo: str, sha: str, token: str, stop: Any, seen: Any) -> tuple[str, str]:
         runs.cancel(published_id(), "cancelled by the owner")
         return ("stopped", "") if stop() else ("pass", "")
 

@@ -35,14 +35,16 @@ def wait_ci(
     sleep: Callable[[float], None] = time.sleep,
     now: Callable[[], float] = time.time,
     stop: Callable[[], bool] = lambda: False,
+    seen: Callable[[list[dict[str, str]]], None] | None = None,
 ) -> tuple[str, str]:
     """("pass" | "fail" | "timeout" | "none" | "stopped", log) for CI on
-    `head`. `stop` is asked before each look; a cancelled run stops waiting."""
+    `head`. `stop` is asked before each look; a cancelled run stops waiting.
+    `seen` gets the checks at each look (github_push.checks)."""
     started = now()
     while True:
         if stop():
             return "stopped", ""
-        result, log = github_push.checks(repo, head, token)
+        result, log = github_push.checks(repo, head, token, seen)
         if result in ("pass", "fail"):
             return result, log
         waited = now() - started
