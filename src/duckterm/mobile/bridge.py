@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
+import hashlib
 import json
 import os
+import re
 import secrets
 import ssl
 import stat
 import time
-from collections import Counter, deque
+from collections import Counter, defaultdict, deque
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
 from duckterm.helpers import instance
 from duckterm.helpers.private_files import private_read
+from duckterm.mobile import account
 from duckterm.mobile.analysis import Analysis, AnalysisError
 from duckterm.mobile.conversation import (
     ConversationNotFound,
@@ -24,7 +28,7 @@ from duckterm.mobile.conversation import (
     conversation_available,
     read_conversation,
 )
-from duckterm.mobile.grants import Denied, Grants
+from duckterm.mobile.grants import ClaimGone, Denied, Grants
 from duckterm.mobile.message_store import MessageError
 from duckterm.mobile.messages import Messages
 from duckterm.mobile.snapshot import snapshot
@@ -35,6 +39,7 @@ if TYPE_CHECKING:
 
 
 LOG_LIMIT = 256 * 1024
+ACCOUNT_CLAIMS_PER_PEER = 10
 # A phone keeps one connection open instead of a TLS handshake per request.
 # Only successful requests that ask for keep-alive keep it, so unauthenticated
 # clients still get one request per connection; idle or long-reused ones close.
@@ -50,6 +55,8 @@ EVENTS_PER_DEVICE = 2
 CONNECTIONS = 32
 # Before authentication a client gets this long for its request line, headers and body.
 HEADER_SECONDS = 5
+HEX32 = re.compile(r"[0-9a-f]{32}")
+HEX64 = re.compile(r"[0-9a-f]{64}")
 CONNECTIONS_PER_PEER = 8
 # Revocation runs in the CLI's process, so open connections notice it by polling.
 REVOCATION_CHECK_SECONDS = 2.0
@@ -58,6 +65,8 @@ REVOCATION_CHECK_SECONDS = 2.0
 LOGGED_ROUTES = frozenset(
     {
         "/v1/pair",
+        "/v1/pair/account",
+        "/v1/pair/account/reveal",
         "/v1/pair/status",
         "/v1/snapshot",
         "/v2/snapshot",
@@ -117,6 +126,17 @@ def record(directory: Path, line: str) -> None:
                 os.close(fd)
 
 
+def _spent(window: deque[float], limit: int) -> bool:
+    """Count one attempt in a one-minute window; True when the window was already full."""
+    now = time.monotonic()
+    while window and window[0] < now - 60:
+        window.popleft()
+    if len(window) >= limit:
+        return True
+    window.append(now)
+    return False
+
+
 class Bridge:
     def __init__(
         self,
@@ -133,6 +153,8 @@ class Bridge:
         self.analysis = analysis or Analysis(server, directory)
         self.owns_analysis = analysis is None
         self.listener: asyncio.Server | None = None
+        # The listener's TLS identity, which relayed phones are served with too.
+        self.context: ssl.SSLContext | None = None
         self.connections: set[asyncio.StreamWriter] = set()
         self.handlers: set[asyncio.Task[None]] = set()
         self.peers: Counter[str] = Counter()
@@ -141,6 +163,10 @@ class Bridge:
         self.owners: dict[asyncio.StreamWriter, tuple[str, asyncio.Task[None] | None]] = {}
         self.watcher: asyncio.Task[None] | None = None
         self.claims: deque[float] = deque()
+        # Account claims spend their own budgets: every attempt counts per address,
+        # and only verified tickets count against the Mac-wide one.
+        self.account_claims: deque[float] = deque()
+        self.account_claims_by_peer: defaultdict[str, deque[float]] = defaultdict(deque)
         self.initial_cursor = secrets.token_hex(16)
 
     async def dispatch(
@@ -150,6 +176,8 @@ class Bridge:
         headers: dict[str, str],
         body: bytes,
         writer: asyncio.StreamWriter | None = None,
+        *,
+        peer: str = "-",
     ) -> tuple[int, dict[str, Any]]:
         # Never accept browser-origin requests, owner tokens, session grants,
         # arbitrary forwarding paths, or unscoped desktop operations.
@@ -161,13 +189,55 @@ class Bridge:
         if not (self.directory / "ducky-bridge.json").is_file():
             return 503, {"error": "Ducky access is disabled"}
         try:
-            if method == "POST" and target == "/v1/pair":
-                now = time.monotonic()
-                while self.claims and self.claims[0] < now - 60:
-                    self.claims.popleft()
-                if len(self.claims) >= 20:
+            if method == "POST" and target == "/v1/pair/account":
+                if not self.server.edition.includes("ducky_remote"):
+                    return 404, {"error": "Endpoint unavailable"}
+                if len(self.account_claims_by_peer) > 1000:
+                    for key in [k for k, v in self.account_claims_by_peer.items() if not v]:
+                        del self.account_claims_by_peer[key]
+                if _spent(self.account_claims_by_peer[peer], ACCOUNT_CLAIMS_PER_PEER):
                     return 429, {"error": "Too many pairing attempts; try again shortly"}
-                self.claims.append(now)
+                request = json.loads(body)
+                if (
+                    not isinstance(request, dict)
+                    or set(request) - {"retry"} != {"ticket", "token", "commit"}
+                    or request.get("retry", True) is not True
+                    or not all(
+                        isinstance(request[key], str) for key in ("ticket", "token", "commit")
+                    )
+                    or not HEX64.fullmatch(request["commit"])
+                ):
+                    raise ValueError("Expected account ticket, device credential and commitment")
+                claims = await asyncio.to_thread(self.verify_ticket, request["ticket"])
+                if _spent(self.account_claims, 20):
+                    return 429, {"error": "Too many pairing attempts; try again shortly"}
+                return 202, await asyncio.to_thread(
+                    functools.partial(
+                        self.grants.claim_account,
+                        request["token"],
+                        claims,
+                        request["commit"],
+                        retry="retry" in request,
+                    )
+                )
+            if method == "POST" and target == "/v1/pair/account/reveal":
+                if not self.server.edition.includes("ducky_remote"):
+                    return 404, {"error": "Endpoint unavailable"}
+                if _spent(self.account_claims_by_peer[peer], ACCOUNT_CLAIMS_PER_PEER):
+                    return 429, {"error": "Too many pairing attempts; try again shortly"}
+                request = json.loads(body)
+                if (
+                    not isinstance(request, dict)
+                    or set(request) != {"token", "nonce"}
+                    or not all(isinstance(value, str) for value in request.values())
+                    or not HEX32.fullmatch(request["nonce"])
+                ):
+                    raise ValueError("Expected device credential and nonce")
+                await asyncio.to_thread(self.reveal_account, request["token"], request["nonce"])
+                return 200, {"status": "pending"}
+            if method == "POST" and target == "/v1/pair":
+                if _spent(self.claims, 20):
+                    return 429, {"error": "Too many pairing attempts; try again shortly"}
                 request = json.loads(body)
                 if (
                     not isinstance(request, dict)
@@ -332,10 +402,24 @@ class Bridge:
             return exc.status, {"error": exc.reason}
         except TimeoutError:
             return 503, {"error": "Ducky access temporarily unavailable"}
+        except ClaimGone as exc:
+            return 410, {"error": str(exc)}
         except Denied as exc:
             return 403, {"error": str(exc)}
         except (ValueError, TypeError):
             return 400, {"error": "Invalid Ducky request"}
+
+    def verify_ticket(self, ticket: str) -> dict[str, Any]:
+        with self.grants.locked() as state:
+            host_id = state["host_id"]
+        try:
+            return account.verify_ticket(self.directory, ticket, host_id)
+        except ValueError as exc:
+            raise Denied(str(exc)) from exc
+
+    def reveal_account(self, token: str, nonce: str) -> None:
+        certificate = ssl.PEM_cert_to_DER_cert((self.directory / "ducky-cert.pem").read_text())
+        self.grants.reveal_account(token, nonce, hashlib.sha256(certificate).hexdigest())
 
     def latest_cursor(self) -> str:
         recent = self.server.bus.recent(1)
@@ -381,9 +465,16 @@ class Bridge:
                                 handler.cancel()
             await asyncio.sleep(REVOCATION_CHECK_SECONDS)
 
-    async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        peername = writer.get_extra_info("peername")
-        peer = peername[0] if peername else "-"
+    async def handle(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        peer: str | None = None,
+        tls: ssl.SSLContext | None = None,
+    ) -> None:
+        if peer is None:
+            peername = writer.get_extra_info("peername")
+            peer = peername[0] if peername else "-"
         if len(self.connections) >= CONNECTIONS or self.peers[peer] >= CONNECTIONS_PER_PEER:
             writer.close()
             return
@@ -393,8 +484,16 @@ class Bridge:
         if handler is not None:
             self.handlers.add(handler)
         try:
+            if tls is not None:
+                # The handshake runs here, after the caps and inside the header budget,
+                # so a socket that never sends a ClientHello still holds a counted slot.
+                try:
+                    async with asyncio.timeout(HEADER_SECONDS):
+                        await writer.start_tls(tls)
+                except (TimeoutError, OSError):
+                    return
             for served in range(REQUESTS_PER_CONNECTION):
-                if not await self.serve_one(reader, writer, first=served == 0):
+                if not await self.serve_one(reader, writer, first=served == 0, peer=peer):
                     break
         finally:
             self.connections.discard(writer)
@@ -409,7 +508,7 @@ class Bridge:
                 await writer.wait_closed()
 
     async def serve_one(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, first: bool
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, first: bool, peer: str
     ) -> bool:
         """Serve one request; True when the connection may carry another."""
         started = time.monotonic()
@@ -432,12 +531,16 @@ class Bridge:
             # Only an authenticated /v2/events request may outlast HEADER_SECONDS.
             async with asyncio.timeout(HEADER_SECONDS):
                 headers = await read_headers(reader)
-                limit = (
-                    32768
-                    if method == "POST"
-                    and target in {"/v2/messages", "/v2/analysis/context", "/v2/analysis/questions"}
-                    else 2048
-                )
+                if method == "POST" and target in {"/v1/pair/account", "/v1/pair/account/reveal"}:
+                    limit = 4096
+                elif method == "POST" and target in {
+                    "/v2/messages",
+                    "/v2/analysis/context",
+                    "/v2/analysis/questions",
+                }:
+                    limit = 32768
+                else:
+                    limit = 2048
                 if int(headers.get("content-length", "0")) > limit:
                     outcome = "413"
                     await write_response(
@@ -451,7 +554,9 @@ class Bridge:
                 body = await read_body(reader, headers, max_bytes=limit)
             # wait_for_change bounds /v2/events by itself.
             async with asyncio.timeout(None if path == "/v2/events" else 5):
-                status, response = await self.dispatch(method, target, headers, body, writer)
+                status, response = await self.dispatch(
+                    method, target, headers, body, writer, peer=peer
+                )
                 outcome = str(status)
                 # Opt-in: Apple's URL loading asks for keep-alive; one-shot clients don't.
                 keep = status < 400 and headers.get("connection", "").lower() == "keep-alive"
@@ -489,10 +594,9 @@ class Bridge:
                 )
         finally:
             if first or logged_method != "-":
-                peer = writer.get_extra_info("peername")
                 record(
                     self.directory,
-                    f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {peer[0] if peer else '-'} "
+                    f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {peer} "
                     f"{logged_method} {logged_path} {outcome} "
                     f"{round((time.monotonic() - started) * 1000)}ms",
                 )
@@ -539,7 +643,9 @@ async def start(
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(directory / "ducky-cert.pem", directory / "ducky-key.pem")
     bridge = Bridge(server, directory, messages, analysis)
+    bridge.context = context
+    # Plain TCP accept: asyncio's own handshake would run before handle() and its caps.
     bridge.listener = await asyncio.start_server(
-        bridge.handle, host, config["port"], ssl=context, ssl_handshake_timeout=5, limit=8192
+        functools.partial(bridge.handle, tls=context), host, config["port"], limit=8192
     )
     return bridge
