@@ -200,6 +200,31 @@ of its history in the older notes.
 Lesson: a handoff is what arrives, not what is reachable. Score it on what the
 receiver can answer, and read the tail you build before trusting a budget figure.
 
+## 2026-11-29 — Owner messages in the switch brief included DuckTerm's own deliveries
+
+The first cut of the owner-messages block counted every user turn as the
+owner's. DuckTerm itself types relayed answers, Oracle nudges and system
+prompts into the terminal, so those were labelled as owner rulings (security
+review of #594). Each delivery is already recorded as a PromptDelivery event
+with its source, so the brief now skips any turn that matches a non-owner
+delivery, and any Oracle nudge. Messages also lose obvious secrets before they
+reach another vendor's model. Lesson: "user role" is not "the owner"; check
+the provenance DuckTerm already records.
+
+## 2026-11-29 — Two summaries of the same records scored 75% and 62%
+
+Two harness switches of the same Codex session, each summarizing the same 528
+records from scratch, scored 75% and 62% on a resume exam. The span plan was
+identical; the writer was not. Every span hit the 8-item cap while 11-12 items
+qualified, and about 30% of a span's items changed between runs of the same
+input. A fixed keep-order in the prompt did not help. The questions that swung
+were owner rulings that never became items (a one-off "why didn't you commit?
+deploy it") and survived only when the summary happened to mention them. The
+brief now carries the owner's earlier messages verbatim, which no sampling can
+drop. Two fresh runs then scored 84/75% and 75/75%, with nothing wrong. Lesson:
+when a sampled step decides what survives, carry the small original evidence
+it is choosing from instead of tuning the prompt.
+
 ## 2026-11-29 — A message of control characters emptied the brief and failed the checkpoint
 
 QA sent a newest message of 10,000 NUL characters through a harness switch.
