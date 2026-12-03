@@ -18,8 +18,8 @@ from duckterm.kits import manifest
 KITS = Path(__file__).parent / "kits"
 
 # What each trigger needs connected before it can be turned on. Only the
-# GitHub issue watcher exists so far; the rest are listed so a flow can
-# declare them and the app can say they are coming.
+# GitHub issue and failed CI watchers exist so far; the rest are listed so a
+# flow can declare them and the app can say they are coming.
 TRIGGERS = {
     "github-issue": "github",
     "github-pr": "github",
@@ -28,7 +28,7 @@ TRIGGERS = {
     "slack-message": "slack",
     "schedule": None,
 }
-BUILT = frozenset({"github-issue"})
+BUILT = frozenset({"github-issue", "github-ci"})
 
 
 @dataclass(frozen=True)
