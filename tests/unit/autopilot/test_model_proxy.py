@@ -156,6 +156,17 @@ def test_claude_call_swaps_token_for_key_and_charges_usage(setup: Any) -> None:
     assert proxy.run(token).calls == [{k: v for k, v in entry.items() if k != "run"}]
 
 
+def test_a_run_keeps_call_records_up_to_a_byte_cap_and_the_log_file_keeps_all(
+    setup: Any,
+) -> None:
+    proxy, _, _ = setup
+    run = proxy.run(proxy.issue("run-1", budget=100_000, ttl=60))
+    for _ in range(3):
+        proxy.log(run, path="/v1/messages", allowed=False, why="x" * 400_000)
+    assert len(run.calls) == 2  # a third would pass CALLS_BYTES (1 MB)
+    assert len(proxy._log_path.read_text().splitlines()) == 3
+
+
 def test_codex_call_uses_bearer_key_and_charges_usage(setup: Any) -> None:
     proxy, port, seen = setup
     token = proxy.issue("run-1", budget=100_000, ttl=60)

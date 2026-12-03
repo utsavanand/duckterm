@@ -745,19 +745,22 @@ it("the CI step lists each check with its result, linked to GitHub", async () =>
   Object.assign(overview.runs[1], { state: "running", stage: "ci", plan: ISSUE_PLAN, ci_head: "abc1234def",
     stages: [{ stage: "pr", at: Date.now() - 60_000 }, { stage: "ci", at: Date.now() - 30_000 }],
     ci_checks: [{ name: "python", state: "success", url: "https://github.com/o/duckterm/runs/1" },
-      { name: "web", state: "failure", url: "https://github.com/o/duckterm/runs/2" }, { name: "browser", state: "in_progress", url: "" }] });
+      { name: "web", state: "failure", url: "https://github.com/o/duckterm/runs/2" }, { name: "browser", state: "in_progress", url: "" },
+      { name: "status", state: "success", url: "javascript:alert(1)" }] });
   openDetail({}, ["triage", "spec", "spec-policy", "build", "tests", "checks", "verdict"].map(s => att(s)));
   await mount();
   await openRow("Badge colour");
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: /wait for CI/ })); });
   const table = document.querySelector(".ap-checks table")!;
   const rows = Array.from(table.querySelectorAll("tbody tr")).map(tr => Array.from(tr.querySelectorAll("td")).map(td => td.textContent));
-  expect(rows).toEqual([["python", "success"], ["web", "failure"], ["browser", "in progress"]]);
+  expect(rows).toEqual([["python", "success"], ["web", "failure"], ["browser", "in progress"], ["status", "success"]]);
   expect(within(table as HTMLElement).getByRole("link", { name: "web" })).toHaveAttribute("href", "https://github.com/o/duckterm/runs/2");
+  // a commit status's target_url is whatever its poster set: only https links
+  expect(within(table as HTMLElement).queryByRole("link", { name: "status" })).toBeNull();
   expect(table.querySelectorAll("td")[3]).toHaveClass("ap-check-bad");
 });
 
-it("Open in a terminal starts a shell in an ended run's clone and shows it; a live run has no button", async () => {
+it("Open in a terminal warns that agents wrote the code, then starts a shell in an ended run's clone; a live run has no button", async () => {
   const opened = vi.fn();
   let state: AutopilotRunDetail["state"] = "succeeded";
   vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -770,7 +773,10 @@ it("Open in a terminal starts a shell in an ended run's clone and shows it; a li
   render(<AutopilotPage onOpenTerminal={opened} />);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   await openRow("Badge colour");
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open in a terminal" })); });
+  fireEvent.click(screen.getByRole("button", { name: "Open in a terminal" }));
+  expect(screen.getByText(/An agent wrote this code, and the shell runs outside the sandbox/)).toBeVisible();
+  expect(sent.some(r => r.path === "/sessions/launch")).toBe(false);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open shell" })); });
   expect(sent.find(r => r.path === "/sessions/launch")?.body).toEqual({
     command: "zsh", runtime: "generic", cwd: "/Users/o/.duckterm/autopilot/runs/r2/repo", name: "run r2", in_terminal: false });
   expect(opened).toHaveBeenCalledWith("s-77");

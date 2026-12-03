@@ -87,9 +87,10 @@ ALLOWED_QUERIES = frozenset({"", "beta=true"})
 # Reserved per call until its real usage is known, so parallel calls cannot
 # all pass admit() before any of them is charged.
 DEFAULT_RESERVE_OUTPUT = 8192
-# Calls kept per run token for the Model calls tab, so a step that loops
-# cannot grow the proxy's memory without bound.
-CALLS_KEPT = 2000
+# Bytes of call records kept per run token for the Model calls tab, so a
+# step that loops, or a call with a long path or refusal, cannot grow the
+# proxy's memory without bound (a count alone allowed ~128 MB per run).
+CALLS_BYTES = 1_000_000
 
 
 def allowed(method: str, path: str) -> str | None:
@@ -121,6 +122,7 @@ class Run:
     # what each call cost, for the run's Model calls tab; the runner saves
     # them when it revokes the token
     calls: list[dict[str, Any]] = field(default_factory=list)
+    calls_bytes: int = 0
 
 
 @dataclass
@@ -304,11 +306,13 @@ class ModelProxy:
 
     def log(self, run: Run | None, **fields: Any) -> None:
         call = {"ts": round(time.time(), 3), **fields}
+        line = json.dumps({**call, "run": run.run_id if run else None})
         with self._lock:
-            if run is not None and len(run.calls) < CALLS_KEPT:
+            if run is not None and run.calls_bytes + len(line) <= CALLS_BYTES:
                 run.calls.append(call)
+                run.calls_bytes += len(line)
             with self._log_path.open("a") as f:
-                f.write(json.dumps({**call, "run": run.run_id if run else None}) + "\n")
+                f.write(line + "\n")
 
     def server(self, host: str, port: int) -> ThreadingHTTPServer:
         proxy = self

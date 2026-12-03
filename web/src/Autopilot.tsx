@@ -911,7 +911,7 @@ function StagePanel({ run, step, at }: { run: AutopilotRunDetail; step: string; 
     {(run.ci_checks ?? []).length > 0 && <div className="ap-table-wrap ap-checks"><table className="ap-table">
       <thead><tr><th>Check</th><th>Result</th></tr></thead>
       <tbody>{run.ci_checks!.map((c, i) => <tr key={i}>
-        <td>{c.url ? <a href={c.url} target="_blank" rel="noreferrer">{c.name}</a> : c.name}</td>
+        <td>{c.url?.startsWith("https://") ? <a href={c.url} target="_blank" rel="noreferrer">{c.name}</a> : c.name}</td>
         <td className={`ap-check-${checkTone(c.state)}`}>{c.state.replace("_", " ")}</td>
       </tr>)}</tbody>
     </table></div>}
@@ -1149,7 +1149,7 @@ function SandboxTab({ run }: { run: AutopilotRunDetail }) {
 function RunControls({ run, onChanged, onOpenTerminal }: {
   run: AutopilotRunDetail; onChanged: () => void; onOpenTerminal?: (key: string) => void;
 }) {
-  const [asking, setAsking] = useState<"cancel" | "rerun" | null>(null);
+  const [asking, setAsking] = useState<"cancel" | "rerun" | "open" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const live = ["starting", "running", "waiting_gate"].includes(run.state);
@@ -1176,13 +1176,20 @@ function RunControls({ run, onChanged, onOpenTerminal }: {
   if (!canRerun && !canCancel && !canOpen) return null;
   return <div className="ap-run-actions">
     {!asking && error && <p className="ap-error-text">{error}</p>}
-    {canOpen && <Button size="sm" variant="ghost" disabled={busy}
-      onClick={() => void act(async () => {
-        const { session_key } = await api.launch({ command: "zsh", runtime: "generic", cwd: run.clone_path!, name: `run ${run.id}`, in_terminal: false });
-        onOpenTerminal!(session_key);
-      })}>Open in a terminal</Button>}
+    {canOpen && <Button size="sm" variant="ghost" onClick={() => setAsking("open")}>Open in a terminal</Button>}
     {canRerun && <Button size="sm" variant="ghost" onClick={() => setAsking("rerun")}>Rerun from step…</Button>}
     {canCancel && <Button size="sm" variant="danger" onClick={() => setAsking("cancel")}>Cancel run</Button>}
+    {asking === "open" && <Modal title="Open a shell in this run's code?" onClose={() => setAsking(null)}>
+      <p className="ap-muted ap-lead">An agent wrote this code, and the shell runs outside the sandbox. Files such as <code>.envrc</code>, tool configs or a nested <code>.git/config</code> can run commands when you use git or other tools there.</p>
+      {error && <p className="ap-error-text">{error}</p>}
+      <div className="ap-foot">
+        <Button variant="ghost" onClick={() => setAsking(null)}>Cancel</Button>
+        <Button disabled={busy} onClick={() => void act(async () => {
+          const { session_key } = await api.launch({ command: "zsh", runtime: "generic", cwd: run.clone_path!, name: `run ${run.id}`, in_terminal: false });
+          onOpenTerminal!(session_key);
+        })}>Open shell</Button>
+      </div>
+    </Modal>}
     {asking === "cancel" && <Modal title="Cancel this run?" onClose={() => setAsking(null)}>
       <p className="ap-muted ap-lead">The current step stops and the sandbox is removed. The branch <code>{run.branch}</code>{run.pr ? ` and pull request #${run.pr.number}` : ""} stay.</p>
       {error && <p className="ap-error-text">{error}</p>}
