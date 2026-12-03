@@ -90,6 +90,29 @@ def test_dashboard_does_not_serve_prefix_sibling(
     assert b"PRIVATE_MARKER" not in response
 
 
+def test_dashboard_page_loads_nothing_from_another_origin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Agent and model text reaches the page through mermaid and markdown; each
+    # source check missed a fetch route (#509, #590), so the page policy is
+    # what keeps a prompt injection from loading a URL that carries data out.
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<head></head>Dashboard")
+    monkeypatch.setattr("duckterm.server.dashboard_dir", lambda: dist)
+    server = Server(history=HistoryStore(tmp_path / "db.sqlite"))
+    raw = f"GET / HTTP/1.1\r\nHost: localhost\r\nX-Duckterm-Token: {server.token}\r\n\r\n"
+    response = asyncio.run(request(server, raw.encode()))
+    head = response.split(b"\r\n\r\n", 1)[0].decode()
+    policies = [line for line in head.split("\r\n") if line.startswith("Content-Security-Policy:")]
+    assert policies == [
+        "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; "
+        "connect-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; "
+        "form-action 'self'; frame-ancestors 'none'"
+    ]
+
+
 @pytest.mark.parametrize("action", ["read", "write", "suggest"])
 def test_agents_md_cannot_follow_symlink_outside_roots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str

@@ -37,6 +37,18 @@ SMOKE=$(mktemp -d)
 "${PYTHON:-.venv/bin/python}" -m venv "$SMOKE/venv"
 "$SMOKE/venv/bin/pip" -q install dist/duckterm-*.whl
 "$SMOKE/venv/bin/python" -c "import duckterm.server, duckterm.cli"
+# 0.4.230 shipped the kits' scripts without their executable bit, and every
+# autopilot run failed validation; validate the kits as installed.
+"$SMOKE/venv/bin/python" - <<'PY'
+from duckterm.autopilot import catalog
+from duckterm.kits import manifest, validate
+
+for path in catalog.KITS.iterdir():
+    if manifest.has_manifest(path):
+        errors = [f for f in validate.validate(manifest.load(path)) if f.level == "error"]
+        if errors:
+            raise SystemExit("\n".join(map(str, errors)))
+PY
 rm -rf "$SMOKE"
 
 echo "==> done. Artifacts in dist/:"
