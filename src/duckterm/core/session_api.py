@@ -959,15 +959,7 @@ class SessionAPI:
                 except APIError:
                     continue
             message = _public_question(dict(row))
-            delivery = self.conn.execute(
-                "SELECT attempts, last_attempt_at, last_read_at, outcome "
-                "FROM session_inbox_delivery "
-                "WHERE question_id = ?",
-                (row["id"],),
-            ).fetchone()
-            message["delivery"] = (
-                dict(delivery) if delivery else {"attempts": 0, "outcome": "pending"}
-            )
+            message["delivery"] = self._delivery(row["id"])
             messages.append(message)
             if not owner and row["status"] in ("queued", "accepted"):
                 self.conn.execute(
@@ -1059,6 +1051,24 @@ class SessionAPI:
             )
         return result
 
+    def _delivery(self, request_id: str) -> dict[str, Any]:
+        """Recorded delivery evidence; absence does not establish agent liveness."""
+        row = self.conn.execute(
+            "SELECT attempts, last_attempt_at, last_read_at, outcome "
+            "FROM session_inbox_delivery WHERE question_id = ?",
+            (request_id,),
+        ).fetchone()
+        return (
+            dict(row)
+            if row
+            else {
+                "attempts": 0,
+                "last_attempt_at": 0,
+                "last_read_at": 0,
+                "outcome": "pending",
+            }
+        )
+
     def _question(self, key: str, request_id: str) -> dict[str, Any]:
         row = self.conn.execute(
             "SELECT * FROM session_questions WHERE id = ?", (request_id,)
@@ -1074,7 +1084,10 @@ class SessionAPI:
             self._peer(row["sender"], row["recipient"], live=False)
         if self._member(key)["root"] != row["root"]:
             raise APIError(404, "question not found")
-        return _public_question(dict(row))
+        result = _public_question(dict(row))
+        result["recipient_name"] = self._public(self._member(row["recipient"], live=False))["name"]
+        result["delivery"] = self._delivery(request_id)
+        return result
 
     def handle(
         self, method: str, url: str, headers: dict[str, str], body: bytes
@@ -1233,17 +1246,33 @@ class SessionAPI:
             return 200, self._question(key, old["id"])
         now = int(time.time() * 1000)
         pending = self.conn.execute(
-            "SELECT COUNT(*) FROM session_questions WHERE (sender = ? OR recipient = ?) "
+            "SELECT COUNT(*) AS total, COALESCE(SUM(sender = ?), 0) AS outgoing, "
+            "COALESCE(SUM(recipient = ?), 0) AS incoming "
+            "FROM session_questions WHERE (sender = ? OR recipient = ?) "
             "AND kind = 'question' AND status IN ('queued', 'accepted')",
-            (key, target),
-        ).fetchone()[0]
+            (key, target, key, target),
+        ).fetchone()
         recent = self.conn.execute(
             "SELECT COUNT(*) FROM session_questions WHERE sender = ? "
             "AND kind = 'question' AND created_at > ?",
             (key, now - 60000),
         ).fetchone()[0]
-        if pending >= 20 or recent >= 10:
-            raise APIError(429, "question limit reached; try again later")
+        if pending["total"] >= 20:
+            raise APIError(
+                429,
+                f"pending question limit reached: {pending['total']}/20 distinct requests "
+                f"across your outgoing ({pending['outgoing']}) and recipient "
+                f"{target}'s incoming ({pending['incoming']}); requests shared by both "
+                "counts count once. Resolve pending requests or cancel your obsolete "
+                "requests with duckterm session cancel REQUEST_ID; waiting alone does "
+                "not clear requests without a deadline.",
+            )
+        if recent >= 10:
+            raise APIError(
+                429,
+                "question send rate limit reached: 10 questions in the last 60 seconds; "
+                "retry after the oldest send leaves that window.",
+            )
         source = self._member(key)
         request_id = "q-" + secrets.token_hex(16)
         with self.conn:

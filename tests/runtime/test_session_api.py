@@ -369,6 +369,8 @@ def test_payload_limits_and_rate_limit(store: HistoryStore) -> None:
     with pytest.raises(APIError) as error:
         ask(store, a, "limited")
     assert error.value.status == 429
+    assert "send rate limit" in str(error.value)
+    assert "60 seconds" in str(error.value)
 
 
 def token_for(store: HistoryStore, key: str) -> dict[str, str]:
@@ -549,3 +551,97 @@ def test_reply_required_counts_follow_request_lifecycle(store: HistoryStore, act
         {"text": "Done"},
     )
     assert store.session_api.pending_counts(requires_reply=True) == {}
+
+
+def test_sender_can_read_delivery_evidence_without_marking_request_read(
+    store: HistoryStore,
+) -> None:
+    a, b = enroll(store, "a"), enroll(store, "b")
+    question = ask(store, a)
+    path = f"/questions/{question['id']}"
+    assert question["recipient_name"] == "Session b"
+    assert question["delivery"] == {
+        "attempts": 0,
+        "last_attempt_at": 0,
+        "last_read_at": 0,
+        "outcome": "pending",
+    }
+    assert call(store, a, "GET", path)[1]["delivery"]["last_read_at"] == 0
+    # Owner inspection and a direct recipient GET do not count as inbox reads.
+    store.session_api.inbox("b", owner=True)
+    assert call(store, b, "GET", path)[1]["delivery"]["last_read_at"] == 0
+    call(store, b, "GET", "/inbox")
+    read = call(store, a, "GET", path)[1]
+    assert read["delivery"]["last_read_at"] > 0
+    assert read["status"] == "queued"
+    assert read["delivery"]["outcome"] == "pending"
+    call(store, b, "POST", path + "/accept")
+    assert store.session_api.turn_end_notice("b")
+    notified = call(store, a, "GET", path)[1]
+    assert notified["delivery"]["attempts"] == 1
+    assert notified["delivery"]["outcome"] == "notified"
+    assert notified["delivery"]["last_attempt_at"] > 0
+    call(store, b, "POST", path + "/decline", {"text": "Cannot take this work."})
+    declined = call(store, a, "GET", path)[1]
+    assert declined["status"] == "declined"
+    assert declined["answer"] == "Cannot take this work."
+    assert declined["delivery"] == notified["delivery"]
+    assert "private" not in json.dumps(declined)
+    # A retry identifies the existing recipient and does not create another ask.
+    store.set_meta("b", name="Renamed recipient")
+    replay = ask(store, a)
+    assert replay["id"] == question["id"]
+    assert replay["recipient_name"] == "Renamed recipient"
+    assert replay["delivery"] == declined["delivery"]
+
+
+def test_request_diagnostics_do_not_expand_participant_access(store: HistoryStore) -> None:
+    a = enroll(store, "a")
+    enroll(store, "b")
+    question = ask(store, a)
+    path = f"/questions/{question['id']}"
+    store.set_meta("c", group="work/backend/c")
+    c = enroll(store, "c")
+    with pytest.raises(APIError) as error:
+        call(store, c, "GET", path)
+    assert error.value.status == 404
+    store.set_meta("b", group="other/moved")
+    with pytest.raises(APIError) as error:
+        call(store, a, "GET", path)
+    assert error.value.status == 404
+
+
+@pytest.mark.parametrize(
+    "outgoing,incoming,shared", [(20, 0, 0), (0, 20, 0), (10, 10, 0), (0, 0, 20)]
+)
+def test_pending_limit_explains_existing_union_and_preserves_retry(
+    store: HistoryStore, monkeypatch: pytest.MonkeyPatch, outgoing: int, incoming: int, shared: int
+) -> None:
+    import time
+
+    now = [time.time()]
+    monkeypatch.setattr("duckterm.core.session_api.time.time", lambda: now[0])
+    store.set_meta("c", group="work/backend/c")
+    headers = {key: enroll(store, key) for key in ("a", "b", "c")}
+    questions = []
+    routes = [("a", "c")] * outgoing + [("c", "b")] * incoming + [("a", "b")] * shared
+    for i, (sender, recipient) in enumerate(routes):
+        now[0] += 61
+        body = {"target_session_id": recipient, "question": "Pending work"}
+        h = {**headers[sender], "idempotency-key": str(i)}
+        question = call(store, h, "POST", "/questions", body)[1]
+        questions.append(question)
+    with pytest.raises(APIError) as error:
+        ask(store, headers["a"], "over-limit")
+    assert error.value.status == 429
+    message = str(error.value)
+    assert "20/20 distinct requests" in message
+    assert f"your outgoing ({outgoing + shared})" in message
+    assert f"incoming ({incoming + shared})" in message
+    assert "waiting alone does not clear" in message
+    # An idempotent retry is still allowed at the cap.
+    assert call(store, h, "POST", "/questions", body)[1]["id"] == question["id"]
+    # Cancellation really frees a slot; the bounds have not been raised.
+    first = questions[0]
+    call(store, headers[first["sender"]], "POST", f"/questions/{first['id']}/cancel")
+    assert ask(store, headers["a"], "after-cancel")["status"] == "queued"

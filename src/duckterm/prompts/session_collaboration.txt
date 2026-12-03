@@ -79,13 +79,20 @@ artifact is in the app. Existing files are not automatically scanned or imported
 
 - `duckterm session ask SESSION_ID "Question"`: send a question and get its ID.
   It does not wait for the recipient. Reuse `--request-key KEY` on retries.
-- `duckterm session get REQUEST_ID`: read the status and complete reply.
+- `duckterm session get REQUEST_ID`: read the status, complete reply, recipient
+  name and recorded delivery/read timestamps. No database query is needed.
+  `last_read_at` records an inbox read, not acceptance or completed work.
+  `notified` records reminder preparation; `delivered` records delivery reported
+  by the delivery path. Neither proves that the agent acted. Zero timestamps
+  mean no evidence is recorded, not that the agent is offline.
 - `duckterm session inbox`: inspect incoming questions and their senders.
   Follow `next_cursor` with `--before CURSOR` for older messages.
 - `duckterm session accept REQUEST_ID`: acknowledge a question you will answer.
 - `duckterm session reply REQUEST_ID --file /path/to/answer.txt`: send the full
   UTF-8 answer. `--file -` reads stdin; keep large replies out of shell arguments.
-- `duckterm session decline REQUEST_ID --file /path/to/reason.txt`: decline.
+- `duckterm session decline REQUEST_ID --file /path/to/reason.txt`: decline when
+  you cannot take the request; explain the blocker and what would unblock it.
+  An answered request only means a reply was sent, not that the work shipped.
 - `duckterm session cancel REQUEST_ID`: cancel your outgoing question.
 
 Check the inbox first when starting an idle turn, when the user asks, and at a

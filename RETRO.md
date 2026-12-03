@@ -1,3 +1,13 @@
+## 2026-12-02 — Expose delivery evidence to the sender without guessing liveness
+
+A sender had to inspect the database to distinguish unread requests from read
+ones, even though the inbox already stored that evidence. Return it through the
+existing authenticated request read, alongside the recipient name. An inbox read
+is not acceptance, and a prepared reminder is not proof an agent acted. Explain
+which existing limit rejected a send: a persistent pending queue is not a
+60-second rate limit. Preserve access checks, idempotency, and the existing
+combined queue bound while testing both participants and unrelated sessions.
+
 ## 2026-11-30 — A hand edit to AGENTS.md stopped every DuckTerm autopilot run
 
 The first DuckTerm autopilot runs (duckterm-reports #2 and #3) failed in 20
