@@ -78,7 +78,20 @@ export default async function globalTeardown() {
   const { home, pid, tmuxSocket } = owned;
   if (pid) await stopServer(pid);
   if (tmuxSocket) await stopTmux(tmuxSocket, home);
+  const blocked = unexpectedCspViolations(home);
   if (home) rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(path, { force: true });
   rmSync(authStatePath(), { force: true });
+  if (blocked.length) throw new Error(`The dashboard's Content-Security-Policy blocked what the app loads:\n${blocked.join("\n")}`);
+}
+
+// Specs aim deliberate remote loads at *.invalid hosts; anything else the
+// policy blocked is something the app tried to do.
+function unexpectedCspViolations(home: string): string[] {
+  const path = join(home, "csp-violations.jsonl");
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf8").split("\n").filter(Boolean)
+    .map(line => JSON.parse(line) as Record<string, string>)
+    .filter(report => !/^https?:\/\/[^/]*\.invalid([:/]|$)/.test(report["blocked-uri"] ?? ""))
+    .map(report => `${report["violated-directive"]} blocked ${report["blocked-uri"]} on ${report["document-uri"]}`);
 }

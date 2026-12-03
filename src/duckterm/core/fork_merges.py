@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from duckterm.core.session_api import APIError, _text
+from duckterm.core.session_api import MERGE_PACKET_BYTES, APIError, _text
 from duckterm.persistence.saved_state import current_revision
 from duckterm.runtimes.base import AT_REST_STATES
 
@@ -56,7 +56,8 @@ class ForkMerges:
             if progress.get(field):
                 lines += ["", label + ":", *["- " + str(item) for item in progress[field]]]
         checkpoints = self.history.checkpoints(key)
-        if checkpoints:
+        # The progress summary is usually the latest checkpoint's own text.
+        if checkpoints and checkpoints[0]["summary"] != progress.get("summary"):
             lines += ["", "Latest checkpoint:", checkpoints[0]["summary"]]
         if child.get("notes"):
             lines += ["", "Notes:", child["notes"]]
@@ -89,16 +90,41 @@ class ForkMerges:
             "reason": reason,
         }
 
-    def prepare(
-        self, child_key: str, request: dict[str, Any], can_pin: Callable[[str], bool]
-    ) -> dict[str, Any]:
+    def needs_memory(self, child_key: str, request: dict[str, Any]) -> bool:
+        """Validate a merge request; False when its message was already delivered.
+
+        Reading the fork's memory is the expensive part of a merge, so the caller
+        reads it only for a valid request that will still build a packet.
+        """
         required = {"summary", "keepOpen", "requestKey"}
         if not required <= set(request) or set(request) - required - {"summaryRevision"}:
             raise APIError(400, "Expected summary, keepOpen and requestKey")
-        summary = _text(request["summary"], "summary", 16384)
+        _text(request["summary"], "summary", 16384)
+        if request.get("summaryRevision") is not None:
+            _text(request["summaryRevision"], "summaryRevision", 128)
+        unique = _text(request["requestKey"], "requestKey", 64)
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", unique) or not isinstance(
+            request["keepOpen"], bool
+        ):
+            raise APIError(400, "Invalid request key or keepOpen flag")
+        key = f"merge:{child_key}:{unique}"
+        _text(key, "request key", 128)
+        row = self.conn.execute(
+            "SELECT message_id FROM fork_merges WHERE id = ?", (key,)
+        ).fetchone()
+        return not (row and row["message_id"])
+
+    def prepare(
+        self,
+        child_key: str,
+        request: dict[str, Any],
+        can_pin: Callable[[str], bool],
+        memory: str = "",
+    ) -> dict[str, Any]:
+        """memory: the fork's saved items and latest exchanges, sent after the summary."""
+        self.needs_memory(child_key, request)
+        summary = request["summary"]
         expected = request.get("summaryRevision")
-        if expected is not None:
-            _text(expected, "summaryRevision", 128)
         from duckterm import memory_access
         from duckterm.persistence.digests import DigestStore
 
@@ -107,13 +133,7 @@ class ForkMerges:
         if not self._has_digests():
             DigestStore(conn=self.conn)
 
-        unique = _text(request["requestKey"], "requestKey", 64)
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", unique) or not isinstance(
-            request["keepOpen"], bool
-        ):
-            raise APIError(400, "Invalid request key or keepOpen flag")
-        key = f"merge:{child_key}:{unique}"
-        _text(key, "request key", 128)
+        key = f"merge:{child_key}:{request['requestKey']}"
         row = self.conn.execute("SELECT * FROM fork_merges WHERE id = ?", (key,)).fetchone()
         if row:
             if row["summary"] != summary or bool(row["keep_open"]) != request["keepOpen"]:
@@ -174,10 +194,13 @@ class ForkMerges:
             ).fetchone()
             # Old intents retain their original message body. New intents bind
             # the revision at review even if progress advances before a retry.
+            # A merge-back exam on a real fork (2026-11-28) answered 22% from the
+            # summary and pointer, 62% with the saved items and latest exchanges.
             packet = (
                 summary
                 if not link
                 else summary
+                + ("\n\n" + memory if memory else "")
                 + "\n\n"
                 + memory_access.instructions(
                     child_key, json.loads(link["text"]).get("summaryRevision")
@@ -187,7 +210,12 @@ class ForkMerges:
                 prior["id"]
                 if prior
                 else self.history.session_api.owner_message(
-                    saved["parent"], packet, request_key=key, priority=True, merged_from=child_key
+                    saved["parent"],
+                    packet,
+                    request_key=key,
+                    priority=True,
+                    merged_from=child_key,
+                    max_bytes=MERGE_PACKET_BYTES,
                 )
             )
             self.conn.execute("UPDATE fork_merges SET message_id = ? WHERE id = ?", (mid, key))
