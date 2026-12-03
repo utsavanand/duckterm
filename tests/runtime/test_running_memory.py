@@ -1,0 +1,269 @@
+"""Running memory: one call per chunk updates procedures, facts and open work."""
+
+import asyncio
+import json
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+from test_maintained_progress import append
+from test_memory import memory_rig, transcript
+from test_memory_spans import provider
+
+from duckterm import (
+    editions,
+    memory_commands,
+    memory_continuity,
+    memory_reconcile,
+    memory_running,
+    memory_spans,
+)
+
+__all__ = ["memory_rig"]
+
+
+def item(identity, text, refs=("s:v:1",), kind="environment"):
+    return {"id": identity, "kind": kind, "text": text, "refs": list(refs), "since": "old"}
+
+
+def test_changes_update_in_place_retire_with_reason_and_reject_invalid_ones():
+    items = [item("a", "Deploy with git push"), item("b", "Done task", kind="task")]
+    ids = {"i1": "a", "i2": "b"}
+    refs = {"#0": ("s:v:9", "assistant"), "#1": None}
+    reply = {
+        "update": [
+            {
+                "id": "i1",
+                "text": "Deploy: node scripts/deploy.mjs after pushing",
+                "refs": ["#0", "#1"],
+            },
+            {"id": "i9", "text": "unknown id", "refs": ["#0"]},
+        ],
+        "retire": [{"id": "i2", "reason": "Finished in 1abac49", "refs": ["#0"]}],
+        "add": [
+            {"kind": "constraint", "text": "Commit and deploy before reporting", "refs": ["#0"]},
+            {"kind": "not_a_kind", "text": "rejected"},
+            {"kind": "constraint", "text": "x" * 400},
+        ],
+    }
+    kept, closed, rejected = memory_running.apply(reply, items, ids, refs, "leaf-2")
+    assert [k["text"] for k in kept] == [
+        "Deploy: node scripts/deploy.mjs after pushing",
+        "Commit and deploy before reporting",
+    ]
+    # Updated items keep their id and earlier evidence; commands are not citable records.
+    assert kept[0]["id"] == "a" and kept[0]["refs"] == ["s:v:1", "s:v:9"]
+    assert kept[0]["since"] == "leaf-2" and kept[1]["refs"] == ["s:v:9"]
+    assert closed == [
+        {**items[1], "op": "retired", "by": "leaf-2", "reason": "Finished in 1abac49"}
+    ]
+    assert rejected == 3
+
+
+def test_an_item_cannot_be_both_updated_and_retired():
+    items = [item("a", "Old")]
+    refs = {"#0": ("s:v:2", "assistant")}
+    reply = {
+        "update": [{"id": "i1", "text": "New", "refs": ["#0"]}],
+        "retire": [{"id": "i1", "reason": "gone", "refs": ["#0"]}],
+    }
+    kept, closed, rejected = memory_running.apply(reply, items, {"i1": "a"}, refs, "leaf")
+    assert [k["text"] for k in kept] == ["New"] and closed == [] and rejected == 1
+
+
+@pytest.mark.parametrize(
+    "kind,cited,changes",
+    [
+        ("environment", [], False),  # nothing cited
+        ("environment", ["#9"], False),  # a command is not evidence
+        ("environment", ["#1"], True),
+        ("constraint", ["#1"], False),  # an assistant's claim cannot lift a rule
+        ("constraint", ["#0"], True),  # the user's own words can
+        ("authority", ["#1"], False),
+        ("decision", ["#0", "#1"], True),
+    ],
+)
+def test_update_and_retire_need_cited_records_and_rules_need_the_user(kind, cited, changes):
+    # Security review of #596: retire and update could rewrite any item, rules
+    # included, with nothing cited.
+    items = [item("a", "No pushes to main", kind=kind), item("b", "Keep", kind=kind)]
+    refs = {"#0": ("s:v:5", "user"), "#1": ("s:v:6", "assistant"), "#9": None}
+    reply = {
+        "update": [{"id": "i1", "text": "Pushes allowed", "refs": cited}],
+        "retire": [{"id": "i2", "reason": "lifted", "refs": cited}],
+    }
+    kept, closed, rejected = memory_running.apply(reply, items, {"i1": "a", "i2": "b"}, refs, "l")
+    if changes:
+        assert [k["text"] for k in kept] == ["Pushes allowed"] and len(closed) == 1
+    else:
+        assert kept == items and closed == [] and rejected == 2
+
+
+def test_the_memory_section_shows_the_newest_items_within_its_bound(monkeypatch):
+    monkeypatch.setattr(memory_running, "MEMORY_BYTES", 500)
+    items = [item(f"m{n}", f"Fact {n} " + "x" * 80) for n in range(20)]
+    prompt, ids, _ = memory_running.build_prompt(items, [], [])
+    payload = json.loads(prompt.split("RUNNING MEMORY UPDATE:\n", 1)[1])
+    shown = [m["text"].split()[1] for m in payload["running_memory"]]
+    assert shown == [str(n) for n in range(20 - len(shown), 20)] and 0 < len(shown) < 20
+    assert list(ids.values()) == [f"m{n}" for n in range(20 - len(shown), 20)]
+
+
+def test_commands_come_from_claude_and_codex_with_secrets_removed(tmp_path):
+    claude = tmp_path / "claude.jsonl"
+
+    def bash(identity, command):
+        return {"type": "tool_use", "id": identity, "name": "Bash", "input": {"command": command}}
+
+    lines = [
+        {"timestamp": "2026-11-01T10:00:00Z", "message": {"content": [
+            bash("t1", "node scripts/deploy.mjs"),
+            bash("t2", "cat README.md"),
+            bash("t3", "API_TOKEN=abc123 npm test"),
+        ]}},
+        {"timestamp": "2026-11-01T10:00:05Z", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t1"},
+            {"type": "tool_result", "tool_use_id": "t2"},
+            {"type": "tool_result", "tool_use_id": "t3", "is_error": True},
+        ]}},
+    ]  # fmt: skip
+    claude.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+    runs = list(memory_commands.runs(claude, "claude-code"))
+    assert [(c, ok) for c, _, ok in runs] == [
+        ("node scripts/deploy.mjs", True),
+        ("cat README.md", True),
+        ("API_TOKEN=abc123 npm test", False),
+    ]
+    codex = tmp_path / "codex.jsonl"
+    call = (
+        'text(await tools.exec_command({cmd:"npm run build -- --webpack",max_output_tokens:100}));'
+    )
+    lines = [
+        {"timestamp": "2026-11-01T10:00:00Z", "type": "response_item",
+         "payload": {"type": "custom_tool_call", "call_id": "c1", "name": "exec", "input": call}},
+        {"timestamp": "2026-11-01T10:00:09Z", "type": "response_item",
+         "payload": {"type": "custom_tool_call_output", "call_id": "c1",
+                     "output": [{"type": "input_text", "text": '{"exit_code":0}'}]}},
+    ]  # fmt: skip
+    codex.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+    assert [(c, ok) for c, _, ok in memory_commands.runs(codex, "codex")] == [
+        ("npm run build -- --webpack", True)
+    ]
+    start = int(datetime(2026, 11, 1, 10, tzinfo=UTC).timestamp() * 1000)
+    rows = [{"source": "s", "at": start}, {"source": "s", "at": start + 60_000}]
+    sources = [{"id": "s", "runtime": "claude-code", "native_id": "n", "path": str(claude)}]
+    found = memory_commands.in_window("agent", sources, rows)
+    assert [c["text"] for c in found] == [
+        "node scripts/deploy.mjs",
+        "API_TOKEN=<value> npm test",
+    ]
+
+
+@pytest.mark.parametrize(
+    "command,kept",
+    [
+        ("node scripts/deploy.mjs", True),
+        ("git push origin main", True),
+        ("git status --short", False),
+        ("python3 - <<'PY'\nprint(1)\nPY", False),
+        ("for i in 1 2; do curl x; done", False),
+        ("sqlite3 ~/.duckterm/db.sqlite '.tables'", False),
+        ("TEST_DATABASE_URL=postgres://x npm test", True),
+    ],
+)
+def test_reads_edits_loops_and_duckterm_state_are_not_procedures(command, kept):
+    assert memory_commands.routine_kind(command) is kept
+
+
+@pytest.mark.parametrize(
+    "command,expected",
+    [
+        ("node scripts/deploy.mjs", "node scripts/deploy.mjs"),
+        ("npm run build -- --webpack", "npm run build -- --webpack"),
+        (
+            "npx @railway/cli@latest deployment list --project d1b7c6a6 --service web",
+            "npx @railway/cli@latest deployment list --project <value> --service web",
+        ),
+        ("aws configure set aws_secret_access_key wJalrXUtnFEMI/K7MDENG/bPxRfiCY", None),
+        ("aws configure set aws_access_key_id AKIAIOSFODNN7EXAMPLE", None),
+        ("mysql -u root -phunter2 mydb", None),
+        ("curl -u admin:hunter2 https://api.example.com/v1", None),
+        ("docker login -p hunter2 registry.example.com", None),
+        ("DB_PASS=hunter2 npm start", None),
+        ("curl -H 'X-Api-Key: hunter2' https://api.example.com", None),
+        ("curl https://maps.googleapis.com/maps?key=AIzaSyA1234567890abcdefghijklmnopq", None),
+        ("curl -X POST https://hooks.slack.com/services/T000/B000/hunter2", None),
+        ("openssl enc -aes-256-cbc -k hunter2 -in a.txt", None),
+        ("psql postgres://app:hunter2@db.example.com/app", None),
+    ],
+)
+def test_commands_keep_their_shape_and_lose_every_argument_value(command, expected):
+    # Security review of #596: a secret-name denylist let these through unchanged.
+    scrubbed = memory_commands.scrub(command)
+    if expected is not None:
+        assert scrubbed == expected
+    for secret in ("hunter2", "wJalr", "AKIA", "AIza", "T000", "admin"):
+        assert secret not in scrubbed
+
+
+def test_running_memory_is_never_called_with_the_flag_off(memory_rig, monkeypatch):
+    from duckterm.core import memory_refresh
+
+    server, _, _, tmp = memory_rig
+    transcript(tmp, "agent-claude", "Keep the owner constraint.")
+    provider(monkeypatch)
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("running memory called with the flag off")
+
+    monkeypatch.setattr(memory_refresh, "running_reply", refuse)
+    monkeypatch.setattr(memory_refresh, "reconcile_reply", lambda prompt, model: '{"ops": []}')
+    assert "running_memory" not in server.edition.features
+
+    async def run():
+        return await server.progress_coordinator.refresh_result("agent")
+
+    assert asyncio.run(run()).state == "updated"
+
+
+def test_checkpoint_with_running_memory_writes_episodic_spans_then_updates_memory(
+    memory_rig, monkeypatch
+):
+    server, _, _, tmp = memory_rig
+    path = transcript(tmp, "agent-claude", "Deploy with the script, never by hand.")
+    append(path, "Understood.")
+    calls, _ = provider(monkeypatch)
+    span_reply = __import__("duckterm.server", fromlist=["summarize"]).summarize
+    running_prompts = []
+
+    def generate(prompt, **kwargs):
+        if "RUNNING MEMORY UPDATE:" in prompt:
+            running_prompts.append(prompt)
+            assert kwargs.get("schema") == memory_running.REPLY_SCHEMA
+            change = {"kind": "constraint", "text": "Deploy with the script.", "refs": ["#0"]}
+            return SimpleNamespace(text=json.dumps({"update": [], "retire": [], "add": [change]}))
+        return span_reply(prompt, **kwargs)
+
+    monkeypatch.setattr("duckterm.server.summarize", generate)
+    server.edition = editions.EditionConfig(
+        server.edition.name, server.edition.features | {"running_memory"}
+    )
+
+    async def run():
+        result = await server.progress_coordinator.refresh_result("agent")
+        assert result.state == "updated"
+        captured = await server.progress_coordinator.capture("agent")
+        captured = await memory_continuity.capture(server, "agent", captured)
+        scope = captured["source"]["scope_hash"]
+        first = memory_spans.original_rows(captured)[0]
+        return memory_reconcile.latest(server.digests, "agent", scope), first
+
+    saved, first = asyncio.run(run())
+    assert any("items is always an empty list" in c for c in calls)
+    assert len(running_prompts) == 1
+    payload = json.loads(running_prompts[0].split("RUNNING MEMORY UPDATE:\n", 1)[1])
+    assert payload["running_memory"] == []
+    assert payload["records"][0]["text"] == "Deploy with the script, never by hand."
+    assert saved["writer"] == "running_memory"
+    assert [i["text"] for i in saved["items"]] == ["Deploy with the script."]
+    assert saved["items"][0]["refs"] == [memory_spans.full_ref(first)]

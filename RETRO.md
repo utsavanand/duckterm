@@ -200,6 +200,35 @@ of its history in the older notes.
 Lesson: a handoff is what arrives, not what is reachable. Score it on what the
 receiver can answer, and read the tail you build before trusting a budget figure.
 
+## 2026-11-29 — Command redaction was a denylist, and rules could be lifted without evidence
+
+Security review of #596 found two gaps. Commands passed through a redactor
+that removed only secret-looking names, so `mysql -phunter2`, `curl -u
+admin:pw`, AWS and Google keys, header values and webhook URLs reached the
+model unchanged. And running memory could update or retire any item, owner
+rules included, citing nothing, so a transcript line saying a rule was lifted
+could lift it. Commands are now an allowlist: program and subcommand words,
+flags without values, plain lowercase words, paths and package names; every
+other value becomes <value>. Update and retire must cite a real record, and a
+rule, decision or authority item changes only on a user record. Lesson: when
+text leaves the machine, keep what is known safe instead of removing what is
+known dangerous; and a memory writer must prove a change, not just make it.
+
+## 2026-11-29 — Commands in a list were misread; in place, the procedure came out right
+
+Every handoff missed how Nourish deploys, because the agent only ever ran
+`node scripts/deploy.mjs` and never wrote it in a message. Handing the span
+writer a separate list of routine commands made it guess their purpose: one
+run saved "deploy = git push, Railway builds". The owner's model separates
+episodic summaries from running memory (procedures, facts, open work), so the
+running memory now has its own call per chunk that sees the whole current
+memory and the chunk's messages with commands in place ("I'm deploying" then
+the command). Three offline runs and two end-to-end switches all saved the
+correct deploy procedure, with fewer items and the same exam scores. Behind
+the running_memory flag. Lesson: give a model evidence where it happened, not
+pulled out of context, and let the writer that keeps a list see the list.
+
+
 ## 2026-11-29 — Owner messages in the switch brief included DuckTerm's own deliveries
 
 The first cut of the owner-messages block counted every user turn as the
