@@ -964,7 +964,7 @@ def test_a_pull_request_handed_to_an_agent_waits_in_the_outbox_until_delivered(
 
 def test_a_risky_pull_request_reaches_its_agent_only_after_touch_id(merging: _GitHub) -> None:
     agent = {"key": "9e0f", "name": "release-dev"}
-    entry = _autopilot(merge_by="agent", merge_agent=agent, rules={"security": ["fix.txt"]})
+    entry = _autopilot(merge_by="agent", merge_agent=agent, paths=["fix.txt"])
     run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
     run = runs.get(run_id)
     assert (run["state"], run["gate"]["step"]) == ("waiting_gate", "merge-gate")
@@ -974,7 +974,7 @@ def test_a_risky_pull_request_reaches_its_agent_only_after_touch_id(merging: _Gi
     [waiting] = runs.handoffs()
     assert waiting["key"] == "9e0f"
     assert "owner approved handing it to you with Touch ID" in waiting["text"]
-    assert "path rule (security): fix.txt" in waiting["text"]
+    assert "path rule: fix.txt" in waiting["text"]
     assert merging.merged == []
 
 

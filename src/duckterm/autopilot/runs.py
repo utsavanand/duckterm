@@ -777,7 +777,7 @@ def _deliver(root: Path) -> None:
             return
         # A change that is not low risk waits for the owner's Touch ID before
         # any agent may merge it, as every merge does (owner, 2026-11-28).
-        gate = delivery.merge_gate(reasons, "off", 0, head, pr)
+        gate = delivery.merge_gate(reasons, "off", head, pr)
         assert gate is not None  # reasons make a gate
         gate["question"] = (
             f"Hand pull request #{pr['number']} to {handoff['name'] or 'the agent'} to merge?"
