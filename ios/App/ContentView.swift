@@ -112,6 +112,8 @@ struct ContentView: View {
             // Revoked access uses the existing recovery screen, not an empty map.
             if phase == .denied || phase == .unpaired { closeMap() }
         }
+        // A notification can open an agent from Settings; show its conversation, not Settings.
+        .onChange(of: model.selectedSessionID) { id in if id != nil { settings = false } }
         .onChange(of: model.host?.hostID) { _ in
             model.selectSession(nil)
             composing = false; showMap = false
