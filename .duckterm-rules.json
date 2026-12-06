@@ -164,6 +164,17 @@
       "added": "2026-10-05",
       "heading": "Parallel sessions",
       "note": "Owner: approval to start building can be given by product and architect."
+    },
+    {
+      "id": "peer-requested-testing-needs-no-record",
+      "text": "Testing a peer asks for is QA's own work, not owner authority: run it without an approval record when it stays isolated (temp HOME/DUCKTERM_HOME, spare ports, fake providers) and changes nothing outside the test (no merge, push, release, data or credentials). Approval records are for acting on the owner's authority, not for testing.",
+      "scope": "all",
+      "status": "active",
+      "source": "owner",
+      "evidence": 1,
+      "added": "2026-12-04",
+      "heading": "Parallel sessions",
+      "note": "Owner 2026-12-04: QA sessions parked release-dev's isolated QA for lack of an approval record."
     }
   ]
 }

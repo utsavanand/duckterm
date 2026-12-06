@@ -34,11 +34,18 @@ tty.setraw(0)
 capture = os.open(sys.argv[1], os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
 os.write(1, '\\x1b[?2004h› '.encode())
 Path(sys.argv[2]).touch()
+received = b''
 while True:
     data = os.read(0, 8192)
     if not data:
         break
     os.write(capture, data)
+    # Echo a bracketed paste into the input line, as a real agent's input box does.
+    received += data
+    if b'\\x1b[201~' in received:
+        pasted = received.split(b'\\x1b[200~')[-1].split(b'\\x1b[201~')[0]
+        os.write(1, pasted.replace(b'\\n', b'\\r\\n  '))
+        received = b''
 """
 
 

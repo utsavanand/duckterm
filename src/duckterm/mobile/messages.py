@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import hashlib
 import hmac
+import re
 import secrets
 import time
 import unicodedata
@@ -16,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from duckterm.mobile import delivery
 from duckterm.mobile.grants import Denied, Grants
 from duckterm.mobile.message_store import TTL_MS, MessageError, MessageStore, payload_hash, receipt
+from duckterm.runtimes.base import plain_screen
 
 if TYPE_CHECKING:
     from duckterm.core.orchestrator import SessionSupervisor
@@ -23,6 +25,47 @@ if TYPE_CHECKING:
 
 CONTEXT_SECONDS = 60
 QUIET_MS = 120000
+PASTE_ECHO_S = 1.0
+
+
+_MENU_FIRST = re.compile(r"^\s*[❯›]\s*1\.\s+\S")
+_MENU_NEXT = re.compile(r"^\s*2\.\s+\S")
+
+
+def menu_visible(screen: str) -> bool:
+    """Whether the screen shows a numbered choice with its first option selected: a
+    permission or question menu. Claude Code's permission menu isn't reported by
+    approval_prompt_visible."""
+    lines = plain_screen(screen).splitlines()
+    return any(
+        _MENU_FIRST.match(line) and any(_MENU_NEXT.match(rest) for rest in lines[i + 1 :])
+        for i, line in enumerate(lines)
+    )
+
+
+def _input_row(lines: list[str], marker: str) -> int | None:
+    return next(
+        (i for i in reversed(range(len(lines))) if lines[i].lstrip().startswith(marker)), None
+    )
+
+
+def pasted_into_prompt(marker: str | None, before: str, after: str, text: str) -> bool:
+    """Positive evidence that the paste landed in the input box seen before it, and
+    nothing else changed: the input line now starts with the reply (or the harness's
+    "[Pasted …]" stand-in), and every line above it is the pre-paste screen, at most
+    scrolled up by a growing box. A menu drawn after the paste moves or replaces the
+    input line and adds its own lines above, whatever its options say."""
+    if marker is None:
+        return False
+    old, new = plain_screen(before).splitlines(), plain_screen(after).splitlines()
+    old_row, new_row = _input_row(old, marker), _input_row(new, marker)
+    if old_row is None or new_row is None or new_row > old_row:
+        return False
+    if new[:new_row] != old[old_row - new_row : old_row]:
+        return False
+    typed = " ".join(new[new_row].lstrip()[len(marker) :].split())
+    first = " ".join(text.strip().splitlines()[0].split()) if text.strip() else ""
+    return bool(typed) and (first.startswith(typed) or typed.startswith("[Pasted"))
 
 
 def local_command(text: str) -> bool:
@@ -309,6 +352,15 @@ class Messages:
                 continue
         return result
 
+    def asked_owner(self, key: str, session: dict[str, Any]) -> bool:
+        """An agent that ended its turn with a question for the owner is "waiting" at an
+        empty prompt, and the owner's answer is exactly what it waits for. A permission
+        or menu wait has no open question note, so it stays undeliverable."""
+        return session["state"] == "waiting" and any(
+            n["session_key"] == key and n["kind"] == "question"
+            for n in self.server.relay.open_notes()
+        )
+
     def ready(self, row: dict[str, Any], sup: SessionSupervisor) -> bool:
         current, _ = self.target(row["session_id"])
         session = self.server.history.session(row["session_id"])
@@ -317,7 +369,7 @@ class Messages:
             and current is sup
             and self.binding(row["session_id"], sup) == row["binding"]
             and session
-            and session["state"] == "idle"
+            and (session["state"] == "idle" or self.asked_owner(row["session_id"], session))
             and time.monotonic() - self.delivered_at.get(row["session_id"], 0) >= 2
             and time.time() * 1000 - sup.last_owner_input_ms >= QUIET_MS
             and not any(a.session_key == row["session_id"] for a in self.server.approvals.pending())
@@ -348,11 +400,18 @@ class Messages:
             return
         target = sup._tmux_target or ""
         last_input = sup.last_owner_input_ms
+        # A session that changes state between the paste and the Enter (an idle
+        # agent starting a permission wait) is no longer the one that was ready.
+        state = (self.server.history.session(key) or {}).get("state")
         configuration = self.configuration()
         loop = asyncio.get_running_loop()
 
         async def ready_now() -> bool:
-            return self.ready(row, sup) and sup.last_owner_input_ms == last_input
+            return (
+                self.ready(row, sup)
+                and sup.last_owner_input_ms == last_input
+                and (self.server.history.session(key) or {}).get("state") == state
+            )
 
         def confirm_ready() -> bool:
             check = asyncio.run_coroutine_threadsafe(ready_now(), loop)
@@ -373,10 +432,11 @@ class Messages:
                     or delivery.identity(target) != row["pane"]
                 ):
                     return False
-                screen = delivery.screen(target)
+                before = delivery.screen(target)
                 if (
-                    not sup.runtime.prompt_is_empty(screen)
-                    or sup.runtime.approval_prompt_visible(screen)
+                    not sup.runtime.prompt_is_empty(before)
+                    or sup.runtime.approval_prompt_visible(before)
+                    or menu_visible(before)
                     or sup.last_owner_input_ms != last_input
                     or not confirm_ready()
                 ):
@@ -398,13 +458,24 @@ class Messages:
                     )
                     # Preserve the desktop gap proven against Claude Code swallowing Enter.
                     time.sleep(self.server._SUBMIT_GAP_S)
+                    marker = getattr(sup.runtime, "prompt_marker", None)
+                    # The agent draws the paste a moment later; wait briefly for it.
+                    deadline = time.monotonic() + PASTE_ECHO_S
+                    after = delivery.screen(target)
+                    while (
+                        not pasted_into_prompt(marker, before, after, row["text"])
+                        and time.monotonic() < deadline
+                    ):
+                        time.sleep(0.02)
+                        after = delivery.screen(target)
                     if (
                         not self.enabled()
                         or self.configuration() != configuration
                         or sup._preparing
                         or delivery.identity(target) != row["pane"]
                         or sup.last_owner_input_ms != last_input
-                        or sup.runtime.approval_prompt_visible(delivery.screen(target))
+                        or sup.runtime.approval_prompt_visible(after)
+                        or not pasted_into_prompt(marker, before, after, row["text"])
                         or not confirm_ready()
                     ):
                         raise OSError("Target changed")
