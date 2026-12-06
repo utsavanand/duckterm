@@ -6,7 +6,7 @@ private final class FakeAudio: DictationAudio {
     var calls: [String] = []
     var engineFailure: Error?
     var permissions: [CheckedContinuation<Bool, Never>] = []
-    var result: ((String?, Bool) -> Void)?
+    var result: ((String?, Bool, Bool) -> Void)?
     func authorize() async -> Bool { await withCheckedContinuation { permissions.append($0) } }
     func grant(_ allowed: Bool = true) { if !permissions.isEmpty { permissions.removeFirst().resume(returning: allowed) } }
     func activateSession() throws { calls.append("activate") }
@@ -18,7 +18,7 @@ private final class FakeAudio: DictationAudio {
         calls.append("start")
     }
     func stopEngine() { calls.append("stop") }
-    func recognize(_ result: @escaping (String?, Bool) -> Void) { calls.append("recognize"); self.result = result }
+    func recognize(_ result: @escaping (String?, Bool, Bool) -> Void) { calls.append("recognize"); self.result = result }
     func endRecognition() { calls.append("end") }
 }
 
@@ -71,12 +71,12 @@ final class DictationLifecycleTests: XCTestCase {
         audio.grant()
         await settle()
         XCTAssertTrue(dictation.listening)
-        audio.result?("the release notes", false)
+        audio.result?("the release notes", false, false)
         XCTAssertEqual(draft, "Check the release notes")
         let late = audio.result
         dictation.stop()
         XCTAssertEqual(audio.calls, ["activate", "tap", "start", "recognize", "stop", "untap", "end", "deactivate"])
-        late?("after stop", true)
+        late?("after stop", false, true)
         XCTAssertEqual(draft, "Check the release notes", "A result arriving after stop changes nothing")
     }
 
@@ -134,11 +134,54 @@ final class DictationLifecycleTests: XCTestCase {
         draft = "Second "
         dictation.toggle(draft: draft, update: { draft = $0 }); await settle()
         audio.grant(); await settle()
-        late?("old words", true)
+        late?("old words", false, true)
         XCTAssertTrue(dictation.listening)
         XCTAssertEqual(draft, "Second ")
-        audio.result?("new words", true)
+        audio.result?("new words", false, true)
         XCTAssertEqual(draft, "Second new words")
         XCTAssertFalse(dictation.listening)
     }
+
+    func testAPauseKeepsWhatWasSaidBeforeIt() async {
+        // Before, the phrase after a pause replaced everything said earlier.
+        let audio = FakeAudio()
+        var draft = "Note:"
+        let dictation = DictationLifecycle(audio: audio, available: true)
+        dictation.toggle(draft: draft, update: { draft = $0 }); await settle()
+        audio.grant(); await settle()
+        audio.result?("fix the", false, false)
+        audio.result?("Fix the build", false, false)
+        audio.result?("Fix the build", true, false)
+        audio.result?("then ship", false, false)
+        XCTAssertEqual(draft, "Note: Fix the build then ship", "A marked phrase end keeps the phrase")
+
+        audio.result?("then ship it today", true, false)
+        audio.result?("thanks", false, false)
+        XCTAssertEqual(draft, "Note: Fix the build then ship it today thanks")
+        audio.result?("thanks a lot", false, true)
+        XCTAssertEqual(draft, "Note: Fix the build then ship it today thanks a lot")
+        XCTAssertFalse(dictation.listening)
+    }
+
+    func testQAOpeningWordCorrectionReplacesPartialResult() async {
+        let audio = FakeAudio()
+        var draft = "Note:"
+        let dictation = DictationLifecycle(audio: audio, available: true)
+        dictation.toggle(draft: draft, update: { draft = $0 }); await settle()
+        audio.grant(); await settle()
+        audio.result?("recognize the speech", false, false)
+        audio.result?("Recognise the speech", false, true)
+        XCTAssertEqual(draft, "Note: Recognise the speech", "A revised partial result is not a separate phrase")
+    }
+    func testQAWholePhraseRevisionWithoutBoundaryReplacesPartial() async {
+        let audio = FakeAudio()
+        var draft = "Note:"
+        let dictation = DictationLifecycle(audio: audio, available: true)
+        dictation.toggle(draft: draft, update: { draft = $0 }); await settle()
+        audio.grant(); await settle()
+        audio.result?("a nice cream", false, false)
+        audio.result?("icecream", false, true)
+        XCTAssertEqual(draft, "Note: icecream", "Without a phrase boundary, recognizer revisions replace the partial")
+    }
+
 }
