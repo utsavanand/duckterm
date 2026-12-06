@@ -23,6 +23,9 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     // Security on #590: the properties rule must not catch the word in text.
     ["properties in a message", "sequenceDiagram\n  A->>B: set properties x\n  note over A: properties of x"],
     ["a Windows path label", "graph LR\n  A[\"C:\\\\Users\\\\duck\"] --> B"],
+    // QA on #590: a keyword after ";" inside a quoted label is text, not a statement.
+    ["a click in a quoted label", 'graph LR\n  A["go; click here"] --> B'],
+    ["a style in a quoted label", 'graph LR\n  A["fix; style it"] --> B'],
   ])("renders %s", (_, source) => {
     expect(diagramSourceSafe(source)).toBe(true);
   });
@@ -77,6 +80,11 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     ["a class diagram HTML label", "classDiagram\n  class A[\"<img srcset='https://evil.example/q 1x'>\"]"],
     ["a closing tag", "graph LR\n  A[\"</text><img src='https://evil.example/x'>\"] --> B"],
     ["an HTML comment", "graph LR\n  A[\"<!-- x -->\"] --> B"],
+    // Security on #590: todayMarker's value is CSS, so a backslash escape decodes to url(.
+    ["an escaped todayMarker", "gantt\n  dateFormat YYYY-MM-DD\n  todayMarker stroke:\\75rl(https://evil.example/t2)\n  section s\n  t1 :a1, 2026-11-01, 60d"],
+    // Skipping quoted labels must not skip a statement that follows one.
+    ["a style after a quoted label", 'graph LR\n  A["x"] --> B; style A fill:red'],
+    ["a click after a quoted label", 'graph LR\n  A["x; y"] --> B; click A call cb()'],
     ["a tag hidden behind a stereotype", "classDiagram\n  class A{\n    <<interface>><img src='https://evil.example/y'>\n  }"],
   ])("keeps a diagram with %s as source", (_, source) => {
     expect(diagramSourceSafe(source)).toBe(false);

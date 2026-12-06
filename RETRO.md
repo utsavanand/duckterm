@@ -1,3 +1,12 @@
+## 2026-12-05 — A statement boundary inside a label is text
+
+Widening the diagram check to statements after ";" also caught ";" inside
+quoted labels, so A["go; click here"] showed as source (QA on #590). And the
+backslash rule listed the style statements by name, which missed gantt's
+todayMarker, whose value mermaid also writes as CSS (security on #590). Match
+statement keywords only outside quoted text, and when a rule enumerates
+grammar keywords, check the grammar for every statement that carries CSS.
+
 ## 2026-11-29 — A line start isn't the only statement start
 
 The diagram source check refused style, classDef and click only at the start
