@@ -41,7 +41,10 @@ def prepare(server, root, monkeypatch, capabilities=None):
         extra={"test": True},
     )
     sup.runtime = SimpleNamespace(
-        name="codex", prompt_is_empty=lambda _: True, approval_prompt_visible=lambda _: False
+        name="codex",
+        prompt_marker="›",
+        prompt_is_empty=lambda _: True,
+        approval_prompt_visible=lambda _: False,
     )
     sup._tmux_target = "rd_test_mobile"
     server.orchestrator._supervisors["a"] = sup
@@ -56,11 +59,17 @@ def prepare(server, root, monkeypatch, capabilities=None):
     )
     writes = []
     monkeypatch.setattr(delivery, "identity", lambda _: "%1:123:0")
-    monkeypatch.setattr(delivery, "screen", lambda _: "empty prompt")
+    monkeypatch.setattr(delivery, "screen", lambda _: typed_screen(writes))
     monkeypatch.setattr(delivery, "write", lambda target, data: writes.append(data))
     service = Messages(server, root)
     monkeypatch.setattr(service, "ensure_worker", lambda: None)
     return service, device, token, sup, writes
+
+
+def typed_screen(writes):
+    """An input box that shows a bracketed paste until Enter, like the real ones."""
+    pasted = writes[-1] if writes and writes[-1].startswith(b"\x1b[200~") else b""
+    return "› " + pasted[6:-6].decode()
 
 
 def request(service, device, text="Please summarize the current changes"):
@@ -141,6 +150,42 @@ def test_unsafe_prompt_remains_queued(app, monkeypatch, condition):
             result = await service.lookup(device, payload["request_id"])
             assert result["status"] == ("cancelled" if condition == "restart" else "queued")
             assert writes == []
+        finally:
+            await cleanup(service, sup)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("note", ["question", "choice", None])
+def test_waiting_on_an_owner_question_takes_the_reply(app, monkeypatch, note):
+    server, root = app
+    service, device, _, sup, writes = prepare(server, root, monkeypatch)
+
+    async def run():
+        try:
+            payload = request(service, device)
+            await service.accept(device, payload)
+            server.history.record(
+                {
+                    "_id": uuid.uuid4().hex,
+                    "_ts": int(time.time() * 1000) + 1,
+                    "event_type": "Notification",
+                    "notification_type": "owner_question",
+                    "session_key": "a",
+                    "test": True,
+                }
+            )
+            assert server.history.session("a")["state"] == "waiting"
+            if note:
+                server.relay.add({"session_key": "a", "kind": note, "question": "Start the run?"})
+            row = service.store.find(device["id"], payload["request_id"])
+            await service.attempt(row)
+            result = await service.lookup(device, payload["request_id"])
+            if note == "question":
+                assert result["status"] == "delivered"
+                assert writes[0] == b"\x1b[200~" + payload["text"].encode() + b"\x1b[201~"
+            else:
+                assert result["status"] == "queued" and writes == []
         finally:
             await cleanup(service, sup)
 

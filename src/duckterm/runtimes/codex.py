@@ -52,6 +52,7 @@ _SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 
 class CodexRuntime(Harness):
     name = "codex"
+    prompt_marker = "›"
     # Codex's config is repo-local-unreliable upstream (openai/codex#17532), but
     # the file shape is identical to Claude's, so it reuses the same build/strip.
     hook_spec = HookSpec(
