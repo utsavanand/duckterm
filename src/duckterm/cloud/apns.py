@@ -1,4 +1,4 @@
-"""Send Apple push notifications with fixed text and nothing about the agent.
+"""Send Apple push notifications: fixed text, plus a message only the phone can open.
 
 APNs only speaks HTTP/2 and wants an ES256-signed token, and the standard
 library has neither, so this runs the VM's openssl (to sign) and curl (built
@@ -20,8 +20,9 @@ HOSTS = {
     "production": "https://api.push.apple.com",
     "development": "https://api.sandbox.push.apple.com",
 }
-# The only words a push carries. Tapping it opens Ducky, which fetches the rest
-# from the Mac over its own encrypted connection.
+# The only words this service writes. A sealed message from the Mac rides along;
+# Ducky's notification extension opens it and shows the agent's name and reason
+# instead, and these words stay when it can't.
 TEXT = {
     "attention": "An agent needs you",
     "finished": "An agent finished its turn",
@@ -66,15 +67,26 @@ class APNs:
         self.token = (now, token)
         return token
 
-    def send(self, device_token: str, environment: str, kind: str) -> str:
+    def send(
+        self, device_token: str, environment: str, kind: str, message: dict[str, str] | None = None
+    ) -> str:
         """'sent', 'gone' when the phone's token is dead, or 'failed'."""
         try:
             provider_token = self.provider_token()
         except (OSError, subprocess.SubprocessError, ValueError):
             return "failed"  # A missing or unreadable key; the other pushes still go.
-        payload = json.dumps(
-            {"aps": {"alert": {"title": "Ducky", "body": TEXT[kind]}, "sound": "default"}}
-        )
+        aps: dict[str, object] = {
+            "alert": {"title": "Ducky", "body": TEXT[kind]},
+            "sound": "default",
+        }
+        content: dict[str, object] = {"aps": aps}
+        # One notification per agent: a newer push about it replaces the older one.
+        collapse = "ducky-" + kind
+        if message is not None:
+            aps.update({"mutable-content": 1, "thread-id": message["thread"]})
+            content["sealed"] = message["sealed"]
+            collapse = "ducky-" + message["thread"]
+        payload = json.dumps(content)
         # Headers and body go through stdin so the provider token never shows in ps.
         config = "\n".join(
             [
@@ -85,8 +97,8 @@ class APNs:
                 f"header = {_quoted('authorization: bearer ' + provider_token)}",
                 f"header = {_quoted('apns-topic: ' + self.topic)}",
                 'header = "apns-push-type: alert"',
-                # A burst of the same kind shows as one notification on the phone.
-                f"header = {_quoted('apns-collapse-id: ducky-' + kind)}",
+                # A burst of the same kind, or about the same agent, shows as one notification.
+                f"header = {_quoted('apns-collapse-id: ' + collapse)}",
                 f"data-binary = {_quoted(payload)}",
                 'write-out = "\\n%{http_code}"',
             ]

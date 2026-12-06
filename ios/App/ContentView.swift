@@ -33,7 +33,9 @@ struct ContentView: View {
         self.account = account
         _analysis = StateObject(wrappedValue: model.makeAnalysisModel())
     }
-    @State private var settings = false
+    @State private var tab: HomeTab = Self.initialTab
+    @State private var asking = false
+    private var settings: Bool { tab == .settings }
     @State private var showMap = false
     @State private var composing = false
     @State private var pairing = false
@@ -46,8 +48,6 @@ struct ContentView: View {
     private let expansionStore = FolderExpansionStore()
 
     private var live: Bool { model.phase == .live }
-    private var agents: [AgentStatus] { model.snapshot?.sessions ?? [] }
-    private var tree: SessionTree { SessionTree(sessions: agents, folders: model.snapshot?.folders ?? []) }
     private var hostLabel: String { model.host?.url.host ?? "your Mac" }
     private var connectionLabel: String {
         switch model.phase {
@@ -78,12 +78,17 @@ struct ContentView: View {
                     .id(model.host?.hostID ?? "")
             } else if model.selectedSessionID != nil && !settings {
                 conversation()
+            } else if asking && !settings {
+                AskView(model: model, analysis: analysis) { asking = false }
+            } else if !settings && monoReady && tab == .home {
+                HomeView(model: model, ask: { asking = true }, teams: { tab = .teams }, map: openMap,
+                         settings: { tab = .settings }, open: open)
+            } else if !settings && monoReady {
+                TeamsView(model: model, search: $search, filter: $filter, expanded: $expanded,
+                          back: { tab = .home }, map: openMap, saveExpansion: saveExpansion)
             } else {
                 header.accessibilityElement(children: .contain).accessibilityIdentifier("global-header")
                 Rectangle().fill(Palette.border).frame(height: 1)
-                if !settings && model.snapshot != nil && (model.phase == .live || model.phase == .stale) {
-                    sessionToolbar.padding(.horizontal, 16).padding(.top, 18)
-                }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 20) {
                         if settings { settingsView }
@@ -95,26 +100,27 @@ struct ContentView: View {
                 .refreshable { await model.refresh() }
                 .background(Palette.background)
             }
-            if (!showMap && model.selectedSessionID == nil) || settings {
-                Rectangle().fill(Palette.border).frame(height: 1)
-                HStack(spacing: 0) {
-                    tab("Agents", systemImage: "circle.inset.filled", selected: !settings) { settings = false; model.selectSession(nil) }
-                    tab("Settings", systemImage: "gearshape", selected: settings) { settings = true; model.selectSession(nil) }
-                }
-                .background(Palette.panel).accessibilityIdentifier("global-tabs")
+            if (!showMap && model.selectedSessionID == nil && !asking) || settings {
+                MonoTabBar(selected: tab) { next in tab = next; asking = false; model.selectSession(nil) }
             }
         }
         .background(Palette.background.ignoresSafeArea())
         .foregroundStyle(Color(red: 0.90, green: 0.91, blue: 0.93))
         .onAppear { loadExpansion(); analysis.synchronize(); analysis.setForeground(scenePhase == .active) }
+        #if DEBUG
+        // Connecting clears Ask, so a fixture asking for it opens it once the Mac is connected.
+        .onChange(of: model.snapshot != nil) { ready in if ready && Self.initialAsk { asking = true } }
+        #endif
         .onChange(of: scenePhase) { analysis.setForeground($0 == .active) }
         .onChange(of: model.phase) { phase in
             // Revoked access uses the existing recovery screen, not an empty map.
             if phase == .denied || phase == .unpaired { closeMap() }
         }
+        // A notification can open an agent from Settings; show its conversation, not Settings.
+        .onChange(of: model.selectedSessionID) { id in if id != nil && settings { tab = .home } }
         .onChange(of: model.host?.hostID) { _ in
             model.selectSession(nil)
-            composing = false; showMap = false
+            composing = false; showMap = false; asking = false
             loadExpansion(); search = ""; filter = .all; readingPositions = [:]; analysisPositions = [:]
         }
     }
@@ -131,6 +137,29 @@ struct ContentView: View {
         }
     }
 
+    /// Home, Ask and Teams need a status from the Mac; pairing and recovery keep their own screens.
+    private var monoReady: Bool { model.snapshot != nil && (model.phase == .live || model.phase == .stale) }
+
+    #if DEBUG
+    private static var initialTab: HomeTab { ProcessInfo.processInfo.arguments.contains("--ducky-home-screen=teams") ? .teams : .home }
+    private static var initialAsk: Bool { ProcessInfo.processInfo.arguments.contains("--ducky-home-screen=ask") }
+    #else
+    private static let initialTab = HomeTab.home
+    private static let initialAsk = false
+    #endif
+
+    private func openMap() {
+        composing = false
+        model.selectSession(nil)
+        showMap = true
+    }
+
+    /// Reply opens the agent with its message box ready; Open just shows it.
+    private func open(_ id: String, reply: Bool) {
+        model.selectSession(id)
+        if reply { DispatchQueue.main.async { composing = true } }
+    }
+
     private func closeMap() {
         composing = false
         model.selectSession(nil)
@@ -143,18 +172,6 @@ struct ContentView: View {
                 Image("Duckmark").resizable().scaledToFit().frame(width: 34, height: 34)
                 Text("Ducky").font(.largeTitle.bold())
                 Spacer(minLength: 8)
-                if !settings && model.snapshot != nil && (model.phase == .live || model.phase == .stale) {
-                    Button {
-                        composing = false
-                        model.selectSession(nil)
-                        showMap = true
-                    } label: {
-                        Text("Map").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    }
-                    .font(.subheadline).foregroundStyle(Palette.green)
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("show-map")
-                }
             }
             HStack(alignment: .top) {
                 Rectangle().fill(live ? Palette.green : Palette.muted).frame(width: 8, height: 8).padding(.top, 5)
@@ -183,36 +200,11 @@ struct ContentView: View {
             Text("Create a new Ducky invitation on your Mac to pair again.").foregroundStyle(Palette.muted)
             pasteButton
         } else {
-            if let snapshot = model.snapshot {
-                if !live { staleBanner }
-                if !model.notices.isEmpty && live { noticeBanner }
-                if agents.isEmpty { Text("No sessions").font(.title2.bold()) }
-                let rows = tree.rows(filter: filter, query: search, expanded: expanded)
-                VStack(spacing: 0) {
-                    ForEach(rows) { row in
-                        if let session = row.session { sessionRow(session, depth: row.depth) }
-                        else { folderRow(row) }
-                    }
-                    if rows.isEmpty && !agents.isEmpty {
-                        Text(agents.isEmpty ? "No sessions" : "No matching sessions")
-                            .font(.subheadline).foregroundStyle(Palette.muted).padding(20)
-                    }
-                }.opacity(live ? 1 : 0.55)
-                if snapshot.truncated {
-                    Text("Showing the first 1,000 sessions and folders. Open DuckTerm on your Mac for the full list.")
-                        .font(.footnote).foregroundStyle(Palette.amber)
-                }
-                if let updated = model.snapshotAt {
-                    Text("Updated \(updated.formatted(date: .omitted, time: .shortened)) · Pull to refresh")
-                        .font(.footnote).foregroundStyle(Palette.muted)
-                }
-            } else {
-                staleBanner
-                Text("No status received yet").font(.title2.bold())
-                Text("Keep your Mac awake and connect this iPhone to the same private network.")
-                    .foregroundStyle(Palette.muted)
-                refreshButton
-            }
+            staleBanner
+            Text("No status received yet").font(.title2.bold())
+            Text("Keep your Mac awake and connect this iPhone to the same private network.")
+                .foregroundStyle(Palette.muted)
+            refreshButton
         }
         if let message = pasteError { Text(message).font(.footnote).foregroundStyle(Palette.amber) }
         if (model.phase == .unpaired || model.phase == .live), let error = model.error {
@@ -283,86 +275,12 @@ struct ContentView: View {
         }.foregroundStyle(Palette.amber).panel()
     }
 
-    private var noticeBanner: some View {
-        HStack(alignment: .top) {
-            Text(model.notices.last?.genericText ?? "New agent activity").font(.subheadline)
-            Spacer()
-            Button { model.clearNotices() } label: { Image(systemName: "xmark") }
-                .accessibilityLabel("Dismiss notification")
-        }.foregroundStyle(Palette.amber).panel()
-    }
-
     private func loadExpansion() {
         expanded = model.host.map { expansionStore.load(hostID: $0.hostID) } ?? []
     }
     private func saveExpansion() {
         if let hostID = model.host?.hostID { expansionStore.save(expanded, hostID: hostID) }
     }
-    private var sessionToolbar: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Palette.muted)
-                TextField("Search sessions or folders", text: $search)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .accessibilityIdentifier("session-search")
-            }.padding(12).background(Palette.panel).overlay(Rectangle().stroke(Palette.border))
-            HStack(spacing: 0) {
-                ForEach(SessionFilter.allCases, id: \.self) { item in
-                    Button { filter = item } label: {
-                        HStack(spacing: 5) {
-                            Text(item.label)
-                            Text(String(tree.sessions.filter { item.matches($0) }.count)).monospacedDigit()
-                        }.font(.subheadline).frame(maxWidth: .infinity).padding(.vertical, 12)
-                            .foregroundStyle(filter == item ? Palette.green : Palette.muted)
-                            .overlay(alignment: .bottom) { Rectangle().fill(filter == item ? Palette.green : Palette.border).frame(height: filter == item ? 2 : 1) }
-                    }.buttonStyle(.plain).accessibilityAddTraits(filter == item ? .isSelected : [])
-                }
-            }
-            HStack {
-                let count = tree.matching(filter: filter, query: search).count
-                Text("\(count) \(count == 1 ? "session" : "sessions")")
-                Spacer()
-                Button("Collapse all") { expanded = []; search = ""; filter = .all; saveExpansion() }
-                    .disabled(expanded.isEmpty && search.isEmpty && filter != .waiting)
-            }.font(.caption).foregroundStyle(Palette.muted)
-        }
-    }
-    private func folderRow(_ row: SessionTreeRow) -> some View {
-        Button {
-            if expanded.contains(row.path) { expanded.remove(row.path) } else { expanded.insert(row.path) }
-            saveExpansion()
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: row.expanded ? "chevron.down" : "chevron.right").font(.caption).frame(width: 12)
-                Image(systemName: "folder").font(.subheadline)
-                Text(row.label).font(.subheadline.bold()).foregroundStyle(Color.primary).multilineTextAlignment(.leading)
-                Spacer(minLength: 6)
-                if row.hasAttention { Rectangle().fill(Palette.amber).frame(width: 5, height: 5).accessibilityLabel("Contains sessions needing attention") }
-                Text(String(row.count)).font(.caption).monospacedDigit()
-            }.foregroundStyle(Palette.muted)
-                .padding(.leading, CGFloat(min(row.depth * 15, 45)) + 4).padding(.trailing, 4).padding(.vertical, 14)
-                .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-                .contentShape(Rectangle())
-                .overlay(alignment: .bottom) { Rectangle().fill(Palette.border).frame(height: 1) }
-        }.buttonStyle(.plain)
-            .accessibilityLabel("\(row.expanded ? "Collapse" : "Expand") \(row.path.isEmpty ? "Ungrouped" : row.path), \(row.count) sessions")
-            .accessibilityIdentifier("folder:" + row.path)
-    }
-    private func sessionRow(_ session: AgentStatus, depth: Int) -> some View {
-        Button { model.selectSession(session.id) } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(session.name).font(.subheadline.bold()).multilineTextAlignment(.leading)
-                    Spacer(minLength: 4)
-                    Text(session.stateLabel).font(.caption).foregroundStyle(stateColor(session.state)).fixedSize()
-                }
-                Text(session.runtimeLabel).font(.caption).foregroundStyle(Palette.muted)
-            }.padding(.leading, CGFloat(min(depth * 15, 45)) + 27).padding(.trailing, 7).padding(.vertical, 12)
-                .frame(maxWidth: .infinity, minHeight: 66, alignment: .leading).contentShape(Rectangle())
-                .overlay(alignment: .bottom) { Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 1) }
-        }.buttonStyle(.plain).accessibilityIdentifier("session:" + session.id)
-    }
-
     @ViewBuilder private var settingsView: some View {
         Text("PAIRED MAC").font(.caption.bold()).tracking(1).foregroundStyle(Palette.muted)
         VStack(alignment: .leading, spacing: 12) {
@@ -398,17 +316,5 @@ struct ContentView: View {
                 if let error = model.error { Text(error).font(.footnote).foregroundStyle(Palette.amber) }
             }.panel()
         }
-    }
-
-    private func tab(_ label: String, systemImage: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 6) { Image(systemName: systemImage); Text(label).font(.caption) }
-                .frame(maxWidth: .infinity).padding(.vertical, 16)
-                .foregroundStyle(selected ? Palette.green : Palette.muted)
-        }.buttonStyle(.plain)
-    }
-
-    private func stateColor(_ value: String) -> Color {
-        switch value { case "busy": return Palette.blue; case "waiting": return Palette.amber; case "idle": return Palette.green; default: return Palette.muted }
     }
 }

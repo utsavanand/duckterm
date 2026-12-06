@@ -46,6 +46,9 @@ PUSH_TOKEN = re.compile(r"[0-9a-f]{64,200}")
 # Pushes are coalesced on the Mac; this only stops a runaway one.
 NOTIFIES_PER_MINUTE = 10
 NOTIFY_PHONES = 8
+# A sealed push message (base64url) and the opaque per-agent tag that groups it.
+SEALED = re.compile(r"[A-Za-z0-9_-]{66,2048}")
+THREAD = re.compile(r"[0-9a-f]{16}")
 # Pushes run curl, each up to 15 s; their own few threads keep a burst from
 # taking the default pool that other blocking calls share.
 PUSH_THREADS = 4
@@ -332,12 +335,16 @@ class AccountService:
         return device
 
     async def notify(self, headers: dict[str, str], body: bytes) -> Reply:
-        """A Mac asks for a push to the phones it has allowed; only the kind travels."""
+        """A Mac asks for a push to the phones it has allowed. The kind picks fixed words;
+        anything about the agent is sealed per phone, and this service only forwards it."""
         device = self.device(headers)
         if device["kind"] != "mac":
             raise Refused(403, "mac_only")
-        request = _json(body, {"phones", "kind"})
-        phones, kind = request["phones"], request["kind"]
+        try:
+            request = _json(body, {"phones", "kind", "messages"})
+        except Refused:
+            request = {**_json(body, {"phones", "kind"}), "messages": {}}
+        phones, kind, messages = request["phones"], request["kind"], request["messages"]
         if (
             kind not in TEXT
             or not isinstance(phones, list)
@@ -345,6 +352,22 @@ class AccountService:
             or not all(isinstance(phone, str) and HEX32.fullmatch(phone) for phone in phones)
         ):
             raise Refused(400, "invalid_request")
+        # Its own error: a Mac drops to the fixed words only for a service that
+        # doesn't know sealed messages (invalid_request), never for a bad one.
+        if (
+            not isinstance(messages, dict)
+            or not set(messages) <= set(phones)
+            or not all(
+                isinstance(message, dict)
+                and set(message) == {"sealed", "thread"}
+                and isinstance(message["sealed"], str)
+                and SEALED.fullmatch(message["sealed"])
+                and isinstance(message["thread"], str)
+                and THREAD.fullmatch(message["thread"])
+                for message in messages.values()
+            )
+        ):
+            raise Refused(400, "invalid_messages")
         if self.apns is None:
             raise Refused(503, "push_unavailable")
         if self.limited(device["id"], "notify", NOTIFIES_PER_MINUTE):
@@ -355,7 +378,12 @@ class AccountService:
         outcomes = await asyncio.gather(
             *(
                 loop.run_in_executor(
-                    self.pushes, self.apns.send, row["token"], row["environment"], kind
+                    self.pushes,
+                    self.apns.send,
+                    row["token"],
+                    row["environment"],
+                    kind,
+                    messages.get(row["device_id"]),
                 )
                 for row in rows
             )

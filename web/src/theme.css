@@ -2826,6 +2826,9 @@ select {
   color: var(--text-soft);
   padding: 3px 4px;
 }
+.rd-group-theme-wrap svg {
+  display: block;
+}
 .rd-group-head:hover .rd-group-theme-wrap,
 .rd-group-theme-wrap.set {
   display: inline-block;

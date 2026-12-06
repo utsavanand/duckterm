@@ -18,6 +18,11 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     ["a state choice", "stateDiagram-v2\n  state check <<choice>>\n  [*] --> check\n  check --> ok: x < 3"],
     ["a two-way flowchart arrow", "graph LR\n  A <--> B\n  C <-- D"],
     ["a two-way sequence arrow", "sequenceDiagram\n  A <<->> B: sync"],
+    // QA on #590: labels break lines with \n, and Windows paths carry backslashes.
+    ["the cross-computer collaboration doc diagram", "flowchart LR\n    L[Mac agents] --> M[Mac DuckTerm service\\nlocal inbox and durable outbox]\n    M <-->|Authenticated sync over SSH| C[duckterm-dev\\nshared directory, grants and durable mailbox]\n    R[Agents on duckterm-dev] --> C\n    O[Other remote agents] --> S[Their DuckTerm service]\n    S <-->|Authenticated sync over SSH| C"],
+    // Security on #590: the properties rule must not catch the word in text.
+    ["properties in a message", "sequenceDiagram\n  A->>B: set properties x\n  note over A: properties of x"],
+    ["a Windows path label", "graph LR\n  A[\"C:\\\\Users\\\\duck\"] --> B"],
   ])("renders %s", (_, source) => {
     expect(diagramSourceSafe(source)).toBe(true);
   });
@@ -35,6 +40,40 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     ["an HTML-entity label", "graph LR\n  A[\"&lt;img src='https://evil.example/n'&gt;\"] --> B"],
     ["a node image", 'graph LR\n  A@{ img: "https://evil.example/o", h: 60 } --> B'],
     ["a click link", 'graph LR\n  A --> B\n  click A "https://evil.example/p"'],
+    // mermaid starts a new statement after ";", so these aren't at a line start.
+    ["a style after ;", "graph LR; A --> B; style A background-image:url(https://evil.example/aa)"],
+    ["a classDef after ;", "graph LR; A:::x --> B; classDef x background-image:url(https://evil.example/ab)"],
+    ["a click after ;", 'graph LR; A --> B; click A "https://evil.example/ac"'],
+    // Security on #590: block-beta starts a statement after a space, and
+    // stateDiagram-v2 after "}".
+    ["a block-beta classDef after a space", "block-beta\n  a b classDef y background-image:url(https://evil.example/ad)\n  class a y"],
+    ["a block-beta style after a no-break space", "block-beta\n  a b\u00a0style a fill:url(https://evil.example/ae)"],
+    ["a state classDef after }", "stateDiagram-v2\n  state X {\n    A\n  } classDef y background-image:url(https://evil.example/af)\n  class A y"],
+    ["a state style after }", "stateDiagram-v2\n  state X {\n    A\n  } style A fill:url(https://evil.example/ag)"],
+    ["a CSS escape for url(", "block-beta\n  a b style a fill:\\75rl(https://evil.example/ah)"],
+    ["an @import", "block-beta\n  a b style a x:y}@import 'https://evil.example/ai'"],
+    ["an image-set", "block-beta\n  a b style a fill:image-set('https://evil.example/aj' 1x)"],
+    ["a non-hex CSS escape", "block-beta\n  a b style a fill:u\\rl(https://evil.example/ak)"],
+    // Security on #590 at ce378df8: mermaid loads an actor icon while measuring.
+    ["a sequence actor icon", 'sequenceDiagram\n  participant A\n  A->>B: hi\n  properties A: {"icon": "https://evil.example/al"}'],
+    ["sequence actor details", 'sequenceDiagram\n  participant A\n  A->>B: hi\n  details A: page-element-id'],
+    // Security on #590 at 04e1128b: a block's `end` starts a statement too.
+    ["actor properties after a loop's end", 'sequenceDiagram\n  participant A\n  loop x\n  A->>A: hi\n  end properties A: {"icon": "https://evil.example/an"}'],
+    ["actor properties after END and a tab", 'sequenceDiagram\n  participant A\n  rect rgb(0,0,0)\n  A->>A: hi\n  END\tProperties A: {"icon": "https://evil.example/ao"}'],
+    ["actor details after a box's end", "sequenceDiagram\n  box Team\n  participant A\n  end details A: page-element-id"],
+    // Security and QA on #590 at 5db9609d: actor names can hold spaces, and C4
+    // styles through UpdateElementStyle and $params, not a `style` statement.
+    ["actor properties with a space in the name", 'sequenceDiagram\n participant A B\n properties A B: {"icon": "https://evil.example/spc"}\n A B->>A B: y'],
+    ["actor properties with a space after end", 'sequenceDiagram\n participant A B\n loop x\n A B->>A B: hi\n end properties A B: {"icon": "https://evil.example/spcend"}'],
+    ["actor properties with a no-break space in the name", 'sequenceDiagram\n participant A\u00a0B\n properties A\u00a0B: {"icon": "https://evil.example/nbspin"}'],
+    ["actor properties with U+2000 in the name", 'sequenceDiagram\n participant A\u2000B\n properties A\u2000B: {"icon": "https://evil.example/u2000in"}'],
+    ["actor properties after an ideographic space", 'sequenceDiagram\n participant A\n properties\u3000A: {"icon": "https://evil.example/u3000kw"}'],
+    ["actor properties with a JSON-escaped URL", 'sequenceDiagram\n participant A B\n properties A B: {"icon": "https:\\/\\/evil.example/bs"}'],
+    ["actor details with a space in the name", "sequenceDiagram\n participant A B\n details A B: x"],
+    ["a C4 element style with a CSS escape", 'C4Context\n  Person(A, "A", "User")\n  UpdateElementStyle(A, $bgColor="\\75rl(//evil.example/c4fill)")'],
+    ["a C4 relationship style with a CSS escape", 'C4Context\n  Person(A, "A")\n  Person(B, "B")\n  Rel(A, B, "uses")\n  UpdateRelStyle(A, B, $lineColor="\\75rl(//evil.example/c4rel)")'],
+    ["a C4 diagram with any backslash", 'C4Context\n  Person(A, "u\\rl")'],
+    ["actor properties after ;", 'sequenceDiagram; participant A; properties A: {"icon": "https://evil.example/am"}'],
     ["a class diagram HTML label", "classDiagram\n  class A[\"<img srcset='https://evil.example/q 1x'>\"]"],
     ["a closing tag", "graph LR\n  A[\"</text><img src='https://evil.example/x'>\"] --> B"],
     ["an HTML comment", "graph LR\n  A[\"<!-- x -->\"] --> B"],
