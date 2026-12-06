@@ -465,7 +465,7 @@ function Dashboard() {
       {/* Keep terminals mounted at their existing size beneath the tower. Full
           leaves Agents interactive; other editions retain the fleet overview. */}
       {homeMounted && has("home") && <div className="rd-home-layer" hidden={!homeOpen}>
-        <LiveHome agents={agents} onTeams={closeHome} onOpenTerminal={key => { setSelectedKey(key); setView("terminal"); }}
+        <LiveHome active={homeOpen} agents={agents} onTeams={closeHome} onOpenTerminal={key => { setSelectedKey(key); setView("terminal"); }}
           autopilot={homeAutopilot}
           onAnalytics={tab => { setHomeOpen(false); setTowerOpen(true); setAnalyticsTab(tab); }} />
       </div>}
