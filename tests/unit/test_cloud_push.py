@@ -123,8 +123,8 @@ class FakeAPNs:
         self.outcome = outcome
         self.sent = []
 
-    def send(self, token, environment, kind):
-        self.sent.append((token, environment, kind))
+    def send(self, token, environment, kind, message=None):
+        self.sent.append((token, environment, kind) + ((message,) if message else ()))
         return self.outcome
 
 
@@ -230,3 +230,50 @@ def test_one_apns_token_belongs_to_its_newest_registration_only(cloud):  # noqa:
 def test_a_missing_key_fails_the_push_without_raising(tmp_path):
     sender = APNs(tmp_path / "missing.p8", "KEY123", "TEAM45", "com.rubberduckhq.ducky")
     assert sender.send(TOKEN, "production", "attention") == "failed"
+
+
+SEALED = "AWRlZmdoaWprbG1ub3BxcnM3vrmk0XCGb4CCD5Pm66b3P62PfsPGJJOMIZbquiKKu33kjRKn8mtW2iQJbBnF"
+
+
+def test_a_sealed_message_rides_along_and_groups_by_its_opaque_agent_tag(key):
+    curl = Curl(b"\n200")
+    sender = APNs(key, "KEY123", "TEAM45", "com.rubberduckhq.ducky", run=curl)
+    message = {"sealed": SEALED, "thread": "3df1fe6157397275"}
+    assert sender.send(TOKEN, "production", "attention", message) == "sent"
+    config = curl.configs[0]
+    assert 'header = "apns-collapse-id: ducky-3df1fe6157397275"' in config
+    data = next(line for line in config.splitlines() if line.startswith("data-binary"))
+    payload = json.loads(json.loads(data.removeprefix("data-binary = ")))
+    assert payload == {
+        "aps": {
+            "alert": {"title": "Ducky", "body": "An agent needs you"},
+            "sound": "default",
+            "mutable-content": 1,
+            "thread-id": "3df1fe6157397275",
+        },
+        "sealed": SEALED,
+    }
+
+
+def test_the_service_forwards_only_well_formed_messages_for_listed_phones(cloud):  # noqa: F811
+    service, github = cloud
+    service.apns = FakeAPNs()
+    mac = mac_session(service, github)
+    phone = phone_session(service, github)
+    register = {"token": TOKEN, "environment": "production"}
+    call(service, "PUT", "/v1/push", register, phone["session_token"])
+    message = {"sealed": SEALED, "thread": "3df1fe6157397275"}
+    body = {"phones": [phone["device_id"]], "kind": "attention", "messages": {}}
+    for messages in (
+        {phone["device_id"]: {**message, "thread": "agent-session-key"}},
+        {phone["device_id"]: {**message, "sealed": "Your build finished: secret.py"}},
+        {phone["device_id"]: {**message, "extra": "x"}},
+        {"f" * 32: message},
+    ):
+        answer = call(
+            service, "POST", "/v1/notify", {**body, "messages": messages}, mac["session_token"]
+        )
+        assert answer[:2] == (400, {"error": "invalid_messages"})
+    body["messages"] = {phone["device_id"]: message}
+    assert call(service, "POST", "/v1/notify", body, mac["session_token"])[1] == {"sent": 1}
+    assert service.apns.sent == [(TOKEN, "production", "attention", message)]
