@@ -1,3 +1,16 @@
+## 2026-12-05 — #606 broke the Ducky UI suite and nothing noticed
+
+The Mono lab Home made Ducky open on Home instead of the folder list, and renamed the
+Agents tab to Teams. Every chat, status and map UI test still launched expecting the
+folder list, so 15 of 28 failed — but CI runs only the Swift package tests, and I
+checked #606 with screenshots and unit tests, never the UI suite. Running it also found
+two real defects: the Teams Map button was 30pt tall (under the 44pt minimum), and Teams
+showed old statuses with no "last said" notice when the Mac was offline, which Home had.
+
+Lesson: a change to Ducky's first screen or navigation runs the full UI suite
+(xcodebuild test -scheme Ducky) before it goes to release-dev; screenshots aren't a
+substitute.
+
 ## 2026-11-30 — A hand edit to AGENTS.md stopped every DuckTerm autopilot run
 
 The first DuckTerm autopilot runs (duckterm-reports #2 and #3) failed in 20

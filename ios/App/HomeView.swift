@@ -79,6 +79,20 @@ private struct SolidButton: View {
     }
 }
 
+/// Home and Teams both show statuses, so both say when those statuses aren't live.
+private struct StaleNotice: View {
+    @ObservedObject var model: SessionModel
+    var body: some View {
+        if model.phase != .live {
+            let when = model.snapshotAt.map { " from \($0.formatted(date: .omitted, time: .shortened))" } ?? ""
+            Text("Showing what your Mac last said\(when). " + (model.error ?? "Pull to retry."))
+                .font(Mono.sans(13)).foregroundStyle(Mono.amber)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 8).hairline()
+                .accessibilityIdentifier("stale-notice")
+        }
+    }
+}
+
 private struct BackBar<Trailing: View>: View {
     let title: String?
     let back: () -> Void
@@ -119,18 +133,10 @@ struct HomeView: View {
         }
     }
     private var merged: [MergedPullRequest] { model.home?.mergedToday() ?? [] }
-    private var staleText: String {
-        let when = model.snapshotAt.map { " from \($0.formatted(date: .omitted, time: .shortened))" } ?? ""
-        return "Showing what your Mac last said\(when). " + (model.error ?? "Pull to retry.")
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             header
-            if model.phase != .live {
-                Text(staleText).font(Mono.sans(13)).foregroundStyle(Mono.amber)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 8).hairline()
-            }
+            StaleNotice(model: model)
             Text("Home").font(Mono.sans(28, .medium)).tracking(-0.56).foregroundStyle(Mono.text)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 14)
             tiles
@@ -315,9 +321,12 @@ struct TeamsView: View {
         let working = sessions.filter { $0.state == "busy" }.count
         VStack(spacing: 0) {
             BackBar(title: nil, back: back) {
-                Button("Map", action: map).font(Mono.sans(15)).foregroundStyle(Mono.text).frame(minHeight: 44).buttonStyle(.plain)
-                    .accessibilityIdentifier("show-map")
+                Button(action: map) {
+                    Text("Map").font(Mono.sans(15)).foregroundStyle(Mono.text)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("show-map")
             }
+            StaleNotice(model: model)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Teams").font(Mono.sans(28, .medium)).tracking(-0.56).foregroundStyle(Mono.text)
                 (Text("\(folders) folders · \(sessions.count) sessions · ")
