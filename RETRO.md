@@ -80,6 +80,33 @@ job-log redirect without the token. Lesson: read a real failure through a new
 API before building on its fields; the fake that returned a summary was
 written from the docs, not from GitHub.
 
+## 2026-11-29 — Both #600 fixes guessed where they needed evidence
+
+QA broke both halves of the double-message and dictation fix. The duplicate
+check read a transcript message with no timestamp as "after the send", so an
+old identical message hid a new one. The dictation fallback read a changed
+opening word as a new phrase, so "recognize" corrected to "Recognise" kept
+both. Now a transcript message only stands for a send if it was not on the
+phone's screen when the message went (or is dated after it), and a phrase
+only ends on the recognizer's own mark. A second guess from the words ("a
+nice cream" revised to "icecream" shares none) failed QA again, so there is
+no word-based fallback at all.
+Lesson: a missing value is not evidence either way; make the rule require a
+positive signal and test the case where the signal is absent.
+
+## 2026-11-29 — Ducky printed sent messages twice and dictation lost words after a pause
+
+The owner's first remote use found both. A delivered message showed twice because the
+phone kept its own copy after the agent's transcript had it; an earlier test even said
+"do not guess receipt/transcript associations", so nothing ever retired the copy. Now a
+user message in the transcript with the same words, written after the send, stands in
+for one delivered receipt. Dictation used each recognition result as the whole
+transcript, but after a pause on-device recognition reports only the new phrase, so
+each phrase replaced the last. It now keeps finished phrases, using the phrase-end
+metadata and, where that's missing, a phrase that stops starting with the same words.
+Lesson: simulator tests fed the recognizer one growing string; the real one restarts.
+Model the device's actual sequence in the fake.
+
 ## 2026-11-29 — A login label isn't an identity, and a 401 isn't a deletion
 
 My fix for QA's LOWs on #593 compared the paired Mac's login with the deleted
