@@ -1,3 +1,25 @@
+## 2026-11-29 — A line start isn't the only statement start
+
+The diagram source check refused style, classDef and click only at the start
+of a line. Mermaid also starts a statement after ";", so `graph LR; A --> B;
+style A …` reached render (QA saw it as stray error graphics on #509; security
+listed `click` after ";"). Match the grammar's statement boundary, not the
+line: when a check names a language's statements, read how that language
+separates them.
+
+That fix failed security the same day: mermaid has more than one grammar.
+block-beta starts a statement after a space and stateDiagram-v2 after "}", so
+both still fetched. Chasing statement boundaries across every diagram type
+loses; the check now also refuses what a fetch needs in any position (url(,
+a CSS escape, @import, image-set). Block the capability, not each way of
+reaching it.
+
+And it failed again: a sequence actor's `properties` icon is an image mermaid
+loads while measuring, with no CSS involved, while the blanket backslash rule
+refused the repo's own docs diagram (`\n` line breaks). A blocklist misses a
+route each round, so the page CSP is next (owner: pattern fix first, CSP
+after); until then, test each refusal against a real diagram that must render.
+
 ## 2026-12-04 — QA parked isolated testing as if it needed owner authority
 
 main-qa twice recorded release-dev's QA requests (the Ducky fixes, #574,
