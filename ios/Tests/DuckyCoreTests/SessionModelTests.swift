@@ -78,6 +78,8 @@ final class FakeTransport: DuckyTransport {
         if holdNextSnapshot { holdNextSnapshot = false; await withCheckedContinuation { hold = $0 } }
         return try (snapshots.isEmpty ? .success(makeSnapshot(host: host.hostID)) : snapshots.removeFirst()).get()
     }
+    var pushKeys: [String] = []
+    func registerPushKey(_ key: String) async throws { pushKeys.append(key) }
     func close() { closed = true }
     private func pairStatus(_ value: String) throws -> PairStatus {
         try JSONDecoder().decode(PairStatus.self, from: JSONSerialization.data(withJSONObject: ["id": device, "status": value, "host_id": host.hostID]))

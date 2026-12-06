@@ -14,6 +14,7 @@ public protocol DuckyTransport: AnyObject {
     func analysisContext(scope: AnalysisScope) async throws -> AnalysisContext
     func askAnalysis(_ submission: AnalysisSubmission, scope: AnalysisScope) async throws -> AnalysisReceipt
     func analysisReceipt(requestID: String, scope: AnalysisScope) async throws -> AnalysisReceipt
+    func registerPushKey(_ key: String) async throws
     func close()
 }
 public extension DuckyTransport {
@@ -25,6 +26,7 @@ public extension DuckyTransport {
     func conversation(sessionID: String) async throws -> ConversationSnapshot { throw DuckyError.unavailable(404) }
     func send(_ message: OutgoingMessage) async throws -> MessageReceipt { throw DuckyError.unavailable(404) }
     func receipt(requestID: String, sessionID: String) async throws -> MessageReceipt { throw DuckyError.unavailable(404) }
+    func registerPushKey(_ key: String) async throws { throw DuckyError.unavailable(404) }
 }
 extension DuckyClient: DuckyTransport {}
 
@@ -106,6 +108,9 @@ public final class SessionModel: ObservableObject {
     private let pause: () async throws -> Void
     private let retryPause: () async throws -> Void
     private let onLocalNetwork: () -> Bool
+    private let pushKey: () -> String?
+    // The Mac learns this phone's push key once per connection, so a Mac that lost it relearns it.
+    private var pushKeySent = false
     private var transport: DuckyTransport?
     private var tracker = NoticeTracker()
     private var cursor: String?
@@ -128,7 +133,8 @@ public final class SessionModel: ObservableObject {
                 conversationPause: @escaping () async throws -> Void = { try await Task.sleep(nanoseconds: 4_000_000_000) },
                 retryPause: @escaping () async throws -> Void = { try await Task.sleep(nanoseconds: 2_000_000_000) },
                 onLocalNetwork: @escaping () -> Bool = { LocalNetworkPath.shared.available },
-                expansionStore: FolderExpansionStore = FolderExpansionStore()) {
+                expansionStore: FolderExpansionStore = FolderExpansionStore(),
+                pushKey: @escaping () -> String? = { nil }) {
         self.credentials = credentials
         self.makeTransport = makeTransport
         self.now = now
@@ -137,6 +143,7 @@ public final class SessionModel: ObservableObject {
         self.retryPause = retryPause
         self.onLocalNetwork = onLocalNetwork
         self.expansionStore = expansionStore
+        self.pushKey = pushKey
     }
 
     public func makeAnalysisModel() -> AnalysisModel { AnalysisModel(session: self, makeTransport: makeTransport) }
@@ -273,6 +280,11 @@ public final class SessionModel: ObservableObject {
             phase = .live
             error = nil
             statusRefreshing = false
+            // Only an account phone gets pushes; a Mac from before sealed pushes answers 404.
+            if !pushKeySent, host?.accountLogin != nil, let key = pushKey() {
+                pushKeySent = true
+                Task { try? await transport.registerPushKey(key) }
+            }
             if recovering || accessChanged { await refreshConversation() }
         } catch DuckyError.unavailable(403) {
             guard current() else { return }
@@ -688,6 +700,7 @@ public final class SessionModel: ObservableObject {
         transport?.close()
         transport = nil
         eventsSupported = true
+        pushKeySent = false
         host = nil; deviceID = nil
         snapshot = nil; snapshotAt = nil
         notices = []; tracker = NoticeTracker(); cursor = nil
