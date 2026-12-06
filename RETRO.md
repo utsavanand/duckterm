@@ -1,3 +1,13 @@
+## 2026-12-04 — QA parked isolated testing as if it needed owner authority
+
+main-qa twice recorded release-dev's QA requests (the Ducky fixes, #574,
+#590, #594, #617) and ran nothing. Its reasoning: a peer-routed assignment
+needs a readable approval record. That record rule exists for acting on the
+owner's authority. Isolated testing that changes nothing outside the test
+needs no authority, and parking it held seven PRs at QA for two days.
+Peer-requested testing now runs without a record; merging, pushing and
+releasing still need the owner's word.
+
 ## 2026-11-30 — A hand edit to AGENTS.md stopped every DuckTerm autopilot run
 
 The first DuckTerm autopilot runs (duckterm-reports #2 and #3) failed in 20
