@@ -225,7 +225,7 @@ it("sends nothing to an @ name that is no session, and treats @ as text without 
   expect(chat.queryByRole("listbox")).toBeNull();
   fireEvent.change(chat.getByRole("textbox", { name: "Ask DuckTerm" }), { target: { value: "@b hi" } });
   await act(async () => { fireEvent.click(chat.getByRole("button", { name: "Ask" })); });
-  expect(api.fleetAsk).toHaveBeenCalledWith("@b hi");
+  expect(api.fleetAsk).toHaveBeenCalledWith("@b hi", undefined, undefined, expect.any(AbortSignal));
   expect(api.messageSession).not.toHaveBeenCalled();
 });
 
@@ -246,7 +246,7 @@ it("answers in the Home chat from the shared fleet conversation, without the age
   expect(within(chat).queryByText(/Deploy now/)).toBeNull();
   fireEvent.change(within(chat).getByRole("textbox", { name: "Ask DuckTerm" }), { target: { value: "Who is stuck?" } });
   await act(async () => { fireEvent.click(within(chat).getByRole("button", { name: "Ask" })); });
-  expect(api.fleetAsk).toHaveBeenCalledWith("Who is stuck?");
+  expect(api.fleetAsk).toHaveBeenCalledWith("Who is stuck?", undefined, undefined, expect.any(AbortSignal));
   expect(within(chat).getByText("Nobody is stuck.")).toBeVisible();
   const needs = screen.getByRole("article", { name: "Needs you" });
   expect(within(needs).getByText("Nourish · 1 h ago")).toBeVisible();
