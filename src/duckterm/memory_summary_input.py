@@ -64,6 +64,36 @@ def fit(text: str, limit: int, marker: str) -> str:
     return text[:lo] + marker + (text[-lo:] if lo else "")
 
 
+_SECRET_NAME = r"[A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|CREDENTIAL)"
+_SECRET_VALUE = r"(\"[^\"]*\"|'[^']*'|\S+)"
+_REDACTIONS = (
+    (
+        re.compile(rf"\b({_SECRET_NAME}[A-Za-z0-9_]*)\s*[=:]\s*" + _SECRET_VALUE, re.I),
+        r"\1=<redacted>",
+    ),
+    (
+        re.compile(r"(--?(?:token|password|api-key|secret)[ =])" + _SECRET_VALUE, re.I),
+        r"\1<redacted>",
+    ),
+    (re.compile(r"(://)[^/\s:@]+:[^/\s@]+@"), r"\1<redacted>@"),
+    (re.compile(r"(Authorization:\s*(?:Bearer|Basic|token)?\s*)[^\s\"']+", re.I), r"\1<redacted>"),
+    (re.compile(r"\b(?:sk|ghp|gho|ghs|github_pat|xox[abprs])[-_][A-Za-z0-9_-]{12,}"), "<redacted>"),
+    (
+        re.compile(
+            r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)", re.S
+        ),
+        "<redacted>",
+    ),
+)
+
+
+def redact(text: str) -> str:
+    """Obvious secrets out: named secret values, URL credentials, known token forms."""
+    for pattern, replacement in _REDACTIONS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
 def is_routine_notice(role: str, text: str) -> bool:
     text = text.strip()
     return bool(
