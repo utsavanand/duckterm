@@ -31,6 +31,7 @@ from duckterm.mobile.conversation import (
 from duckterm.mobile.grants import ClaimGone, Denied, Grants
 from duckterm.mobile.message_store import MessageError
 from duckterm.mobile.messages import Messages
+from duckterm.mobile.sealed import decode_key
 from duckterm.mobile.snapshot import snapshot
 from duckterm.transport.httpio import parse_request_line, read_body, read_headers, write_response
 
@@ -75,6 +76,7 @@ LOGGED_ROUTES = frozenset(
         "/v2/messages",
         "/v2/analysis/context",
         "/v2/analysis/questions",
+        "/v2/push-key",
     }
 )
 
@@ -262,7 +264,13 @@ class Bridge:
                 (method == "GET" and parsed.path in reads)
                 or (
                     method == "POST"
-                    and target in {"/v2/messages", "/v2/analysis/context", "/v2/analysis/questions"}
+                    and target
+                    in {
+                        "/v2/messages",
+                        "/v2/analysis/context",
+                        "/v2/analysis/questions",
+                        "/v2/push-key",
+                    }
                 )
             ):
                 return 404, {"error": "Endpoint unavailable"}
@@ -319,6 +327,19 @@ class Bridge:
                 if set(query) != {"request_id"} or len(query["request_id"][0]) > 64:
                     raise ValueError("Invalid analysis receipt query")
                 return 200, await self.analysis.lookup(device, query["request_id"][0])
+            if parsed.path == "/v2/push-key":
+                # Any allowed account phone may receive pushes; what each push says
+                # still depends on its capabilities (push.py).
+                if "status:read" not in device["capabilities"]:
+                    raise Denied("Mac status permission required")
+                if len(body) > 256:
+                    raise ValueError("Push key too large")
+                request = json.loads(body)
+                if not isinstance(request, dict) or set(request) != {"key"}:
+                    raise ValueError("Expected a push key")
+                decode_key(request["key"])
+                await asyncio.to_thread(self.grants.set_push_key, device["id"], request["key"])
+                return 200, {"version": 1, "host_id": device["host_id"], "push": True}
             if parsed.path == "/v2/messages":
                 if "session:send" not in device["capabilities"]:
                     raise Denied("Mac conversation permission required")

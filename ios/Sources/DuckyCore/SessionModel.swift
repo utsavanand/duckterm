@@ -14,6 +14,7 @@ public protocol DuckyTransport: AnyObject {
     func analysisContext(scope: AnalysisScope) async throws -> AnalysisContext
     func askAnalysis(_ submission: AnalysisSubmission, scope: AnalysisScope) async throws -> AnalysisReceipt
     func analysisReceipt(requestID: String, scope: AnalysisScope) async throws -> AnalysisReceipt
+    func registerPushKey(_ key: String) async throws
     func close()
 }
 public extension DuckyTransport {
@@ -25,6 +26,7 @@ public extension DuckyTransport {
     func conversation(sessionID: String) async throws -> ConversationSnapshot { throw DuckyError.unavailable(404) }
     func send(_ message: OutgoingMessage) async throws -> MessageReceipt { throw DuckyError.unavailable(404) }
     func receipt(requestID: String, sessionID: String) async throws -> MessageReceipt { throw DuckyError.unavailable(404) }
+    func registerPushKey(_ key: String) async throws { throw DuckyError.unavailable(404) }
 }
 extension DuckyClient: DuckyTransport {}
 
@@ -84,6 +86,10 @@ public final class SessionModel: ObservableObject {
     }
     private var pendingMessages: [String: OutgoingMessage] = [:]
     private var sentTexts: [String: String] = [:]
+    // Transcript user messages already on screen when each request was sent. Only a message
+    // that wasn't there yet can be that request's copy; an old undated one with the same
+    // words once hid a new send.
+    private var shownAtSend: [String: Set<String>] = [:]
     private var conversationPoller: Task<Void, Never>?
     private var conversationReadID: UUID?
     private var conversationInflight: Task<Void, Never>?
@@ -102,6 +108,9 @@ public final class SessionModel: ObservableObject {
     private let pause: () async throws -> Void
     private let retryPause: () async throws -> Void
     private let onLocalNetwork: () -> Bool
+    private let pushKey: () -> String?
+    // The Mac learns this phone's push key once per connection, so a Mac that lost it relearns it.
+    private var pushKeySent = false
     private var transport: DuckyTransport?
     private var tracker = NoticeTracker()
     private var cursor: String?
@@ -124,7 +133,8 @@ public final class SessionModel: ObservableObject {
                 conversationPause: @escaping () async throws -> Void = { try await Task.sleep(nanoseconds: 4_000_000_000) },
                 retryPause: @escaping () async throws -> Void = { try await Task.sleep(nanoseconds: 2_000_000_000) },
                 onLocalNetwork: @escaping () -> Bool = { LocalNetworkPath.shared.available },
-                expansionStore: FolderExpansionStore = FolderExpansionStore()) {
+                expansionStore: FolderExpansionStore = FolderExpansionStore(),
+                pushKey: @escaping () -> String? = { nil }) {
         self.credentials = credentials
         self.makeTransport = makeTransport
         self.now = now
@@ -133,6 +143,7 @@ public final class SessionModel: ObservableObject {
         self.retryPause = retryPause
         self.onLocalNetwork = onLocalNetwork
         self.expansionStore = expansionStore
+        self.pushKey = pushKey
     }
 
     public func makeAnalysisModel() -> AnalysisModel { AnalysisModel(session: self, makeTransport: makeTransport) }
@@ -255,7 +266,7 @@ public final class SessionModel: ObservableObject {
                 permissionGeneration += 1
                 invalidateConversationRead()
                 conversation = nil; conversationAt = nil; conversationError = nil
-                drafts = [:]; sends = [:]; pendingMessages = [:]; sentTexts = [:]
+                drafts = [:]; sends = [:]; pendingMessages = [:]; sentTexts = [:]; shownAtSend = [:]
                 deniedConversationDisplays = []
                 receiptConfirmations = [:]; staleReceipts = []; receiptError = nil
             }
@@ -269,6 +280,11 @@ public final class SessionModel: ObservableObject {
             phase = .live
             error = nil
             statusRefreshing = false
+            // Only an account phone gets pushes; a Mac from before sealed pushes answers 404.
+            if !pushKeySent, host?.accountLogin != nil, let key = pushKey() {
+                pushKeySent = true
+                Task { try? await transport.registerPushKey(key) }
+            }
             if recovering || accessChanged { await refreshConversation() }
         } catch DuckyError.unavailable(403) {
             guard current() else { return }
@@ -399,10 +415,39 @@ public final class SessionModel: ObservableObject {
             receipts.append(receipt)
         }
         var seen: Set<String> = []
+        let unshown = Self.unshownDelivered(receipts, messages: conversation?.messages ?? [], text: messageText(for:),
+                                             shownAtSend: { self.shownAtSend[$0.requestID] })
         return receipts.filter { receipt in
             guard seen.insert(receipt.id).inserted else { return false }
-            return receipt.status != "delivered" || messageText(for: receipt) != nil
+            return receipt.status != "delivered" || unshown.contains(receipt.id)
         }
+    }
+    /// Delivered receipts whose message the agent's transcript doesn't show yet. Once it
+    /// does, the transcript's copy is the one on screen; showing both printed every sent
+    /// message twice. Each transcript message stands for one receipt, so the same words
+    /// sent twice stay two messages. A message claims a receipt only on positive evidence
+    /// that it arrived after the send: it was missing from the transcript the phone had at
+    /// send time, or it is dated at or after the send. A missing date is never evidence.
+    static func unshownDelivered(_ receipts: [MessageReceipt], messages: [ConversationMessage],
+                                 text: (MessageReceipt) -> String?,
+                                 shownAtSend: (MessageReceipt) -> Set<String>?) -> Set<String> {
+        var unclaimed = messages.filter { $0.role == "user" }
+        var unshown: Set<String> = []
+        for receipt in receipts.sorted(by: { $0.createdAt < $1.createdAt }) where receipt.status == "delivered" {
+            guard let body = text(receipt).map(OutgoingMessage.normalize), !body.isEmpty else { continue }
+            let shown = shownAtSend(receipt)
+            if let match = unclaimed.firstIndex(where: { message in
+                guard OutgoingMessage.normalize(message.text) == body else { return false }
+                if let shown, shown.contains(message.id) { return false }
+                if let at = message.at { return at >= receipt.createdAt }
+                return shown != nil
+            }) {
+                unclaimed.remove(at: match)
+            } else {
+                unshown.insert(receipt.id)
+            }
+        }
+        return unshown
     }
     public var canEditDraft: Bool {
         guard phase == .live, foreground, !sendRefreshRequired, snapshot?.allows("session:send") == true,
@@ -542,6 +587,9 @@ public final class SessionModel: ObservableObject {
         let message = OutgoingMessage(sessionID: id, sendContext: context, text: draft)
         let mine = generation, permission = permissionGeneration
         pendingMessages[id] = message; sentTexts[message.requestID] = message.text; sends[id] = .sending
+        if let conversation, conversation.sessionID == id {
+            shownAtSend[message.requestID] = Set(conversation.messages.filter { $0.role == "user" }.map(\.id))
+        }
         do {
             let receipt = try await transport.send(message)
             try receipt.validate(sessionID: id, requestID: message.requestID)
@@ -607,7 +655,7 @@ public final class SessionModel: ObservableObject {
         selectedSessionID = nil; conversation = nil; conversationAt = nil; conversationFresh = false; conversationError = nil
         receiptConfirmations = [:]; staleReceipts = []; receiptError = nil; sendRefreshRequired = false
         deniedConversationDisplays = []
-        drafts = [:]; sends = [:]; pendingMessages = [:]; sentTexts = [:]
+        drafts = [:]; sends = [:]; pendingMessages = [:]; sentTexts = [:]; shownAtSend = [:]
     }
 
     /// Removes this phone's credential and drops everything from that Mac. The
@@ -652,6 +700,7 @@ public final class SessionModel: ObservableObject {
         transport?.close()
         transport = nil
         eventsSupported = true
+        pushKeySent = false
         host = nil; deviceID = nil
         snapshot = nil; snapshotAt = nil
         notices = []; tracker = NoticeTracker(); cursor = nil

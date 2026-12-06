@@ -129,3 +129,16 @@ def test_older_facts_give_way_after_the_newest_narratives_and_rules_stay_whole()
     assert shown == facts[len(facts) - len(shown) :] and left_out == len(facts) - len(shown) > 0
     assert f"{left_out} older facts; list them with duckterm memory items --category facts" in text
     assert all(f"Narrative {i}." in text for i in range(7, 12))
+
+
+def test_owner_messages_over_budget_drop_oldest_first_and_are_declared():
+    owner = [{"ref": f"T1:{n}", "text": f"Owner rule {n}: " + "keep it " * 60} for n in range(80)]
+    narratives = [{"revision": "r1", "text": "Narrative kept."}]
+    metadata = {"coverage": {"declared": True, "unknown": False, "omitted": []}}
+    text = render(narratives=narratives, metadata=metadata, owner=owner)
+    assert len(text.encode()) <= memory_budget.MAX_BRIEF_BYTES
+    assert "Owner rule 79:" in text and "Owner rule 0:" not in text
+    assert "Narrative kept." in text
+    left_out = metadata["handoff_omissions"]["owner_messages"]
+    assert 0 < left_out < 80 and f"Owner rule {left_out}:" in text
+    assert f"Owner rule {left_out - 1}:" not in text

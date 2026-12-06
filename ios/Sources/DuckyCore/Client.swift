@@ -124,6 +124,11 @@ public final class DuckyClient {
         try result.validate(hostID: host.hostID, sessionID: message.sessionID, requestID: message.requestID)
         return result.receipt
     }
+    /// Hands the Mac the key it seals this phone's pushes under, over the pinned connection.
+    public func registerPushKey(_ key: String) async throws {
+        struct Answer: Decodable { let push: Bool }
+        let _: Answer = try await request(path: "/v2/push-key", body: JSONSerialization.data(withJSONObject: ["key": key]))
+    }
     public func receipt(requestID: String, sessionID: String) async throws -> MessageReceipt {
         let result: ReceiptResponse = try await request(path: "/v2/messages", query: [URLQueryItem(name: "request_id", value: requestID)])
         try result.validate(hostID: host.hostID, sessionID: sessionID, requestID: requestID)
