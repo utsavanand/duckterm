@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from duckterm import memory_assembly, memory_contract, memory_summary_input
@@ -10,6 +11,39 @@ from duckterm.core.session_api import APIError
 
 RECENT_BYTES = 16000
 MAX_RECENT_MESSAGE_CHARS = 3000
+# Escaping can grow text sixfold (a NUL becomes \\u0000), so each message is also
+# cut by its encoded size: half the section, so the newest message always fits.
+MAX_RECENT_MESSAGE_BYTES = RECENT_BYTES // 2
+OMITTED = " [... middle omitted ...] "
+# Text DuckTerm and the harness add to the agent's prompt, not the conversation.
+# Replayed into a new harness, an old capability notice points at the previous
+# instance's instruction file (2026-11-28 switch exam).
+INJECTED = (
+    "Duckterm session capability:",
+    "<system-reminder>",
+    "<local-command-",
+    "# AGENTS.md instructions for ",
+    "<environment_context>",
+)
+# The owner's own messages carry the rules and rulings a sampled summary keeps
+# only some of the time: two summaries of the same 528 records scored 75% and
+# 62% on a resume exam, and with the owner's messages both scored 72%
+# (2026-11-29). The largest session's owner messages clip to about 20 KB.
+OWNER_BYTES = 20000
+MAX_OWNER_MESSAGE_CHARS = 600
+MAX_OWNER_MESSAGE_BYTES = 2400
+# Harness text recorded as user turns, beyond what INJECTED already covers.
+NOT_OWNER = (
+    *INJECTED,
+    "This session is being continued from a previous conversation",
+    "[Request interrupted",
+    "<task-notification>",
+    "<command-",
+    "Caveat:",
+    "<user_instructions>",
+    "<turn_aborted>",
+    "Duckterm Oracle:",
+)
 
 
 def assemble(
@@ -23,7 +57,7 @@ def assemble(
     evidence_sources: list[dict[str, Any]] | None = None,
     items: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any], list[dict[str, str]]]:
-    from duckterm import memory_lifecycle, memory_reconcile
+    from duckterm import memory_handoff, memory_lifecycle, memory_reconcile
     from duckterm.memory_handoff import TOOLS
 
     try:
@@ -76,23 +110,76 @@ def assemble(
     # The latest exchanges carry who did what most recently, which summaries
     # compress; measured 2026-10-30, a raw tail removed most wrong answers about
     # current state.
-    recent: list[str] = []
+    recent: list[dict[str, str]] = []
     size = 0
     for row in reversed(original_rows):
         if row["kind"] != "conversation" or row["reference_only"]:
             continue
-        if row["role"] not in {"user", "assistant"}:
+        if row["role"] not in {"user", "assistant"} or row["text"].lstrip().startswith(INJECTED):
             continue
         text = row["text"]
         if len(text) > MAX_RECENT_MESSAGE_CHARS:
             half = MAX_RECENT_MESSAGE_CHARS // 2
-            text = text[:half] + " [... middle omitted ...] " + text[-half:]
+            text = text[:half] + OMITTED + text[-half:]
+        text = memory_summary_input.fit(text, MAX_RECENT_MESSAGE_BYTES, OMITTED)
         name = handles.setdefault(row["source"] + ":" + row["version"], f"T{len(handles) + 1}")
-        line = f"[{name}:{row['record']}] {row['role']}: {text}"
-        size += len(line.encode()) + 1
+        message = {"ref": f"{name}:{row['record']}", "role": row["role"], "text": text}
+        # Bytes inside the indented JSON list, with its comma and indent.
+        size += len(json.dumps(message, ensure_ascii=False).encode()) + 4
         if size > RECENT_BYTES:
             break
-        recent.append(line)
+        recent.append(message)
+    in_recent = {message["ref"] for message in recent}
+    # DuckTerm types relayed answers, Oracle nudges and system prompts into the
+    # terminal and records each as a PromptDelivery with its source. Only the
+    # owner's own words belong here (release-dev security review of #594).
+    delivered = set()
+    for event in memory_handoff.records(sources):
+        if event["kind"] != "event":
+            continue
+        try:
+            value = json.loads(event["text"])
+        except ValueError:
+            continue
+        if (
+            isinstance(value, dict)
+            and value.get("event_type") == "PromptDelivery"
+            and value.get("source") != "owner"
+            and isinstance(value.get("text"), str)
+        ):
+            delivered.add(value["text"].strip())
+    owner: list[dict[str, str]] = []
+    owner_cut = 0
+    size = 0
+    for row in reversed(original_rows):
+        text = row["text"].strip()
+        if (
+            row["kind"] != "conversation"
+            or row["role"] != "user"
+            or not text
+            or text.startswith(NOT_OWNER)
+            or text in delivered
+            or memory_summary_input.is_routine_notice("user", text)
+        ):
+            continue
+        # Owner messages go to another vendor's model; a pasted token must not.
+        text = memory_summary_input.redact(text)
+        name = handles.setdefault(row["source"] + ":" + row["version"], f"T{len(handles) + 1}")
+        ref = f"{name}:{row['record']}"
+        if ref in in_recent:
+            continue
+        if len(text) > MAX_OWNER_MESSAGE_CHARS:
+            half = (MAX_OWNER_MESSAGE_CHARS - len(OMITTED)) // 2
+            text = text[:half] + OMITTED + text[-half:]
+        text = memory_summary_input.fit(text, MAX_OWNER_MESSAGE_BYTES, OMITTED)
+        if owner and owner[-1]["text"] == text:
+            continue
+        message = {"ref": ref, "text": text}
+        size += len(json.dumps(message, ensure_ascii=False).encode()) + 4
+        if size > OWNER_BYTES:
+            owner_cut += 1  # declared in coverage, never dropped silently
+            continue
+        owner.append(message)
     protected["ref_sources"] = {
         "usage": "T1:3282 is record 3282 of source handle T1: "
         "duckterm memory read <handle> --record 3282",
@@ -175,6 +262,8 @@ def assemble(
             if source["kind"] == "session"
         ],
         tools=TOOLS,
-        recent="\n".join(reversed(recent)),
+        recent=list(reversed(recent)),
+        owner=list(reversed(owner)),
+        owner_omitted=owner_cut,
     )
     return text, handoff, []

@@ -239,14 +239,32 @@ def verify_ticket(directory: Path, ticket: str, host_id: str) -> dict[str, Any]:
     return tickets.verify(base64.urlsafe_b64decode(account["ticket_secret"]), ticket, host_id)
 
 
-def notify(directory: Path, phones: list[str], kind: str, *, call: Fetch = fetch) -> None:
-    """Ask the service to push `kind` to these phones; nothing about the agent leaves the Mac."""
+def notify(
+    directory: Path,
+    phones: list[str],
+    kind: str,
+    messages: dict[str, dict[str, str]] | None = None,
+    *,
+    call: Fetch = fetch,
+) -> None:
+    """Ask the service to push `kind` to these phones, with each phone's sealed message.
+
+    The service can't read a sealed message; it only forwards it to Apple.
+    """
     account = load(directory)
     if account is None:
         return
-    call(
-        "POST",
-        account["cloud_url"] + "/v1/notify",
-        {"phones": phones, "kind": kind},
-        {"Authorization": "Bearer " + account["session_token"]},
-    )
+    headers = {"Authorization": "Bearer " + account["session_token"]}
+    url = account["cloud_url"] + "/v1/notify"
+    if messages:
+        try:
+            call("POST", url, {"phones": phones, "kind": kind, "messages": messages}, headers)
+            return
+        except AccountError as exc:
+            # Only a service from before sealed pushes answers a well-formed request
+            # with invalid_request (it refuses the extra field); the fixed words still
+            # reach the phone. A current one rejects a bad message as invalid_messages,
+            # which is a bug to see, not a reason to drop to the fixed words.
+            if "(invalid_request)" not in str(exc):
+                raise
+    call("POST", url, {"phones": phones, "kind": kind}, headers)

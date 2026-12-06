@@ -5,6 +5,48 @@ outline controls. Use the approved currentColor SVG swatch so it follows both
 app themes, while retaining the existing accessible label and appearance action.
 Review utility icons at their actual sidebar size, not only as enlarged assets.
 
+## 2026-11-29 — A line start isn't the only statement start
+
+The diagram source check refused style, classDef and click only at the start
+of a line. Mermaid also starts a statement after ";", so `graph LR; A --> B;
+style A …` reached render (QA saw it as stray error graphics on #509; security
+listed `click` after ";"). Match the grammar's statement boundary, not the
+line: when a check names a language's statements, read how that language
+separates them.
+
+That fix failed security the same day: mermaid has more than one grammar.
+block-beta starts a statement after a space and stateDiagram-v2 after "}", so
+both still fetched. Chasing statement boundaries across every diagram type
+loses; the check now also refuses what a fetch needs in any position (url(,
+a CSS escape, @import, image-set). Block the capability, not each way of
+reaching it.
+
+And it failed again: a sequence actor's `properties` icon is an image mermaid
+loads while measuring, with no CSS involved, while the blanket backslash rule
+refused the repo's own docs diagram (`\n` line breaks). A blocklist misses a
+route each round, so the page CSP is next (owner: pattern fix first, CSP
+after); until then, test each refusal against a real diagram that must render.
+
+## 2026-12-04 — QA parked isolated testing as if it needed owner authority
+
+main-qa twice recorded release-dev's QA requests (the Ducky fixes, #574,
+#590, #594, #617) and ran nothing. Its reasoning: a peer-routed assignment
+needs a readable approval record. That record rule exists for acting on the
+owner's authority. Isolated testing that changes nothing outside the test
+needs no authority, and parking it held seven PRs at QA for two days.
+Peer-requested testing now runs without a record; merging, pushing and
+releasing still need the owner's word.
+
+## 2026-11-30 — A hand edit to AGENTS.md stopped every DuckTerm autopilot run
+
+The first DuckTerm autopilot runs (duckterm-reports #2 and #3) failed in 20
+seconds: "AGENTS.md differs from the stored rules". AGENTS.md is generated
+from .duckterm-rules.json, and 8c51d9e7 changed the terminology rule in
+AGENTS.md only. Installing the MetaHarness writes rules through the one
+writer, which rightly refuses to overwrite a hand edit. Kaho has no rules
+file, so its runs never hit this. Change rules in .duckterm-rules.json (or the
+Rules page) and let AGENTS.md be rendered from it.
+
 ## 2026-11-29 — Trigger a timeout at the phase the test exercises
 
 The OpenCode recovery test gave creation, selection, submission, and observation
@@ -23,6 +65,82 @@ Every test, gate and QA pass ran from a source tree, where the bit was set, so
 nothing exercised the installed wheel. The kits are now excluded from package
 discovery and build_package.sh validates the kits from the installed wheel.
 Check what ships, not the tree it was built from.
+
+## 2026-11-30 — One odd character could stop every Ducky push
+
+Sealing pushes as UTF-8 JSON (ensure_ascii=False) made a lone surrogate in an
+agent's question (a JSON "\ud800" in a tool input) raise UnicodeEncodeError.
+The notifier only caught AccountError, so its loop ended and no phone got
+another push until DuckTerm restarted. Release-dev caught it; QA also found
+that an untrusted push kept the relay's own title and body. Now text is made
+encodable before sealing, one failed event is logged and skipped, and an
+untrusted push shows only the fixed words. Lesson: a long-running loop that
+handles outside data must survive any single item, not just the errors its
+author expected.
+
+## 2026-11-29 — The sealed push trusted the unsealed fields beside it
+
+Ducky's smart notifications sealed which agent and why so the relay couldn't
+read them, but the tap and Reply handlers read the agent from plain
+userInfo fields the extension copied out, and from the APNs category. A
+hostile relay could skip mutable-content, add its own "session" and the
+Reply category, and aim the owner's typed reply at an agent of its choice.
+Release-dev's security review caught it. Now the sealed message stays in the
+notification and is opened again for every tap and reply; nothing unsealed
+names an agent, and a push sealed over ten minutes earlier gets no actions.
+Lesson: when part of a message is authenticated, act only on that part, and
+check every consumer, not just the one that decrypts.
+
+## 2026-11-29 — A push said "An agent needs you" and nothing else
+
+Pushes carried fixed words so nothing about an agent passed through the relay
+or Apple, which left the owner unlocking the phone and hunting for which agent
+wanted what. The first plan, fetching the details from the Mac when a push
+arrives, fails in the common case: the phone is locked, its device credential
+is only readable unlocked, and the Mac may be unreachable. The Mac now seals the
+name and reason under a key the phone handed it over the pinned connection,
+and a notification extension opens it; the relay still sees only the kind. The
+server has no AES, so the seal is HMAC-SHA256 encrypt-then-MAC, and a shared
+test vector proves Python and CryptoKit produce the same bytes. Lesson: test a
+design against the state the device is actually in when it runs (locked, in
+the background), not the state it's in on the developer's desk.
+
+## 2026-11-30 — Exempting the reply's own text let "1. Yes" pick "1. Yes"
+
+The first fix for the post-paste menu race refused a numbered menu unless its
+selected line equalled the pasted reply, so a reply could be told apart from a
+menu that happened to echo it. QA replied "1. Yes" while Claude's permission
+menu appeared: the menu line equalled the reply and the Enter went through. A
+check that trusts content the attacker or the coincidence controls is no check.
+Now the Enter needs positive evidence against the screen captured before the
+paste: the input line holds the reply, and every line above it is unchanged
+apart from scrolling. Lesson: compare against a known-good snapshot, don't
+whitelist by value.
+
+## 2026-11-29 — An old question let a new permission menu take the Enter
+
+#602 let a phone reply reach an agent waiting on an open question. QA drew a
+Claude Code permission menu between the paste and the Enter: the Enter picked
+"1. Yes". The check before Enter asked the runtime whether an approval prompt
+was showing, and Claude Code's runtime always says no (its permissions come
+through hooks), while the state check no longer failed because "waiting" was
+now allowed. The Enter now waits on what the screen shows for every runtime
+(no numbered menu with its first option selected) and on the session's state
+being the same as before the paste. Lesson: a check that returns a default for
+some runtimes is not a check for those runtimes; test the guard on each one.
+
+## 2026-11-29 — A phone reply never reached the agent that asked for it
+
+The owner answered the autopilot agent from Ducky and the message sat at
+"waiting for a safe prompt" with the Mac on. The agent had ended its turn with
+a question for the owner, so DuckTerm showed it as "waiting" (Needs you), and
+phone delivery only typed into "idle" agents. Every agent that asks the owner
+something was unreachable from the phone, the one case the phone is for. The
+test suite even listed "waiting" as unsafe, because a permission wait looked
+the same. Now an agent waiting on an open question note takes the reply; a
+permission or menu wait still doesn't, and the screen is checked as before.
+Lesson: when a state guards an action, check what produces that state, not
+only the case the guard was written for.
 
 ## 2026-11-28 — Support looked finished in screenshots and odd in use
 
@@ -66,6 +184,33 @@ step now gets the lines before the log's first ##[error], fetched from the
 job-log redirect without the token. Lesson: read a real failure through a new
 API before building on its fields; the fake that returned a summary was
 written from the docs, not from GitHub.
+
+## 2026-11-29 — Both #600 fixes guessed where they needed evidence
+
+QA broke both halves of the double-message and dictation fix. The duplicate
+check read a transcript message with no timestamp as "after the send", so an
+old identical message hid a new one. The dictation fallback read a changed
+opening word as a new phrase, so "recognize" corrected to "Recognise" kept
+both. Now a transcript message only stands for a send if it was not on the
+phone's screen when the message went (or is dated after it), and a phrase
+only ends on the recognizer's own mark. A second guess from the words ("a
+nice cream" revised to "icecream" shares none) failed QA again, so there is
+no word-based fallback at all.
+Lesson: a missing value is not evidence either way; make the rule require a
+positive signal and test the case where the signal is absent.
+
+## 2026-11-29 — Ducky printed sent messages twice and dictation lost words after a pause
+
+The owner's first remote use found both. A delivered message showed twice because the
+phone kept its own copy after the agent's transcript had it; an earlier test even said
+"do not guess receipt/transcript associations", so nothing ever retired the copy. Now a
+user message in the transcript with the same words, written after the send, stands in
+for one delivered receipt. Dictation used each recognition result as the whole
+transcript, but after a pause on-device recognition reports only the new phrase, so
+each phrase replaced the last. It now keeps finished phrases, using the phrase-end
+metadata and, where that's missing, a phrase that stops starting with the same words.
+Lesson: simulator tests fed the recognizer one growing string; the real one restarts.
+Model the device's actual sequence in the fake.
 
 ## 2026-11-29 — A login label isn't an identity, and a 401 isn't a deletion
 
@@ -196,6 +341,77 @@ assistant messages, and because a session older than span checkpoints keeps most
 of its history in the older notes.
 Lesson: a handoff is what arrives, not what is reachable. Score it on what the
 receiver can answer, and read the tail you build before trusting a budget figure.
+
+## 2026-11-29 — Owner messages in the switch brief included DuckTerm's own deliveries
+
+The first cut of the owner-messages block counted every user turn as the
+owner's. DuckTerm itself types relayed answers, Oracle nudges and system
+prompts into the terminal, so those were labelled as owner rulings (security
+review of #594). Each delivery is already recorded as a PromptDelivery event
+with its source, so the brief now skips any turn that matches a non-owner
+delivery, and any Oracle nudge. Messages also lose obvious secrets before they
+reach another vendor's model. Lesson: "user role" is not "the owner"; check
+the provenance DuckTerm already records.
+
+## 2026-11-29 — Two summaries of the same records scored 75% and 62%
+
+Two harness switches of the same Codex session, each summarizing the same 528
+records from scratch, scored 75% and 62% on a resume exam. The span plan was
+identical; the writer was not. Every span hit the 8-item cap while 11-12 items
+qualified, and about 30% of a span's items changed between runs of the same
+input. A fixed keep-order in the prompt did not help. The questions that swung
+were owner rulings that never became items (a one-off "why didn't you commit?
+deploy it") and survived only when the summary happened to mention them. The
+brief now carries the owner's earlier messages verbatim, which no sampling can
+drop. Two fresh runs then scored 84/75% and 75/75%, with nothing wrong. Lesson:
+when a sampled step decides what survives, carry the small original evidence
+it is choosing from instead of tuning the prompt.
+
+## 2026-11-29 — A message of control characters emptied the brief and failed the checkpoint
+
+QA sent a newest message of 10,000 NUL characters through a harness switch.
+Clipped to 3,000 characters it still escaped to 18 KB, past the whole 16 KB
+latest-messages section, so the loop stopped with no latest messages at all.
+Testing the fix found the same class in the checkpoint writer: records were
+clipped to 12,000 characters, which escape to 72 KB, so one pasted binary blob
+failed the whole span as oversized. Both now clip by encoded bytes, keeping
+head and tail. Lesson: bound text by the bytes it takes where it lands
+(escaped JSON), not by its character count.
+
+## 2026-11-29 — The switch brief replayed the latest messages as plain lines
+
+A harness switch put the source's latest messages into the new agent's
+prompt as plain "[ref] role: text" lines, the same class as #569's security
+finding: a line could close nothing but still read as DuckTerm's own text.
+The tail also replayed DuckTerm's old capability notices and Codex's AGENTS.md
+and environment messages, which pointed the new agent at the previous
+instance's instruction files. The latest messages are now one JSON value with
+a trust label, injected harness text is skipped, and the saved items carry the
+same label. Lesson: every handoff that copies another agent's text needs the
+same fence; fixing one route leaves the others open.
+
+## 2026-11-28 — Switch preparation adopted memory edits made during summarization
+
+Selected-record summarization keeps a frozen input, but preparation refreshed its
+memory catalog only afterwards. An owned task note edited during the provider
+call became the new validation baseline, letting the switch complete. Compare
+original non-conversation source versions before and after summarization;
+keep the existing native transcript and policy guards. Exercise mutations during
+the provider await as well as after a ready proof, with real transcript reads
+and database writes on the server thread.
+
+## 2026-11-28 — Every harness switch that had to summarize first was refused
+
+Preparing a switch with unprocessed records goes through the checkpoint freeze,
+which stamps a memory_hash on the stored capture. The final check compared that
+capture with a plain one, which never has the field, so the switch always
+failed as "Handoff sources changed". Tests prepared without a record selection,
+so they took the path with no stamp. The app sends a selection whenever records
+are pending, so it took the stamped path. Earlier probes stopped at "ready" and
+never ran the switch itself. The bug showed only when a real conversation went
+all the way to Codex. Test with the request the app actually sends, and run a
+flow to its last step.
+
 
 ## 2026-11-28 — Verify that an activity animation reads as loading
 

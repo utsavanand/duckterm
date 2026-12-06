@@ -1,0 +1,20 @@
+import DuckyCore
+import Foundation
+import UserNotifications
+
+/// Opens the Mac's sealed message with this phone's push key and shows which agent and why.
+/// Anything it can't open, or one sealed too long ago, shows without actions, so a push is
+/// never lost but a relay can't aim a reply. The sealed message stays in the notification:
+/// Ducky opens it again when the owner taps or replies (PushDelegate).
+final class NotificationService: UNNotificationServiceExtension {
+    override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
+        guard let content = request.content.mutableCopy() as? UNMutableNotificationContent else { contentHandler(request.content); return }
+        let key = PushKeyStore().load()
+        if let push = PushContent.trusted(content.userInfo, key: key, now: Date()) {
+            push.apply(to: content)
+        } else {
+            PushContent.distrust(content, kind: PushContent.sealed(content.userInfo, key: key)?.kind)
+        }
+        contentHandler(content)
+    }
+}
