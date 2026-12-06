@@ -1,3 +1,32 @@
+## 2026-11-30 — A hand edit to AGENTS.md stopped every DuckTerm autopilot run
+
+The first DuckTerm autopilot runs (duckterm-reports #2 and #3) failed in 20
+seconds: "AGENTS.md differs from the stored rules". AGENTS.md is generated
+from .duckterm-rules.json, and 8c51d9e7 changed the terminology rule in
+AGENTS.md only. Installing the MetaHarness writes rules through the one
+writer, which rightly refuses to overwrite a hand edit. Kaho has no rules
+file, so its runs never hit this. Change rules in .duckterm-rules.json (or the
+Rules page) and let AGENTS.md be rendered from it.
+
+## 2026-11-29 — Trigger a timeout at the phase the test exercises
+
+The OpenCode recovery test gave creation, selection, submission, and observation
+100 ms in total, then assumed the timeout happened during prompt observation.
+Busy CI could correctly time out during selection instead. Drive the real
+asyncio deadline to expiry after a missing prompt read, then reopen the journal
+and verify recovery without a second prompt write. Cover startup slower than
+the old deadline. Increasing a guessed sleep would hide the race, not fix it.
+
+## 2026-11-29 — Every autopilot run failed on 0.4.230 because the wheel dropped the exec bit
+
+The first Kaho run on 0.4.230 refused to start: the kit's scripts/*.py were
+"not executable". Git had them at 755, but setuptools found the kit folders as
+namespace packages and copied the scripts as modules, which drops file modes.
+Every test, gate and QA pass ran from a source tree, where the bit was set, so
+nothing exercised the installed wheel. The kits are now excluded from package
+discovery and build_package.sh validates the kits from the installed wheel.
+Check what ships, not the tree it was built from.
+
 ## 2026-11-30 — Permission read once, used after a slow read
 
 Ask DuckTerm's chat route decided whether a phone could see the owner's @
@@ -239,6 +268,52 @@ assistant messages, and because a session older than span checkpoints keeps most
 of its history in the older notes.
 Lesson: a handoff is what arrives, not what is reachable. Score it on what the
 receiver can answer, and read the tail you build before trusting a budget figure.
+
+## 2026-11-29 — A message of control characters emptied the brief and failed the checkpoint
+
+QA sent a newest message of 10,000 NUL characters through a harness switch.
+Clipped to 3,000 characters it still escaped to 18 KB, past the whole 16 KB
+latest-messages section, so the loop stopped with no latest messages at all.
+Testing the fix found the same class in the checkpoint writer: records were
+clipped to 12,000 characters, which escape to 72 KB, so one pasted binary blob
+failed the whole span as oversized. Both now clip by encoded bytes, keeping
+head and tail. Lesson: bound text by the bytes it takes where it lands
+(escaped JSON), not by its character count.
+
+## 2026-11-29 — The switch brief replayed the latest messages as plain lines
+
+A harness switch put the source's latest messages into the new agent's
+prompt as plain "[ref] role: text" lines, the same class as #569's security
+finding: a line could close nothing but still read as DuckTerm's own text.
+The tail also replayed DuckTerm's old capability notices and Codex's AGENTS.md
+and environment messages, which pointed the new agent at the previous
+instance's instruction files. The latest messages are now one JSON value with
+a trust label, injected harness text is skipped, and the saved items carry the
+same label. Lesson: every handoff that copies another agent's text needs the
+same fence; fixing one route leaves the others open.
+
+## 2026-11-28 — Switch preparation adopted memory edits made during summarization
+
+Selected-record summarization keeps a frozen input, but preparation refreshed its
+memory catalog only afterwards. An owned task note edited during the provider
+call became the new validation baseline, letting the switch complete. Compare
+original non-conversation source versions before and after summarization;
+keep the existing native transcript and policy guards. Exercise mutations during
+the provider await as well as after a ready proof, with real transcript reads
+and database writes on the server thread.
+
+## 2026-11-28 — Every harness switch that had to summarize first was refused
+
+Preparing a switch with unprocessed records goes through the checkpoint freeze,
+which stamps a memory_hash on the stored capture. The final check compared that
+capture with a plain one, which never has the field, so the switch always
+failed as "Handoff sources changed". Tests prepared without a record selection,
+so they took the path with no stamp. The app sends a selection whenever records
+are pending, so it took the stamped path. Earlier probes stopped at "ready" and
+never ran the switch itself. The bug showed only when a real conversation went
+all the way to Codex. Test with the request the app actually sends, and run a
+flow to its last step.
+
 
 ## 2026-11-28 — Verify that an activity animation reads as loading
 

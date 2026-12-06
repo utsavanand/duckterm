@@ -333,6 +333,21 @@ class MemoryPreparation:
                 )
             job["captured"] = captured
             job["catalog"] = catalog = self.server.memory.catalog(key)
+            if "memory_catalog" in captured:
+                # A selected checkpoint can finish its frozen span while work
+                # changes. Switching must still preserve the pre-summary sources.
+                def text_versions(value: dict[str, Any]) -> dict[str, Any]:
+                    return {
+                        s["id"]: s.get("version")
+                        for s in value["sources"]
+                        if s["kind"] in memory_handoff.ORIGINAL_KINDS
+                        and s["kind"] != "conversation"
+                    }
+
+                if text_versions(captured["memory_catalog"]) != text_versions(catalog):
+                    raise PreparationError(
+                        409, "stale_source", "Memory records changed during preparation"
+                    )
             self.update(job, phase="reading")
             async with self.server.memory.locks.setdefault(key, asyncio.Lock()):
                 sources, missing = await asyncio.to_thread(self.server.memory.materialize, catalog)
