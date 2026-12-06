@@ -1,3 +1,4 @@
+import { SessionTab } from "./SessionTab";
 import { CollaborationPanel } from "./CollaborationPanel";
 import { TerminalAppearance } from "./TerminalAppearance";
 import { AppearanceSettings } from "./AppearanceSettings";
@@ -561,40 +562,14 @@ function Dashboard() {
           <section className="rd-terminal-pane" style={selectedFolder !== null ? { display: "none" } : undefined}>
             <div className="rd-view-toggle">
               <SessionNavigationButtons previous={navigation.previous} next={navigation.next} onBack={() => visitSession("back")} onForward={() => visitSession("forward")} />
-              <button
-                className={view === "terminal" ? "active" : ""}
-                onClick={() => setView("terminal")}
-              >
-                Terminal
-              </button>
-              <button
-                className={view === "messages" ? "active" : ""}
-                onClick={() => setView("messages")}
-              >
-                Messages
-              </button>
-              {viewFeature.history && <button
-                className={view === "history" ? "active" : ""}
-                onClick={() => { setCheckpointTarget(null); setView("history"); }}
-              >
-                Timeline
-              </button>}
-              {viewFeature.inbox && <button
-                className={view === "inbox" ? "active" : ""}
-                onClick={() => setView("inbox")}
-              >
-                Inbox{selected && inboxCounts[selected.key] ? ` (${inboxCounts[selected.key]})` : ""}
-              </button>}
-              {viewFeature.code && <button className={view === "code" ? "active" : ""} onClick={() => setView("code")}>Code explorer</button>}
-              {viewFeature.artifacts && <button className={view === "artifacts" ? "active" : ""} onClick={() => { setArtifactTarget(null); setView("artifacts"); }}>
-                Artifacts
-              </button>}
-              {viewFeature.prs && <button className={view === "prs" ? "active" : ""} onClick={() => setView("prs")}>
-                PRs
-              </button>}
-              {viewFeature.flows && <button className={view === "flows" ? "active" : ""} onClick={() => setView("flows")}>
-                Flows
-              </button>}
+              <SessionTab icon="Terminal" selected={view === "terminal"} onClick={() => setView("terminal")} />
+              <SessionTab icon="Messages" selected={view === "messages"} onClick={() => setView("messages")} />
+              {viewFeature.history && <SessionTab icon="Timeline" selected={view === "history"} onClick={() => { setCheckpointTarget(null); setView("history"); }} />}
+              {viewFeature.inbox && <SessionTab icon="Inbox" count={selected ? inboxCounts[selected.key] : undefined} selected={view === "inbox"} onClick={() => setView("inbox")} />}
+              {viewFeature.code && <SessionTab icon="Code explorer" selected={view === "code"} onClick={() => setView("code")} />}
+              {viewFeature.artifacts && <SessionTab icon="Artifacts" selected={view === "artifacts"} onClick={() => { setArtifactTarget(null); setView("artifacts"); }} />}
+              {viewFeature.prs && <SessionTab icon="PRs" selected={view === "prs"} onClick={() => setView("prs")} />}
+              {viewFeature.flows && <SessionTab icon="Flows" selected={view === "flows"} onClick={() => setView("flows")} />}
               <span id="rd-shell-toggle" />
             </div>
             {selected && (view === "terminal" || view === "messages") && (

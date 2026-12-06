@@ -68,7 +68,7 @@ test("messages view renders structured conversation as HTML", async ({
 
   await page.goto(base());
   await page.locator(".rd-row-name", { hasText: "msg-agent" }).click();
-  await page.locator(".rd-view-toggle button", { hasText: "Messages" }).click();
+  await page.locator(".rd-view-toggle").getByRole("button", { name: "Messages", exact: true }).click();
 
   // The latest reply's markdown rendered to HTML (heading + bold + list).
   await expect(page.locator(".rd-msg-text strong")).toContainText("demo", {
@@ -108,7 +108,7 @@ test("annotating a span stores it and sends it back to the agent", async ({
 
   await page.goto(base());
   await page.locator(".rd-row-name", { hasText: "annot-agent" }).click();
-  await page.locator(".rd-view-toggle button", { hasText: "Messages" }).click();
+  await page.locator(".rd-view-toggle").getByRole("button", { name: "Messages", exact: true }).click();
   await expect(page.locator(".rd-msg-text strong")).toBeVisible({
     timeout: 8_000,
   });
@@ -138,7 +138,7 @@ test("annotating a span stores it and sends it back to the agent", async ({
   await expect(page.getByRole("tooltip")).toHaveText("explain this");
 
   // Sent to the agent: cat echoes the follow-up into the terminal.
-  await page.locator(".rd-view-toggle button", { hasText: "Terminal" }).click();
+  await page.locator(".rd-view-toggle").getByRole("button", { name: "Terminal", exact: true }).click();
   await expect(
     page.locator(".rd-terminal-slot:visible .xterm-rows"),
   ).toContainText("explain this", { timeout: 5_000 });
@@ -151,7 +151,7 @@ test("annotating a span stores it and sends it back to the agent", async ({
       { type: "assistant", message: { role: "assistant", content: "A later demo repeats that word." } },
     ].map(record => JSON.stringify(record)).join("\n"));
   await page.reload();
-  await page.locator(".rd-view-toggle button", { hasText: "Messages" }).click();
+  await page.locator(".rd-view-toggle").getByRole("button", { name: "Messages", exact: true }).click();
   await expect(page.locator(".rd-msg-text")).toContainText("A later demo");
   await expect(page.locator(".rd-msg-text mark")).toHaveCount(0);
   await page.getByRole("button", { name: "Previous turn", exact: true }).click();

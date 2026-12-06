@@ -1,3 +1,35 @@
+## 2026-11-29 — Check new components when integrating shared styles
+
+A shared-theme branch fell behind newer Autopilot controls and compact navigation. Resolve both the textual conflicts and the automatically merged styling: keep the new controls, route their shapes and colors through shared tokens, and preserve the compact icon strip when older density overrides load later. Check the combined application, not only each branch separately.
+
+## 2026-11-29 — Verify the installed release before announcing a UI change
+
+An accepted candidate was described as released while its PR still conflicted with main. Read the installed build stamp and bundled styles before introducing shipped UI. During integration, preserve newer navigation and security assertions, and bridge Glass through canonical tokens rather than creating a second palette.
+
+## 2026-11-29 — Density overrides must preserve short-window navigation
+
+Compact shared row padding overrode the existing short-window one-line navigation. Reapply its height-specific spacing after shared rules, and check narrow sidebar wrapping and workspace-header interactions across the full browser suite. Read the final summary: a running test index is not a pass count.
+
+## 2026-11-29 — Compact sidebars need stable click targets
+
+Making the sidebar narrower exposed hover actions that covered workspace names or moved the session below the pointer. Reserve a stable action row instead of changing header height on hover. Check normal workspace and session clicks after resizing, in addition to screenshots.
+
+## 2026-11-29 — Match component density, not just the palette
+
+A neutral palette did not make Sessions or AGENTS.md match Home: legacy heading sizes, control borders and padding remained oversized. Use Home’s actual typography and spacing in the components, verify populated desktop renders, and retain adjustable interface sizes. Mock approval is not native acceptance.
+
+## 2026-11-29 — Neutral gradients still create an unwanted raised sidebar
+
+Removing hue did not fix the rejected 3D treatment: grayscale gradients, inset highlights and selected-control shadows still made the sidebar look beveled. Follow the approved Home reference with flat shared surfaces, hairline boundaries, plain grey row selection and underlined tabs. Validate computed backgrounds and shadows in populated dark/light screens, not just whether palette channels are neutral. Keep symbol labels and keyboard behavior independent from surface styling.
+
+## 2026-11-28 — Icon navigation must preserve names and separate depth from tint
+
+A neutral palette can flatten every region into one surface; adding green everywhere does not fix the hierarchy. Use shared neutral surface and elevation tokens, reserving color for status. For icon-only tabs, retain accessible names and counts, show hover/focus labels outside clipped panes, and support Escape without activating navigation. Verify real populated screens in both themes and narrow layouts; do not infer acceptance of tint from acceptance of icons.
+
+## 2026-11-28 — Shared typography and palettes must include defaults and portals
+
+Home, workspace and review styling diverged because each page carried its own palette. Centralize the approved values and font faces, keep old names as aliases, and reject local literals in a guard test. Check the appearance hook as well: its stored default was overriding the bundled font. Preserve explicit font choices, terminal palettes and status colors. Replacing a shadow must preserve meaningful focus and selection indicators as borders or outlines; inspect populated wide and narrow screens in both themes.
+
 ## 2026-12-05 — #606 broke the Ducky UI suite and nothing noticed
 
 The Mono lab Home made Ducky open on Home instead of the folder list, and renamed the
@@ -995,6 +1027,10 @@ it current. Message-count checkpoints now wait for a turn end or a quiet
 minute, the fallback copy is refused, and the log says which step refused.
 Lesson: a fallback that is right for one reader (search) can be wrong for
 another (a checkpoint); mark it, and have each reader decide.
+
+## 2026-11-26 — Roll out visual themes at explicit surface boundaries
+
+A whole-app restyle is difficult to review when it also recolors terminal output, ducks, or unrelated page work. Scope Mono lab to workspace chrome and keep semantic status colors and terminal palettes owned by their existing components. Verify populated dark/light views and navigation before expanding to another surface.
 
 ## 2026-11-26 — A waiting reply needs a recipient that can still answer
 

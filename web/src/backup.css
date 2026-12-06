@@ -1,7 +1,7 @@
 .rd-backup p { font-size: 0.8125rem; line-height: 1.5; color: var(--text-muted); }
-.rd-backup label { display: block; margin: 20px 0 8px; font-size: 0.8125rem; font-weight: 600; }
+.rd-backup label { display: block; margin: 20px 0 8px; font-size: 0.8125rem; font-weight: 500; }
 .rd-backup .rd-backup-note { font-size: 0.75rem; }
-.rd-backup-result { padding: 14px; margin-top: 18px; border: 1px solid var(--border); border-radius: 8px; overflow-wrap: anywhere; }
+.rd-backup-result { padding: 14px; margin-top: 18px; border: 1px solid var(--border); border-radius: var(--radius); overflow-wrap: anywhere; }
 .rd-backup-result p { white-space: pre-wrap; }
 .rd-backup-succeeded strong { color: var(--accent); }
 .rd-backup footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 24px; }
