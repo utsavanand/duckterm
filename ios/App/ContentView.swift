@@ -2,14 +2,25 @@ import DuckyCore
 import SwiftUI
 import UIKit
 
+extension Color {
+    /// Follows the phone's Light or Dark setting.
+    init(light: Color, dark: Color) {
+        self.init(UIColor { $0.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light) })
+    }
+
+    /// White on dark, black on light: the base for alpha text tiers and hairlines.
+    static let ink = Color(light: .black, dark: .white)
+}
+
 enum Palette {
-    static let background = Color(red: 0.047, green: 0.059, blue: 0.075)
-    static let panel = Color(red: 0.078, green: 0.090, blue: 0.114)
-    static let border = Color(red: 0.15, green: 0.17, blue: 0.20)
-    static let muted = Color(red: 0.62, green: 0.65, blue: 0.69)
-    static let green = Color(red: 0.16, green: 0.78, blue: 0.54)
-    static let amber = Color(red: 1, green: 0.75, blue: 0.16)
-    static let blue = Color(red: 0.42, green: 0.46, blue: 1)
+    static let background = Color(light: Color(white: 0.980), dark: Color(red: 0.047, green: 0.059, blue: 0.075))
+    static let panel = Color(light: Color(white: 0.949), dark: Color(red: 0.078, green: 0.090, blue: 0.114))
+    static let border = Color(light: Color(white: 0.85), dark: Color(red: 0.15, green: 0.17, blue: 0.20))
+    static let text = Color(light: Color(white: 0.055), dark: Color(red: 0.90, green: 0.91, blue: 0.93))
+    static let muted = Color(light: Color(white: 0.40), dark: Color(red: 0.62, green: 0.65, blue: 0.69))
+    static let green = Color(light: Color(red: 0.118, green: 0.478, blue: 0.275), dark: Color(red: 0.16, green: 0.78, blue: 0.54))
+    static let amber = Color(light: Color(red: 0.612, green: 0.416, blue: 0), dark: Color(red: 1, green: 0.75, blue: 0.16))
+    static let blue = Color(light: Color(red: 0.24, green: 0.31, blue: 0.84), dark: Color(red: 0.42, green: 0.46, blue: 1))
 }
 
 extension View {
@@ -105,7 +116,7 @@ struct ContentView: View {
             }
         }
         .background(Palette.background.ignoresSafeArea())
-        .foregroundStyle(Color(red: 0.90, green: 0.91, blue: 0.93))
+        .foregroundStyle(Palette.text)
         .onAppear { loadExpansion(); analysis.synchronize(); analysis.setForeground(scenePhase == .active) }
         #if DEBUG
         // Connecting clears Ask, so a fixture asking for it opens it once the Mac is connected.

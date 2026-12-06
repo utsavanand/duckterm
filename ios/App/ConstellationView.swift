@@ -3,18 +3,24 @@ import SwiftUI
 import UIKit
 
 private enum Sky {
-    static let background = Color(red: 0.063, green: 0.071, blue: 0.082)
-    static let panel = Color(red: 0.075, green: 0.090, blue: 0.106)
-    static let border = Color.white.opacity(0.06)
-    static let text = Color(red: 0.831, green: 0.843, blue: 0.863)
-    static let muted = Color(red: 0.588, green: 0.616, blue: 0.655)
-    static let faint = Color(red: 0.42, green: 0.45, blue: 0.49)
-    static let mint = Color(red: 0.510, green: 0.780, blue: 0.675)
-    static let amber = Color(red: 0.875, green: 0.702, blue: 0.396)
-    static let blue = Color(red: 0.573, green: 0.616, blue: 0.890)
-    static let grey = Color(red: 0.424, green: 0.455, blue: 0.490)
-    static let rim = Color(red: 0.667, green: 0.784, blue: 0.729)
-    static let oracle = Color(red: 0.667, green: 0.714, blue: 0.941)
+    static let background = Color(light: Color(white: 0.965), dark: Color(red: 0.063, green: 0.071, blue: 0.082))
+    static let panel = Color(light: Color(white: 0.937), dark: Color(red: 0.075, green: 0.090, blue: 0.106))
+    static let border = Color.ink.opacity(0.06)
+    static let text = Color(light: Color(white: 0.10), dark: Color(red: 0.831, green: 0.843, blue: 0.863))
+    static let muted = Color(light: Color(white: 0.38), dark: Color(red: 0.588, green: 0.616, blue: 0.655))
+    static let faint = Color(light: Color(white: 0.55), dark: Color(red: 0.42, green: 0.45, blue: 0.49))
+    static let mint = Color(light: Color(red: 0.180, green: 0.502, blue: 0.396), dark: Color(red: 0.510, green: 0.780, blue: 0.675))
+    static let amber = Color(light: Color(red: 0.612, green: 0.416, blue: 0), dark: Color(red: 0.875, green: 0.702, blue: 0.396))
+    static let blue = Color(light: Color(red: 0.278, green: 0.322, blue: 0.761), dark: Color(red: 0.573, green: 0.616, blue: 0.890))
+    static let grey = Color(light: Color(white: 0.58), dark: Color(red: 0.424, green: 0.455, blue: 0.490))
+    static let rim = Color(light: Color(red: 0.275, green: 0.502, blue: 0.420), dark: Color(red: 0.667, green: 0.784, blue: 0.729))
+    static let oracle = Color(light: Color(red: 0.333, green: 0.376, blue: 0.784), dark: Color(red: 0.667, green: 0.714, blue: 0.941))
+    static let star = Color(light: Color(white: 0.30), dark: Color(white: 0.75))
+    static let shadow = Color(light: Color.black.opacity(0.22), dark: Color.black.opacity(0.55))
+    static let body = Color(light: Color(white: 0.992), dark: Color(red: 0.067, green: 0.086, blue: 0.102))
+    static let selected = Color(light: Color(white: 0.12), dark: Color(white: 0.92))
+    static let oracleCore = Color(light: .white, dark: Color(red: 0.91, green: 0.925, blue: 0.99))
+    static let dimmed = Color(light: Color(white: 0.32), dark: Color(white: 0.76))
 
     static func status(_ s: ConstellationStatus) -> Color {
         switch s { case .busy: return blue; case .waiting: return amber; case .idle: return mint; case .ended, .unknown: return grey }
@@ -184,14 +190,14 @@ struct ConstellationView<AgentConversation: View, AssistantConversation: View>: 
             segment("Oracle", on: nav.mode == .oracle) { openOracle() }
                 .accessibilityIdentifier("constellation-mode-oracle")
         }
-        .overlay(Rectangle().stroke(Color.white.opacity(0.08), lineWidth: 1).frame(height: 30))
+        .overlay(Rectangle().stroke(Color.ink.opacity(0.08), lineWidth: 1).frame(height: 30))
         .padding(.horizontal, 4)
     }
 
     private func segment(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(.footnote).frame(minWidth: 58).frame(height: 30)
-                .background(on ? Color.white.opacity(0.05) : .clear)
+                .background(on ? Color.ink.opacity(0.05) : .clear)
                 .frame(height: 44).contentShape(Rectangle())
         }
         .foregroundStyle(on ? Sky.text : Sky.muted)
@@ -353,7 +359,7 @@ struct ConstellationView<AgentConversation: View, AssistantConversation: View>: 
             let y = (Double(i) * 61.8 + 7).truncatingRemainder(dividingBy: 1000) / 1000
             let twinkle = time == 0 ? 1 : 0.75 + 0.25 * sin(time * 0.5 + x * 30)
             gc.fill(Path(CGRect(x: x * size.width, y: y * size.height, width: 1, height: 1)),
-                    with: .color(Color(white: 0.75).opacity((i % 3 == 0 ? 0.13 : 0.06) * twinkle)))
+                    with: .color(Sky.star.opacity((i % 3 == 0 ? 0.13 : 0.06) * twinkle)))
         }
         if let o = layout.placements[ConstellationLayout.oracleID], o.alpha > 0.01 {
             let m = layout.map
@@ -377,8 +383,8 @@ struct ConstellationView<AgentConversation: View, AssistantConversation: View>: 
         let ancestor = p.role == .ancestor
         if !ancestor && r > 6 {
             var shadow = gc
-            shadow.addFilter(.shadow(color: .black.opacity(0.55), radius: min(15, 4 + r * 0.12), x: 0, y: 3 + min(6, r * 0.04)))
-            shadow.fill(circle, with: .color(Color(red: 0.067, green: 0.086, blue: 0.102).opacity(0.9 * p.alpha)))
+            shadow.addFilter(.shadow(color: Sky.shadow, radius: min(15, 4 + r * 0.12), x: 0, y: 3 + min(6, r * 0.04)))
+            shadow.fill(circle, with: .color(Sky.body.opacity(0.9 * p.alpha)))
         }
         let k = ancestor ? 0.35 : 1.0
         gc.fill(circle, with: .radialGradient(Gradient(colors: [Sky.mint.opacity(0.17 * p.alpha * k), Sky.mint.opacity(0.06 * p.alpha * k), Sky.mint.opacity(0.015 * p.alpha * k)]),
@@ -416,7 +422,7 @@ struct ConstellationView<AgentConversation: View, AssistantConversation: View>: 
         gc.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(color.opacity((ended ? 0.7 : 0.95) * p.alpha)))
         if selectedAgent == agent.id {
             gc.stroke(Path(ellipseIn: CGRect(x: c.x - r - 5, y: c.y - r - 5, width: 2 * r + 10, height: 2 * r + 10)),
-                      with: .color(Color(white: 0.92).opacity(0.85)), lineWidth: 1.2)
+                      with: .color(Sky.selected.opacity(0.85)), lineWidth: 1.2)
         }
     }
 
@@ -425,7 +431,7 @@ struct ConstellationView<AgentConversation: View, AssistantConversation: View>: 
         gc.fill(Path(ellipseIn: CGRect(x: c.x - r * 4.5, y: c.y - r * 4.5, width: r * 9, height: r * 9)),
                 with: .radialGradient(Gradient(colors: [Sky.oracle.opacity(0.28 * o.alpha), Sky.oracle.opacity(0)]), center: c, startRadius: 0, endRadius: r * 4.5))
         gc.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)),
-                with: .radialGradient(Gradient(colors: [Color(red: 0.91, green: 0.925, blue: 0.99).opacity(0.95 * o.alpha), Sky.blue.opacity(0.85 * o.alpha)]),
+                with: .radialGradient(Gradient(colors: [Sky.oracleCore.opacity(0.95 * o.alpha), Sky.blue.opacity(0.85 * o.alpha)]),
                                       center: CGPoint(x: c.x - r * 0.35, y: c.y - r * 0.4), startRadius: 0, endRadius: r))
     }
 
@@ -504,7 +510,7 @@ struct ConstellationView<AgentConversation: View, AssistantConversation: View>: 
                            agent: AgentStatus? = nil, quiet: Bool = false) -> some View {
         VStack(spacing: 0) {
             Text(name).font(.system(size: 11)).lineLimit(1).truncationMode(.tail)
-                .foregroundStyle(quiet ? Sky.muted : agent != nil && selectedAgent != agent?.id ? Color(white: 0.76) : Sky.text)
+                .foregroundStyle(quiet ? Sky.muted : agent != nil && selectedAgent != agent?.id ? Sky.dimmed : Sky.text)
             if let sub { Text(sub).font(.system(size: 10.5)).foregroundStyle(subColor).lineLimit(1) }
         }
         .frame(width: box.width, height: box.height, alignment: .top)
@@ -605,7 +611,7 @@ struct ConstellationView<AgentConversation: View, AssistantConversation: View>: 
             Text(value).font(.caption.monospacedDigit()).foregroundStyle(amber ? Sky.amber : Sky.text)
         }
         .padding(.vertical, 4)
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.03)).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.ink.opacity(0.03)).frame(height: 1) }
         .accessibilityElement(children: .combine)
     }
 
@@ -651,7 +657,7 @@ struct ConstellationView<AgentConversation: View, AssistantConversation: View>: 
             .padding(.horizontal, 10).frame(minHeight: 46).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.035)).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.ink.opacity(0.035)).frame(height: 1) }
         .accessibilityLabel(accessibilityName(node))
         .accessibilityIdentifier("constellation-row:" + node.id)
     }
