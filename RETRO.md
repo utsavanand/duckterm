@@ -1,3 +1,18 @@
+## 2026-12-05 — #606 broke the Ducky UI suite and nothing noticed
+
+The Mono lab Home made Ducky open on Home instead of the folder list, and renamed the
+Agents tab to Teams. Every chat, status and map UI test still launched expecting the
+folder list, so 15 of 28 failed — but CI runs only the Swift package tests, and I
+checked #606 with screenshots and unit tests, never the UI suite. Running it also found
+two real defects: the Teams Map button was 30pt tall (under the 44pt minimum), and Teams
+showed old statuses with no "last said" notice when the Mac was offline, which Home had.
+
+Lesson: a change to Ducky's first screen or navigation runs the full UI suite
+(xcodebuild test -scheme Ducky) before it goes to release-dev; screenshots aren't a
+substitute.
+
+## 2026-11-30 — A hand edit to AGENTS.md stopped every DuckTerm autopilot run
+
 ## 2026-11-29 — Hidden Home continued late-answer polling
 
 An abort tied only to component unmount did not run when Home was hidden but kept mounted. Pass the page visibility through the Home widget context and cancel the pending recovery when it becomes inactive. Reload saved answers when reopening. Test the real Home navigation control, not just unmounting HomeChat in isolation.
@@ -136,6 +151,83 @@ now allowed. The Enter now waits on what the screen shows for every runtime
 (no numbered menu with its first option selected) and on the session's state
 being the same as before the paste. Lesson: a check that returns a default for
 some runtimes is not a check for those runtimes; test the guard on each one.
+
+The first Kaho run on 0.4.230 refused to start: the kit's scripts/*.py were
+"not executable". Git had them at 755, but setuptools found the kit folders as
+namespace packages and copied the scripts as modules, which drops file modes.
+Every test, gate and QA pass ran from a source tree, where the bit was set, so
+nothing exercised the installed wheel. The kits are now excluded from package
+discovery and build_package.sh validates the kits from the installed wheel.
+Check what ships, not the tree it was built from.
+
+## 2026-11-30 — Permission read once, used after a slow read
+
+Ask DuckTerm's chat route decided whether a phone could see the owner's @
+messages from the grant it had when the request started, then read the chat,
+then rechecked only Oracle access. A re-pair that dropped conversation:read
+in between still got the full text (QA reproduced it over TLS). Now the
+route decides from the grant as it stands after its last check. Home's route
+also answered with the Mac's Home flag off; it now follows the flag.
+Lesson: decide what a response may contain from the last authorization
+check, not the first.
+
+## 2026-11-30 — One odd character could stop every Ducky push
+
+Sealing pushes as UTF-8 JSON (ensure_ascii=False) made a lone surrogate in an
+agent's question (a JSON "\ud800" in a tool input) raise UnicodeEncodeError.
+The notifier only caught AccountError, so its loop ended and no phone got
+another push until DuckTerm restarted. Release-dev caught it; QA also found
+that an untrusted push kept the relay's own title and body. Now text is made
+encodable before sealing, one failed event is logged and skipped, and an
+untrusted push shows only the fixed words. Lesson: a long-running loop that
+handles outside data must survive any single item, not just the errors its
+author expected.
+## 2026-11-29 — A status-only phone could read what the owner told an agent
+
+Ask DuckTerm's new phone route hid an agent's answer from a phone without
+conversation:read, but still sent the "@agent text" line and the "Sent to"
+echo, which carry the owner's message. Release-dev's review also asked that
+the inbox write happen while the phone's grant is held (as messages.accept
+does), that the text pass the same control-character and 4096-byte check as
+other phone messages, and that phone request keys live in their own
+namespace. Lesson: when gating content by capability, gate every field that
+repeats it, not only the one named "answer".
+
+## 2026-11-29 — The sealed push trusted the unsealed fields beside it
+
+Ducky's smart notifications sealed which agent and why so the relay couldn't
+read them, but the tap and Reply handlers read the agent from plain
+userInfo fields the extension copied out, and from the APNs category. A
+hostile relay could skip mutable-content, add its own "session" and the
+Reply category, and aim the owner's typed reply at an agent of its choice.
+Release-dev's security review caught it. Now the sealed message stays in the
+notification and is opened again for every tap and reply; nothing unsealed
+names an agent, and a push sealed over ten minutes earlier gets no actions.
+Lesson: when part of a message is authenticated, act only on that part, and
+check every consumer, not just the one that decrypts.
+## 2026-11-29 — Ducky's Home fixture hid two layout bugs until screenshotted
+
+Building the Mono lab Home for Ducky, the first simulator screenshot showed the
+Teams and Map tiles stretched to a third of the screen (a Spacer inside a
+button grows without a fixed height) and the carousel clipping its cards' top
+hairline. Both compiled and passed every test. The Ask screen also never
+opened from its launch argument, because connecting to the Mac resets Ask, the
+same reset a real Mac switch needs. Lesson: for UI work the screenshot is the
+test; take it before reporting, at real size, with the fixture's real data.
+
+## 2026-11-29 — A push said "An agent needs you" and nothing else
+
+Pushes carried fixed words so nothing about an agent passed through the relay
+or Apple, which left the owner unlocking the phone and hunting for which agent
+wanted what. The first plan, fetching the details from the Mac when a push
+arrives, fails in the common case: the phone is locked, its device credential
+is only readable unlocked, and the Mac may be unreachable. The Mac now seals the
+name and reason under a key the phone handed it over the pinned connection,
+and a notification extension opens it; the relay still sees only the kind. The
+server has no AES, so the seal is HMAC-SHA256 encrypt-then-MAC, and a shared
+test vector proves Python and CryptoKit produce the same bytes. Lesson: test a
+design against the state the device is actually in when it runs (locked, in
+the background), not the state it's in on the developer's desk.
 
 ## 2026-11-29 — A phone reply never reached the agent that asked for it
 

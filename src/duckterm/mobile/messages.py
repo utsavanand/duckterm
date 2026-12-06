@@ -92,7 +92,15 @@ def validate(request: object) -> dict[str, str]:
             raise ValueError()
     except ValueError as exc:
         raise MessageError(400, "invalid_request_id") from exc
-    text = request["text"].replace("\r\n", "\n")
+    text = validate_text(request["text"])
+    if local_command(text):
+        raise MessageError(400, "local_command_unavailable")
+    return {**request, "text": text}
+
+
+def validate_text(raw: str) -> str:
+    """A phone's message text: no control characters but newline and tab, at most 4096 bytes."""
+    text = raw.replace("\r\n", "\n")
     try:
         length = len(text.encode())
     except UnicodeEncodeError as exc:
@@ -103,9 +111,7 @@ def validate(request: object) -> dict[str, str]:
         raise MessageError(400, "invalid_text")
     if length > 4096:
         raise MessageError(413, "message_too_large")
-    if local_command(text):
-        raise MessageError(400, "local_command_unavailable")
-    return {**request, "text": text}
+    return text
 
 
 class Messages:
