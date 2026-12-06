@@ -108,7 +108,7 @@ for(const theme of ['dark','light']) for(const width of [1440,900]) {
    await page.keyboard.press('Escape');
    await page.getByRole('button',{name:'AGENTS.md',exact:true}).click();
    await expect(page.locator('.ar-rule')).toHaveCount(rules.length);
-   await expect(page.locator('.ar-main h1')).toHaveCSS('font-size','15px');
+   await expect(page.locator('.ar-header h1')).toHaveCSS('font-size','15px');
    await expect(page.locator('.ar-tools input')).toHaveCSS('border-top-color',theme==='dark'?'rgb(44, 44, 44)':'rgb(217, 217, 217)');
    await page.getByText('About scope',{exact:true}).click();
    await expect(page.getByText('Global, named-agent, and session scopes are not available yet.')).toBeVisible();
