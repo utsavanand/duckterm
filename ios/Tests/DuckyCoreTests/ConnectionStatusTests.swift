@@ -17,6 +17,7 @@ private final class StatusTransport: DuckyTransport {
     var holdSnapshot = false, holdConversation = false, holdSend = false
     var snapshotGate: CheckedContinuation<Void, Never>?, conversationGate: CheckedContinuation<Void, Never>?, sendGate: CheckedContinuation<Void, Never>?
     var reply = "Current reply"
+    var sent: [ConversationMessage] = []
     var receipts: [MessageReceipt] = []
     var foundReceipt: MessageReceipt?
     var posts: [OutgoingMessage] = []
@@ -39,7 +40,7 @@ private final class StatusTransport: DuckyTransport {
         conversationCalls += 1
         let failure = conversationFailure
         let result = ConversationSnapshot(version: 1, hostID: host.hostID, sessionID: sessionID,
-            messages: [ConversationMessage(id: "reply", role: "assistant", text: reply, at: 1)],
+            messages: [ConversationMessage(id: "reply", role: "assistant", text: reply, at: 1)] + sent,
             truncated: false, receipts: receipts, canSend: true, sendContext: "context", sendReason: nil)
         if holdConversation { holdConversation = false; await withCheckedContinuation { conversationGate = $0 } }
         if let failure { throw failure }
@@ -186,6 +187,47 @@ final class ConnectionStatusTests: XCTestCase {
         model.selectSession(nil)
         XCTAssertTrue(model.conversationReceipts.isEmpty)
         XCTAssertFalse(model.conversationIsLoading)
+    }
+
+    func testQAOldUndatedTranscriptDoesNotHideANewSend() async {
+        let (model, client, _) = await setup(); defer { model.forget() }
+        client.sent = [ConversationMessage(id: "known-before-send", role: "user", text: "Ship it", at: nil)]
+        await model.refreshConversation()
+        model.setDraft("Ship it"); await model.sendMessage()
+        XCTAssertEqual(client.posts.count, 1)
+        let delivered = client.makeReceipt(client.posts[0], status: "delivered", updated: 1_010_000)
+        client.receipts = [delivered]; await model.refreshConversation()
+        XCTAssertEqual(model.conversationReceipts, [delivered], "An already visible old message cannot represent this new send")
+    }
+
+    func testAnUndatedMessageThatArrivesAfterTheSendRetiresThePhoneCopy() async {
+        let (model, client, _) = await setup(); defer { model.forget() }
+        client.sent = [ConversationMessage(id: "known-before-send", role: "user", text: "Ship it", at: nil)]
+        await model.refreshConversation()
+        model.setDraft("Ship it"); await model.sendMessage()
+        let delivered = client.makeReceipt(client.posts[0], status: "delivered", updated: 1_010_000)
+        client.receipts = [delivered]
+        client.sent.append(ConversationMessage(id: "after-send", role: "user", text: "Ship it", at: nil))
+        await model.refreshConversation()
+        XCTAssertEqual(model.conversationReceipts, [], "The new transcript message is this send's copy")
+    }
+
+    func testADeliveredMessageShowsOnceWhenTheTranscriptHasIt() async {
+        // Before, a delivered message showed twice: the agent's transcript and the phone's own copy.
+        let (model, client, _) = await setup(); defer { model.forget() }
+        let earlier = ConversationMessage(id: "old", role: "user", text: "Ship it", at: 900_000)
+        let delivered = presentationReceipt(status: "delivered", text: "Ship it")
+        client.sent = [earlier]; client.receipts = [delivered]; await model.refreshConversation()
+        XCTAssertEqual(model.conversationReceipts, [delivered], "The same words sent before are another message")
+
+        client.sent = [earlier, ConversationMessage(id: "new", role: "user", text: "Ship it\n", at: 1_005_000)]
+        await model.refreshConversation()
+        XCTAssertEqual(model.conversationReceipts, [], "The transcript shows it, so the phone's copy goes")
+
+        let again = presentationReceipt(status: "delivered", text: "Ship it")
+        client.receipts = [delivered, again]; await model.refreshConversation()
+        XCTAssertEqual(model.conversationReceipts, [again], "One transcript message stands for one receipt")
+        XCTAssertEqual(model.conversation?.receipts, client.receipts, "Presentation must not mutate receipt history")
     }
 
     func testExplicitConversationDenialHidesKnownDeliveredBodyUntilAuthorizedRead() async {
