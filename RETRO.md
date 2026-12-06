@@ -37,6 +37,43 @@ nothing exercised the installed wheel. The kits are now excluded from package
 discovery and build_package.sh validates the kits from the installed wheel.
 Check what ships, not the tree it was built from.
 
+## 2026-11-30 — Exempting the reply's own text let "1. Yes" pick "1. Yes"
+
+The first fix for the post-paste menu race refused a numbered menu unless its
+selected line equalled the pasted reply, so a reply could be told apart from a
+menu that happened to echo it. QA replied "1. Yes" while Claude's permission
+menu appeared: the menu line equalled the reply and the Enter went through. A
+check that trusts content the attacker or the coincidence controls is no check.
+Now the Enter needs positive evidence against the screen captured before the
+paste: the input line holds the reply, and every line above it is unchanged
+apart from scrolling. Lesson: compare against a known-good snapshot, don't
+whitelist by value.
+
+## 2026-11-29 — An old question let a new permission menu take the Enter
+
+#602 let a phone reply reach an agent waiting on an open question. QA drew a
+Claude Code permission menu between the paste and the Enter: the Enter picked
+"1. Yes". The check before Enter asked the runtime whether an approval prompt
+was showing, and Claude Code's runtime always says no (its permissions come
+through hooks), while the state check no longer failed because "waiting" was
+now allowed. The Enter now waits on what the screen shows for every runtime
+(no numbered menu with its first option selected) and on the session's state
+being the same as before the paste. Lesson: a check that returns a default for
+some runtimes is not a check for those runtimes; test the guard on each one.
+
+## 2026-11-29 — A phone reply never reached the agent that asked for it
+
+The owner answered the autopilot agent from Ducky and the message sat at
+"waiting for a safe prompt" with the Mac on. The agent had ended its turn with
+a question for the owner, so DuckTerm showed it as "waiting" (Needs you), and
+phone delivery only typed into "idle" agents. Every agent that asks the owner
+something was unreachable from the phone, the one case the phone is for. The
+test suite even listed "waiting" as unsafe, because a permission wait looked
+the same. Now an agent waiting on an open question note takes the reply; a
+permission or menu wait still doesn't, and the screen is checked as before.
+Lesson: when a state guards an action, check what produces that state, not
+only the case the guard was written for.
+
 ## 2026-11-28 — Support looked finished in screenshots and odd in use
 
 The Support chat was a 760px bordered column centred in the work area, which
