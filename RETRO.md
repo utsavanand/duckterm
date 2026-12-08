@@ -1,5 +1,8 @@
 ## 2026-12-08 — Check terminal geometry, not just text in the DOM
 
+## 2026-12-08 — Workspace actions should not consume a second row
+Making every action always visible fixed overlap but doubled each workspace header and obscured the session list. Keep a stable one-line name/count layout, reserve only Add and More, reveal on hover/focus, and place secondary actions in the existing keyboard-accessible portaled menu. Verify names do not shift and menus remain reachable at narrow sizes.
+
 A shared shell wrapper used row flex layout while its terminal child needed a
 column to grow from height zero. Text assertions passed even though the prompt
 was outside the panel. Check the fitted screen and latest output bounds with
