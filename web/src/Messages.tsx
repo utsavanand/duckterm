@@ -1,3 +1,5 @@
+import { MessageTurnStatus, type SubmittedTurn } from "./MessageTurnStatus";
+import type { SessionView } from "./types";
 import { isFileComment } from "./fileComments";
 import { routedFetch as fetch } from "./hostTransport";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -26,8 +28,11 @@ interface Selection {
   y: number;
 }
 
-export function Messages({ sessionKey, sessionName = "Messages", active = true, pins = [], pinPending = false, onTogglePin, target, onClearTarget }: {
+export function Messages({ sessionKey, sessionName = "Messages", active = true, pins = [], pinPending = false, onTogglePin, target, onClearTarget, session, connected = true, onOpenTerminal }: {
   sessionKey: string;
+  session?: SessionView;
+  connected?: boolean;
+  onOpenTerminal?: () => void;
   sessionName?: string;
   active?: boolean;
   pins?: MessagePin[];
@@ -58,6 +63,7 @@ export function Messages({ sessionKey, sessionName = "Messages", active = true, 
   const [note, setNote] = useState("");
   const [followUp, setFollowUp] = useState("");
   const [sending, setSending] = useState(false);
+  const [submitted, setSubmitted] = useState<SubmittedTurn | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   // Steer the agent without switching to the terminal: the same stdin path
@@ -66,8 +72,11 @@ export function Messages({ sessionKey, sessionName = "Messages", active = true, 
     const text = followUp.trim();
     if (!text || sending || nativeHistory) return;
     setSending(true);
+    setBack(0); onClearTarget?.();
+    const at = Date.now(), eventAt = session?.updatedAt ?? 0;
     try {
       await api.submitFollowUp(sessionKey, text);
+      setSubmitted({ key: sessionKey, at, eventAt });
       setFollowUp("");
       toast("Sent to the agent");
     } catch (e) {
@@ -241,9 +250,11 @@ export function Messages({ sessionKey, sessionName = "Messages", active = true, 
     {transcript.reason && <p>{transcript.reason}</p>}
     {transcript.status === "identity_missing" && <p>Messages will appear once the agent reports its conversation ID.</p>}
   </div>;
+  const progress = <MessageTurnStatus session={session?.key === sessionKey ? session : undefined}
+    connected={connected} active={active} sending={sending} submitted={submitted} onOpenTerminal={onOpenTerminal} />;
   if (!latest) return <div className="rd-messages"><div className="rd-message-reader">{comments}{recoveryNotice}{loadError
     ? <div className="rd-panel-empty" role="status">{loadError}</div>
-    : transcriptNotice || <div className="rd-panel-empty">{loaded ? "No agent reply yet." : "Loading messages…"}</div>}</div>
+    : transcriptNotice || <div className="rd-panel-empty">{loaded ? "No agent reply yet." : "Loading messages…"}</div>}{progress}</div>
     <MobilePending sessionKey={sessionKey} active={active} /></div>;
   const showingLatest = currentIndex === turns.length - 1;
   function navigate(index: number) {
@@ -312,9 +323,7 @@ export function Messages({ sessionKey, sessionName = "Messages", active = true, 
               : <AnnotatedText key={i} className="rd-msg-text" source={block.text} annotations={annotationLocations.byMessage.get(message) ?? []} />)}
         </article>;
       })}
-      {latest.texts.length === 0 && (latest.prompt || latest.tools.length) && <div className="rd-msg-pending">
-        {showingLatest ? "working — no reply yet" : "no reply in this turn"}
-      </div>}
+      {showingLatest && !savedCopy ? progress : latest.texts.length === 0 && <div className="rd-msg-pending">No reply in this turn.</div>}
       {sel && (
         <div
           className="rd-annotate-pop"

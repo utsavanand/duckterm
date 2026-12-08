@@ -1,3 +1,7 @@
+## 2026-12-07 — Reply text is not a turn-end signal
+
+Messages stopped showing progress once any reply text existed, although the agent was still running tools. Drive the indicator from the sidebar's effective session state, not transcript length. Keep waiting/offline/stopped distinct, suppress progress on historical turns, and show elapsed time only from an observed or submitted prompt.
+
 ## Agent shell snapshots: derive ownership from credentials
 
 A read-only shell API must not inherit the owner's arbitrary session targeting. Resolve the caller from its active credential, enumerate only that session's verified shells, and capture a verified pane with bounded plain-text output. Regression checks cover foreign IDs, revoked credentials, disabled flags, mutation methods, invalid counts and tmux ownership tags.
