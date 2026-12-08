@@ -5,13 +5,13 @@
 .rd-filter-group { display:grid; gap:7px; }
 .rd-filter-group-label { font-size:0.625rem; text-transform:uppercase; letter-spacing:.06em; color:var(--text-soft); }
 .rd-filter-chips { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
-.rd-filter-chip { display:inline-flex; align-items:center; gap:4px; background:transparent; color:var(--text-soft); border:1px solid var(--border-strong); border-radius:5px; padding:3px 5px; font:inherit; font-size:0.625rem; min-height:24px; cursor:pointer; }
-.rd-filter-toggle { margin-left:auto; display:inline-flex; align-items:center; gap:5px; font:inherit; font-size:0.6875rem; font-weight:400; padding:4px 8px; min-height:26px; border:1px solid var(--border); border-radius:5px; background:transparent; color:var(--text-soft); cursor:pointer; }
+.rd-filter-chip { display:inline-flex; align-items:center; gap:4px; background:transparent; color:var(--text-soft); border:1px solid var(--border-strong); border-radius:var(--radius); padding:3px 5px; font:inherit; font-size:0.625rem; min-height:24px; cursor:pointer; }
+.rd-filter-toggle { margin-left:auto; display:inline-flex; align-items:center; gap:5px; font:inherit; font-size:0.6875rem; font-weight:400; padding:4px 8px; min-height:26px; border:1px solid var(--border); border-radius:var(--radius); background:transparent; color:var(--text-soft); cursor:pointer; }
 .rd-filter-toggle + .rd-panel-toggle { margin-left:0; }
 .rd-filter-toggle:hover { color:var(--text); background:var(--bg-soft); }
-.rd-filter-badge { border-radius:8px; padding:0 5px; background:color-mix(in srgb, var(--brand-green) 18%, var(--bg)); color:var(--brand-green); font-size:0.625rem; font-variant-numeric:tabular-nums; }
+.rd-filter-badge { border-radius:var(--radius); padding:0 5px; background:color-mix(in srgb, var(--brand-green) 18%, var(--bg)); color:var(--brand-green); font-size:0.625rem; font-variant-numeric:tabular-nums; }
 .rd-filter-chip:hover { background:var(--bg-soft); color:var(--text); }
-.rd-filter-chip[aria-pressed="true"] { background:color-mix(in srgb, var(--brand-green) 14%, var(--bg)); color:var(--brand-green); border-color:var(--brand-green); box-shadow:inset 0 -1px 0 var(--brand-green); }
+.rd-filter-chip[aria-pressed="true"] { background:color-mix(in srgb, var(--brand-green) 14%, var(--bg)); color:var(--brand-green); border-color:var(--brand-green); border-bottom:1px solid var(--brand-green); box-shadow:none; }
 .rd-filter-chip:focus-visible, .rd-filter-summary button:focus-visible, .rd-filter-toggle:focus-visible { outline:2px solid var(--brand-green); outline-offset:2px; }
 .rd-filter-count { font-variant-numeric:tabular-nums; }
 .rd-filter-summary { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px; font-size:0.6875rem; color:var(--text-soft); }
@@ -32,7 +32,7 @@
   .rd-sidebar-content { overflow-y:auto; }
   .rd-sidebar-content > .rd-tree { flex:none; overflow:visible; }
 }
-.rd-agent-search { flex:none; display:flex; align-items:center; gap:8px; margin:10px 12px 14px; padding:7px 9px; min-width:0; border:1px solid var(--border-strong); border-radius:6px; background:var(--bg-soft); color:var(--text-soft); }
+.rd-agent-search { flex:none; display:flex; align-items:center; gap:8px; margin:10px 12px 14px; padding:7px 9px; min-width:0; border:1px solid var(--border-strong); border-radius:var(--radius); background:var(--bg-soft); color:var(--text-soft); }
 .rd-agent-search:focus-within { border-color:var(--brand-green); outline:1px solid var(--brand-green); }
 .rd-agent-search svg { flex:none; }
 .rd-agent-search input { min-width:0; width:100%; padding:0; border:0; outline:none; background:transparent; color:var(--text); font:inherit; font-size:0.8125rem; }
@@ -40,4 +40,4 @@
 .rd-agent-search input::-webkit-search-cancel-button { -webkit-appearance:none; }
 .rd-agent-search button { flex:none; padding:0 3px; border:0; background:transparent; color:var(--text-soft); font:inherit; cursor:pointer; }
 .rd-agent-search button:focus-visible { outline:2px solid var(--brand-green); outline-offset:2px; }
-.rd-row-name mark { background:color-mix(in srgb, var(--brand-green) 22%, transparent); color:inherit; border-radius:2px; }
+.rd-row-name mark { background:color-mix(in srgb, var(--brand-green) 22%, transparent); color:inherit; border-radius:var(--radius); }

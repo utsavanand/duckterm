@@ -1,3 +1,4 @@
+import { SessionTab } from "./SessionTab";
 import { CollaborationPanel } from "./CollaborationPanel";
 import { TerminalAppearance } from "./TerminalAppearance";
 import { AppearanceSettings } from "./AppearanceSettings";
@@ -16,7 +17,7 @@ import { sessionFetch, sessionRef } from "./hostTransport";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentsMdModal } from "./AgentsMdModal";
 import { FolderView } from "./FolderView";
-import { api } from "./api";
+import { api, HarnessPreferences } from "./api";
 import { canSetUpAgents, clearLaunchDraft, desktop, openNativeBugReport, rememberRuntimeSetup, runtimeSetupRequest, type RuntimeSetupState } from "./desktop";
 import { Connectors } from "./Connectors";
 import { SessionPanelSection } from "./SessionPanelSection";
@@ -219,6 +220,13 @@ function Dashboard() {
   const [forkKey, setForkKey] = useState<string | null>(null);
   // Folder the next launched session should land in (folder + button).
   const [launchGroup, setLaunchGroup] = useState<string | undefined>(undefined);
+  // The default coding harness (Settings): what Create team starts a role's session on.
+  const [harnessPrefs, setHarnessPrefs] = useState<HarnessPreferences | null>(null);
+  useEffect(() => {
+    if (!has("skill_kits")) return;
+    // Shown only once the server answered in full; a stub or an older server leaves the select out.
+    api.harnessPreferences().then((p) => setHarnessPrefs(Array.isArray(p?.present) ? p : null), () => setHarnessPrefs(null));
+  }, [has]);
   const [checkpointTarget, setCheckpointTarget] = useState<{ key: string; request: number } | null>(null);
   const [memoryTarget, setMemoryTarget] = useState<{ key: string; revision: string; checkpoint?: string } | null>(null);
   const [chosenView, setView] = useState<"terminal" | "messages" | "history" | "inbox" | "code" | "artifacts" | "memory" | "prs" | "flows">(
@@ -295,6 +303,16 @@ function Dashboard() {
   useEffect(() => {
     void refreshFolders();
   }, [sessions.length, refreshFolders]);
+  // A team's sessions reach the sidebar through the stream before the server
+  // sets their group, so they would sit ungrouped until a reload (main-qa on
+  // #518); patch them the way LaunchModal's handler does.
+  const teamCreated = (folder: string, sessionKeys: string[]) => {
+    for (const key of sessionKeys) patchSession(key, { group: folder });
+    window.dispatchEvent(new CustomEvent("reveal-sidebar-folder", { detail: folder }));
+    refreshFolders();
+    setModal(null);
+    setSelectedFolder(folder);
+  };
 
   async function deleteSession(key: string): Promise<boolean> {
     try {
@@ -449,7 +467,9 @@ function Dashboard() {
             <span className="rd-rules-badge">{ruleCandidates}</span>
           )}
         </button>
-        <DashboardMenus glassControls={glassControls} theme={theme} onTheme={setTheme} sessions={sessions} density={density} onDensity={setDensity} notifyOn={notifications.on} onNotify={() => void notifications.toggle()} notificationHelp={notifications.help} onAction={(action) => {
+        <DashboardMenus glassControls={glassControls} theme={theme} onTheme={setTheme} sessions={sessions} density={density} onDensity={setDensity} notifyOn={notifications.on} onNotify={() => void notifications.toggle()} notificationHelp={notifications.help}
+          harness={harnessPrefs ? { present: harnessPrefs.present, value: harnessPrefs.default_harness, effective: harnessPrefs.effective, onChange: (value) => api.setHarnessPreferences(value).then(setHarnessPrefs, (e) => toast(`Could not save the default harness: ${(e as Error).message}`, "err")) } : undefined}
+          onAction={(action) => {
           if (action === "bugreport") {
             try { if (openNativeBugReport()) return; }
             catch (e) { toast(`Could not open the bug reporter: ${(e as Error).message}`, "err"); return; }
@@ -465,7 +485,7 @@ function Dashboard() {
       {/* Keep terminals mounted at their existing size beneath the tower. Full
           leaves Agents interactive; other editions retain the fleet overview. */}
       {homeMounted && has("home") && <div className="rd-home-layer" hidden={!homeOpen}>
-        <LiveHome agents={agents} onTeams={closeHome} onOpenTerminal={key => { setSelectedKey(key); setView("terminal"); }}
+        <LiveHome active={homeOpen} agents={agents} onTeams={closeHome} onOpenTerminal={key => { setSelectedKey(key); setView("terminal"); }}
           autopilot={homeAutopilot}
           onAnalytics={tab => { setHomeOpen(false); setTowerOpen(true); setAnalyticsTab(tab); }} />
       </div>}
@@ -561,40 +581,14 @@ function Dashboard() {
           <section className="rd-terminal-pane" style={selectedFolder !== null ? { display: "none" } : undefined}>
             <div className="rd-view-toggle">
               <SessionNavigationButtons previous={navigation.previous} next={navigation.next} onBack={() => visitSession("back")} onForward={() => visitSession("forward")} />
-              <button
-                className={view === "terminal" ? "active" : ""}
-                onClick={() => setView("terminal")}
-              >
-                Terminal
-              </button>
-              <button
-                className={view === "messages" ? "active" : ""}
-                onClick={() => setView("messages")}
-              >
-                Messages
-              </button>
-              {viewFeature.history && <button
-                className={view === "history" ? "active" : ""}
-                onClick={() => { setCheckpointTarget(null); setView("history"); }}
-              >
-                Timeline
-              </button>}
-              {viewFeature.inbox && <button
-                className={view === "inbox" ? "active" : ""}
-                onClick={() => setView("inbox")}
-              >
-                Inbox{selected && inboxCounts[selected.key] ? ` (${inboxCounts[selected.key]})` : ""}
-              </button>}
-              {viewFeature.code && <button className={view === "code" ? "active" : ""} onClick={() => setView("code")}>Code explorer</button>}
-              {viewFeature.artifacts && <button className={view === "artifacts" ? "active" : ""} onClick={() => { setArtifactTarget(null); setView("artifacts"); }}>
-                Artifacts
-              </button>}
-              {viewFeature.prs && <button className={view === "prs" ? "active" : ""} onClick={() => setView("prs")}>
-                PRs
-              </button>}
-              {viewFeature.flows && <button className={view === "flows" ? "active" : ""} onClick={() => setView("flows")}>
-                Flows
-              </button>}
+              <SessionTab icon="Terminal" selected={view === "terminal"} onClick={() => setView("terminal")} />
+              <SessionTab icon="Messages" selected={view === "messages"} onClick={() => setView("messages")} />
+              {viewFeature.history && <SessionTab icon="Timeline" selected={view === "history"} onClick={() => { setCheckpointTarget(null); setView("history"); }} />}
+              {viewFeature.inbox && <SessionTab icon="Inbox" count={selected ? inboxCounts[selected.key] : undefined} selected={view === "inbox"} onClick={() => setView("inbox")} />}
+              {viewFeature.code && <SessionTab icon="Code explorer" selected={view === "code"} onClick={() => setView("code")} />}
+              {viewFeature.artifacts && <SessionTab icon="Artifacts" selected={view === "artifacts"} onClick={() => { setArtifactTarget(null); setView("artifacts"); }} />}
+              {viewFeature.prs && <SessionTab icon="PRs" selected={view === "prs"} onClick={() => setView("prs")} />}
+              {viewFeature.flows && <SessionTab icon="Flows" selected={view === "flows"} onClick={() => setView("flows")} />}
               <span id="rd-shell-toggle" />
             </div>
             {selected && (view === "terminal" || view === "messages") && (
@@ -750,7 +744,7 @@ function Dashboard() {
           sessionKey={selected?.key}
           onClose={() => setModal(null)}
           fallback={<HarnessesModal sessionKey={selected?.key} onClose={() => setModal(null)} />}
-          onTeamCreated={(folder) => { refreshFolders(); setModal(null); setSelectedFolder(folder); }}
+          onTeamCreated={teamCreated}
         />
       )}
       {actionAnchor && actionSession && <SessionActions key={actionSession.key + ":" + actionAnchor.x + ":" + actionAnchor.y} anchor={actionAnchor} session={actionSession}
@@ -779,7 +773,7 @@ function Dashboard() {
           existing={folders}
           onClose={() => setModal(null)}
           onOpenKits={() => setModal("harnesses")}
-          onCreated={(folder) => { refreshFolders(); setModal(null); setSelectedFolder(folder); }}
+          onCreated={teamCreated}
         />
       )}
       {modal === "folder" && (

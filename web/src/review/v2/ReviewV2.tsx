@@ -8,11 +8,6 @@ import { cardData, ChangesTab, HistoryTab, MapTab, ReadinessTab } from "./Boards
 import { ChatRail } from "./ChatRail";
 import { FilesTab, type FileFilter, type LineNote } from "./FilesTab";
 import { overall, readinessRows, type ReadyRow } from "./readiness";
-import "@fontsource/geist-sans/latin-400.css";
-import "@fontsource/geist-sans/latin-500.css";
-import "@fontsource/geist-sans/latin-600.css";
-import "@fontsource/geist-mono/latin-400.css";
-import "@fontsource/geist-mono/latin-500.css";
 import "./v2.css";
 
 type Tab = "map" | "changes" | "files" | "ready" | "history";

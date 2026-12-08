@@ -160,7 +160,10 @@ async def saved_memory(server: "Server", key: str) -> str:
             continue
         if len(text) > memory_brief.MAX_RECENT_MESSAGE_CHARS:
             half = memory_brief.MAX_RECENT_MESSAGE_CHARS // 2
-            text = text[:half] + " [... middle omitted ...] " + text[-half:]
+            text = text[:half] + memory_brief.OMITTED + text[-half:]
+        text = memory_summary_input.fit(
+            text, memory_brief.MAX_RECENT_MESSAGE_BYTES, memory_brief.OMITTED
+        )
         message = {"role": row["role"], "text": text}
         # Claude Code transcripts repeat some assistant messages verbatim.
         if recent and recent[-1] == message:
