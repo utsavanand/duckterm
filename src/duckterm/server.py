@@ -1847,6 +1847,7 @@ class Server:
                 # HistoryStore belongs to this event-loop thread. File export and
                 # bundle reads below remain worker operations.
                 result = bug_reports.context(self.history, keys[0] if keys else None)
+                result["send_report_enabled"] = self.edition.includes("send_report")
                 from duckterm import resume_diagnostics
 
                 readiness = resume_diagnostics.snapshot(self.history, keys[0] if keys else None)
@@ -1856,6 +1857,10 @@ class Server:
                     await _write_json(writer, 413, {"error": "report request too large"})
                     return
                 result = await asyncio.to_thread(bug_reports.prepare, json.loads(body))
+            elif parsed.path == "/bugreport/file" and method == "POST":
+                from duckterm.bug_report_delivery import file_report
+
+                result = await asyncio.to_thread(file_report, json.loads(body))
             elif parsed.path.startswith("/bugreport/bundles/") and method == "GET":
                 report_id = parsed.path.removeprefix("/bugreport/bundles/")
                 data = await asyncio.to_thread(bug_reports.bundle, report_id)
