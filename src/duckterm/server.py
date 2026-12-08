@@ -77,6 +77,7 @@ from duckterm import (
 from duckterm.agents import tmux
 from duckterm.agents.terminal import available_terminals, open_in_terminal
 from duckterm.autopilot import api as ap_api
+from duckterm.autopilot import store as ap_store
 from duckterm.core import (
     ask_intents,
     events,
@@ -475,12 +476,12 @@ _ROUTES: list[Route] = [
     Route("POST", "/api/autopilot/check-repo",
           lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.check_repo, body=b)),
     Route("POST", "/api/autopilot/autopilots",
-          lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.create, body=b)),
+          lambda s, r, w, h, b, seg: s._autopilot_save(w, ap_api.create, body=b)),
     Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.run_once, seg, body=b),
           **_mid("/api/autopilot/autopilots/", "/run")),
     Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.backlog, seg, body=b),
           **_mid("/api/autopilot/autopilots/", "/backlog")),
-    Route("PATCH", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.update, seg, body=b),
+    Route("PATCH", "", lambda s, r, w, h, b, seg: s._autopilot_save(w, ap_api.update, seg, body=b),
           prefix="/api/autopilot/autopilots/"),
     Route("DELETE", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.delete, seg),
           prefix="/api/autopilot/autopilots/"),
@@ -6244,6 +6245,36 @@ class Server:
             return
         await _write_json(writer, 200, result if result is not None else {"ok": True})
 
+    async def _autopilot_save(
+        self, writer: asyncio.StreamWriter, fn: Callable[..., Any], *args: str, body: bytes
+    ) -> None:
+        """Create or edit an autopilot. The agent it hands pull requests to
+        must be a session in its workspace that an inbox message reaches;
+        checked here, where the session database is."""
+        try:
+            req = json.loads(body or b"{}")
+        except json.JSONDecodeError:
+            req = None
+        if isinstance(req, dict) and {"merge_by", "merge_agent", "workspace"} & req.keys():
+            try:
+                entry = await asyncio.to_thread(ap_store.get, args[0]) if args else {}
+            except KeyError:
+                entry = {}
+            merged = {**entry, **req}
+            if merged.get("merge_by") == "agent":
+                agent = merged.get("merge_agent")
+                key = agent.get("key") if isinstance(agent, dict) else None
+                workspace = str(merged.get("workspace") or "").strip().strip("/")
+                targets = self.history.session_api.broadcast_targets(workspace) if workspace else []
+                if not any(t["session_id"] == key and t["eligible"] for t in targets):
+                    await _write_json(
+                        writer,
+                        400,
+                        {"error": "Choose an agent in this workspace that has an inbox"},
+                    )
+                    return
+        await self._autopilot(writer, fn, *args, body=body)
+
     async def _autopilot_loop(self) -> None:
         """The GitHub issues trigger: poll every autopilot that is on."""
         await asyncio.to_thread(ap_api.recover)
@@ -6263,7 +6294,7 @@ class Server:
             message_id, error = None, ""
             try:
                 message_id = self.history.session_api.owner_message(
-                    h["key"], h["text"], question=True, request_key=f"autopilot-{h['run_id']}"
+                    h["key"], h["text"], request_key=f"autopilot-{h['run_id']}", sender="autopilot"
                 )
             except APIError as exc:
                 error = str(exc)

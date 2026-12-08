@@ -19,13 +19,13 @@ def test_each_waiting_hand_off_goes_to_its_agent_and_the_run_hears_back(
         {"run_id": "r1", "key": "9e0f", "text": "Please merge o/r#5."},
         {"run_id": "r2", "key": "gone", "text": "Please merge o/r#6."},
     ]
-    sent: list[tuple[str, str, bool, str]] = []
+    sent: list[tuple[str, str, str, str]] = []
     heard: list[tuple[str, str | None, str]] = []
 
-    def owner_message(key: str, text: str, *, question: bool, request_key: str) -> str:
+    def owner_message(key: str, text: str, *, request_key: str, sender: str) -> str:
         if key == "gone":
             raise APIError(404, "session not found")
-        sent.append((key, text, question, request_key))
+        sent.append((key, text, request_key, sender))
         return "q-1"
 
     monkeypatch.setattr(ap_api, "handoffs", lambda: waiting)
@@ -34,5 +34,5 @@ def test_each_waiting_hand_off_goes_to_its_agent_and_the_run_hears_back(
         history=SimpleNamespace(session_api=SimpleNamespace(owner_message=owner_message))
     )
     asyncio.run(server.Server._autopilot_handoffs(app))
-    assert sent == [("9e0f", "Please merge o/r#5.", True, "autopilot-r1")]
+    assert sent == [("9e0f", "Please merge o/r#5.", "autopilot-r1", "autopilot")]
     assert heard == [("r1", "q-1", ""), ("r2", None, "session not found")]
