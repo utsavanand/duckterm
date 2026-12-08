@@ -1,3 +1,15 @@
+## 2026-12-08 — The Agents panel was fixed at 264px, so nested names vanished
+
+Each nesting level (workspace, fork, fork of a fork) indents a row by 16–18px,
+and the panel's width was a constant, so three levels deep the name kept only a
+few letters. The panel now has a drag handle on its right edge (264/286px
+default and minimum, half the window maximum), remembers the width per browser,
+and resets on double-click. Clamp against the current window on every render,
+not on save: shrinking the window narrows the panel and widening restores the
+choice. Drive the width once per animation frame while dragging, because each
+change refits the terminal and sends the agent a resize. Verified by dragging
+at 1440px with a three-level tree and checking the name is no longer clipped.
+
 ## 2026-12-07 — Disabled flags must retain the existing workflow
 
 Hiding Send report still changed the default email reporter's primary action,
