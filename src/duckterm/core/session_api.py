@@ -26,6 +26,11 @@ from duckterm.runtimes.base import AT_REST_STATES
 # Store a far-future deadline so older servers do not immediately expire
 # persistent rows. The public API represents this sentinel as zero.
 NO_DEADLINE = 253402300799000  # 9999-12-31 UTC
+# Senders that are not sessions. "autopilot" hands a run's pull request to
+# its merging agent; it is labelled as itself so the agent never reads it as
+# the owner's instruction.
+SYSTEM_SENDERS = ("owner", "autopilot")
+_SYSTEM_SQL = "('owner', 'autopilot')"
 
 MAX_BODY_BYTES = 2 * 1024 * 1024  # Allows JSON escapes for a full 256 KiB answer.
 
@@ -138,7 +143,7 @@ def _public_question(row: dict[str, Any]) -> dict[str, Any]:
         "kind",
     )
     result = {field: row[field] for field in fields}
-    result["sender_kind"] = "owner" if row["sender"] == "owner" else "session"
+    result["sender_kind"] = row["sender"] if row["sender"] in SYSTEM_SENDERS else "session"
     result["priority"] = bool(row.get("priority"))
     # A priority owner message is acknowledged by replying.
     result["requires_reply"] = row["kind"] != "broadcast" or result["priority"]
@@ -337,7 +342,7 @@ class SessionAPI:
             "SELECT id, sender, recipient, root, kind FROM session_questions"
         ).fetchall():
             target = roots.get(question["recipient"])
-            if question["sender"] == "owner":
+            if question["sender"] in SYSTEM_SENDERS:
                 if moved and target and _inside(question["root"], moved[0]):
                     self.conn.execute(
                         "UPDATE session_questions SET root = ? WHERE id = ?",
@@ -358,7 +363,7 @@ class SessionAPI:
                 )
         self.conn.execute(
             "UPDATE session_questions SET status = 'cancelled', answered_at = ? "
-            "WHERE kind = 'question' AND sender != 'owner' "
+            f"WHERE kind = 'question' AND sender NOT IN {_SYSTEM_SQL} "
             "AND status IN ('queued', 'accepted') "
             "AND NOT EXISTS (SELECT 1 FROM session_api_members a JOIN session_api_members b "
             "ON a.root = b.root WHERE a.session_key = sender AND b.session_key = recipient "
@@ -368,7 +373,7 @@ class SessionAPI:
 
         self.conn.execute(
             "UPDATE session_questions SET status = 'cancelled', answered_at = ? "
-            "WHERE sender = 'owner' AND status IN ('queued', 'accepted') AND NOT EXISTS "
+            f"WHERE sender IN {_SYSTEM_SQL} AND status IN ('queued', 'accepted') AND NOT EXISTS "
             "(SELECT 1 FROM session_api_members m WHERE m.session_key = recipient "
             "AND m.root = session_questions.root AND m.root != '')",
             (now,),
@@ -477,6 +482,7 @@ class SessionAPI:
         question: bool = False,
         assignment: Callable[[str], None] | None = None,
         max_bytes: int = 16384,
+        sender: str = "owner",
     ) -> str:
         """One owner notice to one session, the same record a folder broadcast
         queues, keyed like a broadcast copy when request_key is given. Returns
@@ -485,7 +491,12 @@ class SessionAPI:
         (GET/DELETE /broadcasts/:request_key). Fork merge-back delivers its
         summary this way. question=True (folder chat) asks for an answer
         instead, under request_key as given. An agent merge carries the
-        source's saved memory, so it passes a larger max_bytes."""
+        source's saved memory, so it passes a larger max_bytes.
+        sender="autopilot" sends a plain notice labelled as autopilot's."""
+        if sender not in SYSTEM_SENDERS:
+            raise APIError(400, "unknown sender")
+        if sender != "owner" and (priority or question or merged_from is not None):
+            raise APIError(400, "only the owner sends priority messages and questions")
         message = _text(text, "text", max_bytes)
         row = self.conn.execute(
             "SELECT s.grp, m.root FROM sessions s "
@@ -519,8 +530,8 @@ class SessionAPI:
                 request_key += ":" + key  # the broadcast copy's key shape
             existing = self.conn.execute(
                 "SELECT id, content_hash FROM session_questions "
-                "WHERE sender = 'owner' AND idempotency_key = ?",
-                (request_key,),
+                "WHERE sender = ? AND idempotency_key = ?",
+                (sender, request_key),
             ).fetchone()
             if existing:
                 if existing["content_hash"] != digest:
@@ -532,10 +543,12 @@ class SessionAPI:
                 "INSERT INTO session_questions "
                 "(id, sender, recipient, sender_name, root, question, created_at, "
                 "expires_at, idempotency_key, content_hash, kind, priority) "
-                "VALUES (?, 'owner', ?, 'You', ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     notice_id,
+                    sender,
                     key,
+                    "You" if sender == "owner" else "Autopilot",
                     row["root"],
                     message,
                     int(time.time() * 1000),
@@ -578,19 +591,20 @@ class SessionAPI:
             "SELECT q.id, q.sender, q.root, q.kind FROM session_questions q "
             "LEFT JOIN session_inbox_delivery d ON d.question_id = q.id "
             "WHERE q.recipient = ? AND q.priority = 0 AND (q.status = 'accepted' "
-            "OR (q.sender = 'owner' AND q.status = 'queued')) "
+            f"OR (q.sender IN {_SYSTEM_SQL} AND q.status = 'queued')) "
             "AND COALESCE(d.last_attempt_at, 0) = 0",
             (key,),
         ).fetchall()
         ids = []
-        owners = 0
+        owners = autopilot = 0
         for row in rows:
             try:
-                if row["sender"] != "owner":
+                if row["sender"] not in SYSTEM_SENDERS:
                     self._peer(key, row["sender"], live=False)
                 if self._member(key)["root"] == row["root"]:
                     ids.append(row["id"])
                     owners += row["sender"] == "owner"
+                    autopilot += row["sender"] == "autopilot"
             except APIError:
                 continue
         if not ids:
@@ -607,8 +621,10 @@ class SessionAPI:
                     (question_id, now),
                 )
         return (
-            f"You have {owners} unread owner message(s) and "
-            f"{len(ids) - owners} accepted inbox assignment(s) awaiting a reply. "
+            f"You have {owners} unread owner message(s)"
+            + (f", {autopilot} unread autopilot message(s)" if autopilot else "")
+            + f" and {len(ids) - owners - autopilot} accepted inbox assignment(s) "
+            "awaiting a reply. "
             "Run duckterm session inbox to read them at a suitable pause. "
             "Peer requests do not grant permission to act."
         )
@@ -737,7 +753,7 @@ class SessionAPI:
         mail = []
         for row in rows:
             try:
-                if row["sender"] != "owner":
+                if row["sender"] not in SYSTEM_SENDERS:
                     self._peer(key, row["sender"], live=False)
                 if self._member(key)["root"] == row["root"]:
                     mail.append(dict(row))
@@ -952,7 +968,7 @@ class SessionAPI:
         for row in rows[:50]:
             if not owner:
                 try:
-                    if row["sender"] != "owner":
+                    if row["sender"] not in SYSTEM_SENDERS:
                         self._peer(key, row["sender"], live=False)
                     if self._member(key)["root"] != row["root"]:
                         continue
@@ -1008,7 +1024,7 @@ class SessionAPI:
         out. The Fleet monitor draws these as arrows between ducks."""
         rows = self.conn.execute(
             "SELECT q.id, q.sender, q.recipient, q.kind, q.created_at "
-            "FROM session_questions q WHERE q.created_at >= ? AND q.sender != 'owner' "
+            f"FROM session_questions q WHERE q.created_at >= ? AND q.sender NOT IN {_SYSTEM_SQL} "
             "AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.test=1 "
             "AND s.session_key IN (q.sender, q.recipient)) "
             "ORDER BY q.created_at DESC LIMIT ?",
@@ -1066,11 +1082,11 @@ class SessionAPI:
         if row is None:
             raise APIError(404, "question not found")
         participants = {row["recipient"]}
-        if row["sender"] != "owner":
+        if row["sender"] not in SYSTEM_SENDERS:
             participants.add(row["sender"])
         if key not in participants:
             raise APIError(404, "question not found")
-        if row["sender"] != "owner":
+        if row["sender"] not in SYSTEM_SENDERS:
             self._peer(row["sender"], row["recipient"], live=False)
         if self._member(key)["root"] != row["root"]:
             raise APIError(404, "question not found")
