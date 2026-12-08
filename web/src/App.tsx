@@ -1,3 +1,4 @@
+import { SessionTab } from "./SessionTab";
 import { CollaborationPanel } from "./CollaborationPanel";
 import { TerminalAppearance } from "./TerminalAppearance";
 import { AppearanceSettings } from "./AppearanceSettings";
@@ -70,13 +71,17 @@ import {
 } from "./termThemes";
 import { Modal, ToastProvider, useToast } from "./ui";
 import { useEventStream } from "./useEventStream";
+import { useSessionHistory } from "./useSessionHistory";
+import { SessionNavigationButtons } from "./SessionNavigationButtons";
 import { useSessionSelection } from "./useSessionSelection";
 import { useTheme } from "./useTheme";
+import { useGlassEffect } from "./useGlassEffect";
 import { useSidebarDensity } from "./useSidebarDensity";
 import { useFolders } from "./useFolders";
 import "./sidebarDensity.css";
 import "./oracleNavigation.css";
 import { AutopilotPage, useAutopilotSummary } from "./Autopilot";
+import { SupportChat } from "./SupportChat";
 import { useAttended } from "./useAttended";
 import { EditionProvider, useEdition } from "./edition";
 
@@ -115,6 +120,7 @@ function Dashboard() {
   );
   const toast = useToast();
   const { theme, resolved: mode, setTheme } = useTheme();
+  const glassControls = useGlassEffect(mode);
   const appearance = useInterfaceAppearance();
   const { density, setDensity } = useSidebarDensity();
 
@@ -146,12 +152,15 @@ function Dashboard() {
   const sidebarOracle = editionId === "full" && has("oracle") && has("overview");
   // Autopilot shares the Oracle layer: a sidebar row above Oracle opens it.
   const sidebarAutopilot = sidebarOracle && has("autopilot");
-  const [towerMode, setTowerMode] = useState<"oracle" | "autopilot">("oracle");
+  const sidebarSupport = sidebarOracle && has("support");
+  const [towerMode, setTowerMode] = useState<"oracle" | "autopilot" | "support">("oracle");
   const autopilotSummary = useAutopilotSummary(sidebarAutopilot);
   const [analyticsTab, setAnalyticsTab] = useState<AnalyticsTab | null>(null);
   const relayOpen = useRelayCount(has("oracle"));
   const defaultSelection = sessions.find(s => s.state !== "archived")?.key ?? null;
   const { selectedKey, selectSession } = useSessionSelection(sessions, defaultSelection, loadedHosts);
+  const navigation = useSessionHistory(sessions, selectedKey, selectSession);
+  const { navigate } = navigation;
   const [terminalFocus, setTerminalFocus] = useState({ key: "", revision: 0 });
   const [appearanceFolder, setAppearanceFolder] = useState<string | null>(null);
   const [chosenFolder, setSelectedFolder] = useState<string | null>(null);
@@ -161,8 +170,8 @@ function Dashboard() {
     setHomeOpen(false);
     setSelectedFolder(null);
     setAppearanceFolder(null);
-    selectSession(key);
-  }, [selectSession]);
+    navigate(key);
+  }, [navigate]);
   useEffect(() => {
     const select = (event: Event) => {
       const key = (event as CustomEvent<string>).detail;
@@ -236,6 +245,19 @@ function Dashboard() {
   // The folder whose terminals are tiled fullscreen; null = grid closed.
   const [gridFolder, setGridFolder] = useState<string | null>(null);
   const [focusOpen, setFocusOpen] = useState(false);
+  const [focusTarget, setFocusTarget] = useState<{ key: string; revision: number } | null>(null);
+  function focusSession(key: string) {
+    setSelectedKey(key);
+    setFocusTarget(previous => ({ key, revision: (previous?.revision ?? 0) + 1 }));
+  }
+  function visitSession(direction: "back" | "forward") {
+    const key = navigation[direction]();
+    if (!key) return;
+    setTowerOpen(false); setHomeOpen(false); setSelectedFolder(null); setAppearanceFolder(null);
+    setView("terminal");
+    setTerminalFocus(previous => ({ key, revision: previous.revision + 1 }));
+    if (focusOpen) setFocusTarget(previous => ({ key, revision: (previous?.revision ?? 0) + 1 }));
+  }
   const pinnedSessions = orderShortcuts(sessions.filter((s) => s.pinned), shortcutPreferences.order);
   useEffect(() => {
     if (focusOpen && pinnedSessions.length === 0) setFocusOpen(false);
@@ -372,7 +394,7 @@ function Dashboard() {
     ? { summary: autopilotSummary, open: () => { setHomeOpen(false); setTowerMode("autopilot"); setTowerOpen(true); setAnalyticsTab(null); } }
     : null, [sidebarAutopilot, autopilotSummary]);
   const towerLayer = towerVisible && <div className="rd-tower-layer">
-    {towerMode === "autopilot" && sidebarAutopilot ? <AutopilotPage /> : analyticsTab ? <Analytics initialTab={analyticsTab} sessions={agents} onBack={() => setAnalyticsTab(null)} /> : <LiveControlTower
+    {towerMode === "autopilot" && sidebarAutopilot ? <AutopilotPage /> : towerMode === "support" && sidebarSupport ? <SupportChat /> : analyticsTab ? <Analytics initialTab={analyticsTab} sessions={agents} onBack={() => setAnalyticsTab(null)} /> : <LiveControlTower
       onAnalytics={setAnalyticsTab}
       agents={agents}
       onBack={() => setTowerOpen(false)}
@@ -406,7 +428,7 @@ function Dashboard() {
         <button className={`rd-btn rd-btn-ghost rd-btn-sm${focusOpen ? " rd-btn-active" : ""}`}
           disabled={!pinnedSessions.length} aria-pressed={focusOpen}
           title={pinnedSessions.length ? "Open pinned terminals" : "Pin a session to open Focus"}
-          onClick={() => { setFocusOpen((open) => !open); setTowerOpen(false); setHomeOpen(false); }}>
+          onClick={() => { setFocusTarget(null); setFocusOpen((open) => !open); setTowerOpen(false); setHomeOpen(false); }}>
           Focus · {pinnedSessions.length}
         </button>
         {has("overview") && <button
@@ -435,7 +457,7 @@ function Dashboard() {
             <span className="rd-rules-badge">{ruleCandidates}</span>
           )}
         </button>
-        <DashboardMenus theme={theme} onTheme={setTheme} sessions={sessions} density={density} onDensity={setDensity} notifyOn={notifications.on} onNotify={() => void notifications.toggle()} notificationHelp={notifications.help}
+        <DashboardMenus glassControls={glassControls} theme={theme} onTheme={setTheme} sessions={sessions} density={density} onDensity={setDensity} notifyOn={notifications.on} onNotify={() => void notifications.toggle()} notificationHelp={notifications.help}
           harness={harnessPrefs ? { present: harnessPrefs.present, value: harnessPrefs.default_harness, effective: harnessPrefs.effective, onChange: (value) => api.setHarnessPreferences(value).then(setHarnessPrefs, (e) => toast(`Could not save the default harness: ${(e as Error).message}`, "err")) } : undefined}
           onAction={(action) => {
           if (action === "bugreport") {
@@ -453,7 +475,7 @@ function Dashboard() {
       {/* Keep terminals mounted at their existing size beneath the tower. Full
           leaves Agents interactive; other editions retain the fleet overview. */}
       {homeMounted && has("home") && <div className="rd-home-layer" hidden={!homeOpen}>
-        <LiveHome agents={agents} onTeams={closeHome} onOpenTerminal={key => { setSelectedKey(key); setView("terminal"); }}
+        <LiveHome active={homeOpen} agents={agents} onTeams={closeHome} onOpenTerminal={key => { setSelectedKey(key); setView("terminal"); }}
           autopilot={homeAutopilot}
           onAnalytics={tab => { setHomeOpen(false); setTowerOpen(true); setAnalyticsTab(tab); }} />
       </div>}
@@ -462,6 +484,8 @@ function Dashboard() {
       {focusOpen ? (
         <GridView key="focus" title="Focus" focus
           agents={pinnedSessions} folders={[]} themeFor={themeFor}
+          searchSessions={sessions} focusTarget={focusTarget} onFocusSession={focusSession}
+          navigationButtons={<SessionNavigationButtons previous={navigation.previous} next={navigation.next} onBack={() => visitSession("back")} onForward={() => visitSession("forward")} />}
           onPin={toggleSessionPin} onSwitchFolder={() => undefined}
           onClose={() => setFocusOpen(false)} />
       ) : gridFolder !== null ? (
@@ -487,18 +511,23 @@ function Dashboard() {
               {(agents.length > 0 || folders.length > 0) && <SidebarFilterToggle filters={sidebarFilters.filters} expanded={sidebarFilters.expanded} onToggle={sidebarFilters.toggleExpanded} />}
               <PanelToggle side="left" collapsed={sidePanels.collapsed.left} onToggle={() => sidePanels.toggle("left")} />
             </div>
-            {/* Narrow windows stack Agents above the work area; the two rows share one strip there. */}
-            <div className={sidebarAutopilot ? "rd-sidebar-tops" : "rd-sidebar-tops-single"}>
-              {sidebarAutopilot && <button className="rd-autopilot-row" type="button" aria-label="Autopilot" aria-pressed={towerVisible && towerMode === "autopilot"}
+            {/* With Autopilot or Support on, the rows share one strip of icons (autopilot.css). */}
+            <div className={sidebarAutopilot || sidebarSupport ? "rd-sidebar-tops" : "rd-sidebar-tops-single"}>
+              {sidebarAutopilot && <button className="rd-autopilot-row" type="button" aria-label="Autopilot" title={autopilotSummary ? `Autopilot · ${autopilotSummary.active} running` : "Autopilot"} aria-pressed={towerVisible && towerMode === "autopilot"}
                 onClick={() => { setTowerMode("autopilot"); setTowerOpen(true); setAnalyticsTab(null); }}>
                 <svg viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="var(--brand-green)" /><path d="M8 17.5 13 7l5 10.5-5-2.6z" fill="#fff" /></svg>
                 <span>Autopilot<small>{autopilotSummary ? `${autopilotSummary.active} running` : "Flows on autopilot"}</small></span>
                 {autopilotSummary && autopilotSummary.waiting_gate > 0 && <span className="rd-autopilot-badge" aria-label={`${autopilotSummary.waiting_gate} need you`}>{autopilotSummary.waiting_gate}</span>}
               </button>}
-              {sidebarOracle && <button className="rd-oracle-row" type="button" aria-label="Oracle main chat" aria-pressed={towerVisible && towerMode === "oracle"}
+              {sidebarOracle && <button className="rd-oracle-row" type="button" aria-label="Oracle main chat" title={sidebarAutopilot || sidebarSupport ? "Oracle · all workspaces" : undefined} aria-pressed={towerVisible && towerMode === "oracle"}
                 onClick={() => { setTowerMode("oracle"); setTowerOpen(true); setAnalyticsTab(null); }}>
                 <img src={fullDuckMark} alt="" />
                 <span>Oracle<small>All workspaces</small></span>
+              </button>}
+              {sidebarSupport && <button className="rd-oracle-row rd-support-row" type="button" aria-label="Support" title="Support · how DuckTerm works" aria-pressed={towerVisible && towerMode === "support"}
+                onClick={() => { setTowerMode("support"); setTowerOpen(true); setAnalyticsTab(null); }}>
+                <svg viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="var(--accent)" /><path d="M10 10.2a3 3 0 1 1 4.4 2.6c-.9.5-1.4 1.1-1.4 2.1v.6" fill="none" stroke="var(--accent-fg)" strokeWidth="2" strokeLinecap="round" /><circle cx="13" cy="19" r="1.3" fill="var(--accent-fg)" /></svg>
+                <span>Support<small>How DuckTerm works</small></span>
               </button>}
             </div>
             {sessions.length === 0 && folders.length === 0 ? (
@@ -541,40 +570,15 @@ function Dashboard() {
           {selectedFolder !== null && <FolderView key={selectedFolder} folder={selectedFolder} onOpenSession={setSelectedKey} onGrid={() => setGridFolder(selectedFolder)} onMessage={has("inbox") ? () => setInboxFolder(selectedFolder) : undefined} onNewSession={() => { setLaunchGroup(selectedFolder); setModal("launch"); }} />}
           <section className="rd-terminal-pane" style={selectedFolder !== null ? { display: "none" } : undefined}>
             <div className="rd-view-toggle">
-              <button
-                className={view === "terminal" ? "active" : ""}
-                onClick={() => setView("terminal")}
-              >
-                Terminal
-              </button>
-              <button
-                className={view === "messages" ? "active" : ""}
-                onClick={() => setView("messages")}
-              >
-                Messages
-              </button>
-              {viewFeature.history && <button
-                className={view === "history" ? "active" : ""}
-                onClick={() => { setCheckpointTarget(null); setView("history"); }}
-              >
-                Timeline
-              </button>}
-              {viewFeature.inbox && <button
-                className={view === "inbox" ? "active" : ""}
-                onClick={() => setView("inbox")}
-              >
-                Inbox{selected && inboxCounts[selected.key] ? ` (${inboxCounts[selected.key]})` : ""}
-              </button>}
-              {viewFeature.code && <button className={view === "code" ? "active" : ""} onClick={() => setView("code")}>Code explorer</button>}
-              {viewFeature.artifacts && <button className={view === "artifacts" ? "active" : ""} onClick={() => { setArtifactTarget(null); setView("artifacts"); }}>
-                Artifacts
-              </button>}
-              {viewFeature.prs && <button className={view === "prs" ? "active" : ""} onClick={() => setView("prs")}>
-                PRs
-              </button>}
-              {viewFeature.flows && <button className={view === "flows" ? "active" : ""} onClick={() => setView("flows")}>
-                Flows
-              </button>}
+              <SessionNavigationButtons previous={navigation.previous} next={navigation.next} onBack={() => visitSession("back")} onForward={() => visitSession("forward")} />
+              <SessionTab icon="Terminal" selected={view === "terminal"} onClick={() => setView("terminal")} />
+              <SessionTab icon="Messages" selected={view === "messages"} onClick={() => setView("messages")} />
+              {viewFeature.history && <SessionTab icon="Timeline" selected={view === "history"} onClick={() => { setCheckpointTarget(null); setView("history"); }} />}
+              {viewFeature.inbox && <SessionTab icon="Inbox" count={selected ? inboxCounts[selected.key] : undefined} selected={view === "inbox"} onClick={() => setView("inbox")} />}
+              {viewFeature.code && <SessionTab icon="Code explorer" selected={view === "code"} onClick={() => setView("code")} />}
+              {viewFeature.artifacts && <SessionTab icon="Artifacts" selected={view === "artifacts"} onClick={() => { setArtifactTarget(null); setView("artifacts"); }} />}
+              {viewFeature.prs && <SessionTab icon="PRs" selected={view === "prs"} onClick={() => setView("prs")} />}
+              {viewFeature.flows && <SessionTab icon="Flows" selected={view === "flows"} onClick={() => setView("flows")} />}
               <span id="rd-shell-toggle" />
             </div>
             {selected && (view === "terminal" || view === "messages") && (

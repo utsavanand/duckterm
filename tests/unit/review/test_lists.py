@@ -1,10 +1,14 @@
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from duckterm.persistence.history import HistoryStore
-from duckterm.review import lists
+from duckterm.review import lists, workspace
 
 NO_SIGNING = ["-c", "tag.gpgsign=false", "-c", "tag.forceSignAnnotated=false"]
 
@@ -534,3 +538,308 @@ def test_a_detached_session_keeps_the_pr_it_pushed(
     built = lists.build(rows, owners=owners, refresh=True)
     assert [(r["branch"], r["pr"]["number"]) for r in built["rows"]] == [("topic", 7)]
     assert lists.build(rows, owners={}, refresh=True)["rows"] == []
+
+
+def test_a_local_folder_origin_is_named_unsupported_not_unreachable(
+    clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lists.git, "_REMOTE_PROTOCOLS", ("https", "ssh"))
+    monkeypatch.setattr(lists.git, "github_slug", lambda repo: None)
+    run(clone, "checkout", "-q", "-b", "duckterm/fff")
+    result = lists.build([session("s7", clone)])
+    assert "https or ssh URL" in result["repos"][0]["error"]
+    run(clone, "remote", "set-url", "origin", "https://example.invalid/r.git")
+    lists._cache.clear()
+    other = clone.parent / "other"
+    subprocess.run(["git", "clone", "-q", str(clone), str(other)], check=True)
+    run(other, "remote", "set-url", "origin", "https://example.invalid/r.git")
+    assert lists.build([session("s8", other)])["repos"][0]["error"] == "The remote is unreachable"
+
+
+def fake_reads(monkeypatch: pytest.MonkeyPatch, seconds: float) -> list[float]:
+    """Replace the slow git and GitHub read with one that takes `seconds`, lists
+    one more pull request each time (#1, then #1 and #2, ...) and records when
+    it ran; returns those times."""
+    reads: list[float] = []
+
+    def read(repo: str) -> dict[str, Any]:
+        started = time.time()
+        time.sleep(seconds)
+        n = len(reads) + 1
+        pulls = [
+            {"number": i, "head": "feature", "head_sha": "", "base": "main"}
+            for i in range(1, n + 1)
+        ]
+        entry = {"started": started, "at": time.time(), "missing": set(), "error": None}
+        entry |= {"slug": None, "default": "main", "heads": None, "pulls": pulls}
+        entry["read"] = n
+        reads.append(entry["at"])
+        with lists._lock:
+            lists._cache[repo] = entry
+        return entry
+
+    monkeypatch.setattr(lists, "_read_repo_state", read)
+    clear_cache()
+    return reads
+
+
+def clear_cache() -> None:
+    lists._cache.clear()
+    lists._wanted.clear()
+    lists.missing_pulls.clear()
+
+
+def test_a_review_pages_parallel_requests_share_one_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = fake_reads(monkeypatch, 0.2)
+    with ThreadPoolExecutor(4) as pool:
+        states = list(pool.map(lambda _: lists._repo_state("/r", [], refresh=False), range(4)))
+    assert len(reads) == 1
+    assert {s["read"] for s in states} == {1}
+
+
+def test_an_old_copy_is_served_at_once_and_refreshed_behind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reads = fake_reads(monkeypatch, 0.2)
+    lists._repo_state("/r", [], refresh=False)
+    lists._cache["/r"]["at"] -= lists.CACHE_SECONDS + 1
+    started = time.time()
+    state = lists._repo_state("/r", [], refresh=False)
+    assert time.time() - started < 0.1 and state["read"] == 1
+    deadline = time.time() + 5
+    while len(reads) < 2 and time.time() < deadline:
+        time.sleep(0.02)
+    assert lists._repo_state("/r", [], refresh=False)["read"] == 2
+    # The owner's Refresh waits for a new read.
+    assert lists._repo_state("/r", [], refresh=True)["read"] == 3
+
+
+def test_a_pull_request_opened_after_the_copy_was_read_still_opens(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run(git_repo, "checkout", "-q", "-b", "feature")
+    commit(git_repo, "new.txt", "new\n", "feature")
+    reads = fake_reads(monkeypatch, 0)
+    lists._repo_state(str(git_repo), [], refresh=False)  # lists only #1
+    target = workspace.resolve(str(git_repo), "2")
+    assert target.pr is not None and target.pr["number"] == 2
+    assert len(reads) == 2
+
+
+def wait_for(condition: Any) -> None:
+    deadline = time.time() + 5
+    while not condition() and time.time() < deadline:
+        time.sleep(0.02)
+
+
+def test_a_copy_past_the_ceiling_is_read_again_before_it_is_served(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reads = fake_reads(monkeypatch, 0)
+    lists._repo_state("/r", [], refresh=False)
+    lists._cache["/r"]["at"] -= lists.STALE_SECONDS + 1
+    assert lists._repo_state("/r", [], refresh=False)["read"] == 2
+    assert len(reads) == 2
+
+
+def test_a_refresh_waits_for_a_read_that_starts_after_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = fake_reads(monkeypatch, 0.3)
+    with ThreadPoolExecutor(1) as pool:
+        cold = pool.submit(lists._repo_state, "/r", [], refresh=False)
+        wait_for(lambda: lists._repo_lock("/r").locked())
+        # The cold read began before the owner pressed Refresh, so it can't answer it.
+        assert lists._repo_state("/r", [], refresh=True)["read"] == 2
+        assert cold.result()["read"] == 1
+    assert len(reads) == 2
+
+
+@pytest.fixture
+def origin(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The real reader over stubbed git and GitHub, a clock the test moves, and
+    background refreshes that run inline (shaped after main-qa-2's probes on #566)."""
+    o = SimpleNamespace(
+        clock=[1000.0],
+        fetched=[],
+        heads={"main": "1", "first": "2", "second": "3"},
+        pulls=[{"number": 7, "head": "first"}],
+        github=None,
+        token=("token", None),
+    )
+    monkeypatch.setattr(lists.time, "time", lambda: o.clock[0])
+    monkeypatch.setattr(lists.git, "github_slug", lambda repo: "qa/repo")
+    monkeypatch.setattr(lists.git, "default_branch", lambda repo: "main")
+    monkeypatch.setattr(lists.git, "remote_heads", lambda repo: o.heads)
+    monkeypatch.setattr(lists.git, "fetch", lambda repo, wanted: o.fetched.append(wanted))
+    monkeypatch.setattr(lists.github, "token", lambda: o.token)
+
+    def pulls(slug: str, token: str) -> list[dict[str, Any]]:
+        if o.github:
+            raise o.github
+        return list(o.pulls)
+
+    monkeypatch.setattr(lists.github, "pulls", pulls)
+
+    class Inline:
+        def __init__(self, target: Any, args: tuple[Any, ...], **_: Any) -> None:
+            self.run = lambda: target(*args)
+
+        def start(self) -> None:
+            self.run()
+
+    monkeypatch.setattr(lists.threading, "Thread", Inline)
+    clear_cache()
+    yield o
+    clear_cache()
+
+
+def test_a_branch_asked_for_on_a_cache_hit_is_fetched_by_later_reads(origin: Any) -> None:
+    lists._repo_state("/r", ["first"], refresh=False)
+    lists._repo_state("/r", ["second", "gone"], refresh=False)  # a hit: no read
+    origin.clock[0] += 1
+    # A review asks for no branches; the PR list's are still fetched.
+    lists._repo_state("/r", [], refresh=True)
+    assert origin.fetched == [["main", "first"], ["main", "first", "second"]]
+
+
+def test_a_default_branch_origin_no_longer_has_is_not_fetched(
+    origin: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # After a master -> main rename origin/HEAD can still say master; naming it
+    # would make git refuse the whole fetch (security on #566).
+    origin.heads = {"main": "1", "first": "2"}
+    monkeypatch.setattr(lists.git, "default_branch", lambda repo: "master")
+    lists._repo_state("/r", ["first"], refresh=False)
+    assert origin.fetched == [["first"]]
+
+
+@pytest.mark.parametrize("age", [lists.CACHE_SECONDS + 1, lists.STALE_SECONDS + 1])
+def test_a_github_failure_keeps_the_last_pulls_and_says_so(origin: Any, age: float) -> None:
+    lists._repo_state("/r", [], refresh=False)
+    origin.github = lists.github.GitHubError("GitHub is down")
+    origin.clock[0] += age
+    lists._repo_state("/r", [], refresh=False)
+    state = lists._cache["/r"]
+    assert state["pulls"] == [{"number": 7, "head": "first"}]
+    assert state["error"] == "GitHub is down"
+    # Git facts still refresh: a repository without a GitHub token always has
+    # an error, and its heads must not freeze at the first read.
+    assert len(origin.fetched) == 2 and state["at"] == origin.clock[0]
+
+
+@pytest.mark.parametrize(
+    ("slug", "error"), [("qa/repo", None), (None, "The remote is unreachable")]
+)
+def test_an_unreachable_origin_keeps_the_last_heads_and_says_they_are_old(
+    origin: Any, monkeypatch: pytest.MonkeyPatch, slug: str | None, error: str | None
+) -> None:
+    # Security on #566 at b16d99b0: after one good read, a non-GitHub origin
+    # that went offline showed its old heads as current with no error.
+    monkeypatch.setattr(lists.git, "github_slug", lambda repo: slug)
+    monkeypatch.setattr(lists.git, "origin_unsupported", lambda repo: False)
+    lists._repo_state("/r", [], refresh=False)
+    monkeypatch.setattr(lists.git, "remote_heads", lambda repo: None)
+    origin.clock[0] += lists.STALE_SECONDS + 1
+    state = lists._repo_state("/r", [], refresh=False)
+    assert state["heads"] == origin.heads
+    assert state["error"] == error
+    assert (
+        state["fetch_error"] == "The remote is unreachable, so these heads are from the last read"
+    )
+
+
+def test_callers_queued_behind_a_failing_read_take_its_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_reads(monkeypatch, 0)
+    lists._repo_state("/r", [], refresh=False)
+    lists._cache["/r"]["at"] -= lists.STALE_SECONDS + 1
+    tries: list[float] = []
+
+    def failing(repo: str) -> dict[str, Any]:
+        tries.append(time.time())
+        time.sleep(0.3)
+        raise OSError("origin hung up")
+
+    monkeypatch.setattr(lists, "_read_repo_state", failing)
+    with ThreadPoolExecutor(3) as pool:
+        states = list(pool.map(lambda _: lists._repo_state("/r", [], refresh=False), range(3)))
+    assert len(tries) == 1
+    assert all(s["error"] == "Couldn't refresh from origin: origin hung up" for s in states)
+
+
+def test_a_read_that_throws_keeps_the_copy_names_the_error_and_waits_to_retry(
+    origin: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lists._repo_state("/r", [], refresh=False)
+    tries: list[float] = []
+
+    def offline(repo: str) -> list[str]:
+        tries.append(origin.clock[0])
+        raise RuntimeError("git crashed")
+
+    monkeypatch.setattr(lists.git, "default_branch", offline)
+    origin.clock[0] += lists.STALE_SECONDS + 1  # past the ceiling, so the read is synchronous
+    state = lists._repo_state("/r", [], refresh=False)
+    assert state["pulls"] == [{"number": 7, "head": "first"}]
+    assert state["error"] == "Couldn't refresh from origin: git crashed"
+    origin.clock[0] += lists.CACHE_SECONDS - 1
+    lists._repo_state("/r", [], refresh=False)
+    assert len(tries) == 1
+    origin.clock[0] += 1
+    lists._repo_state("/r", [], refresh=False)
+    assert len(tries) == 2
+
+
+def test_a_recovered_read_clears_the_failure(origin: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    lists._repo_state("/r", [], refresh=False)
+    monkeypatch.setattr(lists.git, "remote_heads", lambda repo: (_ for _ in ()).throw(OSError("x")))
+    origin.clock[0] += lists.STALE_SECONDS + 1
+    lists._repo_state("/r", [], refresh=False)
+    monkeypatch.setattr(lists.git, "remote_heads", lambda repo: origin.heads)
+    origin.pulls.append({"number": 8, "head": "second"})
+    origin.clock[0] += lists.CACHE_SECONDS
+    state = lists._repo_state("/r", [], refresh=False)
+    assert len(state["pulls"]) == 2 and state["error"] is None and "failed_at" not in state
+
+
+def test_a_cold_read_that_throws_is_not_cached(
+    origin: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lists.git, "remote_heads", lambda repo: (_ for _ in ()).throw(OSError("x")))
+    with pytest.raises(OSError):
+        lists._repo_state("/r", [], refresh=False)
+    assert "/r" not in lists._cache
+
+
+def test_unknown_pull_request_numbers_re_read_once_each_per_repository(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = fake_reads(monkeypatch, 0)
+    lists._repo_state(str(git_repo), [], refresh=False)
+    for number in ["98", "99", "98", "99"]:
+        with pytest.raises(workspace.ReviewError):
+            workspace.resolve(str(git_repo), number)
+        # A background refresh replaces the copy; the misses are kept.
+        lists._cache[str(git_repo)] = {**lists._cache[str(git_repo)]}
+    assert len(reads) == 3
+
+
+def test_a_missing_number_is_forgotten_once_it_opens(origin: Any) -> None:
+    lists._repo_state("/r", [], refresh=False)
+    lists.missing_pulls["/r"] = {8, 9}
+    origin.pulls.append({"number": 8, "head": "second"})
+    origin.clock[0] += 1
+    lists._repo_state("/r", [], refresh=True)
+    assert lists.missing_pulls["/r"] == {9}
+
+
+def test_unknown_pull_request_numbers_stop_forcing_reads_past_the_cap(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = fake_reads(monkeypatch, 0)
+    lists._repo_state(str(git_repo), [], refresh=False)
+    lists.missing_pulls[str(git_repo)] = set(range(1000, 1000 + lists.MISSING_CAP))
+    for number in ["5000", "5001", "99999999999999999999"]:
+        with pytest.raises(workspace.ReviewError):
+            workspace.resolve(str(git_repo), number)
+    assert len(reads) == 1

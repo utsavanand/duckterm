@@ -1,8 +1,13 @@
 """Browser-test server with an isolated lookup for checkpoint fixture transcripts."""
+import json
 import os
 import runpy
 from pathlib import Path
 
+from duckterm import server as dashboard_server
+from duckterm.helpers import security
+from duckterm.review import git as review_git
+from duckterm.transport.httpio import write_response
 from duckterm.runtimes.claude_code import ClaudeCodeRuntime
 
 
@@ -20,4 +25,33 @@ def fixture_transcript(self, *, cwd, session_id):
 
 
 ClaudeCodeRuntime.locate_transcript = fixture_transcript
+# The specs push to local bare repositories; production mirrors fetch over
+# https and ssh only (see tests/conftest.py).
+review_git._REMOTE_PROTOCOLS = ("https", "ssh", "file")
+# Every page in every spec reports what the dashboard's CSP blocked;
+# global-teardown fails the run on anything a spec didn't ask for, so the full
+# suite shows the policy breaks nothing the app does.
+CSP_REPORTS = Path(os.environ["DUCKTERM_HOME"]) / "csp-violations.jsonl"
+dashboard_server.DASHBOARD_POLICY += "; report-uri /__csp-report"
+original_origin_allowed = security.origin_allowed
+original_dispatch = dashboard_server.Server._dispatch
+
+
+def origin_allowed(headers):
+    # Reports from sandboxed artifact frames carry an opaque origin.
+    return headers.get("content-type") == "application/csp-report" or original_origin_allowed(headers)
+
+
+async def dispatch(self, method, path, reader, writer, headers, body):
+    if method == "POST" and path == "/__csp-report":
+        report = json.loads(body or b"{}").get("csp-report", {})
+        with CSP_REPORTS.open("a") as out:
+            out.write(json.dumps(report) + "\n")
+        await write_response(writer, 204, "")
+        return
+    await original_dispatch(self, method, path, reader, writer, headers, body)
+
+
+security.origin_allowed = origin_allowed
+dashboard_server.Server._dispatch = dispatch
 runpy.run_module("duckterm.cli", run_name="__main__")

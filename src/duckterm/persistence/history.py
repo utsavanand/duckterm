@@ -31,7 +31,7 @@ from duckterm.runtimes.base import AT_REST_STATES, SessionState
 
 Event = dict[str, Any]
 
-SESSION_PIN_LIMIT = 10
+SESSION_PIN_LIMIT = 30
 
 # Bump when the schema shape changes (a new column, a table rebuild). Stamped
 # into the DB's PRAGMA user_version after migrating. A server refuses to open a
@@ -440,6 +440,9 @@ class HistoryStore:
         """Persist an event and fold it into its session row. Called for every
         published event (the EventBus sink)."""
         key = session_key_of(event)
+        # "owner" identifies the human sender in mail, never an agent session.
+        if key == "owner":
+            return
         # A deleted session whose terminal is still alive keeps firing events.
         # Drop ALL of them — deleted stays deleted (no resurrection, even by a
         # SessionEnd/SessionStart). `clear_tombstones()` (duckterm restart) is
@@ -762,6 +765,55 @@ class HistoryStore:
             except (ValueError, TypeError):
                 d["record"] = {"format": "unreadable"}
             out.append(resolve_checkpoint(self._conn, key, d))
+        return out
+
+    def latest_checkpoint(self, key: str) -> dict[str, Any] | None:
+        """The newest checkpoint only. checkpoints() resolves every one, which
+        costs a revision read per checkpoint when only the newest is wanted.
+        retained_sources is nearly all of a large record (8.4 of 8.4 MB on the
+        owner's machine) and resolving never reads it, so SQLite drops it
+        before Python parses the rest."""
+        row = self._conn.execute(
+            "SELECT id, label, summary, CASE WHEN json_valid(record_json) "
+            "THEN json_remove(record_json, '$.retained_sources') ELSE record_json END "
+            "AS record_json, markdown_path, created_at "
+            "FROM checkpoints WHERE session_key = ? ORDER BY created_at DESC LIMIT 1",
+            (key,),
+        ).fetchone()
+        if row is None:
+            return None
+        d = dict(row)
+        try:
+            d["record"] = json.loads(d.pop("record_json"))
+        except (ValueError, TypeError):
+            d["record"] = {"format": "unreadable"}
+        return resolve_checkpoint(self._conn, key, d)
+
+    def since_checkpoint(self, key: str, after: int, max_bytes: int) -> list[tuple[int, str, str]]:
+        """Prompts and finished replies after `after` (ms), newest kept when
+        they exceed max_bytes, returned oldest first as (ts, kind, text). Each
+        text is cut to a quarter of the budget so one pasted log can't crowd
+        out the rest."""
+        rows = self._conn.execute(
+            "SELECT ts, event_type, json_extract(payload_json, '$.prompt') AS prompt, "
+            "json_extract(payload_json, '$.last_assistant_message') AS reply FROM events "
+            "WHERE session_key = ? AND ts > ? AND event_type IN ('UserPromptSubmit', 'Stop') "
+            "ORDER BY ts DESC",
+            (key, after),
+        )
+        out: list[tuple[int, str, str]] = []
+        used = 0
+        for row in rows:
+            prompt = row["event_type"] == "UserPromptSubmit"
+            text = row["prompt"] if prompt else row["reply"]
+            if not isinstance(text, str) or not text.strip():
+                continue
+            text = text.encode()[: max_bytes // 4].decode(errors="ignore")
+            used += len(text.encode())
+            if used > max_bytes:
+                break
+            out.append((row["ts"], "prompt" if prompt else "reply", text))
+        out.reverse()
         return out
 
     def events_for(self, key: str, limit: int = 200) -> list[dict[str, Any]]:
@@ -1362,7 +1414,11 @@ class HistoryStore:
 
     def sessions(self) -> list[dict[str, Any]]:
         """All session rows, newest-updated first, each with its metrics."""
-        rows = self._conn.execute("SELECT * FROM sessions ORDER BY updated_at DESC").fetchall()
+        # Restart metadata can contain megabytes of saved context. Sorting full
+        # rows in SQLite copies those blobs into a temporary B-tree (and can
+        # spill it to disk). Sort references after the one required row read.
+        rows = self._conn.execute("SELECT * FROM sessions").fetchall()
+        rows.sort(key=lambda row: row["updated_at"], reverse=True)
         out = []
         for r in rows:
             row = dict(r)

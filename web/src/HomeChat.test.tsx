@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { ChatSession, HomeChat } from "./HomeChat";
 import { edition, FULL } from "./test/editions";
+import { LEAKY, remoteRefs } from "./test/remoteLoads";
 
 vi.mock("./api", () => ({ authHeaders: () => ({}), api: { oracleChat: vi.fn(), fleetAsk: vi.fn(), clearOracleChat: vi.fn(), messageSession: vi.fn() } }));
 beforeEach(() => {
@@ -80,4 +81,34 @@ it("still sends a typed name that only one session has", async () => {
   one.type("@DEV ship it?");
   await one.send();
   expect(api.messageSession).toHaveBeenCalledWith("k-dev-a", "ship it?", "inbox", expect.any(String), "@DEV ship it?");
+});
+
+it("renders a hostile title in a saved answer without fetching or styling", async () => {
+  vi.mocked(api.oracleChat).mockResolvedValue({
+    messages: [{ q: "where's the spec?", a: "- Spec ![p](https://evil.example/p.png) <style>body{display:none}</style> **by ui-dev**", at: 1 }],
+  });
+  const { view } = await chat();
+  expect((await screen.findByText("by ui-dev")).tagName).toBe("STRONG");
+  expect(view.container.querySelector(".rd-home-a img")).toBeNull();
+  expect(view.container.querySelector(".rd-home-a style")).toBeNull();
+});
+
+// #574: a dropped question's answer can reach the log through another
+// refresh before the ask returns it.
+it("shows a late answer once when the log already has it", async () => {
+  const late = { q: "What is ongoing?", a: "The 0.4.226 release is in progress.", at: 70_000 };
+  vi.mocked(api.oracleChat).mockResolvedValue({ messages: [late] });
+  vi.mocked(api.fleetAsk).mockResolvedValue({ answer: late.a, exchange: late, sessions: [] });
+  const { type, send } = await chat();
+  type("What is ongoing?");
+  await send();
+  expect(screen.getAllByText("The 0.4.226 release is in progress.")).toHaveLength(1);
+});
+
+it("renders answers without anything that loads remotely, keeping session links", async () => {
+  vi.mocked(api.oracleChat).mockResolvedValue({ messages: [{ q: "who?", a: `**ui-dev** is waiting.\n\n${LEAKY}`, at: 1 }] } as never);
+  const { view } = await chat([{ key: "s-ui", name: "ui-dev", folder: "Alpha", state: "idle" }]);
+  expect(await screen.findByRole("button", { name: "ui-dev" })).toHaveAttribute("data-session", "s-ui");
+  expect(screen.getByText("Leak check").tagName).toBe("STRONG");
+  expect(remoteRefs(view.container)).toEqual([]);
 });

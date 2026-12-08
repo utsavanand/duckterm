@@ -78,10 +78,10 @@ def test_duplicate_merge_done_and_silence(store):
     result, prompts, saved = run(store, [first, second], replies)
     assert result["state"] == "reconciled" and result["rejected_ops"] == 0
     assert texts(saved) == [
-        "Ship through release-dev; it alone tags, builders stop at push",
         "Only the owner publishes",
+        "Ship through release-dev; it alone tags, builders stop at push",
     ]
-    merged = saved["items"][0]
+    merged = saved["items"][-1]
     assert merged["refs"] == ["r:v:1", "r:v:5"]
     assert len(merged["merged_from"]) == 2
     closed = {item["text"]: (item["op"], item["by"]) for item in saved["closed"]}

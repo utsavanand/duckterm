@@ -280,7 +280,8 @@ test("AGENTS.md suggests rules from observed corrections", async ({ page }) => {
   await page.goto("/");
   await page.locator(".rd-row-name", { hasText: key }).click();
   await page.getByRole("button", { name: "AGENTS.md" }).click();
-  await page.getByRole("button", { name: "Suggest from corrections" }).click();
+  await page.getByRole("button", { name: /^Suggestions/ }).click();
+  await page.getByRole("button", { name: "Review corrections" }).click();
 
   // Proposals arrive as typed candidates awaiting review.
   const candidate = page.locator(".ar-proposal", {

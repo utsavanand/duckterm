@@ -165,14 +165,34 @@ export interface FolderMessagePlan {
   recipients: { session_id: string; name: string }[];
 }
 
+// Agent-to-agent mail: who wrote to whom, never the text.
+export interface PeerMail {
+  id: string;
+  sender: string;
+  recipient: string;
+  kind: string;
+  created_at: number;
+}
+
+// One Fleet monitor Pulse item from GET /fleet/pulse (needs-you items come from relay notes).
+export interface PulseEvent { kind: "needs" | "pr" | "release" | "artifact" | "idle_stop"; notice_id?: string; can_resume?: boolean; at: number; title: string; name?: string; session_key?: string; repo?: string; detail?: string; count?: number }
+
 export interface FleetAnswer { answer: string; exchange: OracleExchange; sessions: string[] }
 
 // Ask Oracle reading a message as a send to one agent (flag oracle_messages).
 export interface OracleAgent { id: string; name: string; folder: string }
+// An Ask DuckTerm action (flag ask_intents) the owner confirms. Approve only
+// opens the Approve screen; the merge itself needs Touch ID.
+export type OracleAction =
+  | { kind: "answer"; agent: OracleAgent; doing: string; note: { id: string; question: string }; text: string }
+  | { kind: "checkpoint" | "stop" | "restart"; agent: OracleAgent; doing: string }
+  | { kind: "approve"; pr: { repo: string; number: number; title: string; label: string; head_sha?: string } };
 export type OracleRouted =
   | FleetAnswer
-  | { plan: OracleAgent & { text: string } }
-  | { clarify: { text: string; candidates: OracleAgent[] } };
+  // records: what DuckTerm's records already say, when the text asks a question.
+  | { plan: OracleAgent & { text: string; records?: string } }
+  | { clarify: { text: string; candidates: OracleAgent[] } }
+  | { action: OracleAction };
 
 export interface FolderRecipients {
   identity: string;
@@ -558,6 +578,10 @@ export interface KitEntry {
 export interface KitWorkspace { name: string; repositories: string[] }
 export interface KitCatalog { kits: KitEntry[]; workspaces: KitWorkspace[]; harnesses: string[]; harnesses_present: Record<string, boolean> }
 
+const ASK_DROPPED_MS = 50_000;
+const ASK_WAIT_MS = 240_000;
+const ASK_POLL_MS = 5_000;
+
 export const api = {
   featureFlags: () => get<{ restart_required: boolean; flags: { id: string; name: string; default: boolean; enabled: boolean; reason: string }[] }>("/feature-flags", undefined, { authed: true }),
   edition: () => get<EditionDescription>("/edition", undefined, { authed: true }),
@@ -604,18 +628,18 @@ export const api = {
     return data;
   },
   annotations: (key: string) => get<{ annotations: { id: string; quote: string; note: string; created_at: number }[] }>(`/sessions/${encodeURIComponent(key)}/annotations`, undefined, { authed: true }),
-  fileFeedback: async (key: string, file: { path: string; root: string; sha256: string }, quote: string, note: string) => {
+  fileFeedback: async (key: string, file: { path: string; root: string; sha256: string }, quote: string, note: string, page?: number) => {
     const response = await fetch(`/sessions/${encodeURIComponent(key)}/annotations`, {
       method: "POST", headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ file_path: file.path, file_root: file.root, file_sha256: file.sha256, quote, note }),
+      body: JSON.stringify({ file_path: file.path, file_root: file.root, file_sha256: file.sha256, quote, note, pdf_page: page }),
     });
     const data = await response.json();
     if (!response.ok || !data.sent) throw new Error(data.error || "Feedback was not sent. Try again when the agent is live.");
   },
-  artifactFeedback: async (key: string, artifact: Artifact, quote: string, note: string) => {
+  artifactFeedback: async (key: string, artifact: Artifact, quote: string, note: string, page?: number) => {
     const response = await fetch(`/sessions/${encodeURIComponent(key)}/annotations`, {
       method: "POST", headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ artifact_id: artifact.id, artifact_sha256: artifact.sha256, quote, note }),
+      body: JSON.stringify({ artifact_id: artifact.id, artifact_sha256: artifact.sha256, quote, note, pdf_page: page }),
     });
     const data = await response.json();
     if (!response.ok || !data.sent) throw new Error(data.error || "Feedback was not sent. Try again when the agent is live.");
@@ -707,17 +731,50 @@ export const api = {
     post<{ exchange: OracleExchange }>(`/folders/${encodeURIComponent(folder)}/dispatch`, request),
   folderChat: (folder: string) => artifactRequest<{ messages: OracleExchange[] }>(`/folders/${encodeURIComponent(folder)}/chat`),
   // Only a request with a request key can come back as a message plan.
-  fleetAsk: ((question: string, folder?: string, requestKey?: string) =>
-    post<FleetAnswer | { plan: FolderMessagePlan }>(
-      "/fleet/ask",
-      { question, ...(folder !== undefined ? { folder } : {}), ...(requestKey !== undefined ? { request_key: requestKey } : {}) },
-    )) as {
-    (question: string): Promise<FleetAnswer>;
+  fleetAsk: (async (question: string, folder?: string, requestKey?: string, signal?: AbortSignal) => {
+    const sent = Date.now();
+    try {
+      return await post<FleetAnswer | { plan: FolderMessagePlan }>(
+        "/fleet/ask",
+        { question, ...(folder !== undefined ? { folder } : {}), ...(requestKey !== undefined ? { request_key: requestKey } : {}) },
+      );
+    } catch (e) {
+      // The Mac app's web view drops a request that has had no reply for 60 s
+      // ("Load failed"), but a deep answer can take up to the server's 180 s
+      // model limit, and the server still saves it to the Oracle chat. So a
+      // plain fleet question dropped that late waits for its exchange there;
+      // an earlier network failure is the server being down. A routed
+      // question (request key) can come back as a plan, which is not saved.
+      const dropped = e instanceof TypeError && Date.now() - sent >= ASK_DROPPED_MS;
+      if (!dropped || folder !== undefined || requestKey !== undefined) throw e;
+      while (Date.now() - sent < ASK_WAIT_MS) {
+        await new Promise<void>((resolve, reject) => {
+          signal?.throwIfAborted();
+          const timer = setTimeout(resolve, ASK_POLL_MS);
+          signal?.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+        });
+        const { messages } = await get<{ messages: OracleExchange[] }>("/oracle/chat", undefined, { signal });
+        const exchange = messages.find(x => x.q === question && x.at >= sent && !x.key);
+        if (exchange) return { answer: exchange.a, exchange, sessions: [] };
+      }
+      throw e;
+    }
+  }) as {
+    (question: string, folder?: undefined, requestKey?: undefined, signal?: AbortSignal): Promise<FleetAnswer>;
     (question: string, folder: undefined, requestKey: string): Promise<OracleRouted>;
     (question: string, folder: string, requestKey?: string): Promise<FleetAnswer | { plan: FolderMessagePlan }>;
   },
   oracleChat: () => get<{ messages: OracleExchange[] }>("/oracle/chat"),
+  supportAsk: (question: string) => post<{ exchange: OracleExchange }>("/support/ask", { question }),
+  supportChat: () => get<{ messages: OracleExchange[] }>("/support/chat"),
+  clearSupportChat: () =>
+    fetch("/support/chat", { method: "DELETE", headers: authHeaders() }).then(
+      (r) => r.json() as Promise<{ messages: OracleExchange[] }>,
+    ),
   controlTower: () => get<TowerInsights>("/control-tower"),
+  fleetPulse: () => get<{ events: PulseEvent[] }>("/fleet/pulse"),
+  homePulse: () => get<{ events: PulseEvent[] }>("/home/pulse"),
+  fleetMail: () => get<{ messages: PeerMail[] }>("/fleet/mail"),
   relay: (signal?: AbortSignal) => get<RelayState>("/relay", undefined, { signal }),
   voiceStatus: () => get<LocalVoiceStatus>("/voice/status"),
   voiceInstall: async (): Promise<LocalVoiceStatus> => {
@@ -949,6 +1006,9 @@ export const api = {
     if (!response.ok) throw new Error(data.error ?? "Could not cancel restart");
     return data;
   },
+  idleStop: (key: string) => get<{ enabled: boolean; minutes: number; reason?: string }>(`/sessions/${key}/idle-stop`),
+  setIdleStop: (key: string, enabled: boolean) => post<{ enabled: boolean; minutes: number }>(`/sessions/${key}/idle-stop`, { enabled }),
+  resumeIdleStop: (key: string, notice_id: string) => post<{ resumed: boolean }>(`/sessions/${key}/idle-stop/resume`, { notice_id }),
   stop: (key: string) => post<{ stopped: boolean }>(`/sessions/${key}/stop`),
   resume: (key: string) =>
     post<{

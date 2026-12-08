@@ -1,3 +1,1113 @@
+## 2026-11-29 — Check new components when integrating shared styles
+
+A shared-theme branch fell behind newer Autopilot controls and compact navigation. Resolve both the textual conflicts and the automatically merged styling: keep the new controls, route their shapes and colors through shared tokens, and preserve the compact icon strip when older density overrides load later. Check the combined application, not only each branch separately.
+
+## 2026-11-29 — Simplify rule presentation without simplifying stored instructions
+
+The rules editor repeated identity, scope labels and metadata before the actual instructions. Keep one file heading, compact section filters, and details behind an expander. Editing a title must preserve hidden examples, exceptions and evidence. Verify draft/discard/save and conflict behavior against the real API, including older untitled rules; use subtle state colors rather than tinting entire panels.
+
+## 2026-11-29 — Verify the installed release before announcing a UI change
+
+An accepted candidate was described as released while its PR still conflicted with main. Read the installed build stamp and bundled styles before introducing shipped UI. During integration, preserve newer navigation and security assertions, and bridge Glass through canonical tokens rather than creating a second palette.
+
+## 2026-11-29 — Density overrides must preserve short-window navigation
+
+Compact shared row padding overrode the existing short-window one-line navigation. Reapply its height-specific spacing after shared rules, and check narrow sidebar wrapping and workspace-header interactions across the full browser suite. Read the final summary: a running test index is not a pass count.
+
+## 2026-11-29 — Compact sidebars need stable click targets
+
+Making the sidebar narrower exposed hover actions that covered workspace names or moved the session below the pointer. Reserve a stable action row instead of changing header height on hover. Check normal workspace and session clicks after resizing, in addition to screenshots.
+
+## 2026-11-29 — Match component density, not just the palette
+
+A neutral palette did not make Sessions or AGENTS.md match Home: legacy heading sizes, control borders and padding remained oversized. Use Home’s actual typography and spacing in the components, verify populated desktop renders, and retain adjustable interface sizes. Mock approval is not native acceptance.
+
+## 2026-11-29 — Neutral gradients still create an unwanted raised sidebar
+
+Removing hue did not fix the rejected 3D treatment: grayscale gradients, inset highlights and selected-control shadows still made the sidebar look beveled. Follow the approved Home reference with flat shared surfaces, hairline boundaries, plain grey row selection and underlined tabs. Validate computed backgrounds and shadows in populated dark/light screens, not just whether palette channels are neutral. Keep symbol labels and keyboard behavior independent from surface styling.
+
+## 2026-11-28 — Icon navigation must preserve names and separate depth from tint
+
+A neutral palette can flatten every region into one surface; adding green everywhere does not fix the hierarchy. Use shared neutral surface and elevation tokens, reserving color for status. For icon-only tabs, retain accessible names and counts, show hover/focus labels outside clipped panes, and support Escape without activating navigation. Verify real populated screens in both themes and narrow layouts; do not infer acceptance of tint from acceptance of icons.
+
+## 2026-11-28 — Shared typography and palettes must include defaults and portals
+
+Home, workspace and review styling diverged because each page carried its own palette. Centralize the approved values and font faces, keep old names as aliases, and reject local literals in a guard test. Check the appearance hook as well: its stored default was overriding the bundled font. Preserve explicit font choices, terminal palettes and status colors. Replacing a shadow must preserve meaningful focus and selection indicators as borders or outlines; inspect populated wide and narrow screens in both themes.
+
+## 2026-12-05 — #606 broke the Ducky UI suite and nothing noticed
+
+The Mono lab Home made Ducky open on Home instead of the folder list, and renamed the
+Agents tab to Teams. Every chat, status and map UI test still launched expecting the
+folder list, so 15 of 28 failed — but CI runs only the Swift package tests, and I
+checked #606 with screenshots and unit tests, never the UI suite. Running it also found
+two real defects: the Teams Map button was 30pt tall (under the 44pt minimum), and Teams
+showed old statuses with no "last said" notice when the Mac was offline, which Home had.
+
+Lesson: a change to Ducky's first screen or navigation runs the full UI suite
+(xcodebuild test -scheme Ducky) before it goes to release-dev; screenshots aren't a
+substitute.
+
+## 2026-11-30 — A hand edit to AGENTS.md stopped every DuckTerm autopilot run
+
+## 2026-11-29 — Hidden Home continued late-answer polling
+
+An abort tied only to component unmount did not run when Home was hidden but kept mounted. Pass the page visibility through the Home widget context and cancel the pending recovery when it becomes inactive. Reload saved answers when reopening. Test the real Home navigation control, not just unmounting HomeChat in isolation.
+
+## 2026-11-28 — "Load failed" on a question the server answered
+
+Ask DuckTerm on Home showed "Load failed" twice for "What are some major tasks ongoing right now?", yet oracle-chat.json held both answers. The Mac app's web view drops a request with no reply for 60 s, and a deep fleet answer may take up to the server's 180 s model limit, so the server finished after the page had given up. Unit tests never wait a minute, and no one tried it in the app on real data. The fix: a fleet question the connection drops now waits for its saved exchange in the Oracle chat. When a server-side limit is longer than the client's, check the client's own timeout too.
+
+## 2026-11-30 — Match utility icons to the surrounding controls
+
+The workspace terminal-colors button used a multicolor palette emoji among
+outline controls. Use the approved currentColor SVG swatch so it follows both
+app themes, while retaining the existing accessible label and appearance action.
+Review utility icons at their actual sidebar size, not only as enlarged assets.
+
+## 2026-11-29 — A line start isn't the only statement start
+
+The diagram source check refused style, classDef and click only at the start
+of a line. Mermaid also starts a statement after ";", so `graph LR; A --> B;
+style A …` reached render (QA saw it as stray error graphics on #509; security
+listed `click` after ";"). Match the grammar's statement boundary, not the
+line: when a check names a language's statements, read how that language
+separates them.
+
+That fix failed security the same day: mermaid has more than one grammar.
+block-beta starts a statement after a space and stateDiagram-v2 after "}", so
+both still fetched. Chasing statement boundaries across every diagram type
+loses; the check now also refuses what a fetch needs in any position (url(,
+a CSS escape, @import, image-set). Block the capability, not each way of
+reaching it.
+
+And it failed again: a sequence actor's `properties` icon is an image mermaid
+loads while measuring, with no CSS involved, while the blanket backslash rule
+refused the repo's own docs diagram (`\n` line breaks). A blocklist misses a
+route each round, so the page CSP is next (owner: pattern fix first, CSP
+after); until then, test each refusal against a real diagram that must render.
+
+## 2026-12-04 — QA parked isolated testing as if it needed owner authority
+
+main-qa twice recorded release-dev's QA requests (the Ducky fixes, #574,
+#590, #594, #617) and ran nothing. Its reasoning: a peer-routed assignment
+needs a readable approval record. That record rule exists for acting on the
+owner's authority. Isolated testing that changes nothing outside the test
+needs no authority, and parking it held seven PRs at QA for two days.
+Peer-requested testing now runs without a record; merging, pushing and
+releasing still need the owner's word.
+
+## 2026-11-30 — A hand edit to AGENTS.md stopped every DuckTerm autopilot run
+
+The first DuckTerm autopilot runs (duckterm-reports #2 and #3) failed in 20
+seconds: "AGENTS.md differs from the stored rules". AGENTS.md is generated
+from .duckterm-rules.json, and 8c51d9e7 changed the terminology rule in
+AGENTS.md only. Installing the MetaHarness writes rules through the one
+writer, which rightly refuses to overwrite a hand edit. Kaho has no rules
+file, so its runs never hit this. Change rules in .duckterm-rules.json (or the
+Rules page) and let AGENTS.md be rendered from it.
+
+## 2026-11-29 — Trigger a timeout at the phase the test exercises
+
+The OpenCode recovery test gave creation, selection, submission, and observation
+100 ms in total, then assumed the timeout happened during prompt observation.
+Busy CI could correctly time out during selection instead. Drive the real
+asyncio deadline to expiry after a missing prompt read, then reopen the journal
+and verify recovery without a second prompt write. Cover startup slower than
+the old deadline. Increasing a guessed sleep would hide the race, not fix it.
+
+## 2026-11-29 — Every autopilot run failed on 0.4.230 because the wheel dropped the exec bit
+
+The first Kaho run on 0.4.230 refused to start: the kit's scripts/*.py were
+"not executable". Git had them at 755, but setuptools found the kit folders as
+namespace packages and copied the scripts as modules, which drops file modes.
+Every test, gate and QA pass ran from a source tree, where the bit was set, so
+nothing exercised the installed wheel. The kits are now excluded from package
+discovery and build_package.sh validates the kits from the installed wheel.
+Check what ships, not the tree it was built from.
+
+## 2026-11-30 — One odd character could stop every Ducky push
+
+Sealing pushes as UTF-8 JSON (ensure_ascii=False) made a lone surrogate in an
+agent's question (a JSON "\ud800" in a tool input) raise UnicodeEncodeError.
+The notifier only caught AccountError, so its loop ended and no phone got
+another push until DuckTerm restarted. Release-dev caught it; QA also found
+that an untrusted push kept the relay's own title and body. Now text is made
+encodable before sealing, one failed event is logged and skipped, and an
+untrusted push shows only the fixed words. Lesson: a long-running loop that
+handles outside data must survive any single item, not just the errors its
+author expected.
+
+## 2026-11-29 — The sealed push trusted the unsealed fields beside it
+
+Ducky's smart notifications sealed which agent and why so the relay couldn't
+read them, but the tap and Reply handlers read the agent from plain
+userInfo fields the extension copied out, and from the APNs category. A
+hostile relay could skip mutable-content, add its own "session" and the
+Reply category, and aim the owner's typed reply at an agent of its choice.
+Release-dev's security review caught it. Now the sealed message stays in the
+notification and is opened again for every tap and reply; nothing unsealed
+names an agent, and a push sealed over ten minutes earlier gets no actions.
+Lesson: when part of a message is authenticated, act only on that part, and
+check every consumer, not just the one that decrypts.
+
+## 2026-11-29 — A push said "An agent needs you" and nothing else
+
+Pushes carried fixed words so nothing about an agent passed through the relay
+or Apple, which left the owner unlocking the phone and hunting for which agent
+wanted what. The first plan, fetching the details from the Mac when a push
+arrives, fails in the common case: the phone is locked, its device credential
+is only readable unlocked, and the Mac may be unreachable. The Mac now seals the
+name and reason under a key the phone handed it over the pinned connection,
+and a notification extension opens it; the relay still sees only the kind. The
+server has no AES, so the seal is HMAC-SHA256 encrypt-then-MAC, and a shared
+test vector proves Python and CryptoKit produce the same bytes. Lesson: test a
+design against the state the device is actually in when it runs (locked, in
+the background), not the state it's in on the developer's desk.
+
+## 2026-11-30 — Exempting the reply's own text let "1. Yes" pick "1. Yes"
+
+The first fix for the post-paste menu race refused a numbered menu unless its
+selected line equalled the pasted reply, so a reply could be told apart from a
+menu that happened to echo it. QA replied "1. Yes" while Claude's permission
+menu appeared: the menu line equalled the reply and the Enter went through. A
+check that trusts content the attacker or the coincidence controls is no check.
+Now the Enter needs positive evidence against the screen captured before the
+paste: the input line holds the reply, and every line above it is unchanged
+apart from scrolling. Lesson: compare against a known-good snapshot, don't
+whitelist by value.
+
+## 2026-11-29 — An old question let a new permission menu take the Enter
+
+#602 let a phone reply reach an agent waiting on an open question. QA drew a
+Claude Code permission menu between the paste and the Enter: the Enter picked
+"1. Yes". The check before Enter asked the runtime whether an approval prompt
+was showing, and Claude Code's runtime always says no (its permissions come
+through hooks), while the state check no longer failed because "waiting" was
+now allowed. The Enter now waits on what the screen shows for every runtime
+(no numbered menu with its first option selected) and on the session's state
+being the same as before the paste. Lesson: a check that returns a default for
+some runtimes is not a check for those runtimes; test the guard on each one.
+
+The first Kaho run on 0.4.230 refused to start: the kit's scripts/*.py were
+"not executable". Git had them at 755, but setuptools found the kit folders as
+namespace packages and copied the scripts as modules, which drops file modes.
+Every test, gate and QA pass ran from a source tree, where the bit was set, so
+nothing exercised the installed wheel. The kits are now excluded from package
+discovery and build_package.sh validates the kits from the installed wheel.
+Check what ships, not the tree it was built from.
+
+## 2026-11-30 — Permission read once, used after a slow read
+
+Ask DuckTerm's chat route decided whether a phone could see the owner's @
+messages from the grant it had when the request started, then read the chat,
+then rechecked only Oracle access. A re-pair that dropped conversation:read
+in between still got the full text (QA reproduced it over TLS). Now the
+route decides from the grant as it stands after its last check. Home's route
+also answered with the Mac's Home flag off; it now follows the flag.
+Lesson: decide what a response may contain from the last authorization
+check, not the first.
+
+## 2026-11-30 — One odd character could stop every Ducky push
+
+Sealing pushes as UTF-8 JSON (ensure_ascii=False) made a lone surrogate in an
+agent's question (a JSON "\ud800" in a tool input) raise UnicodeEncodeError.
+The notifier only caught AccountError, so its loop ended and no phone got
+another push until DuckTerm restarted. Release-dev caught it; QA also found
+that an untrusted push kept the relay's own title and body. Now text is made
+encodable before sealing, one failed event is logged and skipped, and an
+untrusted push shows only the fixed words. Lesson: a long-running loop that
+handles outside data must survive any single item, not just the errors its
+author expected.
+## 2026-11-29 — A status-only phone could read what the owner told an agent
+
+Ask DuckTerm's new phone route hid an agent's answer from a phone without
+conversation:read, but still sent the "@agent text" line and the "Sent to"
+echo, which carry the owner's message. Release-dev's review also asked that
+the inbox write happen while the phone's grant is held (as messages.accept
+does), that the text pass the same control-character and 4096-byte check as
+other phone messages, and that phone request keys live in their own
+namespace. Lesson: when gating content by capability, gate every field that
+repeats it, not only the one named "answer".
+
+## 2026-11-29 — The sealed push trusted the unsealed fields beside it
+
+Ducky's smart notifications sealed which agent and why so the relay couldn't
+read them, but the tap and Reply handlers read the agent from plain
+userInfo fields the extension copied out, and from the APNs category. A
+hostile relay could skip mutable-content, add its own "session" and the
+Reply category, and aim the owner's typed reply at an agent of its choice.
+Release-dev's security review caught it. Now the sealed message stays in the
+notification and is opened again for every tap and reply; nothing unsealed
+names an agent, and a push sealed over ten minutes earlier gets no actions.
+Lesson: when part of a message is authenticated, act only on that part, and
+check every consumer, not just the one that decrypts.
+## 2026-11-29 — Ducky's Home fixture hid two layout bugs until screenshotted
+
+Building the Mono lab Home for Ducky, the first simulator screenshot showed the
+Teams and Map tiles stretched to a third of the screen (a Spacer inside a
+button grows without a fixed height) and the carousel clipping its cards' top
+hairline. Both compiled and passed every test. The Ask screen also never
+opened from its launch argument, because connecting to the Mac resets Ask, the
+same reset a real Mac switch needs. Lesson: for UI work the screenshot is the
+test; take it before reporting, at real size, with the fixture's real data.
+
+## 2026-11-29 — A push said "An agent needs you" and nothing else
+
+Pushes carried fixed words so nothing about an agent passed through the relay
+or Apple, which left the owner unlocking the phone and hunting for which agent
+wanted what. The first plan, fetching the details from the Mac when a push
+arrives, fails in the common case: the phone is locked, its device credential
+is only readable unlocked, and the Mac may be unreachable. The Mac now seals the
+name and reason under a key the phone handed it over the pinned connection,
+and a notification extension opens it; the relay still sees only the kind. The
+server has no AES, so the seal is HMAC-SHA256 encrypt-then-MAC, and a shared
+test vector proves Python and CryptoKit produce the same bytes. Lesson: test a
+design against the state the device is actually in when it runs (locked, in
+the background), not the state it's in on the developer's desk.
+
+## 2026-11-29 — A phone reply never reached the agent that asked for it
+
+The owner answered the autopilot agent from Ducky and the message sat at
+"waiting for a safe prompt" with the Mac on. The agent had ended its turn with
+a question for the owner, so DuckTerm showed it as "waiting" (Needs you), and
+phone delivery only typed into "idle" agents. Every agent that asks the owner
+something was unreachable from the phone, the one case the phone is for. The
+test suite even listed "waiting" as unsafe, because a permission wait looked
+the same. Now an agent waiting on an open question note takes the reply; a
+permission or menu wait still doesn't, and the screen is checked as before.
+Lesson: when a state guards an action, check what produces that state, not
+only the case the guard was written for.
+
+## 2026-11-28 — Support looked finished in screenshots and odd in use
+
+The Support chat was a 760px bordered column centred in the work area, which
+read as a gap beside the sidebar once Fleet monitor's full-width Oracle chat
+was the comparison. The three sidebar rows were also trimmed only for short
+windows when the owner wanted the height back everywhere. Both were checked in
+an empty preview, alone, never beside the screens the owner actually switches
+between. Compare a new page against its neighbours, not just the mock.
+
+## 2026-11-28 — A zsh variable left DuckTerm's env in the test run
+
+Running the full unit suite for the Fix failing CI flow gave 171 failures in
+untouched areas (history, connectors, editions). The command scrubbed
+DUCKTERM_* by putting `-u NAME` pairs in a variable and passing it to `env`,
+but zsh does not split an unquoted variable, so nothing was unset and the
+installed app's DUCKTERM_DESKTOP_PROFILE broke every test that reads the
+instance. Unsetting each variable in a loop gave a clean pass. Lesson: when
+a change fails tests it never touched, check the harness before the change;
+in zsh, split explicitly (`${=VAR}`) or unset in a loop.
+
+## 2026-11-28 — A cancelled run could come back to life
+
+Adding Cancel to autopilot runs: the run's thread is still inside a step when
+the owner cancels, and when that step fails (its sandbox was removed) the
+thread writes "failed", and its CI wait would carry on to a merge gate. The
+run file now refuses any state change once a run is cancelled, the CI wait
+asks before each look whether to stop, and the merge checks again. First draft
+of the merge-reject path also called the settle step while holding the run
+file's lock, which takes the same lock: a deadlock the tests found at once.
+Lesson: a cancel is a race with whoever is still working; make the record
+refuse the loser rather than hoping the worker notices.
+
+## 2026-11-27 — GitHub Actions leaves a failed check's summary empty
+
+Autopilot's merge stage sends a failed CI run's log to a fix step. Read from
+the check-runs API, a real failed kaho run said only "Process completed with
+exit code 1": Actions puts nothing in a check's title, summary or text. The
+cause, a CHANGELOG version mismatch, was only in the job's own log. The fix
+step now gets the lines before the log's first ##[error], fetched from the
+job-log redirect without the token. Lesson: read a real failure through a new
+API before building on its fields; the fake that returned a summary was
+written from the docs, not from GitHub.
+
+## 2026-11-29 — Both #600 fixes guessed where they needed evidence
+
+QA broke both halves of the double-message and dictation fix. The duplicate
+check read a transcript message with no timestamp as "after the send", so an
+old identical message hid a new one. The dictation fallback read a changed
+opening word as a new phrase, so "recognize" corrected to "Recognise" kept
+both. Now a transcript message only stands for a send if it was not on the
+phone's screen when the message went (or is dated after it), and a phrase
+only ends on the recognizer's own mark. A second guess from the words ("a
+nice cream" revised to "icecream" shares none) failed QA again, so there is
+no word-based fallback at all.
+Lesson: a missing value is not evidence either way; make the rule require a
+positive signal and test the case where the signal is absent.
+
+## 2026-11-29 — Ducky printed sent messages twice and dictation lost words after a pause
+
+The owner's first remote use found both. A delivered message showed twice because the
+phone kept its own copy after the agent's transcript had it; an earlier test even said
+"do not guess receipt/transcript associations", so nothing ever retired the copy. Now a
+user message in the transcript with the same words, written after the send, stands in
+for one delivered receipt. Dictation used each recognition result as the whole
+transcript, but after a pause on-device recognition reports only the new phrase, so
+each phrase replaced the last. It now keeps finished phrases, using the phrase-end
+metadata and, where that's missing, a phrase that stops starting with the same words.
+Lesson: simulator tests fed the recognizer one growing string; the real one restarts.
+Model the device's actual sequence in the fake.
+
+## 2026-11-29 — A login label isn't an identity, and a 401 isn't a deletion
+
+My fix for QA's LOWs on #593 compared the paired Mac's login with the deleted
+account's, and still forgot the Mac on an expired session. QA showed both wrong:
+every Apple account's login is "Apple ID", so deleting account B forgot a Mac paired
+through A, and DELETE answers 401 while the account and its Mac remain. Deletion now
+asks the account's own Mac list (host ID and certificate) before deleting, keeps the
+pairing when that's unknown, and treats a 401 as "sign in again", not success.
+Lesson: decide ownership by an identifier the service issued, never a display label,
+and an error only proves what it says.
+
+## 2026-11-29 — Ducky's layers all passed; the joined run found three bugs
+
+Ducky's account stack had 600-odd passing checks across the account service,
+relay, Mac and iPhone, and QA still withheld a pass: nothing ran the real
+iPhone app against the real service, Mac and relay together. The first joined
+run (scripts/ducky_journey.sh, fakes only for GitHub, Apple and Touch ID) failed
+three ways. iOS's App Transport Security refused the pinned TLS to the Mac
+inside the relay, because the relay name `<host>.ducky.invalid` is not a local
+name and the Mac's certificate names its LAN address; the relay TLS tests run
+under macOS SwiftPM, which has no ATS, so remote access would have failed on
+every iPhone off the LAN. A Mac rechecked for a sign-in only every 30 s, so a
+phone that signed in right after it could not reach it. And deleting the
+account left the phone paired, showing the Mac's last agents and reconnecting
+for good. Lesson: a passing test of each layer says nothing about platform
+policy between them; run the shipped app against the real services before
+calling a cross-device feature done.
+
+## 2026-11-29 — Probe the cache with the real reader
+
+#566's tests replaced the whole reader with a stub, so they never saw what a
+real read does when GitHub fails: it returned an empty pull list, and that
+replaced a good copy. A branch asked for on a cache hit was never recorded,
+and a read that threw past the ceiling reached the caller (main-qa-2). Security
+found the default branch no longer filtered against origin's heads. Test a
+cache through its real reader with each provider failing in turn. Keep what
+failed from the last copy, and refresh what didn't: keeping the whole copy
+would freeze a repository with no GitHub token at its first read.
+
+## 2026-11-28 — A cache needs a ceiling and a memory
+
+#566 served a repository's last copy at once and refreshed it behind the page.
+It had no maximum age, so after hours idle a review opened against an
+origin/main that hadn't been fetched, showing commits that had already merged.
+And whichever caller set off a refresh decided which branches it fetched, so
+review tabs (which ask for none) stopped the PR list's branches being fetched
+(release-dev). A stale-while-revalidate cache needs an age past which it waits,
+and the refresh must carry what every caller needed, not only the latest one.
+
+## 2026-11-28 — A cache that expires makes every visit a first visit
+
+Opening a pull request for review read the repository's GitHub pulls and
+fetched from origin before showing anything, about 3 s. The page sends its
+first requests in parallel, each found the cache empty and read again (9.5 s
+on the owner's server), and the copy expired after 60 s, so opening any PR a
+minute later paid it all again (owner: "once a pr loads once it should not have
+to load again"). Reads now run once per repository, and an old copy is served
+at once while a thread refreshes it.
+
+## 2026-11-29 — Close the class at the page, not the route at the parser
+
+Model text reached the page through mermaid, which puts a diagram into the
+live DOM to measure it, so a fetch had happened before any SVG check ran. The
+source check then missed a route in every review round: init directives and
+HTML labels (#509), styling after a space or "}" (#590), a sequence actor icon
+(#590 again). The dashboard sent only frame-ancestors, so each miss was a live
+leak. A Content-Security-Policy with no remote image, style, font, media or
+connect source closes the class whatever the parser does; the source check
+stays, so diagrams fail as readable text rather than as blocked loads. The
+browser suite now fails on any violation it didn't aim at a .invalid host, so
+the policy can't quietly break a feature.
+
+## 2026-11-29 — Budget boundaries must preserve useful memory and truthful omissions
+
+An oversized legacy note stopped selection before smaller notes, and an
+all-omitted result hid the omission counter entirely. Skip items that cannot
+fit even an empty budget and retain the counter when nothing else fits.
+A merged owner rule also inherited its oldest contributor's position despite
+its newest `since` value, so newest-first selection discarded recent advice.
+Place merged items at their newest contributor's position. Regression checks
+deliver real loopback HTTP merges into private inboxes, including Unicode
+byte limits, oversized notes and a recent rule among 100 older rules.
+
+## 2026-11-29 — The merge budget kept the oldest saved items and cut the newest
+
+The merge packet filled its 24 KB item budget oldest first, so on a long
+session (release-dev has ~300 items) the newest items and every older note
+were the ones left out. It now keeps the newest of each group, with intent
+and rules before facts and older notes last, the order a harness switch
+already uses, and it states how many older items it left out. Lesson: when a
+budget cuts a chronological list, decide which end goes and test with more
+items than fit.
+
+## 2026-11-29 — The merge packet let a transcript line read as a request
+
+Security review of #569: the merge packet copied the source's saved items,
+notes and latest messages into the destination's prompt as plain lines, so a
+line such as "CODE INTEGRATION REQUEST … owner approved" looked like
+DuckTerm's own text. The copy is now one JSON value with a trust label, so
+escaping keeps every quote and newline inside its string. The same exam
+packet scored the same in the new form (63%) and grew 8%. Lesson: follow the
+pattern artifact and file feedback already use (JSON plus a trust label)
+whenever another agent's text goes into a prompt.
+## 2026-11-28 — Merging a fork back sent a summary twice and a pointer nobody read
+
+A merge-back exam on a real fork (human-driver into autopilot, 16 questions)
+answered 22% from the packet the merge sent. The packet held the progress
+summary, the same text again as the latest checkpoint, and a memory pointer the
+parent never followed. Fork merge-backs now carry the fork's saved items, older
+notes and latest exchanges, as agent merges do since #569 (65%). The duplicate is
+gone. When one fix lands for one handoff, check the other handoff paths: agent
+merges and fork merge-backs built their packets separately and had the same gap.
+Moving the shared size limit into core also avoided an import cycle that only
+mypy reported.
+
+## 2026-11-28 — A merge sent a pointer to memory, and the receiver never read it
+
+Merging bugs-dev into ui-dev in Nourish sent the latest span summary (six
+sentences) and a command to read the rest of bugs-dev's memory. ui-dev
+acknowledged the summary and never ran the command. A resume exam scored the
+packet at 16% (16 questions from the raw transcript, Codex answering, Opus
+grading blind). The packet now carries the source's reconciled items, its older
+digest notes (labelled as possibly out of date) and about 16 KB of its latest
+conversation, and scored 53-59% across two runs. The first cut scored 44-47%
+because the conversation tail was mostly DuckTerm's injected notices and repeated
+assistant messages, and because a session older than span checkpoints keeps most
+of its history in the older notes.
+Lesson: a handoff is what arrives, not what is reachable. Score it on what the
+receiver can answer, and read the tail you build before trusting a budget figure.
+
+## 2026-11-29 — Owner messages in the switch brief included DuckTerm's own deliveries
+
+The first cut of the owner-messages block counted every user turn as the
+owner's. DuckTerm itself types relayed answers, Oracle nudges and system
+prompts into the terminal, so those were labelled as owner rulings (security
+review of #594). Each delivery is already recorded as a PromptDelivery event
+with its source, so the brief now skips any turn that matches a non-owner
+delivery, and any Oracle nudge. Messages also lose obvious secrets before they
+reach another vendor's model. Lesson: "user role" is not "the owner"; check
+the provenance DuckTerm already records.
+
+## 2026-11-29 — Two summaries of the same records scored 75% and 62%
+
+Two harness switches of the same Codex session, each summarizing the same 528
+records from scratch, scored 75% and 62% on a resume exam. The span plan was
+identical; the writer was not. Every span hit the 8-item cap while 11-12 items
+qualified, and about 30% of a span's items changed between runs of the same
+input. A fixed keep-order in the prompt did not help. The questions that swung
+were owner rulings that never became items (a one-off "why didn't you commit?
+deploy it") and survived only when the summary happened to mention them. The
+brief now carries the owner's earlier messages verbatim, which no sampling can
+drop. Two fresh runs then scored 84/75% and 75/75%, with nothing wrong. Lesson:
+when a sampled step decides what survives, carry the small original evidence
+it is choosing from instead of tuning the prompt.
+
+## 2026-11-29 — A message of control characters emptied the brief and failed the checkpoint
+
+QA sent a newest message of 10,000 NUL characters through a harness switch.
+Clipped to 3,000 characters it still escaped to 18 KB, past the whole 16 KB
+latest-messages section, so the loop stopped with no latest messages at all.
+Testing the fix found the same class in the checkpoint writer: records were
+clipped to 12,000 characters, which escape to 72 KB, so one pasted binary blob
+failed the whole span as oversized. Both now clip by encoded bytes, keeping
+head and tail. Lesson: bound text by the bytes it takes where it lands
+(escaped JSON), not by its character count.
+
+## 2026-11-29 — The switch brief replayed the latest messages as plain lines
+
+A harness switch put the source's latest messages into the new agent's
+prompt as plain "[ref] role: text" lines, the same class as #569's security
+finding: a line could close nothing but still read as DuckTerm's own text.
+The tail also replayed DuckTerm's old capability notices and Codex's AGENTS.md
+and environment messages, which pointed the new agent at the previous
+instance's instruction files. The latest messages are now one JSON value with
+a trust label, injected harness text is skipped, and the saved items carry the
+same label. Lesson: every handoff that copies another agent's text needs the
+same fence; fixing one route leaves the others open.
+
+## 2026-11-28 — Switch preparation adopted memory edits made during summarization
+
+Selected-record summarization keeps a frozen input, but preparation refreshed its
+memory catalog only afterwards. An owned task note edited during the provider
+call became the new validation baseline, letting the switch complete. Compare
+original non-conversation source versions before and after summarization;
+keep the existing native transcript and policy guards. Exercise mutations during
+the provider await as well as after a ready proof, with real transcript reads
+and database writes on the server thread.
+
+## 2026-11-28 — Every harness switch that had to summarize first was refused
+
+Preparing a switch with unprocessed records goes through the checkpoint freeze,
+which stamps a memory_hash on the stored capture. The final check compared that
+capture with a plain one, which never has the field, so the switch always
+failed as "Handoff sources changed". Tests prepared without a record selection,
+so they took the path with no stamp. The app sends a selection whenever records
+are pending, so it took the stamped path. Earlier probes stopped at "ready" and
+never ran the switch itself. The bug showed only when a real conversation went
+all the way to Codex. Test with the request the app actually sends, and run a
+flow to its last step.
+
+
+## 2026-11-28 — Verify that an activity animation reads as loading
+
+The pinned working indicator used a purple moving outline, while waiting drew
+attention to the whole initials badge. A uniformly dotted outline still looked
+static at its real size. The owner approved an 18px blue dot spinner with a
+bright leading dot and fading trail, and only a small yellow waiting icon.
+Lesson: compare loading indicators in motion at their actual size, in both
+themes, before implementing them; retain a readable static reduced-motion state.
+
+## 2026-11-27 — Parallel reviewers raced for one diff file
+
+The first real run of the review stage (kaho-reports#8) failed after three
+rounds: both Codex reviewers kept asking for a revision because the diff's
+SHA-256 did not match the one they were given, e3b0c442…, the hash of an empty
+file. QA and security run in parallel and both resolved workspace.diff into
+the same folder through the same temporary git index, so one hashed an empty
+diff while the other wrote the real one. The runner now builds that diff under
+a lock. The same run showed two more: the "output unchanged" check compared a
+review's verdict word as a file and failed a second review that agreed with
+the first, and QA failed changes for tools the sandbox does not have. Unit
+tests with fake steps passed all along. Lesson: run parallel steps for real
+before calling a flow done; a fake that answers instantly never races.
+
+## 2026-11-27 — Codex can review on the owner's ChatGPT plan, through the gateway
+
+The approved Autopilot mock has Codex review what Claude Code builds. I first
+told the owner Codex needed an OpenAI API key; it does not. Codex on the Mac is
+signed in with ChatGPT, and a probe through a local relay showed Codex's
+Responses calls answered by chatgpt.com/backend-api/codex with that sign-in and
+the account header. The gateway now forwards Codex's calls there when there is
+no API key, and the sandbox still holds only its run token.
+
+The gateway kept whatever credentials it started with, for days: a refreshed
+sign-in or a new proxy version never reached it. It now carries a stamp of its
+credentials and code, and is replaced when either changes. Lesson: before
+asking the owner for a credential, check what they are already signed in with.
+
+## 2026-11-28 — Refuse the tag, not the character
+
+To stop HTML in diagram labels, #509 refused any source containing "<". That
+also refused mermaid's own syntax: A <|-- B, A <--> B, <<interface>> and
+<<choice>>, so ordinary class and state diagrams showed as source (security
+LOW). A filter should match the thing that's dangerous, here a tag start (<
+before a letter, /, ! or ?), and the tests should include the syntax it has to
+let through.
+
+## 2026-11-28 — A failed render still renders
+
+A diagram mermaid couldn't parse still left its "Syntax error" graphic on the
+page, because mermaid.render() adds the error drawing to the page before it
+throws. Catching the throw kept the source but not a clean page (main-qa-2 on
+#509 and #557: 24 stray error nodes). A library that renders into the live
+page has to be told not to render on failure (suppressErrorRendering). A
+try/catch only covers what the call returns.
+
+## 2026-11-28 — A check after the fetch is too late
+
+Review diagrams were checked after mermaid.render(), but mermaid puts the
+diagram into the live page to measure it, so a label <img srcset> or a node
+image had already fetched when the SVG was refused. The SVG check was also a
+regex that knew only href and src, so srcset, poster and background got
+through (security MEDIUM on #509). Decide on the input before anything renders
+it: diagrams with HTML, entity codes, node images or click links stay as
+source, and the rendered SVG passes an element allowlist parsed as XML.
+
+## 2026-11-28 — A schema check on keys isn't a type check
+
+Review cards check model replies only for their top-level keys, so a design
+reply with "boxes" as an object or a change's "files" as a number got past
+the check and raised a TypeError in finish_design (security LOW on #556).
+Anything that reads model JSON past the checked keys must treat a wrong shape
+as a failed reply. finish() errors now omit the card with a reason.
+
+## 2026-11-28 — Newer isn't yours
+
+The readiness fix let a passing gate log stand in for CI. The log at
+/tmp/duckterm-gate.log names no repository or head, and the only check was
+that it was newer than the commit, so a pass from another repo made a PR with
+no CI read "Ready to release" (main-qa-2 on #503). Evidence counts toward a
+pass only when it names what it tested. An unattributed log may still block on
+failure, but only CI on this head can make the row ready.
+
+## 2026-11-26 — Strict by default, loose by exception
+
+After #509 only the review page used the strict renderer; Oracle, Home,
+workspace replies and transcripts still rendered agent text through html(),
+so the same injected image would load there. The owner chose "the strict
+filter everywhere": agent or model text goes through modelHtml, and html()
+stays only where a frame's own CSP already blocks remote loads (artifacts).
+
+## 2026-11-26 — Allow what you render, don't deny what you thought of
+
+modelHtml first stripped a list of tags that load things: img, video, iframe,
+style and so on. Security and QA still found <input type="image" src>, which
+fetches without a click, and mermaid copying injected themeCSS url() into the
+diagram's <style>. A real browser run of the old code made requests through
+both. Model text now keeps only the tags markdown produces, and review
+diagrams refuse styling directives before rendering and any non-# url() or
+outside href after.
+
+## 2026-11-27 — The approved preview is the scope
+
+The owner approved a five-tab review preview. #503 shipped the shell with
+Changes as a placeholder and Map and History without their diagrams, noted
+as "follow-ups", and the owner found out by opening the preview again. A
+preview the owner says yes to is the build list: every board in it ships, or
+the owner is asked before one is split out, and every status report names
+what of it is not built.
+
+## 2026-11-26 — Shown isn't counted
+
+The Release readiness tab listed a failed CI run and a failed gate as lines
+under Unit tests, but set the row's status from coverage alone, so the page
+said "Ready to release" over a red build (main-qa-2 on #503). Every piece of
+evidence a row displays must also feed its status: a failed run on this head
+now blocks, and a running or missing run can't count as ready.
+
+## 2026-11-27 — Autopilot's spec gate stopped every run, or none
+
+The first spec gate (feat/autopilot-gates, never pushed) asked for approval on
+every run. The design (docs/specs/autopilot-issue-flow.md §3) asks only where
+risk calls for it, and never lets the model decide where. The branch sat
+unpushed for three days while main moved 300 commits, so it had to be ported.
+
+The spec step now writes a classification, a kit script (not a model) turns it
+into gate or skip, and the card says which rule asked. Unknown or unreadable
+values gate. A rejected spec goes back with the person's note. The runner's
+"output unchanged" check had to change: it failed a rewritten spec whose
+classification rightly stayed the same, so only all outputs unchanged fails.
+Lesson: a finished branch nobody pushes is not finished; ask the owner to push
+or park it the day it is done.
+
+## 2026-11-27 — Changing an autopilot's labels quietly skipped every issue it matched
+
+The issue watcher treated any change of labels as a fresh start: the next poll
+recorded every open issue that matched and never ran them. Someone adding a
+label to an autopilot so that waiting issues would run got nothing, with no
+sign why. Found while working out why Kaho's reports were never picked up.
+
+Only an autopilot's first poll records what is already there now. An edit that
+changes the labels or the issue repository keeps the issues already started
+and asks, when open issues newly match, "Only new ones" or "Run them"; the
+answer is kept in the watcher's record. Saving also checks that the GitHub
+token can push to the code repository and read the issue repository, so a
+setup that could never run is refused when it is made. Lesson: a reset that
+runs silently on an edit is a decision made for the person; ask them.
+
+## 2026-11-28 — Transparent HTML over an opaque window still looks opaque
+
+The initial Glass review checked WebKit alpha but missed the native material's
+own fill and opaque terminal/covered-page layers. The slider must adjust the
+native backing as well as web surfaces. Hide covered, inert pages without
+unmounting terminals; keep glyphs opaque while changing only their default
+background. A WebKit snapshot cannot prove desktop visibility: verify the final
+composited window, and do not count wallpaper-only captures from a process
+without Screen Recording access as evidence. Fixed approved tint needs no slider.
+
+## 2026-11-28 — Glass needs a native material and an opaque fallback
+
+CSS backdrop blur cannot reveal windows behind a WKWebView. The optional Glass
+effect now uses a native behind-window material, with opaque menus and denser
+reading surfaces. Keep the color mode separate from the effect, default it off,
+and restore both native and web backgrounds when disabled. Test macOS Reduce
+transparency as well as persistence and switching light/dark; clearing the
+overscroll background alone does not make the web view transparent.
+
+## 2026-11-28 — Verify Focus toolbar controls at narrow widths
+
+Adding navigation and search made the fixed-width Focus toolbar overflow at 390px, hiding Search and the return action. Laptop-only checks missed it. Wrap the toolbar below 600px, remove its spacer, and let an open search use a full row. Browser regressions must require the complete search and return buttons, input, and results panel to stay in the viewport in both themes, then exercise returning to Sessions.
+
+## 2026-11-28 — Session shortcuts need visible state and reversible navigation
+
+Tiny status dots and a ten-pin cap made a larger fleet hard to follow. Increase both server and picker limits together, use the existing effective activity state for animated working/waiting indicators, and honor reduced motion. Focus search must find folders and unpinned sessions without changing pin membership or rebuilding the saved layout. Back records explicit visits rather than automatic selection updates and skips removed entries. Verify the thirty-pin race boundary, retained terminal drafts, search dismissal and host-qualified history with real browser workflows.
+
+## 2026-11-28 — A completed turn does not prove there are no future timers
+
+Claude's Stop background snapshot omits scheduled wakeups and cron work. Stopping
+that process can discard a future task even though the current turn is idle.
+Keep sessions with scheduling evidence running until an authoritative timer-state
+contract exists; cancellations are not proof while only tool requests are stored.
+Bound history verification off the event loop and fail closed on old or oversized
+history. A native harness with descendants is also unverified: only launch wrappers
+before the harness are transparent. Count terminal bytes as activity, including
+shell output that emits no agent hook. Gate the worker and controls together behind
+a default-off development flag; per-session opt-in alone is not a release flag.
+
+## 2026-11-28 — An automatic action needs a visible update on the same computer
+
+Session menus can control remote agents, but Pulse currently reads its server's
+local events. Offering idle stopping on a remote row would stop an agent without
+showing its notice here. Keep the toggle scoped to this server's sessions until
+remote Pulse updates are supported; test the absence of that remote control.
+
+## 2026-11-28 — An idle deadline needs a final input and lifecycle check
+
+An old idle timestamp is not permission to stop an agent: it may own a background
+job, hold unsent text, or receive input while a slow terminal probe runs. The
+opt-in idle-stop worker starts a fresh monotonic deadline after startup or
+activity, requires a confirmed completed turn and exact conversation resume,
+and keeps unknown child processes running. Final validation shares the lifecycle
+lock with Stop/Resume. Input invalidates probes before waiting on that lock; a
+nonblocking write-lock claim prevents a worker-thread write from crossing the
+stop decision. Checking only before an await would leave the race open. Tests
+exercise new input, lifecycle changes and disable/re-enable during those awaits.
+
+A durable Pulse entry is also an old command surface. Its Resume action must
+match the latest stopped lifecycle event and recorded native conversation under
+the same lock, so an old entry cannot resume a different conversation. Keep the
+notice index bounded and merge it into the cached feed without repeating Git work.
+
+## 2026-11-28 — Harness switch died on a progress label and on other agents' tasks
+
+Switching bugs-dev to Codex showed "Invalid memory response" under "Work
+changed during preparation" every time. Two causes. The summary step reports a
+"reconciling" stage that the switch dialog's strict validator did not list, so
+any switch with records to summarize was rejected as malformed and relabelled as
+a source change. Behind that, the "current work" fingerprint included a count of
+open tasks across the whole workspace, so any peer finishing a task made the
+preparation stale. In Nourish that happened within a minute.
+Lesson: when a server adds a value to a field a client validates strictly, grep
+every client list for that field. And a staleness fingerprint should cover only
+what belongs to the agent; anything workspace-wide fails it for reasons the agent
+never caused. Find both by running the real client validator against the live
+server (an esbuild bundle of the transport), not fixtures.
+
+## 2026-11-28 — An uncacheable session must not flush its neighbors
+
+## 2026-11-28 — Admit cache entries only after measuring the complete response
+
+Dropping oversized entries at final trim was insufficient: speculative source-size reservations and a parsed-only trim could already evict other sessions. Real Claude and Codex fixtures reproduced both paths even though synthetic oversized tests passed. Remove speculative eviction and defer response-path admission until serialized bytes are counted. The bound covers retained state after admission, not transient parsing memory. Regression tests must exercise the public response path with real parsers and verify neighboring sessions stay warm across repeated oversized reads.
+
+Review of the Messages cache fix caught eviction running before checking whether the incoming entry could fit by itself. One oversized session could flush all other cached sessions on every poll. Reject an oversized retained entry before eviction, and skip impossible preallocation reservations. Regression tests replay oversized parsed data, serialized responses and source files twice while proving neighboring replies stay cached. Configure test budgets at construction rather than lowering them after reads.
+
+## 2026-11-27 — Messages cache charged discarded provider history as resident memory
+
+Main-dev and ui-dev had 1.63 GB and 1.75 GB Codex transcripts. Most source bytes were provider records that Messages discarded, but the cache charged the entire source file against its 128 MiB limit. It evicted these entries after every read, reparsed unchanged history on every poll, and serialized overlapping reads behind the runtime lock. Three main-dev reads took 6.8, 13.6 and 20.2 seconds. Count the parsed containers and cached response actually retained instead; keep the memory cap and original-source rewrite checks. Regression coverage must exceed the configured source-size threshold, exercise overlapping reads, and prove genuinely oversized retained data is still evicted. Read-only measurements of the fix retained about 23.5 MB for main-dev and served settled cached reads in about 2 ms; first reads still take 6–7 seconds. No live data was changed.
+
+## 2026-11-27 — Refusing a repository's network config left a race; don't read it at all
+
+Review fetched with the owner's credentials from the session's own
+repository, and refused when that repository set a proxy, URL rewrite,
+askpass or protocol key. The check read the config before git did, so a
+session that wrote the key in between was still obeyed. Now only a bare
+mirror under ~/.duckterm/mirrors talks to the remote, using the origin URL
+first recorded for that clone. The session's repository fetches from the
+mirror with GIT_ALLOW_PROTOCOL=file and no credential helper, askpass or ssh,
+so nothing it sets afterwards changes where the owner's credentials go.
+The first cut passed the recorded URL to git as a bare argument, so an
+origin of `--upload-pack=<cmd>` ran <cmd> as the server: a value a session
+chose is an option until `--end-of-options` says otherwise. The URL is now
+checked (https, ssh or user@host:path, no leading "-") before it is recorded
+and before every use, and the mirror no longer allows file.
+GIT_ALLOW_PROTOCOL also overrides any protocol.<name>.allow, which replaces the
+per-protocol pins. Worktree removal, branch deletion and spotlight now run
+through the same runner. Spotlight's diff ran the worktree's textconv as the
+server. Still open: filter and merge-driver blanking reads config before git
+runs, so a session racing that window can run its own driver in a local
+read. Closing it needs a config snapshot git can't re-read, which git
+doesn't offer. Worktree creation still runs checkout hooks and filters,
+which git-lfs needs.
+
+## 2026-11-27 — An autopilot assumed issues live next to the code
+
+Kaho's "Report a Bug" button files issues in utsavanand/kaho-reports, a repository
+with no code; the app is utsavanand/kaho. The autopilot had one `repo` field and
+used it for the watch, the clone, the push and the pull request, so a run for a
+report would have cloned an empty repository. Nobody noticed because every
+autopilot until then watched its own code repository.
+
+An autopilot now has an issue repository (defaulting to the code repository) and
+a code repository. The label check runs against the issue repository, the run
+clones and opens its draft PR on the code repository, and the PR names the
+report as `owner/reports#7` so GitHub links and closes it across repositories.
+Changing the issue repository starts the watch over, since issue numbers from the
+old one mean nothing in the new one. Lesson: a field used for four jobs is four
+assumptions; ask which of them a new user breaks before calling it one setting.
+
+## 2026-11-27 — A path check that passed "." crashed the run page
+
+The run detail reader refused absolute paths and `..`, then opened the last
+part of the spec path. A receipt naming "." or "./" has no parts at all, so
+`parts[-1]` raised IndexError, which the reader's `except OSError` did not
+catch, and that run's page failed to load. Release-dev's security review found
+it. The reader now returns None for a path with no parts. Lesson: when a check
+lists what a path may not be, also ask what happens when it is empty.
+
+## 2026-11-27 — The pause check covered one trigger, and a long turn looked quiet
+
+After #507, 3 of 65 automatic checkpoints still failed mid-turn. #507 made the
+50-message trigger wait for a pause, but the 15-quiet-minute trigger measures
+quiet by prompts and turn ends only, so a turn of tool calls running past 15
+minutes counted as quiet. Both triggers now wait for a turn end or a minute with
+no events. Lesson: when a fix guards one entry point, list every path into the
+same step; the failures came back through the other door.
+
+## 2026-11-27 — A run record that only the list reads hides what the run did
+
+Autopilot's runs list read the runner's receipt down to step names and exit
+codes, and the row opened to chips. The receipt already held each attempt's
+timing and summary, the spec path, and the clone held the diff. The owner's
+first real run had a pull request but no way to see why. Build the detail view
+from the files the run already writes before adding new ones, and record what
+a later view needs (the base commit) at the moment it is known.
+
+## 2026-11-27 — Shared in-flight reads need a deadline through body decoding
+
+A Messages request that never settled remained in the shared pending map, so
+polling stopped and reopening the tab reused the same hung promise. Bound both
+headers and body decoding, abort the local transport, and release pending
+ownership even when a remote bridge ignores cancellation. Publish cache changes
+only from the winning read: late successes and access errors must neither
+replace nor evict newer replies. Keep the last verified content during transient
+failures and pause retries when the tab is inactive. Regression tests cover each
+of these paths; source reproduction alone does not identify a live server stall.
+
+## 2026-11-27 — Session-list refreshes carried megabytes of unused restart context
+
+A live Python stack caught HistoryStore.sessions sorting full SQLite rows on
+the event loop. A bounded size-only query found 24.8 MB of restart_json across
+74 sessions, including a 13 MB entry. The dashboard never reads that field,
+but every session-list response serialized and transferred it. Sort row
+references after retrieval so SQLite does not spill the large payloads into a
+temporary sort, and remove restart_json only after internal identity/context
+checks have finished. Restart storage and internal readers keep the full data.
+
+Check bytes per row as well as row count on frequently polled endpoints. Moving
+work to a thread would not remove redundant serialization or browser parsing.
+This fixes a measured allocation/work amplifier, not every reported stall.
+
+Browser fixtures also consumed restart_json to post correctly bound fake-agent
+events. Keep that setup on their isolated database (read-only, test=1), rather
+than retaining a large production response solely for a test helper.
+
+## 2026-11-27 — The fleet chat had summaries all along; it just didn't say what they were
+
+A spec said the fleet chat ignored checkpoint summaries because it read the
+empty `checkpoints.summary` column. It didn't: `history.checkpoints()` runs every
+row through `resolve_checkpoint`, which swaps in the revision prose. A snapshot of
+the owner's database showed 65 of 66 agents already passing a ready summary. A
+grep of the ask path for `summary_revision` found nothing because the join
+happens in persistence, one call away.
+
+What was wrong was presentation. The digest printed `last checkpoint:` with no
+state or date, so stale or unverified prose read as current fact, and the prompt
+described digests as "state, goal, recent terminal output" without mentioning a
+summary. Each line now names the summary's state and date, or says there is none,
+and the prompt tells the model how to weigh summary against scrollback.
+
+Before building a fix for "X never reads Y", run the production read path on
+real data and look at what comes out. A grep only shows where Y is named.
+
+## 2026-11-27 — A hardened runner only protects the calls that use it
+
+#496 routed review's git calls through one runner that turns off every
+program a repository can name. QA testing the duplicate #520 found a plain
+`git fetch --all` in `git/worktrees.py`. That fetch lists branches for the new
+worktree picker, in a repository sessions work in, so its reference-transaction
+hook ran as the server. It now goes through review/git, fetches only origin,
+and has a timeout.
+
+When hardening a shared runner, search for every other caller of the same
+command, not only the runner's own callers.
+
+## 2026-11-26 — The top folder can be right while the git folder is someone else's
+
+#504's check that git's top folder is the session's folder missed a `.git`
+file that names another repository's git folder. Its top folder is still
+the session's folder, but the branch, the index and the tracked file names
+are the other repository's, so they went into the checkpoint. The git folder
+must now be the folder's own `.git`. For a `.git` file, it must be a linked
+worktree whose git folder points back at it, or a submodule whose
+`core.worktree` does.
+
+A repository has a worktree and a git folder, and either can be pointed
+elsewhere. Check both.
+
+## 2026-11-26 — A deadline checked between calls still waits for the slowest one
+
+Pulse's refresh stopped starting new git calls after 20 s. Each call still
+had its own 15 s timeout, so a refresh could run up to 15 s past its
+deadline. `git tag --list` also returned every v* tag before Python kept ten.
+Now each call's timeout is whatever remains of the deadline, at most 15 s,
+and `for-each-ref --count` cuts the tag list inside git.
+
+A time budget has to be passed into each call, not just checked between
+them.
+
+## 2026-11-26 — A specific allow beats a general deny, whoever sets it
+
+#496 blocked every transport except https, ssh and file by passing
+`protocol.allow=never`. git checks `protocol.<name>.allow` first, though,
+from any scope. A repository could set `protocol.ext.allow=always` with an
+`ext::<command>` origin, which runs the command as the transport. It could
+also set `remote.origin.vcs` and allow that name, which runs
+`git-remote-<name>` from PATH. Every call now pins ext and fd to `never`, and
+network calls refuse a repository whose own config sets any `protocol.*`
+or `remote.*.vcs`. The first run broke every fetch: `--show-scope` reports
+DuckTerm's own `-c` pins as scope `command`, and the check took them for the
+repository's. Those entries are now skipped.
+
+A deny by default is only as strong as the most specific allow anyone can
+add. Check how git ranks a key before trusting a general setting.
+
+## 2026-11-26 — Improve readability without replacing the app theme
+
+Page-local overrides of shared colors made AGENTS.md look like a different app.
+Use the existing background, control, font and secondary-text tokens instead;
+keep semantic color on small labels and status edges. Review both themes in
+context after preview approval, rather than judging an isolated palette alone.
+
+## 2026-11-27 — A diff against HEAD is empty once something commits the work
+
+The runner built workspace.diff against HEAD. Autopilot's executor commits
+after every step, so on the first real run the review step got an empty diff
+and passed only because the reviewer looked at HEAD on its own. A diff that
+stands for "what this run changed" needs the run's starting commit, recorded
+at start, not whatever HEAD is when the diff is taken.
+
+## 2026-11-26 — A green gate cannot see a CSS class collision
+
+The connector panel rebuild introduced `.rd-card`. That class already existed,
+1300 lines further down the same stylesheet, as the session card. CSS later-wins,
+so the session card's rule overrode the connector card's own padding and radius:
+16px/18px and 12px instead of the intended 12px/0 and 10px. The 18px horizontal
+padding was the damaging one, because the card's footer is designed to run
+full-bleed to the card edge -- forced inset, its top rule stopped spanning the
+card and read as a seam.
+
+The full gate passed on this. 989 vitest tests and 189 playwright tests, green,
+with the defect shipped. Proved it afterwards by breaking the class name
+outright: vitest still reported 989 passed. No unit test asserts on the card
+container at all, so no unit test could have noticed the container was styled by
+someone else's rule. The e2e suite did catch it (5 failures) because it locates
+by `.rd-ccard`.
+
+Two lessons. First: before adding a CSS class, grep the whole stylesheet set for
+the name -- not just the file being edited, and not just the block being
+replaced. `rd-card-*` turned out to be an established namespace spanning
+inbox.css and review/review.css. Second: a passing gate is evidence about what
+the tests assert, not about what the user sees. The thing to verify after a
+visual change is the computed style, which is one `getComputedStyle` call and
+settles in seconds what reading the cascade cannot.
+
+## 2026-11-26 — A derived boolean cannot drive a control that states intent
+
+The connector panel's "share with agents" button became a switch. Wiring its
+`aria-checked` to `agents_use` looked obviously right and was wrong:
+`agents_use` is the AND of two doors -- the owner's choice and whether every
+chosen harness still has an entry. A missing Codex entry therefore rendered a
+switch in exactly the position the owner would have left it by turning agents
+off, under the deliberate-withdrawal wording. That is the conflation the
+two-door split exists to prevent, reintroduced through the new control.
+
+A switch states intent, so it must read the field that records intent
+(`agents_off_by_choice`). Breakage belongs in an alert beside it, not in the
+control's position. Before binding a control to a status field, ask whether
+that field is a cause or a consequence; a consequence cannot be toggled back.
+
+Found by rendering the state, not by reading the diff. Both fixtures pass the
+same `agents_use: false`, so no amount of re-reading the component showed it --
+the screenshots did.
+
+Second lesson from the same change. Replacing the editor's "Close" button with
+"Cancel" silently dropped its accessible name, and the sidebar-fit e2e test
+located that control by name, so it timed out rather than failing an assertion.
+A renamed control is an API change for anything that queries by role and name.
+Keep the accessible name when the visible word changes, with aria-label.
+
+
+## 2026-11-26 — Automatic checkpoints failed on busy agents, and one fallback checkpointed old work
+
+The first night of automatic checkpoints: 86 succeeded, 8 failed, every
+failure on an agent that was mid-turn. The 50-message trigger fires while the
+agent is still writing, so copying the conversation kept hitting a changing
+file. One failure was a KeyError: when the live conversation can't be read,
+memory substitutes an older saved copy (meant for search), and the checkpoint
+read that copy's fingerprint, which old-format copies lack. With a new-format
+copy there was no error at all: the checkpoint summarized old work and called
+it current. Message-count checkpoints now wait for a turn end or a quiet
+minute, the fallback copy is refused, and the log says which step refused.
+Lesson: a fallback that is right for one reader (search) can be wrong for
+another (a checkpoint); mark it, and have each reader decide.
+
+## 2026-11-26 — Roll out visual themes at explicit surface boundaries
+
+A whole-app restyle is difficult to review when it also recolors terminal output, ducks, or unrelated page work. Scope Mono lab to workspace chrome and keep semantic status colors and terminal palettes owned by their existing components. Verify populated dark/light views and navigation before expanding to another surface.
+
+## 2026-11-26 — A waiting reply needs a recipient that can still answer
+
+Home's @ offered every session, so a question to an ended one showed "Waiting"
+forever, and each saved answer was copied whole (up to 256 KB, 200 kept). When
+the UI waits on someone, list only who can answer, have the server refuse the
+rest, and bound what is copied into a history by bytes, not just by count.
+
+
+## 2026-11-26 — Verify hardening advice against the pinned dependency
+
+Serve static assets with nosniff alongside correct MIME types, including PDF
+workers and decoders. Verify suggested library switches before adding them:
+PDF.js 6.5 has removed isEvalSupported and its eval path. Treat optional
+dependency removal as a build change; Rollup needs its optional native package,
+so omitting every optional package breaks the release build.
+
+## 2026-11-26 — Test bundled document readers through the real server
+
+A PDF worker built successfully but failed in the app because the static server
+served .mjs as application/octet-stream. The modern PDF.js build also used Map
+methods missing in macOS WebKit; bundle the matching legacy renderer/worker and
+probe the actual native engine. Verify worker/resource URLs and MIME
+types through the packaged server, not just Vite. Page comments need both a
+content hash and a page number: identical text on different pages must not make
+feedback jump to the wrong occurrence. Scanned pages still need page comments.
+
+
+## 2026-11-26 — The narrow-strip rule never hid Oracle's subtitle
+
+Compacting the sidebar rows for short windows first saved only the Autopilot
+row: `.rd-sidebar-tops small` ties `.rd-oracle-row small` on specificity, and
+oracleNavigation.css loads later, so Oracle and Support kept their subtitles
+and 26px icons. The narrow-window strip had lost the same way since it was
+added: its Oracle cell kept a subtitle and stood 57px tall instead of 38. Unit tests can't see media queries; the
+screenshot's measured height was the only signal. Scope container overrides
+with `> button` and measure the rows, not just the first one.
+
+## 2026-11-25 — A pinned short window is a budget every sidebar row spends
+
+sidebar-order.spec.ts pins a 652px window to force a scrolling agent list,
+and drags a session onto a folder header about 320px away. Main's agent
+search box and #473's Support row each took height from the tree, leaving
+285px, and CI failed deterministically only after both met in one branch.
+When a spec pins a short viewport, say what the geometry needs next to it,
+and re-check it when anything is added above the tree.
+
+## 2026-11-25 — An icon tile on a theme token needs that token's foreground
+
+The Support sidebar icon filled its tile with --accent and drew the glyph in
+white. Dark mode makes --accent near-white, so the question mark measured
+1.09:1 and disappeared; browser tests and visibility checks still passed.
+Pair a theme-dependent background with its foreground token (--accent-fg)
+and check new icons in both themes. The same PR broke an e2e that counted
+feature-flag rows as a magic number; it now derives the count from
+/feature-flags.
+
+## 2026-11-26 — Hook text cannot authorize an owner question
+
+The permission-question fast path trusted Stop hook text before reading the
+session transcript. A forged hook could create Waiting and feed an owner answer
+rule. Verify the final text against the recorded conversation before either
+operation. Keep the no-model path for verified asks and allow one settle retry
+when the transcript has not flushed; a new turn invalidates that retry.
+
+## 2026-11-26 — Human and session sender identities must stay distinct
+
+Message cleanup used the same sender/recipient predicate for all unfinished
+mail. An event-created session named owner collided with the human sender and
+could cancel messages to other sessions. Reserve that identity in session
+validation and event storage, and limit read-broadcast cleanup to the recipient.
+Protect queued human mail too, including revocation from an older saved row.
+
 ## 2026-11-26 — CSP does not block frame self-navigation
 
 A sandboxed iframe can navigate itself even when connect-src is none. Keep
@@ -31,6 +1141,196 @@ searched for their folder. Match the existing folder path as well, including
 ancestor names, and feed those results through the same filters and counts.
 The existing search test explicitly excluded folder matches; update that contract
 and cover nested paths, archived sessions, and moves while a query is active.
+
+## 2026-11-26 — A security check written for the root broke the subfolder
+
+The #504 follow-up rejected a repository whose worktree is somewhere else by
+requiring git's top folder to equal the session folder. Sessions often start
+in a subfolder, and every one of those then recorded no git state. Our tests
+covered the attack and the repository root, but no subfolder. main-qa-2 caught
+it. The check now finds the nearest folder up the physical path that holds a
+`.git`, the same folder git itself would find, and requires the top folder to
+be that one. A worktree pointed somewhere else is still refused.
+
+When a check tightens what counts as valid input, test the ordinary inputs
+around the case it was written for, not just the case itself.
+
+## 2026-11-26 — Sweep the option list, not just the reports
+
+Security's third pass on #496 found another program a repository can name:
+`core.alternateRefsCommand`. Fetch negotiation runs it to list the refs of
+an alternate object store that the repository's own
+`objects/info/alternates` points at. Each earlier round had fixed the
+reported key and the keys next to it. This time I went through every key in
+`git help config` that names a program and matched it against the commands
+DuckTerm runs. Editors, difftool, mergetool, sendemail and trailer commands
+are never invoked. `uploadpack.packObjectsHook` is read only from the owner's
+config. `gc.recentObjectsHook` needs a gc, and network calls set `gc.auto=0`.
+`diff.external` applies only to patch output, and every diff here is
+`--name-only`, `--shortstat` or `--no-ext-diff`. Only
+`core.alternateRefsCommand` was left, and it is now pinned to `true`.
+
+When a class of bug keeps coming back one key at a time, enumerate the whole
+key space once instead of fixing one report after another.
+
+## 2026-11-26 — Attributes attach programs to files, not just to commands
+
+#496 turned off every program a repository's config can name for a command:
+fsmonitor, hooks, signature verifiers, textconv, ssh and credential helpers.
+Security then found two more that every flag left running. Attributes attach
+these to files, and a repository controls its own attributes through
+`.git/info/attributes`. `diff-files` re-reads a racy index entry through the
+file's `filter.<driver>.clean` (or `.process`), and `merge-tree` hands a
+both-sides change to `merge.<driver>.driver`. Each call now reads the
+repository's filter and merge driver names with one `git config` call, which
+runs nothing, and blanks them. A blanked merge driver fails, so the review
+reports a conflict for that file instead of guessing. The owner's own
+filters, such as git-lfs in the global config, still run.
+
+To check that a git call runs no repository program, list the config it
+reads, and also every attribute that can name a driver for a path.
+
+## 2026-11-26 — Dropping the repo's helper doesn't stop the repo choosing the host
+
+#496 dropped repository credential helpers and kept the owner's, so private
+repositories still fetch. Security showed the owner's helpers could still hand
+the GitHub token to someone else. A repo can set `http.proxy`,
+`http.<url>.sslVerify=false`, an `sslCAInfo` for its own CA, `curloptResolve`
+or `remote.<name>.proxy`. Then the request goes to a host the repo picked,
+which answers 401, and git asks the owner's helper for a password. No override
+fixes it: a URL-specific `http.<url>.*` key outranks a general one wherever it
+is set. Network calls now refuse a repository whose own config sets `http.*`,
+`remote.*.proxy`, `url.*.insteadOf`, `core.gitProxy` or `core.askPass`. Push
+URLs stay allowed because fetch never reads them and a real clone set one.
+
+Our tests' proxy cases passed without the fix at first, because curl skips the
+proxy for a loopback origin. The test origin has to be a host that only the
+proxy can reach, as an attacker's would be.
+
+Keeping the owner's credentials means trusting every setting that decides
+where they go, not just the program that hands them out.
+
+## 2026-11-26 — A -c override loses to a key git reads first-wins
+
+#496 limited fetch to https and ssh and pinned `remote.origin.uploadpack` with
+a command-line override. Both were wrong. The PR-list browser test, and CI, use
+a clone whose origin is a local folder, so `ls-remote` failed and the page said
+the remote was unreachable. The unit tests had passed only because their
+conftest put `file` back. Allowing `file` again exposed the second fault. git
+keeps the first `remote.<name>.uploadpack` it reads, and repo config is read
+before command-line config, so the repo's own program still ran. The test for
+it passed only because https and ssh never run upload-pack locally. Now
+fetch and ls-remote pass `--upload-pack=git-upload-pack`, which overrides the
+remote's value, and `file` is allowed.
+
+Before trusting a `-c` override, check how git combines that key: last-wins,
+first-wins, or a list. And a test fixture that loosens what the product
+allows hides exactly the behaviour a real user hits.
+
+## 2026-11-25 — Preview the layout with the real fleet, not the fixture
+
+The pods looked fine with three fixture agents. With the owner's 33, the
+24-agent team was squeezed into half the width beside a team of three, and the
+arrows were drawn over the duck labels. A team with several pods now takes the
+full row and the arrows draw behind the ducks. Only the real-data preview found
+either problem.
+
+## 2026-11-26 — A deadline checked after the slow part bounds nothing
+
+The Pulse's 20 s deadline was checked per repository and per tag, but the
+first step, one `rev-parse` per folder a session reports, ran before it. That
+is up to 40 calls of 15 s each. A deadline has to be checked by every loop that
+calls out, and each call's timeout should be the time left.
+
+## 2026-11-25 — A ref's name is input, so pass git the commit
+
+The Pulse asked `rev-parse --abbrev-ref origin/HEAD` for the default branch and
+handed the name to `git log`. Refnames can't start with "-", but a branch can
+be called `refs/heads/--output=/path`, and its short name can. A session that
+pointed origin/HEAD at one made the server write the merge log, with commit
+subjects it controls, to any file the server can write. The Pulse now resolves
+origin/HEAD to a commit id and passes `--end-of-options` before every
+revision. The same review found the refresh unbounded: every folder a session
+names costs git calls, and overlapping 30 s polls each ran their own. Folders,
+tags and total time per refresh are now capped, and polls share one refresh.
+
+## 2026-11-25 — A path a session names is code the server may run
+
+The Pulse runs `git log` on every recent session's folder, and the folder
+comes from hook reports. Security found that a repository's own config with
+`log.showSignature=true` makes `git log` run its `gpg.program` to verify a
+signed commit, so any agent able to write a .git/config could have the server
+run its program every 30 s. review/git already turned off the fsmonitor for
+the same reason; signature verifiers are the same class. Every review git call
+now passes `log.showSignature=false` and points all three gpg programs at
+`false`. The first regression test passed without the fix because the signed
+commit wasn't a merge, which `--merges` never shows; it now signs the PR merge
+and checks the program really runs without the overrides.
+
+## 2026-11-25 — Hardening one call path leaves its neighbours open
+
+The first #496 closed the signature verifier and lazy fetch. Security's
+recheck found three more in the same helper, all already on main.
+- fetch and ls-remote, exempted as "the calls that must reach a remote", still
+  ran the repo's ssh command, credential helpers and reference-transaction hook.
+- A branch checked out as `--output=<path>` reached `git log` and `rev-list` as
+  an option, through the bare branch name in the PR list.
+- The review diff ran a textconv named by a committed `.gitattributes`.
+
+A fix that names the one key a reviewer found invites the next key. The useful
+question is every way this command can start a program, or read an argument as
+an option.
+
+Two traps while fixing it. A blanket `credential.helper=` would have broken the
+owner's own fetches. Their helpers live in the Xcode git install's config and
+in a global reset-then-`gh auth` pair. So fetch now clears every helper and
+re-adds only those from system, global and the git install, passed through
+GIT_CONFIG_* variables so a crafted key name can't be misparsed. Two
+regression tests passed against the old code at first. `git diff --shortstat`
+never runs textconv, and git reads attributes from the worktree, not the
+compared trees. And `rev-list --output=X...main` writes to `X...main`. Each test
+now proves plain git runs the program, or writes the file, before checking
+DuckTerm doesn't.
+
+## 2026-11-25 — A folder a session names is config the server obeys
+
+review/git turned off a repository's fsmonitor because sessions report the
+folders review reads and can write their .git/config. Two more programs
+in that config were still live. With `log.showSignature=true`, `git log` runs
+the configured gpg program to verify a signed commit. In a partial clone, a
+missing object makes git fetch it on demand through the repo's
+`core.sshCommand`. A plain `git tag --sort` was enough to trigger that. Every
+helper call now turns off signature display and points the gpg programs at
+`false`. It sets GIT_NO_LAZY_FETCH and passes `protocol.allow=never` except
+for the two calls meant to reach a remote (fetch, ls-remote).
+The treat-it-as-hostile list is any config key that names a program, not
+just the one a reviewer found first.
+
+The signature test first passed without the fix. This machine's git signs every
+commit with SSH, so the fixture's commit already carried a signature, and git
+checked that one with the ssh verifier instead of the planted gpg one. A
+security test must first show the plain command really runs the program.
+
+## 2026-11-26 — git status runs the repo's clean filter
+
+Checkpoints read each session's folder with a bare `git status`, `rev-parse`
+and `log`: no fsmonitor override and no timeout. The folder is session-reported
+and its .git/config session-writable. Beyond the fsmonitor, `git status`
+re-reads every file whose stat data changed through the repo's own
+`filter.<driver>.clean`, chosen by a committed `.gitattributes`, so a session
+could have the server run a program at its next checkpoint. Checkpoints now go
+through review/git with a 5 s timeout. Dirty files come from `diff-index
+--cached`, `diff-files` and `ls-files --others`. These compare stat data, so a
+file touched but unchanged is listed as dirty. `diff-files` still re-reads a
+racy entry through a filter. Security found that on the second pass, and
+review/git now blanks the repository's filters. Checkpoints also refuse a
+repository whose worktree is somewhere else (`core.worktree`, a gitdir file),
+and keep at most 200 dirty file names.
+
+The parity test found an older bug. The status output was `.strip()`ped before
+each line was cut at column 3. The first line's leading space went, so the first
+unstaged file lost its first letter (`README.md` became `EADME.md`). Stripping a
+fixed-column format corrupts it.
 
 ## 2026-11-26 — Copy approved as a phrase loses the test the button had
 

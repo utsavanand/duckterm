@@ -32,6 +32,36 @@ enum ApprovalSigner {
         }
     }
 
+    /// Allowing a phone that asked through the account (`ducky claim --json`). The
+    /// Python side refuses the approval without this signature, so an agent that
+    /// drives the same command can't allow a phone without the owner.
+    static let allowHeader = "duckterm-allow-phone v1"
+    static let allowFields = ["device", "name", "login", "code", "nonce", "expires"]
+
+    struct Allow: Equatable {
+        let device: String
+        let name: String
+        let login: String
+        let code: String
+        /// Present in what the owner signs: the permissions chosen in the window.
+        var capabilities: [String]? = nil
+
+        var reason: String {
+            guard let capabilities else { return "allow \(name) to use your agents (code \(code))" }
+            var words = ["view status"]
+            if !Set(capabilities).isDisjoint(with: ["conversation:read", "session:send"]) { words.append("use conversations") }
+            if capabilities.contains("analysis:folder") { words.append("ask folder questions") }
+            if capabilities.contains("analysis:oracle") { words.append("ask Oracle questions") }
+            let list = words.count == 1 ? words[0] : words.dropLast().joined(separator: ", ") + " and " + words.last!
+            return "allow \(name) to \(list) (code \(code))"
+        }
+    }
+
+    /// The challenge from `ducky claim --json` plus the chosen permissions, which is what Approve signs.
+    static func allowPayload(_ challenge: String, capabilities: [String]) -> String {
+        challenge + "\ncapabilities=" + capabilities.sorted().joined(separator: ",")
+    }
+
     enum SignerError: LocalizedError {
         case unavailable, malformed
         var errorDescription: String? {
@@ -59,6 +89,32 @@ enum ApprovalSigner {
               let github = values["github"], github.split(separator: "/").count == 2,
               let folder = values["folder"] else { return nil }
         return Request(pr: pr, github: github, head: head, folder: folder)
+    }
+
+    static func parseAllow(_ payload: String) -> Allow? {
+        guard payload.utf8.count <= 4096 else { return nil }
+        var lines = payload.components(separatedBy: "\n")
+        var scopes: [String]?
+        if lines.count == allowFields.count + 2, let last = lines.last, last.hasPrefix("capabilities=") {
+            let listed = last.dropFirst("capabilities=".count).split(separator: ",").map(String.init)
+            guard !listed.isEmpty, Set(listed).count == listed.count,
+                  Set(listed).isSubset(of: DuckyPairingModel.knownCapabilities) else { return nil }
+            scopes = listed; lines.removeLast()
+        }
+        guard lines.count == allowFields.count + 1, lines[0] == allowHeader else { return nil }
+        var values: [String: String] = [:]
+        for (name, line) in zip(allowFields, lines.dropFirst()) {
+            guard line.hasPrefix(name + "=") else { return nil }
+            let value = String(line.dropFirst(name.count + 1))
+            guard !value.isEmpty else { return nil }
+            values[name] = value
+        }
+        guard let device = values["device"], device.range(of: "^[a-f0-9]{32}\\z", options: .regularExpression) != nil,
+              let code = values["code"], code.range(of: "^[0-9]{4}\\z", options: .regularExpression) != nil,
+              let name = values["name"], let login = values["login"],
+              values["nonce"]?.range(of: "^[a-f0-9]{32}\\z", options: .regularExpression) != nil,
+              values["expires"]?.allSatisfy(\.isNumber) == true else { return nil }
+        return Allow(device: device, name: name, login: login, code: code, capabilities: scopes)
     }
 
     static var available: Bool { SecureEnclave.isAvailable }
@@ -137,10 +193,10 @@ enum ApprovalSigner {
     /// Base64 DER ECDSA signature over the payload. Blocks on the Touch ID
     /// prompt, so it runs off the main thread.
     static func sign(_ payload: String) async throws -> String {
-        guard let request = parse(payload) else { throw SignerError.malformed }
+        guard let reason = parse(payload)?.reason ?? parseAllow(payload)?.reason else { throw SignerError.malformed }
         return try await Task.detached(priority: .userInitiated) {
             let context = LAContext()
-            context.localizedReason = request.reason
+            context.localizedReason = reason
             let key = try loadOrCreate(context: context)
             return try key.signature(for: Data(payload.utf8)).derRepresentation.base64EncodedString()
         }.value

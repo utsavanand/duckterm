@@ -2,6 +2,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import "./theme.css";
+import "./monoWorkspace.css";
+import "./glassEffect.css";
 
 const root = document.getElementById("root");
 if (!root) {
