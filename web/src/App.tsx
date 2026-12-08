@@ -14,7 +14,7 @@ import liteDuckMark from "./assets/duckmark-lite.svg?no-inline";
 import codeDuckMark from "./assets/duckmark-code.svg?no-inline";
 import { ArchiveUndo, useArchiveRequests } from "./ArchiveUndo";
 import { sessionFetch, sessionRef } from "./hostTransport";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AgentsMdModal } from "./AgentsMdModal";
 import { FolderView } from "./FolderView";
 import { api, HarnessPreferences } from "./api";
@@ -59,7 +59,7 @@ import { NewTeamModal } from "./NewTeamModal";
 import { Terminal } from "./Terminal";
 import { SessionShell } from "./SessionShell";
 import { useTerminalCache } from "./terminalCache";
-import { PanelToggle, useSidePanels } from "./SidePanels";
+import { AgentsResizeHandle, PanelToggle, useAgentsWidth, useSidePanels } from "./SidePanels";
 import { SessionView } from "./types";
 import {
   TermMode,
@@ -108,6 +108,7 @@ function Dashboard() {
   const { pending: inboxCounts, unanswered: unansweredCounts } = useInboxCounts(has("inbox"));
   const archives = useArchiveRequests();
   const sidePanels = useSidePanels();
+  const agentsWidth = useAgentsWidth();
   const sidebarFilters = useSidebarFilters();
   // Transient view state survives Focus/grid remounts; a new app launch still starts collapsed.
   const folderExpansion = useState<Set<string>>(() => new Set());
@@ -513,7 +514,8 @@ function Dashboard() {
           onClose={() => setGridFolder(null)}
         />
       ) : (
-        <div className={`rd-panels-3${sidebarOracle ? " rd-oracle-navigation" : ""}${selectedFolder !== null ? " rd-folder-selected" : ""}${sidePanels.collapsed.left ? " rd-agents-collapsed" : ""}${sidePanels.collapsed.right ? " rd-context-collapsed" : ""}`}>
+        <div className={`rd-panels-3${sidebarOracle ? " rd-oracle-navigation" : ""}${selectedFolder !== null ? " rd-folder-selected" : ""}${sidePanels.collapsed.left ? " rd-agents-collapsed" : ""}${sidePanels.collapsed.right ? " rd-context-collapsed" : ""}`}
+          style={agentsWidth.width !== null && !sidePanels.collapsed.left ? { "--agents-width": `${agentsWidth.width}px` } as CSSProperties : undefined}>
           {sidebarOracle && towerLayer}
           <section className={`rd-agents${sidePanels.collapsed.left ? " rd-side-collapsed" : ""}`}>
             <div className="rd-panel-head">
@@ -574,6 +576,7 @@ function Dashboard() {
                 onOpenFolderAppearance={folder => { setTowerOpen(false); setAppearanceFolder(folder); setSelectedFolder(null); sidePanels.show("right"); }}
               />
             )}
+            <AgentsResizeHandle agentsWidth={agentsWidth} />
           </section>
 
           <div className="rd-workspace-content" {...(towerVisible && sidebarOracle ? { inert: "" } : {})}>
