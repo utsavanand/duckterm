@@ -25,6 +25,24 @@ for the default list; preserve explicit folder views. Test real rows across a
 move, including peers, completed tasks, and old grants outside the current root.
 Keep the handoff's row and text bounds when sharing its selection logic.
 
+## 2026-12-07 — Prepending to a file truncated it first
+
+A one-line script added a RETRO entry with open(p, 'w').write(entry +
+open(p).read()). Opening for writing empties the file before the read runs,
+so the commit replaced all of RETRO.md with one entry, and the full gate
+passed because nothing checks it. A later merge conflict exposed it. Read the
+file into a variable before opening it for writing, and check a doc change's
+--numstat against main before pushing: an append should delete nothing.
+
+## 2026-12-03 — A fix to one copy of a clip left the other copy broken
+
+#576 clipped the switch brief's latest messages by encoded bytes, after a
+message of control characters escaped past the whole 16 KB section. The merge
+packet kept its own copy of the same loop, clipped only by characters, so the
+same message still emptied its recent conversation, and with no saved items
+the whole saved-memory block vanished. When a fix lands in one copy of a
+loop, grep for the other copies in the same change.
+
 ## 2026-11-29 — Check new components when integrating shared styles
 
 A shared-theme branch fell behind newer Autopilot controls and compact navigation. Resolve both the textual conflicts and the automatically merged styling: keep the new controls, route their shapes and colors through shared tokens, and preserve the compact icon strip when older density overrides load later. Check the combined application, not only each branch separately.
