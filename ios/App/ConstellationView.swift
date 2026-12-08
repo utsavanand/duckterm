@@ -7,12 +7,12 @@ private enum Sky {
     static let panel = Color(light: Color(white: 0.937), dark: Color(red: 0.075, green: 0.090, blue: 0.106))
     static let border = Color.ink.opacity(0.06)
     static let text = Color(light: Color(white: 0.10), dark: Color(red: 0.831, green: 0.843, blue: 0.863))
-    static let muted = Color(light: Color(white: 0.38), dark: Color(red: 0.588, green: 0.616, blue: 0.655))
-    static let faint = Color(light: Color(white: 0.55), dark: Color(red: 0.42, green: 0.45, blue: 0.49))
-    static let mint = Color(light: Color(red: 0.180, green: 0.502, blue: 0.396), dark: Color(red: 0.510, green: 0.780, blue: 0.675))
-    static let amber = Color(light: Color(red: 0.612, green: 0.416, blue: 0), dark: Color(red: 0.875, green: 0.702, blue: 0.396))
+    static let muted = Color(light: Color(white: 0.36), dark: Color(red: 0.588, green: 0.616, blue: 0.655))
+    static let faint = Color(light: Color(white: 0.42), dark: Color(red: 0.42, green: 0.45, blue: 0.49))
+    static let mint = Color(light: Color(red: 0.158, green: 0.442, blue: 0.348), dark: Color(red: 0.510, green: 0.780, blue: 0.675))
+    static let amber = Color(light: Color(red: 0.539, green: 0.366, blue: 0), dark: Color(red: 0.875, green: 0.702, blue: 0.396))
     static let blue = Color(light: Color(red: 0.278, green: 0.322, blue: 0.761), dark: Color(red: 0.573, green: 0.616, blue: 0.890))
-    static let grey = Color(light: Color(white: 0.58), dark: Color(red: 0.424, green: 0.455, blue: 0.490))
+    static let grey = Color(light: Color(white: 0.50), dark: Color(red: 0.424, green: 0.455, blue: 0.490))
     static let rim = Color(light: Color(red: 0.275, green: 0.502, blue: 0.420), dark: Color(red: 0.667, green: 0.784, blue: 0.729))
     static let oracle = Color(light: Color(red: 0.333, green: 0.376, blue: 0.784), dark: Color(red: 0.667, green: 0.714, blue: 0.941))
     static let star = Color(light: Color(white: 0.30), dark: Color(white: 0.75))
@@ -76,6 +76,7 @@ struct ConstellationView<AgentConversation: View, AssistantConversation: View>: 
     @State private var touch = CGPoint.zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
 
     private var tree: ConstellationTree { projection.tree }
     private var selectedAgent: String? { nav.mode == .map ? model.selectedSessionID : nil }
@@ -381,6 +382,17 @@ struct ConstellationView<AgentConversation: View, AssistantConversation: View>: 
         let r = p.r * breathe, c = CGPoint(x: p.x, y: p.y + drift)
         let circle = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
         let ancestor = p.role == .ancestor
+        if colorScheme == .light {
+            // Light is Mono lab flat: a filled disc and a hairline, no shadow or gradient.
+            gc.fill(circle, with: .color(Sky.body.opacity(p.alpha)))
+            if node.waiting > 0 && !ancestor { gc.fill(circle, with: .color(Sky.amber.opacity(0.06 * p.alpha))) }
+            gc.stroke(circle, with: .color(Color.ink.opacity(p.alpha * (p.role == .focus ? 0.32 : ancestor ? 0.12 : 0.2))), lineWidth: 1)
+            if nav.asking && p.role == .focus {
+                let ring = Path(ellipseIn: CGRect(x: c.x - r - 5, y: c.y - r - 5, width: 2 * r + 10, height: 2 * r + 10))
+                gc.stroke(ring, with: .color(Sky.mint.opacity(0.6)), style: StrokeStyle(lineWidth: 1, dash: [2, 5]))
+            }
+            return
+        }
         if !ancestor && r > 6 {
             var shadow = gc
             shadow.addFilter(.shadow(color: Sky.shadow, radius: min(15, 4 + r * 0.12), x: 0, y: 3 + min(6, r * 0.04)))
@@ -416,9 +428,11 @@ struct ConstellationView<AgentConversation: View, AssistantConversation: View>: 
         let ended = status == .ended || status == .unknown
         let r = p.r * (ended || time == 0 ? 1 : 1 + 0.08 * sin(time * 2 + phase(node.id)))
         let glow = r * (p.role == .content ? 3 : 4.2)
-        gc.fill(Path(ellipseIn: CGRect(x: c.x - glow, y: c.y - glow, width: 2 * glow, height: 2 * glow)),
-                with: .radialGradient(Gradient(colors: [color.opacity((ended ? 0.12 : 0.3) * p.alpha), color.opacity(0)]),
-                                      center: c, startRadius: 0, endRadius: glow))
+        if colorScheme == .dark {
+            gc.fill(Path(ellipseIn: CGRect(x: c.x - glow, y: c.y - glow, width: 2 * glow, height: 2 * glow)),
+                    with: .radialGradient(Gradient(colors: [color.opacity((ended ? 0.12 : 0.3) * p.alpha), color.opacity(0)]),
+                                          center: c, startRadius: 0, endRadius: glow))
+        }
         gc.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(color.opacity((ended ? 0.7 : 0.95) * p.alpha)))
         if selectedAgent == agent.id {
             gc.stroke(Path(ellipseIn: CGRect(x: c.x - r - 5, y: c.y - r - 5, width: 2 * r + 10, height: 2 * r + 10)),
@@ -428,6 +442,10 @@ struct ConstellationView<AgentConversation: View, AssistantConversation: View>: 
 
     private func drawOracle(_ gc: GraphicsContext, _ o: ConstellationPlacement, time: Double) {
         let r = o.r * (time == 0 ? 1 : 1 + 0.06 * sin(time * 1.2)), c = CGPoint(x: o.x, y: o.y)
+        if colorScheme == .light {
+            gc.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(Sky.oracle.opacity(o.alpha)))
+            return
+        }
         gc.fill(Path(ellipseIn: CGRect(x: c.x - r * 4.5, y: c.y - r * 4.5, width: r * 9, height: r * 9)),
                 with: .radialGradient(Gradient(colors: [Sky.oracle.opacity(0.28 * o.alpha), Sky.oracle.opacity(0)]), center: c, startRadius: 0, endRadius: r * 4.5))
         gc.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)),

@@ -10,11 +10,11 @@ enum Mono {
     static let hairline = Color.ink.opacity(0.12)
     static let edge = Color.ink.opacity(0.24)
     static let text = Color(light: Color(white: 0.055), dark: Color(red: 0.957, green: 0.957, blue: 0.957))
-    static let body = Color.ink.opacity(0.74)
-    static let muted = Color.ink.opacity(0.56)
-    static let faint = Color.ink.opacity(0.38)
-    static let amber = Color(light: Color(red: 0.612, green: 0.416, blue: 0), dark: Color(red: 0.878, green: 0.706, blue: 0.361))
-    static let green = Color(light: Color(red: 0.118, green: 0.478, blue: 0.275), dark: Color(red: 0.424, green: 0.761, blue: 0.561))
+    static let body = Color(light: .black.opacity(0.78), dark: .white.opacity(0.74))
+    static let muted = Color(light: .black.opacity(0.66), dark: .white.opacity(0.56))
+    static let faint = Color(light: .black.opacity(0.58), dark: .white.opacity(0.34))
+    static let amber = Color(light: Color(red: 0.539, green: 0.366, blue: 0), dark: Color(red: 0.878, green: 0.706, blue: 0.361))
+    static let green = Color(light: Color(red: 0.106, green: 0.430, blue: 0.248), dark: Color(red: 0.424, green: 0.761, blue: 0.561))
     static let duck = Color(red: 0.961, green: 0.773, blue: 0.259)
 
     static func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight, design: .monospaced) }

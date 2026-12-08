@@ -18,8 +18,8 @@ enum Palette {
     static let border = Color(light: Color(white: 0.85), dark: Color(red: 0.15, green: 0.17, blue: 0.20))
     static let text = Color(light: Color(white: 0.055), dark: Color(red: 0.90, green: 0.91, blue: 0.93))
     static let muted = Color(light: Color(white: 0.40), dark: Color(red: 0.62, green: 0.65, blue: 0.69))
-    static let green = Color(light: Color(red: 0.118, green: 0.478, blue: 0.275), dark: Color(red: 0.16, green: 0.78, blue: 0.54))
-    static let amber = Color(light: Color(red: 0.612, green: 0.416, blue: 0), dark: Color(red: 1, green: 0.75, blue: 0.16))
+    static let green = Color(light: Color(red: 0.106, green: 0.430, blue: 0.248), dark: Color(red: 0.16, green: 0.78, blue: 0.54))
+    static let amber = Color(light: Color(red: 0.539, green: 0.366, blue: 0), dark: Color(red: 1, green: 0.75, blue: 0.16))
     static let blue = Color(light: Color(red: 0.24, green: 0.31, blue: 0.84), dark: Color(red: 0.42, green: 0.46, blue: 1))
 }
 
