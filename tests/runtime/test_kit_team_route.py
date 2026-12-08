@@ -236,15 +236,10 @@ def test_no_session_starts_when_the_kit_did_not_land_in_the_folder(
 
     status, out = asyncio.run(scenario())
     assert status == 200 and launched == []
-    assert out["sessions"] == [] and out["harness"] is None
-    assert out["failed"][0]["role"] == "*"
-    assert (
-        "not installed" in out["failed"][0]["error"]
-        and "no session was started" in out["failed"][0]["error"]
-    )
-    assert ("disk full" if failure == "exception" else "nothing was installed") in out["failed"][0][
-        "error"
-    ]
+    assert out["sessions"] == [] and out["harness"] is None and out["failed"] == []
+    assert out["problem"].startswith("sample-kit is not installed in ")
+    assert "no session was started" in out["problem"] and "uninstall it" in out["problem"]
+    assert ("disk full" if failure == "exception" else "nothing was installed") in out["problem"]
     assert "feature-squad" in store.folders()
     assert api.team_for_folder("feature-squad")["sessions"] == []
 
@@ -305,14 +300,15 @@ def test_a_role_that_fails_to_start_leaves_no_archived_session_row(
     assert [s["session_key"] for s in store.sessions() if s.get("state") == "archived"] == []
 
 
-@pytest.mark.parametrize("record", ["stale", "planted"])
+@pytest.mark.parametrize("record", ["stale", "planted", "corrupt"])
 def test_an_old_or_planted_install_record_does_not_count_as_the_kit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, record: str
 ) -> None:
     """Security on #518: `kit in record["kits"]` passed for an install from
     before the owner re-enabled the kit, and for a record committed to the
     repository. Installed means the home-side record names the kit at the
-    pinned digest; anything else starts no session."""
+    pinned digest; anything else, an unreadable record included, starts no
+    session and says so in one plain `problem`."""
     monkeypatch.setattr(instance, "home", lambda: tmp_path / "dthome")
     monkeypatch.setattr(harness_preferences, "present", lambda: ["claude-code"])
     project = tmp_path / "repo"
@@ -325,6 +321,10 @@ def test_an_old_or_planted_install_record_does_not_count_as_the_kit(
     )
     if record == "stale":
         install._save_home(project, {"sample-kit": {"version": "0.1.0", "digest": "0" * 64}})
+    if record == "corrupt":
+        # a half-written home record is "not installed", not a 500 (main-qa on #623)
+        install._save_home(project, {"sample-kit": {"version": "0.1.0"}})
+        install._home_record(project).write_text("{not json")
     store = HistoryStore(tmp_path / "db.sqlite")
     store.add_harness("sample-kit", str(SAMPLE), 1)
     launched: list[dict[str, Any]] = []
@@ -352,7 +352,11 @@ def test_an_old_or_planted_install_record_does_not_count_as_the_kit(
     status, out = asyncio.run(scenario())
     assert status == 200 and launched == []
     assert out["sessions"] == [] and out["harness"] is None
-    reason = "another tree" if record == "stale" else "nothing was installed"
-    assert reason in out["failed"][0]["error"]
+    reason = {
+        "stale": "older than the enabled MetaHarness",
+        "planted": "nothing was installed",
+        "corrupt": "install record could not be read",
+    }[record]
+    assert reason in out["problem"] and out["failed"] == []
     assert not (project / ".claude" / "skills" / "review-diff").exists()
     assert api.team_for_folder("feature-squad")["sessions"] == []

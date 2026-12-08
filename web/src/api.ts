@@ -900,7 +900,7 @@ export const api = {
     post<{ run: KitRun; steps: { id: string; kind: string; skill?: string | null; question?: string | null; routes?: Record<string, string> | null }[] }>("/kits/run-detail", { project, run_id }, context),
   kitsTeams: (context?: string) => post<{ teams: KitTeam[] }>("/kits/teams", {}, context),
   kitsCreateTeam: (body: { project?: string | null; kit_path?: string; kit: string; team: string; name?: string; sessions?: boolean; harness?: string }, context?: string) =>
-    post<{ team: KitTeam; sessions?: { role: string; session_key: string }[]; failed?: { role: string; error: string }[]; harness?: string | null }>("/kits/team", body, context),
+    post<{ team: KitTeam; sessions?: { role: string; session_key: string }[]; failed?: { role: string; error: string }[]; harness?: string | null; problem?: string | null }>("/kits/team", body, context),
   harnessPreferences: () => get<HarnessPreferences>("/harness-preferences", undefined, { authed: true }),
   setHarnessPreferences: (default_harness: string | null) => post<HarnessPreferences>("/harness-preferences", { default_harness }),
   kitsGate: (project: string, run_id: string, step: string, answer: string, context?: string) =>

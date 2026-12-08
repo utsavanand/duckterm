@@ -3149,18 +3149,18 @@ class Server:
             except (OSError, kits_api.KitApiError) as exc:
                 problem = str(exc)
             if problem:
+                # Enable reports a folder with a record as already done and
+                # installs nothing (main-qa on #623), so the way back is
+                # uninstall there, then enable again.
                 return {
                     **result,
                     "sessions": [],
+                    "failed": [],
                     "harness": None,
-                    "failed": [
-                        {
-                            "role": "*",
-                            "error": f"the MetaHarness is not installed in {project} ({problem}); "
-                            "no session was started. Enable it there on the MetaHarnesses page, "
-                            "then start the roles from their cards",
-                        }
-                    ],
+                    "problem": f"{kit} is not installed in {project} at the enabled version "
+                    f"({problem}), so no session was started. On the MetaHarnesses page, "
+                    "uninstall it from that folder if it is listed there, then enable it "
+                    "again; the roles start from their cards.",
                 }
         if project and payload.get("sessions", True):
             # Owner, 2026-11-27: a team starts with one session per role, on the
@@ -3181,8 +3181,9 @@ class Server:
         )
         sessions: list[dict[str, str]] = []
         failed: list[dict[str, str]] = []
+        problem = None
         if harness is None:
-            failed.append({"role": "*", "error": "no coding harness is installed on this machine"})
+            problem = "no coding harness is installed on this Mac, so no session was started"
         for role in team.get("roles", {}):
             if harness is None:
                 break
@@ -3208,7 +3209,13 @@ class Server:
             self._remember_launch(key, project)
             sessions.append({"role": role, "session_key": key})
         updated = await asyncio.to_thread(kits_api.note_team_sessions, folder, harness, sessions)
-        return {"team": updated, "sessions": sessions, "failed": failed, "harness": harness}
+        return {
+            "team": updated,
+            "sessions": sessions,
+            "failed": failed,
+            "harness": harness,
+            "problem": problem,
+        }
 
     def _suites_for(self, directory: object) -> list[str]:
         """Which installed skill kits (e.g. uv-suite) a

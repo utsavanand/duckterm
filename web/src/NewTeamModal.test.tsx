@@ -70,6 +70,18 @@ it("creates the workspace without sessions when no coding harness is installed, 
   await waitFor(() => expect(api.kitsCreateTeam).toHaveBeenCalledWith(expect.objectContaining({ project: "/ws/duckterm", sessions: false }), undefined));
 });
 
+it("shows the server's one plain problem when the workspace stands but no session could start", async () => {
+  vi.mocked(api.kitsCatalog).mockResolvedValue({ ...catalog, kits: [uvSuite] });
+  const problem = "uv-suite is not installed in /ws/duckterm at the enabled version (the installed copy is older than the enabled MetaHarness), so no session was started. On the MetaHarnesses page, uninstall it from that folder if it is listed there, then enable it again; the roles start from their cards.";
+  vi.mocked(api.kitsCreateTeam).mockResolvedValue({ ...created("uv-coding", "uv-coding", coding.roles), sessions: [], harness: null, problem });
+  const done = vi.fn();
+  render(<ToastProvider><NewTeamModal existing={[]} onClose={() => {}} onOpenKits={() => {}} onCreated={done} /></ToastProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Create team · 1 session" }));
+  expect(await screen.findByText(new RegExp(`created with 1 roles\\. ${problem.slice(0, 40)}`))).toBeVisible();
+  expect(screen.queryByText(/\*/)).toBeNull();
+  await waitFor(() => expect(done).toHaveBeenCalledWith("uv-coding", []));
+});
+
 it("points at Settings › MetaHarnesses when no added MetaHarness offers a team", async () => {
   vi.mocked(api.kitsCatalog).mockResolvedValue({ ...catalog, kits: [{ ...sample, procedures: [] }] });
   const openKits = vi.fn();

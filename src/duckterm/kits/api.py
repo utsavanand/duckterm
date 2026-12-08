@@ -1176,13 +1176,17 @@ def install_problem(kit_name: str, project: str) -> str:
     or "" when it does. Read from the home-side record this DuckTerm wrote,
     never the repository's copy, which a clone or an agent can plant; an
     install from before the owner re-enabled the kit has another digest and
-    counts as missing, so no team starts on it (security on #518)."""
-    entry = install._load_home(Path(project)).get(kit_name)
+    counts as missing, so no team starts on it (security on #518). A record
+    that cannot be read counts as missing too, not as an error."""
+    try:
+        entry = install._load_home(Path(project)).get(kit_name)
+    except (OSError, ValueError):
+        return "its install record could not be read"
     if not isinstance(entry, dict):
         return "nothing was installed"
     pinned = (policies().get(kit_name) or {}).get("digest")
     if not pinned or entry.get("digest") != pinned:
-        return "the folder carries another tree of the MetaHarness than the one enabled"
+        return "the installed copy is older than the enabled MetaHarness"
     return ""
 
 
