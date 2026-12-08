@@ -1,3 +1,90 @@
+## 2026-12-07 — Disabled flags must retain the existing workflow
+
+Hiding Send report still changed the default email reporter's primary action,
+recipient information and result instructions. Restore the existing mail JSX
+when submission is disabled or unknown. Verify the default workflow's labels
+and primary button styling as well as checking that the new controls are absent.
+
+## 2026-12-07 — Gate every report upload path, keep local export available
+
+A release flag on the dashboard alone misses the native Mac reporter, which
+uploads directly. Default Send report off, advertise availability from the
+selected server, gate the HTTP route, and recheck native availability before
+every upload and retry. Unknown availability must leave ZIP/email usable
+without granting submission. Test disabled and enabled paths separately.
+
+## 2026-12-07 — Keep response recovery and progress tracking together
+
+Refreshing chat progress collided with newer slow-answer recovery and model
+rendering. Preserve the existing cancellation argument and append the progress
+ID separately; otherwise a progress string can replace the AbortSignal. Test
+both tracked and legacy requests through a dropped response, retain literal
+inbox replies, and keep the newer model renderer for generated answers. Remove
+obsolete fallback colors when integrating the shared theme; its page-CSS check
+covers new components as well as files changed by the original theme work.
+
+## 2026-11-28 — Agent replies are text, not embedded page content
+
+Oracle reused the Markdown renderer for inbox replies, allowing image URLs in
+peer text to become browser requests. Render these replies as text nodes, as
+Home does, preserving line breaks. Verify both the literal text and absence of
+image requests in a real browser; HTML sanitization alone does not prevent loads.
+
+## 2026-11-27 — Chat progress must describe work, not guessed delays
+
+A single static “checking agents” line concealed both elapsed time and the step
+holding up an answer. Record stages where the work actually starts, carry a
+bounded receipt in the existing saved answer, and keep progress reads separate
+from submission so a missed poll cannot resend a question. Inbox delivery is
+not an answer: keep its clock running until a recorded reply or terminal status.
+Test concurrent requests, failed polling, stopped clocks and reloads, not just
+the spinner appearance.
+
+## 2026-11-29 — Shared task visibility is not mutation authority
+
+The sibling-folder handoff checked shared-root membership but not task ownership.
+A peer could take or redirect another session's task; the older status-update
+route also let peers change task status and notes. Require the current owner
+for both mutations. A handoff to the existing owner is a read-only result, not
+another update, including when that recipient has moved folders. Tests must
+include hostile peers in the same root and assert that every stored field stays
+unchanged on denial or retry. Root-boundary tests alone did not catch this gap.
+
+## 2026-11-29 — Task handoff should follow the shared root
+
+Task assignment checked both the permitted shared root and the task's original
+folder, blocking sibling teams that could already collaborate. Keep the root
+boundary, move ordinary tasks to the recipient's folder, and append attribution
+without losing existing notes. Test recipient discovery and repeated handoffs,
+not just the owner field. Signed approval tasks must remain non-transferable:
+ordinary reassignment cannot turn an approval for one recipient into another's.
+
+## 2026-11-28 — Task discovery must survive a folder move
+
+The default task list used the current folder, hiding earlier tasks owned by the
+same session after a move. Reuse handoff's owned, unfinished, current-root query
+for the default list; preserve explicit folder views. Test real rows across a
+move, including peers, completed tasks, and old grants outside the current root.
+Keep the handoff's row and text bounds when sharing its selection logic.
+
+## 2026-12-07 — Prepending to a file truncated it first
+
+A one-line script added a RETRO entry with open(p, 'w').write(entry +
+open(p).read()). Opening for writing empties the file before the read runs,
+so the commit replaced all of RETRO.md with one entry, and the full gate
+passed because nothing checks it. A later merge conflict exposed it. Read the
+file into a variable before opening it for writing, and check a doc change's
+--numstat against main before pushing: an append should delete nothing.
+
+## 2026-12-03 — A fix to one copy of a clip left the other copy broken
+
+#576 clipped the switch brief's latest messages by encoded bytes, after a
+message of control characters escaped past the whole 16 KB section. The merge
+packet kept its own copy of the same loop, clipped only by characters, so the
+same message still emptied its recent conversation, and with no saved items
+the whole saved-memory block vanished. When a fix lands in one copy of a
+loop, grep for the other copies in the same change.
+
 ## 2026-11-29 — Check new components when integrating shared styles
 
 A shared-theme branch fell behind newer Autopilot controls and compact navigation. Resolve both the textual conflicts and the automatically merged styling: keep the new controls, route their shapes and colors through shared tokens, and preserve the compact icon strip when older density overrides load later. Check the combined application, not only each branch separately.
@@ -1450,6 +1537,18 @@ in use, in both themes, at a wide and a narrow width, before calling it done;
 an empty state is the first thing a new feature shows.
 
 ## 2026-11-25 — Fixture completion and retry deadlines need explicit evidence
+
+## 2026-11-25 — Report delivery must preserve explicit consent and retry identity
+
+Changing a local “prepare email” route into an upload would make older clients
+send private reports without a matching user action. Keep preparation local and
+add a separate owner-authenticated filing operation. Freeze the reviewed ZIP and
+report ID before sending and reuse them on retries: a connection loss can follow
+a successful write. Show an unconfirmed outcome until a receipt is recovered;
+never silently send mail, discard attachments, or claim a failed send means the
+server stored nothing. Test the native form as well as transport mocks, including
+ZIP export, removed diagnostics, double clicks, and changed versus retried input.
+
 
 A tmux fixture exposed its JSON path before write_text finished, so a reader
 could parse an empty file. Publish that fixture by atomic rename. A separate

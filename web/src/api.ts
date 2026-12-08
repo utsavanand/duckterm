@@ -1,3 +1,4 @@
+import type { ChatTiming } from "./ChatProgress";
 import { desktop, destinationRequest } from "./desktop";
 import type { CheckpointClock } from "./CheckpointAge";
 import type { AgentMergeService, AgentMergePreview, AgentMergeRecord, MergeTarget } from "./AgentMergeDialog";
@@ -140,6 +141,7 @@ export interface RestartOptions {
 }
 
 export interface OracleExchange {
+  progress?: ChatTiming;
   q: string;
   a: string;
   at: number;
@@ -262,11 +264,11 @@ export interface TowerInsights {
   remote: { available: boolean; count: number };
 }
 
-async function post<T>(path: string, body?: unknown, context?: string): Promise<T> {
+async function post<T>(path: string, body?: unknown, context?: string, progressId?: string): Promise<T> {
   const request = context === undefined ? fetch : (path: string, init?: RequestInit) => sessionFetch(context, path, init);
   const res = await request(path, {
     method: "POST",
-    headers: authHeaders({ "Content-Type": "application/json" }),
+    headers: authHeaders({ "Content-Type": "application/json", ...(progressId ? { "X-Duckterm-Chat-Progress": progressId } : {}) }),
     body: JSON.stringify(body ?? {}),
   });
   const data = await res.json().catch(() => ({}));
@@ -505,7 +507,7 @@ export interface Release { tag: string; at: number; sha: string; subject: string
 export interface ArchModule { id: string; name: string; lane: "Clients" | "Server" | "Runtime"; files: string[]; what: string }
 export interface ArchMap { tag: string; status: "ready" | "pending" | "omitted"; reason?: string; modules?: ArchModule[]; edges?: string[][]; at?: number }
 export interface ReleaseCompare { older: string; newer: string; marks: Record<string, "added" | "changed" | "removed" | "unchanged">; removed_modules: ArchModule[]; edges_added: string[][]; edges_removed: string[][]; files_changed: number }
-export interface ChatMessage { q: string; a: string; citations: Citation[]; hunk: string | null; files: string[]; at: number }
+export interface ChatMessage { progress?: ChatTiming; q: string; a: string; citations: Citation[]; hunk: string | null; files: string[]; at: number }
 
 async function artifactRequest<T>(path: string, method = "GET"): Promise<T> {
   const response = await fetch(path, { method, cache: "no-store", headers: authHeaders() });
@@ -559,7 +561,8 @@ export interface KitRun extends KitRunSummary {
   attempts: { step: string; attempt: number; kind: string; status: string; choice: string | null; reason: string; outputs: Record<string, unknown> }[];
   gates: { step: string; visit: number; question: string | null; show: unknown; choices: string[]; response: unknown }[];
 }
-export interface KitTeam { folder: string; team: string; description: string; kit: string; kit_version: string | null; project: string; roles: Record<string, { purpose: string; skills: string[] }>; rules: Record<string, unknown>[]; created_at: number }
+export interface KitTeam { folder: string; team: string; description: string; kit: string; kit_version: string | null; project: string | null; roles: Record<string, { purpose: string; skills: string[] }>; rules: Record<string, unknown>[]; created_at: number; harness?: string | null; sessions?: { role: string; session_key: string }[] }
+export interface HarnessPreferences { default_harness: string | null; present: string[]; effective: string | null }
 export interface KitsOverview { project: string; kits: KitInstalled[]; procedures: KitProcedure[]; harnesses_present: Record<string, boolean>; runs: KitRunSummary[] }
 export interface KitInstall { workspace: string; project: string; version: string | null; harnesses: string[]; installed_at: number | null; trusted: boolean; verify: { ok: boolean | null; missing: string[]; drifted: string[] } }
 export interface KitPolicy { scope: "all" | "workspaces"; workspaces?: string[]; options?: Record<string, string>; fallbacks?: string[] }
@@ -598,7 +601,7 @@ export const api = {
   reviewCards: (repo: string, ref: string) => get<ReviewCards>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/cards`, undefined, { authed: true }),
   regenerateCards: (repo: string, ref: string, cards?: string[]) => post<ReviewCards & { started: boolean }>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/cards/regenerate`, cards ? { cards } : {}),
   reviewChat: (repo: string, ref: string) => get<{ messages: ChatMessage[]; suggestions: string[] }>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/chat`, undefined, { authed: true }),
-  reviewAsk: (repo: string, ref: string, body: { question: string; hunk?: string | null }) => post<ChatMessage>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/ask`, body),
+  reviewAsk: (repo: string, ref: string, body: { question: string; hunk?: string | null }, progressId?: string) => post<ChatMessage>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/ask`, body, undefined, progressId),
   reviewSend: (repo: string, ref: string, body: { card: string; items: string[]; session: string }) => post<{ delivered: string; message_id: string; session: string }>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/send`, body),
   reviewDraft: (repo: string, ref: string) => post<{ body: string }>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/draft-review`),
   approvalState: (repo: string, ref: string) => get<ApprovalState>(`/review/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/approval`, undefined, { authed: true }),
@@ -726,16 +729,16 @@ export const api = {
     post<ConnectorCheck>(`/connectors/${name}/verify`, {}, context),
   folderArtifacts: (folder: string) => artifactRequest<{ artifacts: FolderArtifact[]; truncated?: boolean }>(`/folders/${encodeURIComponent(folder)}/artifacts`),
   folderRecipients: (folder: string) => artifactRequest<FolderRecipients>(`/folders/${encodeURIComponent(folder)}/recipients`),
-  folderDispatch: (folder: string, request: { assign?: boolean; identity: string; target: { kind: "session" | "folder"; id: string }; text: string; request_key: string; recipients: string[] }) =>
-    post<{ exchange: OracleExchange }>(`/folders/${encodeURIComponent(folder)}/dispatch`, request),
+  folderDispatch: (folder: string, request: { assign?: boolean; identity: string; target: { kind: "session" | "folder"; id: string }; text: string; request_key: string; recipients: string[] }, progressId?: string) =>
+    post<{ exchange: OracleExchange }>(`/folders/${encodeURIComponent(folder)}/dispatch`, request, undefined, progressId),
   folderChat: (folder: string) => artifactRequest<{ messages: OracleExchange[] }>(`/folders/${encodeURIComponent(folder)}/chat`),
   // Only a request with a request key can come back as a message plan.
-  fleetAsk: (async (question: string, folder?: string, requestKey?: string, signal?: AbortSignal) => {
+  fleetAsk: (async (question: string, folder?: string, requestKey?: string, signal?: AbortSignal, progressId?: string) => {
     const sent = Date.now();
     try {
       return await post<FleetAnswer | { plan: FolderMessagePlan }>(
         "/fleet/ask",
-        { question, ...(folder !== undefined ? { folder } : {}), ...(requestKey !== undefined ? { request_key: requestKey } : {}) },
+        { question, ...(folder !== undefined ? { folder } : {}), ...(requestKey !== undefined ? { request_key: requestKey } : {}) }, undefined, progressId,
       );
     } catch (e) {
       // The Mac app's web view drops a request that has had no reply for 60 s
@@ -759,12 +762,13 @@ export const api = {
       throw e;
     }
   }) as {
-    (question: string, folder?: undefined, requestKey?: undefined, signal?: AbortSignal): Promise<FleetAnswer>;
-    (question: string, folder: undefined, requestKey: string): Promise<OracleRouted>;
-    (question: string, folder: string, requestKey?: string): Promise<FleetAnswer | { plan: FolderMessagePlan }>;
+    (question: string, folder?: undefined, requestKey?: undefined, signal?: AbortSignal, progressId?: string): Promise<FleetAnswer>;
+    (question: string, folder: undefined, requestKey: string, signal?: AbortSignal, progressId?: string): Promise<OracleRouted>;
+    (question: string, folder: string, requestKey?: string, signal?: AbortSignal, progressId?: string): Promise<FleetAnswer | { plan: FolderMessagePlan }>;
   },
   oracleChat: () => get<{ messages: OracleExchange[] }>("/oracle/chat"),
-  supportAsk: (question: string) => post<{ exchange: OracleExchange }>("/support/ask", { question }),
+  supportAsk: (question: string, progressId?: string) => post<{ exchange: OracleExchange }>("/support/ask", { question }, undefined, progressId),
+  chatProgress: (id: string, signal?: AbortSignal) => get<ChatTiming>(`/chat-progress/${id}`, undefined, { authed: true, signal }),
   supportChat: () => get<{ messages: OracleExchange[] }>("/support/chat"),
   clearSupportChat: () =>
     fetch("/support/chat", { method: "DELETE", headers: authHeaders() }).then(
@@ -800,7 +804,7 @@ export const api = {
   relayCount: (signal?: AbortSignal) => get<{ open: number }>("/relay/count", undefined, { signal }),
   relayAnswer: (id: string, answer: string | number) =>
     post<{ note: RelayNote }>(`/relay/${encodeURIComponent(id)}/answer`, { answer }),
-  proposeRule: (text: string) => post<{ rule: RelayRule }>("/relay/rules/propose", { text }),
+  proposeRule: (text: string, progressId?: string) => post<{ rule: RelayRule }>("/relay/rules/propose", { text }, undefined, progressId),
   createRule: (rule: RelayRule) => post<{ rule: RelayRule }>("/relay/rules", { rule }),
   deleteRule: async (id: string) => {
     const res = await fetch(`/relay/rules/${encodeURIComponent(id)}`, { method: "DELETE", headers: authHeaders() });
@@ -810,10 +814,10 @@ export const api = {
   // The owner has looked at this session: lower its raised hand.
   sessionAttended: (key: string) => post<{ attended: boolean }>(`/sessions/${encodeURIComponent(key)}/attended`),
   // oracleChat: the Ask Oracle line that led to this send, saved with it in the chat history.
-  messageSession: (key: string, text: string, mode: "inbox" | "prompt", requestKey?: string, oracleChat?: string) =>
+  messageSession: (key: string, text: string, mode: "inbox" | "prompt", requestKey?: string, oracleChat?: string, progressId?: string) =>
     post<{ delivered: "inbox" | "prompt" | null; exchange?: OracleExchange }>(
       `/sessions/${encodeURIComponent(key)}/message`,
-      { text, mode, ...(requestKey !== undefined ? { request_key: requestKey } : {}), ...(oracleChat !== undefined ? { oracle_chat: oracleChat } : {}) },
+      { text, mode, ...(requestKey !== undefined ? { request_key: requestKey } : {}), ...(oracleChat !== undefined ? { oracle_chat: oracleChat } : {}) }, undefined, progressId,
     ),
   clearOracleChat: () =>
     fetch("/oracle/chat", { method: "DELETE", headers: authHeaders() }).then(
@@ -898,8 +902,10 @@ export const api = {
   kitsRunDetail: (project: string, run_id: string, context?: string) =>
     post<{ run: KitRun; steps: { id: string; kind: string; skill?: string | null; question?: string | null; routes?: Record<string, string> | null }[] }>("/kits/run-detail", { project, run_id }, context),
   kitsTeams: (context?: string) => post<{ teams: KitTeam[] }>("/kits/teams", {}, context),
-  kitsCreateTeam: (body: { project?: string | null; kit_path?: string; kit: string; team: string; name?: string }, context?: string) =>
-    post<{ team: KitTeam }>("/kits/team", body, context),
+  kitsCreateTeam: (body: { project?: string | null; kit_path?: string; kit: string; team: string; name?: string; sessions?: boolean; harness?: string }, context?: string) =>
+    post<{ team: KitTeam; sessions?: { role: string; session_key: string }[]; failed?: { role: string; error: string }[]; harness?: string | null; problem?: string | null }>("/kits/team", body, context),
+  harnessPreferences: () => get<HarnessPreferences>("/harness-preferences", undefined, { authed: true }),
+  setHarnessPreferences: (default_harness: string | null) => post<HarnessPreferences>("/harness-preferences", { default_harness }),
   kitsGate: (project: string, run_id: string, step: string, answer: string, context?: string) =>
     post<{ run_id: string; resumed: boolean }>("/kits/gate", { project, run_id, step, answer }, context),
   // Legacy skill-kit registry (duckterm-harness.json suites, e.g. uv-suite before its manifest).

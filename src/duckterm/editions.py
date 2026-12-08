@@ -199,6 +199,8 @@ def request_features(method: str, url: str, body: bytes = b"") -> tuple[str, ...
 
 
 def _path_feature(method: str, path: str, body: bytes) -> str | None:
+    if path == "/bugreport/file" and method == "POST":
+        return "send_report"
     if path.startswith("/api/v1/session/"):
         suffix = path.removeprefix("/api/v1/session/")
         if suffix == "artifacts" or suffix.startswith("artifacts/"):
