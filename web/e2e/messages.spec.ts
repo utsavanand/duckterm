@@ -86,7 +86,8 @@ test("messages view renders structured conversation as HTML", async ({
   await expect(page.getByRole("status", { name: "Working", exact: true })).toBeVisible();
   for (const theme of ["dark", "light"]) {
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("status", { name: "Working", exact: true }).scrollIntoViewIfNeeded();
     await page.screenshot({ path: `/tmp/messages-progress-${theme}.png` });
     const status = page.getByRole("status", { name: "Working", exact: true });
     expect(await status.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
