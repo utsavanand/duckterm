@@ -3,6 +3,9 @@
 ## Agent shell snapshots: derive ownership from credentials
 
 A read-only shell API must not inherit the owner's arbitrary session targeting. Resolve the caller from its active credential, enumerate only that session's verified shells, and capture a verified pane with bounded plain-text output. Regression checks cover foreign IDs, revoked credentials, disabled flags, mutation methods, invalid counts and tmux ownership tags.
+## Floating windows: exercise the shared theme and terminal mocks
+
+The full gate caught a missing transport export in the terminal test mock and shell styles that bypassed shared tokens. Keep transport mocks aligned when adding lifecycle hooks, and use theme tokens even for small status dots. Focused terminal/theme checks pass after correction.
 
 Two terminal viewers can fight over the same tmux dimensions. Floating an agent
 must synchronously remove the main/grid viewer, await its WebSocket/native close,
