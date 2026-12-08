@@ -2,8 +2,10 @@ import { expect, test } from "@playwright/test";
 import { apiDelete, apiPost, expandFolder, seedSession, workspaceHeader } from "./helpers";
 
 test("compact workspace rows reveal stable actions on hover and keyboard focus", async ({ page }) => {
-  const folder = "Workspace action review";
-  await seedSession("workspace-action-review", { name: "UI review", group: folder });
+  const suffix = Date.now();
+  const folder = `Workspace action review ${suffix}`;
+  const key = `workspace-action-review-${suffix}`;
+  await seedSession(key, { name: "UI review", group: folder });
   await apiPost("/folders", { name: `${folder}/Empty child` });
   try {
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -61,7 +63,7 @@ test("compact workspace rows reveal stable actions on hover and keyboard focus",
     await page.keyboard.press("Escape");
     await expect(header.locator(".rd-group-count")).toHaveText("1");
   } finally {
-    await apiDelete("/sessions/workspace-action-review");
+    await apiDelete(`/sessions/${key}`);
     await apiDelete(`/folders/${encodeURIComponent(folder)}`);
   }
 });
