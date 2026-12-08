@@ -33,7 +33,7 @@ test("Inbox beside Timeline shows real session questions and replies", async ({ 
   await page.locator(".rd-row-name", { hasText: "Client implementation" }).click();
   const tabs = page.locator(".rd-view-toggle > button:not(.rd-session-back)");
   await expect(page.getByRole("button", { name: "Open Client implementation inbox, 1 pending" })).toBeVisible();
-  await expect(tabs).toHaveText(["Terminal", "Messages", "Timeline", "Inbox (1)", "Code explorer", "Artifacts", "PRs", "Flows"]);
+  await expect.poll(() => tabs.evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label")))).toEqual(["Terminal", "Messages", "Timeline", "Inbox (1)", "Code explorer", "Artifacts", "PRs", "Flows"]);
   await page.getByRole("button", { name: "Open Client implementation inbox, 1 pending" }).click();
   await expect(page.locator(".rd-session-card")).not.toHaveAttribute("open", "");
   await page.locator(".rd-session-card > summary").click();
@@ -64,7 +64,7 @@ test("Inbox beside Timeline shows real session questions and replies", async ({ 
   await page.reload();
   await expandFolder(page, "inbox-test/frontend");
   await page.locator(".rd-row-name", { hasText: "Client implementation" }).click();
-  await page.locator(".rd-view-toggle button", { hasText: "Inbox" }).click();
+  await page.locator(".rd-view-toggle").getByRole("button", { name: /^Inbox/ }).click();
   await expect(page.locator(".rd-inbox-status")).toHaveText("Answered");
 });
 
@@ -87,7 +87,7 @@ test("Inbox scrolls independently, preserves open replies on refresh, and adapts
   await page.goto(base());
   await expandFolder(page, "inbox-layout-test");
   await page.locator(".rd-row-name", { hasText: "Inbox layout" }).click();
-  await page.locator(".rd-view-toggle button", { hasText: "Inbox" }).click();
+  await page.locator(".rd-view-toggle").getByRole("button", { name: /^Inbox/ }).click();
   const list = page.getByRole("region", { name: "Scrollable inbox" });
   await expect(page.locator(".rd-inbox-message")).toHaveCount(50);
   await expect(page.locator(".rd-session-card")).not.toHaveAttribute("open", "");

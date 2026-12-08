@@ -3,9 +3,16 @@ import Security
 
 /// One JSON value in this device's Keychain, never synced or backed up to another device.
 struct KeychainItem<Value: Codable> {
-    private let service = "com.rubberduckhq.ducky.device"
     let account: String
-    private var query: [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account] }
+    var service = "com.rubberduckhq.ducky.device"
+    /// A shared access group, for the one item the notification extension reads.
+    var group: String?
+    var accessible = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    private var query: [String: Any] {
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+        if let group { query[kSecAttrAccessGroup as String] = group }
+        return query
+    }
     func save(_ value: Value) throws {
         let data = try JSONEncoder().encode(value)
         let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
@@ -13,7 +20,7 @@ struct KeychainItem<Value: Codable> {
         guard status == errSecItemNotFound else { throw DuckyError.credentialStorage(status) }
         var item = query
         item[kSecValueData as String] = data
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        item[kSecAttrAccessible as String] = accessible
         let added = SecItemAdd(item as CFDictionary, nil)
         guard added == errSecSuccess else { throw DuckyError.credentialStorage(added) }
     }

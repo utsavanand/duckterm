@@ -15,7 +15,7 @@ test("Messages explains missing identity and unavailable local transcript", asyn
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(base());
     await page.getByText("Conversation availability check", { exact: true }).first().click();
-    await page.locator(".rd-view-toggle button", { hasText: "Messages" }).click();
+    await page.locator(".rd-view-toggle").getByRole("button", { name: "Messages", exact: true }).click();
     await expect(page.getByText("Conversation not identified yet", { exact: true })).toBeVisible();
     await expect(page.getByText(initial.transcript.reason, { exact: true })).toBeVisible();
     await expect(page.getByText("No agent reply yet.", { exact: true })).toHaveCount(0);

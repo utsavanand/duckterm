@@ -538,7 +538,7 @@ struct ConstellationView<AgentConversation: View, AssistantConversation: View>: 
                 fact("Folders", "\(tree.folderCount)")
                 fact("Sessions", "\(roots.reduce(0) { $0 + $1.total })")
                 fact("Needs you", "\(roots.reduce(0) { $0 + $1.waiting })", amber: true)
-                fact("Busy", "\(roots.reduce(0) { $0 + $1.busy })")
+                fact("Working", "\(roots.reduce(0) { $0 + $1.busy })")
                 fact("Ended", "\(roots.reduce(0) { $0 + $1.ended })")
                 fact("Empty folders", "\(tree.emptyFolderCount)")
                 if !oracleQuestionsAvailable, model.snapshot?.analysisNotGranted(.oracle) == true {
@@ -553,7 +553,7 @@ struct ConstellationView<AgentConversation: View, AssistantConversation: View>: 
                 fact("Sessions", "\(folder.total)")
                 fact("Subfolders", "\(subs.count)")
                 fact("Needs you", "\(folder.waiting)", amber: folder.waiting > 0)
-                fact("Busy", "\(folder.busy)")
+                fact("Working", "\(folder.busy)")
                 fact("Ended", "\(folder.ended)")
             } else if let agent = model.selectedSession {
                 let status = ConstellationStatus(state: agent.state)
