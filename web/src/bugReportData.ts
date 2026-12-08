@@ -2,6 +2,7 @@ import { authHeaders } from "./api";
 import { sessionFetch, splitSessionRef } from "./hostTransport";
 
 export interface BugContext {
+  send_report_enabled?: boolean;
   items: { id: string; label: string; text: string }[];
   recipient: string;
   limits: { attachments: number; file_bytes: number; total_bytes: number; body_bytes: number };

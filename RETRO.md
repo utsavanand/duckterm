@@ -1,3 +1,11 @@
+## 2026-12-07 — Gate every report upload path, keep local export available
+
+A release flag on the dashboard alone misses the native Mac reporter, which
+uploads directly. Default Send report off, advertise availability from the
+selected server, gate the HTTP route, and recheck native availability before
+every upload and retry. Unknown availability must leave ZIP/email usable
+without granting submission. Test disabled and enabled paths separately.
+
 ## 2026-11-29 — Check new components when integrating shared styles
 
 A shared-theme branch fell behind newer Autopilot controls and compact navigation. Resolve both the textual conflicts and the automatically merged styling: keep the new controls, route their shapes and colors through shared tokens, and preserve the compact icon strip when older density overrides load later. Check the combined application, not only each branch separately.

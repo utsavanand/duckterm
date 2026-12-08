@@ -21,6 +21,9 @@ final class BugReportController: NSObject, WKScriptMessageHandler, WKNavigationD
     private var submission: BugReportSubmission?
     private var deliveryResult: BugReportDeliveryResult?
     private let delivery: BugReportDelivery
+    private var submissionEnabled = false
+    private let canSendReport: @MainActor () async -> Bool
+    private var availabilityTask: Task<Void, Never>?
     private var preparing = false
     private var loadingContext = false
     private var contextTask: Task<Void, Never>?
@@ -34,6 +37,7 @@ final class BugReportController: NSObject, WKScriptMessageHandler, WKNavigationD
         .appendingPathComponent("DuckTerm-report-\(UUID().uuidString)", isDirectory: true)
 
     init(screenshot: NSImage?, loadResumeReadiness: (@MainActor () async throws -> String?)? = nil,
+         canSendReport: @escaping @MainActor () async -> Bool = { false },
          delivery: BugReportDelivery = BugReportDelivery(),
          chooseSaveDestination: @escaping (NSWindow, @escaping (URL?) -> Void) -> Void = { panel, completion in
         let picker = NSSavePanel()
@@ -44,6 +48,7 @@ final class BugReportController: NSObject, WKScriptMessageHandler, WKNavigationD
     }, onSaved: @escaping (URL) -> Void = {
         NSWorkspace.shared.activateFileViewerSelecting([$0])
     }) {
+        self.canSendReport = canSendReport
         self.delivery = delivery
         self.onSaved = onSaved
         self.loadResumeReadiness = loadResumeReadiness
@@ -104,11 +109,21 @@ final class BugReportController: NSObject, WKScriptMessageHandler, WKNavigationD
                 self.update()
             }
         }
+        availabilityTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let enabled = await self.canSendReport()
+            guard !Task.isCancelled, self.panel != nil else { return }
+            self.submissionEnabled = enabled
+            self.update()
+        }
         view.loadHTMLString(Self.html, baseURL: nil)
         panel.makeKeyAndOrderFront(nil)
     }
 
     func windowWillClose(_ notification: Notification) {
+        availabilityTask?.cancel()
+        availabilityTask = nil
+        submissionEnabled = false
         contextTask?.cancel()
         contextTask = nil
         contextGeneration = UUID()
@@ -136,6 +151,7 @@ final class BugReportController: NSObject, WKScriptMessageHandler, WKNavigationD
             "diagnostics": diagnostics,
             "files": report.attachments.map(\.name),
             "canEmail": !recipient.isEmpty,
+            "canSend": submissionEnabled,
             "status": status.isEmpty ? (loadingContext ? "Loading local server diagnostics…" : deliveryResult?.message ?? "") : status,
             "filed": { if case .filed = deliveryResult { return true }; return false }(),
             "fallback": { if case .failed = deliveryResult { return true }; return deliveryResult == .unconfirmed }(),
@@ -199,7 +215,7 @@ final class BugReportController: NSObject, WKScriptMessageHandler, WKNavigationD
     }
 
     private func submit(_ body: [String: Any]) {
-        guard !loadingContext else { return }
+        guard submissionEnabled, !loadingContext else { return }
         let selection = Selection(
             summary: String((body["summary"] as? String ?? "").prefix(200)),
             details: String((body["details"] as? String ?? "").prefix(20000)),
@@ -263,6 +279,14 @@ final class BugReportController: NSObject, WKScriptMessageHandler, WKNavigationD
         preparing = true
         update(status: "Sending report…")
         Task { @MainActor in
+            // Recheck immediately before upload, including manual retries.
+            self.submissionEnabled = await self.canSendReport()
+            guard self.submissionEnabled else {
+                self.preparing = false
+                self.deliveryResult = .failed("Send report is unavailable. Save the ZIP or create an email draft.")
+                self.update()
+                return
+            }
             self.deliveryResult = await self.delivery.send(submission)
             self.preparing = false
             self.update()
@@ -344,14 +368,14 @@ final class BugReportController: NSObject, WKScriptMessageHandler, WKNavigationD
     private static let html = #"""
 <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'"><style>
 *{box-sizing:border-box}body{margin:0;padding:24px;background:#15191f;color:#e4e7eb;font:14px -apple-system,BlinkMacSystemFont,sans-serif}h1{font-size:24px;margin:0 0 8px}p{color:#a8afbc;line-height:1.5;margin:0 0 18px}label{display:block;font-weight:600;margin:14px 0 7px}small{color:#98a2b1;font-weight:400}input,textarea{width:100%;font:inherit;color:#e0e5ed;background:#0d1117;border:1px solid #414a56;border-radius:7px;padding:10px}textarea{height:88px;resize:vertical}input::placeholder,textarea::placeholder{color:#8993a2}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.card{border:1px solid #3d4653;border-radius:8px;padding:12px}.card label{margin:0 0 10px}.card input{width:auto;accent-color:#2dc590;margin-right:7px}.thumb{width:100%;height:105px;object-fit:cover;object-position:top;cursor:pointer;border-radius:4px;background:#0d1117}button{padding:9px 13px;border-radius:6px;border:1px solid #4a5665;background:#202630;color:#e0e6ef;font:inherit;cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #36d9a5;outline-offset:2px}button:disabled{opacity:.5;cursor:default}.primary{background:#2cc68f;color:#061810;border-color:#2cc68f;font-weight:600}.link{border:0;background:none;color:#46d9ae;padding:6px 0}.upload{border:1px dashed #556170;border-radius:7px;padding:10px;margin-top:15px}footer{display:flex;gap:8px;justify-content:flex-end;border-top:1px solid #343d48;padding-top:16px;margin-top:15px}pre{font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word;background:#0d1117;padding:12px;max-height:180px;overflow:auto}.file{display:flex;align-items:center;gap:8px;padding:6px 0}.file span{flex:1;overflow-wrap:anywhere}#status{color:#ffd18b;line-height:1.5;margin:12px 0}#privacy{display:block;margin-top:14px;line-height:1.5}@media(max-width:560px){body{padding:18px}.grid{grid-template-columns:1fr}footer{flex-wrap:wrap}h1{font-size:22px}}
-</style></head><body><h1>Report a bug</h1><p>Tell us what went wrong. Review what’s included before sending a private bug report.</p><form id="report"><label for="summary">Summary</label><input id="summary" required maxlength="200" placeholder="For example: the terminal does not respond after resuming"><label for="details">What happened? <small>Optional</small></label><textarea id="details" maxlength="20000" placeholder="What were you doing, what did you expect, and what happened instead? Add steps to reproduce if you have them."></textarea><label for="reply">Your email <small>Optional · so we can reply</small></label><input id="reply" type="email" maxlength="254" placeholder="you@example.com"><label>Included with your report</label><div class="grid"><div class="card"><label><input id="screenshot" type="checkbox" checked>Current window screenshot</label><button type="button" class="link" id="preview" aria-label="Preview screenshot"><img class="thumb" id="image" alt="Screenshot of your current DuckTerm window"></button><small id="captureNote">Captured before this form opened · Click to preview</small></div><div class="card"><label><input id="diagnostics" type="checkbox" checked>App diagnostics</label><p>App and macOS versions<br>Recent app event log<br>Connection status</p><button type="button" class="link" id="review">Review diagnostics</button><small style="display:block">No credentials or agent conversations collected in diagnostics</small></div></div><pre id="logs" hidden></pre><div class="upload"><button type="button" class="link" id="add">＋ Add files</button> <small>Optional · up to 5 files, 5 MB each, 15 MB total</small><div id="files"></div></div><small id="privacy">Your screenshot and added files may contain private information. Review them before sending. Send report uploads the selected contents to our private support repository.</small><div id="status" role="status" aria-live="polite"></div><footer><button type="button" id="cancel">Cancel</button><button type="submit" id="save" value="save">Save ZIP</button><button type="submit" id="email" value="email" hidden>Create email</button><button type="submit" class="primary" id="send" value="send">Send report</button></footer></form><script>
+</style></head><body><h1>Report a bug</h1><p>Tell us what went wrong. Review what’s included before saving or sending your report.</p><form id="report"><label for="summary">Summary</label><input id="summary" required maxlength="200" placeholder="For example: the terminal does not respond after resuming"><label for="details">What happened? <small>Optional</small></label><textarea id="details" maxlength="20000" placeholder="What were you doing, what did you expect, and what happened instead? Add steps to reproduce if you have them."></textarea><label for="reply">Your email <small>Optional · so we can reply</small></label><input id="reply" type="email" maxlength="254" placeholder="you@example.com"><label>Included with your report</label><div class="grid"><div class="card"><label><input id="screenshot" type="checkbox" checked>Current window screenshot</label><button type="button" class="link" id="preview" aria-label="Preview screenshot"><img class="thumb" id="image" alt="Screenshot of your current DuckTerm window"></button><small id="captureNote">Captured before this form opened · Click to preview</small></div><div class="card"><label><input id="diagnostics" type="checkbox" checked>App diagnostics</label><p>App and macOS versions<br>Recent app event log<br>Connection status</p><button type="button" class="link" id="review">Review diagnostics</button><small style="display:block">No credentials or agent conversations collected in diagnostics</small></div></div><pre id="logs" hidden></pre><div class="upload"><button type="button" class="link" id="add">＋ Add files</button> <small>Optional · up to 5 files, 5 MB each, 15 MB total</small><div id="files"></div></div><small id="privacy">Your screenshot and added files may contain private information. Review them before sending. <span id="uploadPrivacy" hidden>Send report uploads the selected contents to our private support repository.</span></small><div id="status" role="status" aria-live="polite"></div><footer><button type="button" id="cancel">Cancel</button><button type="submit" id="save" value="save">Save ZIP</button><button type="submit" id="email" value="email" hidden>Create email</button><button type="submit" class="primary" id="send" value="send" hidden>Send report</button></footer></form><script>
 const el=id=>document.getElementById(id);const send=(action,data={})=>window.webkit.messageHandlers.bugReport.postMessage({action,...data});
 el('add').onclick=()=>send('add');el('preview').onclick=()=>send('preview');el('cancel').onclick=()=>send('cancel');el('review').onclick=()=>{el('logs').hidden=!el('logs').hidden};
-let loadingReportContext=false;
-el('report').addEventListener('input',()=>{send('changed');el('status').textContent=loadingReportContext?'Loading local server diagnostics…':'';el('email').hidden=true;el('send').textContent='Send report';el('send').disabled=loadingReportContext});
+let loadingReportContext=false,canSendReport=false;
+el('report').addEventListener('input',()=>{send('changed');el('status').textContent=loadingReportContext?'Loading local server diagnostics…':'';el('email').hidden=canSendReport;el('send').textContent='Send report';el('send').disabled=!canSendReport||loadingReportContext});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();send('cancel')}});
 el('report').onsubmit=e=>{e.preventDefault();send(e.submitter?.value||'save',{summary:el('summary').value,details:el('details').value,reply:el('reply').value,screenshot:el('screenshot').checked,diagnostics:el('diagnostics').checked})};
-window.updateReport=d=>{loadingReportContext=!!d.loadingContext;el('status').textContent=d.status;el('logs').textContent=d.diagnostics+(d.loadingContext?'\nLoading local server resume readiness…':'');el('image').src=d.screenshot;el('preview').hidden=!d.screenshot;if(!d.screenshot){el('screenshot').checked=false;el('screenshot').disabled=true;el('captureNote').textContent='Screenshot unavailable. You can add one manually.'}else{el('screenshot').disabled=false;el('captureNote').textContent='Captured before this form opened · Click to preview'}el('email').hidden=!d.fallback;el('email').disabled=!d.canEmail||d.busy||d.loadingContext;el('send').disabled=d.busy||d.loadingContext||d.filed;el('send').textContent=d.filed?'Report sent':d.fallback?'Retry report':'Send report';['summary','details','reply','diagnostics'].forEach(id=>el(id).disabled=d.busy);el('screenshot').disabled=d.busy||!d.screenshot;el('save').disabled=d.busy||d.loadingContext;el('add').disabled=d.busy;el('cancel').disabled=d.busy;el('files').replaceChildren();d.files.forEach((name,index)=>{const row=document.createElement('div');row.className='file';const span=document.createElement('span');span.textContent=name;const b=document.createElement('button');b.type='button';b.disabled=d.busy;b.textContent='Remove';b.onclick=()=>send('remove',{index});row.append(span,b);el('files').append(row)})};
+window.updateReport=d=>{canSendReport=d.canSend===true;el('send').hidden=!canSendReport;el('uploadPrivacy').hidden=!canSendReport;loadingReportContext=!!d.loadingContext;el('status').textContent=d.status;el('logs').textContent=d.diagnostics+(d.loadingContext?'\nLoading local server resume readiness…':'');el('image').src=d.screenshot;el('preview').hidden=!d.screenshot;if(!d.screenshot){el('screenshot').checked=false;el('screenshot').disabled=true;el('captureNote').textContent='Screenshot unavailable. You can add one manually.'}else{el('screenshot').disabled=false;el('captureNote').textContent='Captured before this form opened · Click to preview'}el('email').hidden=canSendReport&&!d.fallback;el('email').disabled=!d.canEmail||d.busy||d.loadingContext;el('send').disabled=!canSendReport||d.busy||d.loadingContext||d.filed;el('send').textContent=d.filed?'Report sent':d.fallback?'Retry report':'Send report';['summary','details','reply','diagnostics'].forEach(id=>el(id).disabled=d.busy);el('screenshot').disabled=d.busy||!d.screenshot;el('save').disabled=d.busy||d.loadingContext;el('add').disabled=d.busy;el('cancel').disabled=d.busy;el('files').replaceChildren();d.files.forEach((name,index)=>{const row=document.createElement('div');row.className='file';const span=document.createElement('span');span.textContent=name;const b=document.createElement('button');b.type='button';b.disabled=d.busy;b.textContent='Remove';b.onclick=()=>send('remove',{index});row.append(span,b);el('files').append(row)})};
 </script></body></html>
 """#
 }

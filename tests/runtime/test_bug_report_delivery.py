@@ -20,6 +20,8 @@ from duckterm import bug_reports
 
 @pytest.fixture
 def app(tmp_path, monkeypatch):
+    monkeypatch.setenv("DUCKTERM_HOME", str(tmp_path))
+    (tmp_path / "feature-flags.json").write_text(json.dumps({"flags": {"send_report": True}}))
     yield from test_bug_reports.app.__wrapped__(tmp_path, monkeypatch)
 
 
@@ -127,7 +129,11 @@ def test_redirects_cannot_forward_private_report():
     assert opened == ["https://reports.invalid"]
 
 
-def test_filing_is_explicit_owner_only_and_reads_exact_saved_bundle(app, monkeypatch):
+@pytest.mark.parametrize("edition", ["lite", "code", "full"])
+def test_filing_is_explicit_owner_only_and_reads_exact_saved_bundle(app, monkeypatch, edition):
+    from duckterm import editions, release_features
+
+    app.edition = release_features.apply(getattr(editions, edition.upper()))
     opener = fake(monkeypatch, [b'{"ok":true,"id":42}', b'{"ok":true,"id":42}'])
     payload = {
         "summary": "Selected 🦆",
@@ -184,3 +190,42 @@ def test_corrupt_saved_bundle_is_rejected_without_submission(monkeypatch, kind):
     with pytest.raises(ValueError, match="Invalid prepared report archive"):
         delivery.file_report({"id": "a" * 32})
     assert not opener.requests
+
+
+@pytest.mark.parametrize("edition", ["lite", "code", "full"])
+@pytest.mark.parametrize("flags", [None, {}, {"send_report": False}, {"send_report": "true"}])
+def test_disabled_submission_keeps_context_and_local_export(
+    app, monkeypatch, tmp_path, edition, flags
+):
+    from duckterm import editions, release_features
+
+    config = tmp_path / "feature-flags.json"
+    if flags is None:
+        config.unlink()
+    else:
+        config.write_text(json.dumps({"flags": flags}))
+    app.edition = release_features.apply(getattr(editions, edition.upper()))
+    opener = fake(monkeypatch, [])
+    monkeypatch.setattr(
+        delivery, "file_report", lambda *a: pytest.fail("Disabled submission reached uploader")
+    )
+    code, context = request(app, "GET", "/bugreport/context")
+    assert code == 200 and context["send_report_enabled"] is False
+    code, draft = request(
+        app,
+        "POST",
+        "/bugreport/submit",
+        {"summary": "Local report", "body": "Reviewed only", "attachments": []},
+    )
+    assert code == 200 and draft["sent"] is False
+    assert draft["mailto_url"].startswith("mailto:")
+    report_id = draft["download_url"].rsplit("/", 1)[1]
+    saved = bug_reports.bundle(report_id)
+    code, error = request(app, "POST", "/bugreport/file", {"id": report_id})
+    assert code == 403 and error["code"] == "feature_unavailable"
+    assert "send_report" in error["error"]
+    assert bug_reports.bundle(report_id) == saved and not opener.requests
+
+
+def test_enabled_context_advertises_submission(app):
+    assert request(app, "GET", "/bugreport/context")[1]["send_report_enabled"] is True

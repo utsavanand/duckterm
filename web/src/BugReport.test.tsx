@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BugReport } from "./BugReport";
 import { bugReport } from "./bugReportData";
 vi.mock("./bugReportData", async original => ({ ...await original<typeof import("./bugReportData")>(), bugReport: { context: vi.fn(), prepare: vi.fn(), bundle: vi.fn(), file: vi.fn() } }));
-const context = { items: [{ id: "version", label: "Duckterm version", text: "0.4.93" }, { id: "model", label: "Recorded model", text: "gpt-6-astra" }], recipient: "support@example.test", limits: { attachments: 5, file_bytes: 5242880, total_bytes: 15728640, body_bytes: 65536 } };
+const context = { send_report_enabled: true, items: [{ id: "version", label: "Duckterm version", text: "0.4.93" }, { id: "model", label: "Recorded model", text: "gpt-6-astra" }], recipient: "support@example.test", limits: { attachments: 5, file_bytes: 5242880, total_bytes: 15728640, body_bytes: 65536 } };
 const draft = { status: "draft_prepared" as const, sent: false as const, mailto_url: "mailto:support@example.test?body=exact", recipient: "support@example.test", download_url: "/bugreport/bundles/" + "a".repeat(32), notice: "Nothing sent" };
 beforeEach(() => { vi.mocked(bugReport.context).mockResolvedValue(context); vi.mocked(bugReport.prepare).mockResolvedValue(draft); vi.mocked(bugReport.file).mockResolvedValue({ state: "filed", issue_number: 42 }); });
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
@@ -91,4 +91,25 @@ it("prevents a second send or editing while delivery is in flight", async () => 
   fireEvent.click(screen.getByRole("button", { name: "Send report" }));
   expect(bugReport.file).toHaveBeenCalledTimes(1);
   await act(async () => { finish({ state: "filed", issue_number: 42 }); });
+});
+
+
+it.each([false, undefined])("hides submission when availability is %s and keeps local export", async send_report_enabled => {
+  vi.mocked(bugReport.context).mockResolvedValue({ ...context, send_report_enabled });
+  await edit();
+  expect(screen.queryByRole("button", { name: "Send report" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Private support repository")).not.toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save ZIP / email" })); });
+  expect(bugReport.file).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: /Send report|Retry report/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open mail draft" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Download ZIP" })).toBeEnabled();
+});
+
+it("does not expose submission before context loads or when it fails", async () => {
+  vi.mocked(bugReport.context).mockRejectedValue(new Error("Unavailable"));
+  render(<BugReport session="test-session" onClose={vi.fn()} />);
+  expect(screen.queryByRole("button", { name: "Send report" })).not.toBeInTheDocument();
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("button", { name: "Send report" })).not.toBeInTheDocument();
 });
