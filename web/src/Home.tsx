@@ -1,14 +1,20 @@
+import { IdleStopResume } from "./IdleStopControls";
 import { createContext, PointerEvent as ReactPointerEvent, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnalyticsTab, fillDays, groupTokens, loadAnalytics, sumValues, TokenAnalytics, windowStart } from "./analyticsData";
-import { api, PrRow } from "./api";
+import { api, DiffFile, PrRow, PulseEvent, RelayNote, ReviewDiff } from "./api";
 import { AutopilotSummary } from "./autopilotApi";
 import { useEdition } from "./edition";
-import { adjust, appended, Box, boxOf, COLUMNS, homeDefaults, inReadingOrder } from "./homeGrid";
+import { adjust, appended, Box, boxOf, COLUMNS, homeDefaults, inReadingOrder, MIN_ROW, ROWS } from "./homeGrid";
 import { HomeChat } from "./HomeChat";
 import { dollars, money } from "./pricing";
 import { oracleWidgets } from "./OracleWidgets";
+import { NoteCard } from "./RelayNotes";
+import { ApproveDialog } from "./review/ApproveDialog";
+import { ReviewWorkspace } from "./review/ReviewWorkspace";
 import { useRelay } from "./relay";
 import { ago, compact, TowerAgent, teams } from "./tower";
+import { SessionState } from "./types";
 import { Layout, requestLayout, WidgetContent, WidgetInstance, WidgetType } from "./Widgets";
 import { WidgetStreams } from "./widgetStreams";
 import "./oracleWidgets.css";
@@ -17,22 +23,30 @@ import "./home.css";
 type Relay = ReturnType<typeof useRelay>;
 // Autopilot is null where the edition or the `autopilot` flag has no view to open.
 type Autopilot = { summary: AutopilotSummary | null; open: () => void } | null;
-type Actions = { agents: TowerAgent[]; relay: Relay | null; now: number; autopilot: Autopilot; onTeams: () => void; onOpenTerminal: (key: string) => void; onAnalytics: (tab: AnalyticsTab) => void };
-const HomeActions = createContext<Actions>({ agents: [], relay: null, now: 0, autopilot: null, onTeams: () => undefined, onOpenTerminal: () => undefined, onAnalytics: () => undefined });
-const CATALOG_GROUPS = ["Navigate", "Core", "Pulse", "Teams"];
+type Actions = { active: boolean; agents: TowerAgent[]; relay: Relay | null; now: number; autopilot: Autopilot; onTeams: () => void; onOpenTerminal: (key: string) => void; onAnalytics: (tab: AnalyticsTab) => void; onReview: (row: PrRow) => void };
+const HomeActions = createContext<Actions>({ active: true, agents: [], relay: null, now: 0, autopilot: null, onTeams: () => undefined, onOpenTerminal: () => undefined, onAnalytics: () => undefined, onReview: () => undefined });
+const CATALOG_GROUPS = ["Navigate", "Core", "Pulse", "Teams", "Create"];
 const CATALOG: Record<string, { group: string; description: string }> = {
   teams: { group: "Navigate", description: "Your sessions and folders. Opens the current dashboard." },
   autopilot: { group: "Navigate", description: "Your software factory. Opens the factory view." },
   chat: { group: "Core", description: "Ask about anything your teams or factory are doing." },
-  prs: { group: "Pulse", description: "Open pull requests across teams, with CI and review state." },
+  prs: { group: "Pulse", description: "Open pull requests with a risk level, GitHub and DuckTerm review links, and Merge for safe ones." },
   spend: { group: "Pulse", description: "Today, the last 7 days, and the split between Teams and Autopilot." },
   "needs-you": { group: "Pulse", description: "Approvals and questions waiting on you." },
+  pulse: { group: "Pulse", description: "What your teams merged, released and made in the last 7 days." },
   usage: { group: "Pulse", description: "Tokens over the last 7 days, by harness." },
   agents: { group: "Teams", description: "Every session by state, across teams." },
   mail: { group: "Teams", description: "Messages agents sent each other in the last day." },
   backup: { group: "Teams", description: "When the last backup finished." },
   remote: { group: "Teams", description: "Sessions running on the remote workspace." },
+  shortcuts: { group: "Create", description: "Buttons that do one thing: checkpoint everything, run the gate, ship a release. Examples for now." },
 };
+// Shown so the owner can see where it is going; nothing here works yet.
+const CREATE_SOON = [
+  ["New view", "Describe a page; DuckTerm builds it and adds it next to Teams and Autopilot."],
+  ["New widget", "Describe what to watch; DuckTerm builds the widget for this page."],
+  ["New shortcut", "A button that runs something: a release, a checkpoint, a prompt to a session."],
+];
 // Widgets whose header carries no title: the tile itself names the destination.
 const NAV = new Set(["teams", "autopilot"]);
 // One request per top-level folder, each running git across its sessions: poll gently.
@@ -41,8 +55,8 @@ const PR_POLL_MS = 5 * 60_000;
 // The page DuckTerm opens on (docs/feature-flags.md, `home`): one chat over
 // everything, the ways into Teams and Autopilot, and fleet widgets on a
 // 12-column grid. Oracle's chat and Needs you fold in here.
-export function Home({ agents, now, autopilot = null, onTeams, onOpenTerminal, onAnalytics }: {
-  agents: TowerAgent[]; now: number; autopilot?: Autopilot; onTeams: () => void; onOpenTerminal: (key: string) => void; onAnalytics: (tab: AnalyticsTab) => void;
+export function Home({ active = true, agents, now, autopilot = null, onTeams, onOpenTerminal, onAnalytics }: {
+  active?: boolean; agents: TowerAgent[]; now: number; autopilot?: Autopilot; onTeams: () => void; onOpenTerminal: (key: string) => void; onAnalytics: (tab: AnalyticsTab) => void;
 }) {
   const { has } = useEdition();
   const oracle = has("oracle"), remote = oracle && has("remote_workspaces"), prs = has("pr_review");
@@ -54,9 +68,13 @@ export function Home({ agents, now, autopilot = null, onTeams, onOpenTerminal, o
   useEffect(() => {
     source.emit("needs-you", relay.loaded ? { status: "ready", value: { notes: relay.notes.filter(n => n.status === "open" && n.urgency !== "offer").sort((a, b) => a.created_at - b.created_at), now } } : { status: "loading" });
   }, [source, relay.notes, relay.loaded, now]);
-  const actions = useMemo(() => ({ agents, relay: oracle ? relay : null, now, autopilot, onTeams, onOpenTerminal, onAnalytics: (tab: AnalyticsTab) => analytics.current(tab) }), [agents, oracle, relay, now, autopilot, onTeams, onOpenTerminal]);
+  const [review, setReview] = useState<{ repo: string; ref: string; from?: string } | null>(null);
+  const onReview = useCallback((row: PrRow) => setReview({ repo: row.repo, ref: row.pr ? String(row.pr.number) : row.branch, from: row.session?.name }), []);
+  const actions = useMemo(() => ({ active: active && !review, agents, relay: oracle ? relay : null, now, autopilot, onTeams, onOpenTerminal, onAnalytics: (tab: AnalyticsTab) => analytics.current(tab), onReview }), [active, review, agents, oracle, relay, now, autopilot, onTeams, onOpenTerminal, onReview]);
+  // The grid stays mounted under a review so its data is there on the way back.
   return <HomeActions.Provider value={actions}>
-    <div className="rd-home"><HomeGrid registry={registry} source={source} /></div>
+    {review && <div className="rd-home-review"><ReviewWorkspace key={`${review.repo}:${review.ref}`} repo={review.repo} target={review.ref} from={review.from} onBack={() => setReview(null)} /></div>}
+    <div className="rd-home" hidden={!!review}><HomeGrid registry={registry} source={source} /></div>
   </HomeActions.Provider>;
 }
 
@@ -71,10 +89,12 @@ function homeWidgets({ oracle, remote, prs, onAnalytics }: { oracle: boolean; re
     ...(oracle ? [
       { type: "chat", title: "Ask DuckTerm", slots: ["home" as const], streams: [], render: ChatWidget },
       { type: "needs-you", title: "Needs you", slots: ["home" as const], streams: [], render: NeedsYouList },
+      { type: "pulse", title: "Pulse · 7 days", slots: ["home" as const], streams: [], render: PulseWidget },
     ] : []),
     ...(prs ? [{ type: "prs", title: "Pull requests", slots: ["home" as const], streams: [], render: PrsWidget }] : []),
     { type: "spend", title: "Spend", slots: ["home"], streams: [], render: SpendWidget },
     { type: "usage", title: "Usage · 7 days", slots: ["home"], streams: [], render: UsageWidget },
+    { type: "shortcuts", title: "Shortcuts", slots: ["home"], streams: [], render: ShortcutsWidget },
     ...fleet,
   ];
 }
@@ -84,7 +104,7 @@ function TeamsTile({ agents }: { agents: TowerAgent[] }) {
   const count = (state: string) => agents.filter(a => a.shownState === state).length;
   const folders = teams(agents).filter(team => team.name !== "No folder").length;
   return <button className="rd-home-nav" onClick={onTeams}>
-    <span className="rd-home-nav-title">Teams <span aria-hidden="true">→</span></span>
+    <span className="rd-home-nav-title">Teams</span>
     <span className="rd-home-nav-sub">{folders} {folders === 1 ? "folder" : "folders"} · {agents.length} {agents.length === 1 ? "session" : "sessions"}</span>
     <span className="rd-home-chips">
       <span className={`rd-home-chip${count("waiting") ? " wait" : ""}`}>{count("waiting")} need you</span>
@@ -92,6 +112,17 @@ function TeamsTile({ agents }: { agents: TowerAgent[] }) {
       <span className="rd-home-chip">{count("idle")} idle</span>
     </span>
   </button>;
+}
+
+// The fleet in one line, counted like the Teams tile.
+function Summary() {
+  const { agents } = useContext(HomeActions);
+  const folders = teams(agents).filter(team => team.name !== "No folder").length;
+  const waiting = agents.filter(a => a.shownState === "waiting").length, busy = agents.filter(a => a.shownState === "busy").length;
+  return <p className="rd-home-summary">
+    {agents.length} {agents.length === 1 ? "session" : "sessions"} in {folders} {folders === 1 ? "folder" : "folders"}
+    {" · "}<span className={waiting ? "wait" : undefined}>{waiting} need you</span>{" · "}{busy} working
+  </p>;
 }
 
 function AutopilotTile() {
@@ -105,7 +136,7 @@ function AutopilotTile() {
   // A failed summary shows no counts rather than zeros.
   const s = autopilot.summary;
   return <button className="rd-home-nav" onClick={autopilot.open}>
-    <span className="rd-home-nav-title">Autopilot <span aria-hidden="true">→</span></span>
+    <span className="rd-home-nav-title">Autopilot</span>
     {/* One line, so four chips fit the tile's default two rows. */}
     <span className="rd-home-nav-sub">Skill-kit flows running unattended</span>
     {s && <span className="rd-home-chips">
@@ -117,40 +148,116 @@ function AutopilotTile() {
   </button>;
 }
 
+const LIVE = new Set<SessionState>(["idle", "busy", "waiting", "unknown"]);
+
 function ChatWidget() {
-  const { agents, onOpenTerminal } = useContext(HomeActions);
-  const sessions = useMemo(() => agents.map(a => ({ key: a.key, name: a.label })), [agents]);
-  return <HomeChat sessions={sessions} onOpenTerminal={onOpenTerminal} />;
+  const { active, agents, onOpenTerminal } = useContext(HomeActions);
+  // Only sessions that can still answer: a message to an ended session would
+  // wait under the question forever.
+  const sessions = useMemo(() => agents.filter(a => LIVE.has(a.shownState))
+    .map(a => ({ key: a.key, name: a.label, folder: a.group, state: a.shownState })), [agents]);
+  return <HomeChat active={active} sessions={sessions} onOpenTerminal={onOpenTerminal} />;
 }
 
-// Agents' questions to the owner, oldest first; each opens its terminal.
+// One-click Approve only for a short, printable ASCII command with no
+// chaining, redirection or substitution: no control, zero-width or bidi
+// characters can reorder how it reads. The row shows it unclamped.
+const PLAIN_COMMAND = /^[\x20-\x7e]{1,60}$/;
+const plainCommand = (detail: string) => PLAIN_COMMAND.test(detail) && !/[;&|$`<>\\]/.test(detail);
+
+// What one click on a row can answer. Menus (choice notes) are only answered
+// in the agent's terminal, so they get no answer buttons here.
+function quickAnswers(note: RelayNote): { label: string; value: string }[] {
+  if (note.kind === "approval") return plainCommand(note.detail ?? "") ? [{ label: "Approve", value: "approve" }, { label: "Deny", value: "deny" }] : [];
+  if (note.kind === "question") return (note.options ?? []).map(option => ({ label: option, value: option }));
+  return [];
+}
+
+function needText(note: RelayNote): string {
+  if (note.kind === "approval") return `Wants to run ${note.detail || note.tool || "a tool"}`;
+  return note.questions?.[0]?.question ?? note.question ?? note.kind;
+}
+
+// Agents' questions to the owner, oldest first. The agent's first two answers
+// are buttons on the row; the row itself opens the question with every option.
 function NeedsYouList() {
   const { relay, now, onOpenTerminal } = useContext(HomeActions);
+  const [opened, setOpened] = useState<string | null>(null), [busy, setBusy] = useState(""), [error, setError] = useState("");
   if (!relay?.loaded) return <div className="rd-widget-unavailable" role="status">Loading…</div>;
   const notes = relay.notes.filter(n => n.status === "open" && n.urgency !== "offer").sort((a, b) => a.created_at - b.created_at);
-  if (!notes.length) return <p className="rd-home-empty">Nothing needs you.</p>;
+  const dialogNote = relay.notes.find(n => n.id === opened);
+  async function answer(note: RelayNote, value: string) {
+    setBusy(note.id); setError("");
+    try { await api.relayAnswer(note.id, value); }
+    catch (e) { setError(`${note.name}: ${(e as Error).message}`); }
+    finally { setBusy(""); relay?.refresh(); }
+  }
   return <>
-    <ul className="rd-home-rows">{notes.slice(0, 8).map(note => <li key={note.id}>
-      <span className="rd-home-dot wait" aria-hidden="true" />
-      <span className="rd-home-row-main">
-        <button className="rd-home-row-link" title={`Open ${note.name}'s terminal`} onClick={() => onOpenTerminal(note.session_key)}>{note.name}: {note.question ?? note.tool ?? note.kind}</button>
-        <small>{note.folder ? `${note.folder.split("/")[0]} · ` : ""}{ago(now - note.created_at)} ago</small>
-      </span>
-    </li>)}</ul>
-    {notes.length > 8 && <p className="rd-home-empty">and {notes.length - 8} more</p>}
+    {error && <p className="rd-oracle-error" role="alert">{error}</p>}
+    {!notes.length ? <p className="rd-home-empty">Nothing needs you.</p> : <ul className="rd-home-rows rd-home-needs">{notes.map(note => {
+      const quick = quickAnswers(note);
+      return <li key={note.id}>
+        <span className="rd-home-dot wait" aria-hidden="true" />
+        <button className="rd-home-need-text" onClick={() => setOpened(note.id)}>
+          <span><b>{note.name}</b> <small>{note.folder ? `${note.folder.split("/")[0]} · ` : ""}{ago(now - note.created_at)} ago</small></span>
+          <span className={`rd-home-need-q${note.kind === "approval" ? " cmd" : ""}`} title={needText(note)}>{needText(note)}</span>
+        </button>
+        <span className="rd-home-need-acts">
+          {quick.slice(0, 2).map((q, i) => <button key={q.value} className={`rd-home-mini${i === 0 ? " go" : ""}`} title={q.label} disabled={busy === note.id} onClick={() => void answer(note, q.value)}>{q.label.length > 40 ? `${q.label.slice(0, 39)}…` : q.label}</button>)}
+          {quick.length > 2 && <button className="rd-home-mini" onClick={() => setOpened(note.id)}>+{quick.length - 2} more</button>}
+          {note.kind === "approval" && !quick.length && <button className="rd-home-mini" onClick={() => setOpened(note.id)}>Review</button>}
+          <button className="rd-home-mini" onClick={() => onOpenTerminal(note.session_key)}>Terminal</button>
+        </span>
+      </li>;
+    })}</ul>}
+    {dialogNote && <NeedDialog note={dialogNote} rules={relay.rules} onChange={relay.refresh} onClose={() => setOpened(null)}
+      onOpenTerminal={key => { setOpened(null); onOpenTerminal(key); }} />}
   </>;
+}
+
+// The full question with every option and a reply box. It stays open after an
+// answer so the owner sees what was sent; NoteCard shows the closed state.
+function NeedDialog({ note, rules, onChange, onClose, onOpenTerminal }: {
+  note: RelayNote; rules: Relay["rules"]; onChange: () => void; onClose: () => void; onOpenTerminal: (key: string) => void;
+}) {
+  useEffect(() => {
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [onClose]);
+  return createPortal(<div className="rd-home-backdrop" onClick={onClose}>
+    <div className="rd-home-dialog" role="dialog" aria-modal="true" aria-label={`${note.name} needs you`} onClick={event => event.stopPropagation()}>
+      <NoteCard note={note} rules={rules} onChange={onChange} onOpenTerminal={onOpenTerminal} />
+      <div className="rd-home-dialog-foot"><button className="rd-btn rd-btn-ghost rd-btn-sm" onClick={onClose}>Close</button></div>
+    </div>
+  </div>, document.body);
 }
 
 const AGENT_NAMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex" };
 const AGENT_COLORS = ["var(--brand-green)", "var(--busy)", "var(--wait)"];
 
+// Spend and Usage read the same slow week of tokens. They share one request,
+// so they can't disagree (one loaded, the other "Load failed"). Usage mounts
+// only after the saved layout loads, so a result is kept for a minute; a
+// failure is not kept, so the next mount tries again.
+const WEEK_KEPT_MS = 60_000;
+let week: { load: Promise<TokenAnalytics>; at: number } | null = null;
+function loadWeekOfTokens() {
+  if (!week || Date.now() - week.at > WEEK_KEPT_MS) {
+    const load = loadAnalytics<TokenAnalytics>("tokens", new URLSearchParams({ days: "7" }), new AbortController().signal);
+    const entry = { load, at: Date.now() };
+    load.catch(() => { if (week === entry) week = null; });
+    week = entry;
+  }
+  return week.load;
+}
+
 function useWeekOfTokens() {
   const [data, setData] = useState<TokenAnalytics | null>(null), [error, setError] = useState("");
   useEffect(() => {
-    const controller = new AbortController();
-    loadAnalytics<TokenAnalytics>("tokens", new URLSearchParams({ days: "7" }), controller.signal)
-      .then(setData, (e: Error) => { if (!controller.signal.aborted) setError(e.message); });
-    return () => controller.abort();
+    let stale = false;
+    loadWeekOfTokens().then(d => { if (!stale) setData(d); }, (e: Error) => { if (!stale) setError(e.message); });
+    return () => { stale = true; };
   }, []);
   return { data, error };
 }
@@ -210,26 +317,86 @@ function SpendWidget() {
     <Sparkline values={days} />
     <Split parts={[{ name: "Teams", value: week }, { name: "Autopilot", value: 0 }]} format={money} />
     <span className="rd-home-legend">7 days <b>{money(week)}</b></span>
+    <ul className="rd-home-days">{weekDays(data).map((day, i) => <li key={day}>
+      <span>{new Date(`${day}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" })}</span>
+      <i style={{ width: `${(days[i] / Math.max(1e-9, ...days)) * 100}%` }} />
+      <b>{money(days[i])}</b>
+    </li>)}</ul>
   </button>;
 }
 
-function prDot(row: PrRow): string {
-  if (row.needs_you) return "wait";
-  if (row.status === "merged") return "done";
-  if (row.checks?.failed) return "bad";
-  if (row.checks?.pending) return "busy";
-  return "ok";
+function ShortcutsWidget() {
+  return <div className="rd-home-shortcuts">
+    {["Checkpoint all sessions", "Run the gate on main", "Ship the next release"].map(name => <button key={name} disabled>{name}</button>)}
+    <p className="rd-home-empty">Examples. Coming soon: ask DuckTerm to make a shortcut and it appears here.</p>
+  </div>;
 }
 
-// Open and waiting PRs across every top-level folder, needs-you first.
+type Risk = { level: "safe" | "medium" | "high"; why: string };
+type Counts = ReviewDiff["counts"] & { reason: string; unsure: number; head: string };
+// Diff buckets per PR head, kept across remounts: a review diff runs git and
+// the buckets only change when the head does.
+const riskCache = new Map<string, Counts>();
+const riskKey = (row: PrRow) => `${row.repo}\n${row.pr?.number}\n${row.pr?.head_sha}`;
+
+// Skim was built for review triage, and an author can steer files into it:
+// lockfiles, requirements.txt, strings-only source, any agent's instructions
+// (AGENTS.override.md, CLAUDE.local.md, kit agents/*.md). Safe trusts only
+// root README/RETRO/TODO/CHANGELOG, docs/ (not terminology, which agents
+// follow), images and version bumps.
+const SAFE_DOC = /^((README|RETRO|TODO|CHANGELOG)\.md|docs\/[^.][^/]*(\/[^.][^/]*)*\.(md|rst))$/i;
+export function safeFile(file: Pick<DiffFile, "path" | "bucket" | "rules">): boolean {
+  if (file.bucket !== "skim") return false;
+  return file.rules.some(rule => rule.id === "version-bump"
+    || (rule.id === "docs" && SAFE_DOC.test(file.path) && !/terminology/i.test(file.path))
+    || (rule.id === "binary" && /\.(png|jpe?g|gif|webp|ico|icns)$/i.test(file.path)));
+}
+
+/** Safe means nothing for a human to read: CI green, no conflict, and every
+ *  changed file a doc, image or version bump (see safeFile). */
+export function prRisk(row: PrRow, counts: Counts | undefined): Risk | null {
+  if (row.conflict) return { level: "high", why: "merge conflict" };
+  if (row.checks?.failed) return { level: "high", why: `CI failed (${row.checks.failed})` };
+  if (!counts) return null;
+  if (counts.high) return { level: "high", why: counts.reason || `${counts.high} high-risk ${counts.high === 1 ? "file" : "files"}` };
+  if (!row.checks?.total) return { level: "medium", why: "no CI results" };
+  if (row.checks.pending) return { level: "medium", why: "CI running" };
+  if (counts.read) return { level: "medium", why: `${counts.read} ${counts.read === 1 ? "file" : "files"} to read` };
+  if (counts.unsure) return { level: "medium", why: `${counts.unsure} ${counts.unsure === 1 ? "file" : "files"} to check` };
+  return { level: "safe", why: "CI passing · only docs, images or version bumps" };
+}
+const RISK_LABEL = { safe: "Safe", medium: "Medium", high: "High" };
+
+// Needs attention is what the author must fix before anyone reviews: the
+// server's needs_you is true for every open PR, so it can't tell these apart.
+const BLOCKED = ["conflict", "ci_failing", "changes_requested"];
+// Commits the PR doesn't have yet, said only when nothing worse is wrong.
+const unpushed = (r: PrRow) => !BLOCKED.includes(r.status) && r.unpushed_commits > 0
+  ? `${r.unpushed_commits} ${r.unpushed_commits === 1 ? "commit" : "commits"} not pushed` : null;
+
+// Merged pull requests stay listed for a day, so the owner sees what landed
+// and, once a release contains it, which one. Pulse also lists merges, but
+// the owner asked for them here too (2026-11-28).
+const MERGED_SHOWN_MS = 24 * 3600_000;
+
+export function prGroups(rows: PrRow[], now: number): [string, PrRow[]][] {
+  const attention = (r: PrRow) => BLOCKED.includes(r.status) || r.unpushed_commits > 0;
+  const open = rows.filter(r => r.pr?.state === "open");
+  const merged = rows.filter(r => r.pr?.state === "merged" && now - Date.parse(r.pr.merged_at ?? "") < MERGED_SHOWN_MS)
+    .sort((a, b) => Date.parse(b.pr?.merged_at ?? "") - Date.parse(a.pr?.merged_at ?? ""));
+  const groups: [string, PrRow[]][] = [["Needs attention", open.filter(attention)], ["Open", open.filter(r => !attention(r))], ["Merged", merged]];
+  return groups.filter(([, list]) => list.length > 0);
+}
+
+// Pull requests across every top-level folder, in prGroups' groups.
 function PrsWidget() {
-  const { agents, onOpenTerminal } = useContext(HomeActions);
+  const { agents, now, onReview } = useContext(HomeActions);
   const folders = useMemo(() => [...new Set(agents.map(a => a.group?.split("/")[0]).filter((f): f is string => !!f))].sort(), [agents]);
   const key = folders.join("\n");
   const [rows, setRows] = useState<PrRow[] | null>(null), [error, setError] = useState(""), [notice, setNotice] = useState("");
+  const [, setRisks] = useState(0), [approving, setApproving] = useState<PrRow | null>(null), [reload, setReload] = useState(0);
   useEffect(() => {
     let stopped = false;
-    setRows(null);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
       const results = await Promise.allSettled(key.split("\n").filter(Boolean).map(folder => api.folderPrs(folder)));
@@ -246,25 +413,94 @@ function PrsWidget() {
       setNotice(problems[0] ?? "");
       const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
       setError(failed && !merged.length ? (failed.reason as Error).message : "");
-      setRows(merged.filter(r => r.needs_you || r.pr?.state === "open")
-        .sort((a, b) => Number(b.needs_you) - Number(a.needs_you) || (b.updated_at ?? 0) - (a.updated_at ?? 0)));
-      timer = setTimeout(() => void load(), PR_POLL_MS);
+      const listed = merged.filter(r => r.pr && r.pr.state !== "closed").sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0));
+      setRows(listed);
+      // One diff at a time: each runs git on the owner's machine.
+      for (const row of listed.filter(r => r.pr?.state === "open")) {
+        if (stopped || !row.pr || riskCache.has(riskKey(row))) continue;
+        try {
+          const diff = await api.reviewDiff(row.repo, String(row.pr.number), { whitespace: false });
+          const high = diff.files.find(f => f.bucket === "high");
+          riskCache.set(riskKey(row), { ...diff.counts, unsure: diff.files.filter(f => f.bucket === "skim" && !safeFile(f)).length, head: diff.head_sha, reason: high ? `${high.path.split("/").pop()}: ${high.rules.find(rule => rule.bucket === "high")?.reason ?? "high risk"}` : "" });
+          if (!stopped) setRisks(n => n + 1);
+        } catch { /* The row keeps "checking"; Review shows the error. */ }
+      }
+      if (!stopped) timer = setTimeout(() => void load(), PR_POLL_MS);
     };
     void load();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [key]);
+  }, [key, reload]);
   if (error) return <div className="rd-widget-unavailable"><strong>Unavailable</strong><p>{error}</p></div>;
   if (!folders.length) return <p className="rd-home-empty">No sessions in folders yet.</p>;
   if (!rows) return <div className="rd-widget-unavailable" role="status">Loading…</div>;
-  if (!rows.length) return <p className="rd-home-empty">{notice || "No open pull requests."}</p>;
-  return <ul className="rd-home-rows">{rows.map(row => <li key={`${row.repo}\n${row.branch}`}>
-    <span className={`rd-home-dot ${prDot(row)}`} aria-hidden="true" />
-    {row.pr && <span className="rd-home-num">#{row.pr.number}</span>}
-    <span className="rd-home-row-main">
-      {row.pr ? <a href={row.pr.url} target="_blank" rel="noreferrer">{row.pr.title}</a> : <span>{row.branch}</span>}
-      <small>{row.label} · Teams{row.session && <> · <button onClick={() => onOpenTerminal(row.session!.key)}>{row.session.name}</button></>}</small>
-    </span>
-  </li>)}</ul>;
+  const groups = prGroups(rows, now);
+  if (!groups.length) return <p className="rd-home-empty">{notice || "No open pull requests."}</p>;
+  return <>
+    {groups.map(([name, list]) => <section key={name} className="rd-home-pr-group" aria-label={name}>
+    <h3>{name} <span>{list.length}</span></h3>
+    <ul className="rd-home-rows rd-home-prs">{list.map(row => {
+      if (row.pr?.state === "merged") return <li key={`${row.repo}\n${row.branch}`}>
+        <span className="rd-home-pr">
+          <span className="rd-home-pr-top"><span className="rd-home-pr-title" title={row.pr.title}>{row.pr.title}</span></span>
+          <small>{[`#${row.pr.number}`, row.label, row.repo_name].join(" · ")}</small>
+          <span className="rd-home-pr-acts"><a href={row.pr.url} target="_blank" rel="noreferrer">GitHub</a></span>
+        </span>
+      </li>;
+      const risk = row.pr ? prRisk(row, riskCache.get(riskKey(row))) : null;
+      return <li key={`${row.repo}\n${row.branch}`}>
+        <span className="rd-home-pr">
+          <span className="rd-home-pr-top">
+            {risk ? <span className={`rd-home-risk ${risk.level}`} title={risk.why}>{RISK_LABEL[risk.level]}</span>
+              : row.pr && <span className="rd-home-risk" title="Reading the diff">Checking</span>}
+            <span className="rd-home-pr-title" title={row.pr?.title ?? row.branch}>{row.pr?.title ?? row.branch}</span>
+          </span>
+          <small>{[row.pr && `#${row.pr.number}`, unpushed(row) ?? (row.needs_you ? row.label : risk?.why ?? row.label), row.repo_name].filter(Boolean).join(" · ")}</small>
+          <span className="rd-home-pr-acts">
+            {row.pr && <a href={row.pr.url} target="_blank" rel="noreferrer">GitHub</a>}
+            <button className="rd-home-mini" onClick={() => onReview(row)}>Review</button>
+            {risk?.level === "safe" && row.pr && <button className="rd-home-mini go" onClick={() => setApproving(row)}>Merge</button>}
+          </span>
+        </span>
+      </li>;
+    })}</ul></section>)}
+    {/* Merge is the Touch ID approval: it confirms, then hands the PR to the release session. */}
+    {approving?.pr && <ApproveDialog repo={approving.repo} target={String(approving.pr.number)} prNumber={approving.pr.number}
+      ratedHead={riskCache.get(riskKey(approving))?.head}
+      onClose={() => setApproving(null)} onApproved={() => setReload(n => n + 1)} />}
+  </>;
+}
+
+const PULSE_POLL_MS = 30_000;
+const PULSE_KIND = { pr: "Merged", release: "Release", artifact: "Made", needs: "", idle_stop: "Stopped" };
+
+// The Fleet monitor's Pulse feed (served to Home as /home/pulse), minus its
+// needs-you items: Home has its own Needs you widget.
+function PulseWidget() {
+  const { now, onOpenTerminal } = useContext(HomeActions);
+  const [events, setEvents] = useState<PulseEvent[] | null>(null), [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    const load = () => api.homePulse().then(r => r.events.filter(e => e.kind !== "needs"))
+      .then(shown => { if (live) { setEvents(shown); setError(""); } }, (e: Error) => { if (live) setError(e.message); });
+    void load();
+    const timer = setInterval(load, PULSE_POLL_MS);
+    return () => { live = false; clearInterval(timer); };
+  }, []);
+  if (error && !events) return <div className="rd-widget-unavailable"><strong>Unavailable</strong><p>{error}</p></div>;
+  if (!events) return <div className="rd-widget-unavailable" role="status">Loading…</div>;
+  if (!events.length) return <p className="rd-home-empty">Nothing merged, released or made in the last 7 days.</p>;
+  return <ol className="rd-home-rows rd-home-pulse">{events.map((e, i) => {
+    const who = e.session_key ? <button className="rd-home-row-link" title={`Open ${e.name}'s terminal`} onClick={() => onOpenTerminal(e.session_key!)}>{e.name}</button> : <span>{e.name ?? e.repo}</span>;
+    return <li key={`${e.kind}-${e.at}-${i}`} className={e.kind}>
+      <span className="rd-home-pulse-kind">{PULSE_KIND[e.kind]}</span>
+      <span className="rd-home-pulse-what">
+        <span className="rd-home-pulse-title" title={e.title}>{e.kind === "release" ? `${e.repo} ${e.title}` : e.kind === "artifact" && (e.count ?? 1) > 1 ? `${e.count} artifacts` : e.title}</span>
+        <small>{e.kind === "release" ? e.detail || "Tagged" : <>{who}{e.kind === "pr" && e.repo && e.name ? ` · ${e.repo}` : null}</>}</small>
+        {e.kind === "idle_stop" && <IdleStopResume event={e} onResumed={onOpenTerminal} />}
+      </span>
+      <span className="rd-home-pulse-age">{ago(now - e.at)}</span>
+    </li>;
+  })}</ol>;
 }
 
 // origin is the layout when the drag began, so passing over a widget and back leaves it in place.
@@ -283,6 +519,20 @@ function HomeGrid({ registry, source }: { registry: WidgetType[]; source: Widget
     finally { if (active.current) setLoading(false); }
   }, []);
   useEffect(() => { active.current = true; void load(); return () => { active.current = false; }; }, [load]);
+  // The default layout is ROWS tall; size rows so it fills the visible page.
+  useEffect(() => {
+    const el = grid.current, page = el?.closest(".rd-home-layer");
+    if (!el || !page) return;
+    const fit = () => {
+      const gap = parseFloat(getComputedStyle(el).rowGap) || 0;
+      const room = page.clientHeight - (el.getBoundingClientRect().top - page.getBoundingClientRect().top) - 16;
+      el.style.setProperty("--home-row", `${Math.max(MIN_ROW, (room - gap * (ROWS - 1)) / ROWS)}px`);
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(page);
+    return () => observer.disconnect();
+  }, []);
 
   // Layout changes apply at once; saves run one at a time, and the newest
   // pending layout is the one sent next.
@@ -306,7 +556,7 @@ function HomeGrid({ registry, source }: { registry: WidgetType[]; source: Widget
     event.preventDefault();
     const style = getComputedStyle(grid.current), gap = parseFloat(style.columnGap) || 0;
     const width = (grid.current.getBoundingClientRect().width - gap * (COLUMNS - 1)) / COLUMNS;
-    drag.current = { id, mode, x: event.clientX, y: event.clientY, start: boxOf(item), origin: layout.instances, cell: { w: width + gap, h: (parseFloat(style.gridAutoRows) || 58) + gap } };
+    drag.current = { id, mode, x: event.clientX, y: event.clientY, start: boxOf(item), origin: layout.instances, cell: { w: width + gap, h: (parseFloat(style.gridAutoRows) || MIN_ROW) + gap } };
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     setDragging(id);
   };
@@ -334,10 +584,10 @@ function HomeGrid({ registry, source }: { registry: WidgetType[]; source: Widget
   const missing = registry.filter(type => !layout.instances.some(item => item.type === type.type));
   return <section className="rd-home-wrap" aria-label="Home">
     <header className="rd-home-bar">
-      <h1>Home</h1>
-      <span className="rd-spacer" />
-      {editing && <>
-        <button className="rd-btn rd-btn-ghost rd-btn-sm" disabled={loading} onClick={() => commit(defaults)}>Reset layout</button>
+      <Summary />
+      {editing && <button className="rd-btn rd-btn-ghost rd-btn-sm" disabled={loading} onClick={() => commit(defaults)}>Reset layout</button>}
+      <button className="rd-btn rd-btn-ghost rd-btn-sm" disabled title="Coming soon: ask DuckTerm to build a view, widget or shortcut">Create <span className="rd-home-soon">Soon</span></button>
+      <>
         <span className="rd-home-add">
           <button className="rd-btn rd-btn-ghost rd-btn-sm" aria-expanded={adding} disabled={loading} onClick={() => setAdding(!adding)}>+ Add widget</button>
           {adding && <span className="rd-widget-add rd-home-catalog" role="group" aria-label="Add a widget">{CATALOG_GROUPS.map(group => {
@@ -349,16 +599,19 @@ function HomeGrid({ registry, source }: { registry: WidgetType[]; source: Widget
                   {type.title}{placed && " · on page"}<small>{CATALOG[type.type].description}</small>
                 </button>;
               })}</span>;
-          })}</span>}
+          })}
+            <span className="rd-home-catalog-group"><span className="rd-home-catalog-name">Create with DuckTerm <span className="rd-home-soon">Soon</span></span>
+              {CREATE_SOON.map(([name, description]) => <button key={name} disabled>{name}<small>{description}</small></button>)}</span>
+          </span>}
         </span>
-      </>}
+      </>
       <button className={`rd-btn rd-btn-ghost rd-btn-sm${editing ? " rd-btn-active" : ""}`} aria-pressed={editing} disabled={loading} onClick={() => { setEditing(!editing); setAdding(false); }}>{editing ? "Done" : "Edit layout"}</button>
     </header>
     {error && <p className="rd-widget-error" role="alert">{error} <button className="rd-btn rd-btn-ghost rd-btn-sm" onClick={() => void load()}>Reload layout</button></p>}
     <div ref={grid} className={`rd-home-grid${editing ? " editing" : ""}`} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
       {shown.map(item => {
         const type = registry.find(t => t.type === item.type)!, b = boxOf(item);
-        return <article key={item.id} aria-label={type.title} className={`rd-home-widget rd-home-${item.type}${dragging === item.id ? " dragging" : ""}`}
+        return <article key={item.id} aria-label={type.title} className={`rd-home-widget rd-home-w-${item.type}${dragging === item.id ? " dragging" : ""}`}
           style={{ gridColumn: `${b.x + 1} / span ${b.w}`, gridRow: `${b.y + 1} / span ${b.h}` }}>
           {(editing || !NAV.has(item.type)) && <header onPointerDown={event => start(event, item.id, "move")}>
             {!NAV.has(item.type) && <h3>{type.title}</h3>}

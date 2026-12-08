@@ -158,6 +158,9 @@ def _public_question(row: dict[str, Any]) -> dict[str, Any]:
 # Request keys of fork merge summaries: merge:<child session key>:<unique>.
 # Only owner_message with a validated merged_from may store one.
 MERGE_PREFIX = "merge:"
+# Merge packets carry the source's saved memory and latest exchanges (agent
+# merges and fork merge-backs), so they may exceed the 16 KiB owner-message cap.
+MERGE_PACKET_BYTES = 64000
 
 # A priority owner message nobody has replied to: never swept while open.
 _OPEN_PRIORITY = "(priority = 1 AND status IN ('queued', 'read'))"
@@ -473,6 +476,7 @@ class SessionAPI:
         merged_from: object = None,
         question: bool = False,
         assignment: Callable[[str], None] | None = None,
+        max_bytes: int = 16384,
     ) -> str:
         """One owner notice to one session, the same record a folder broadcast
         queues, keyed like a broadcast copy when request_key is given. Returns
@@ -480,8 +484,9 @@ class SessionAPI:
         broadcast: the same pin, Oracle reminder, status and cancel
         (GET/DELETE /broadcasts/:request_key). Fork merge-back delivers its
         summary this way. question=True (folder chat) asks for an answer
-        instead, under request_key as given."""
-        message = _text(text, "text", 16384)
+        instead, under request_key as given. An agent merge carries the
+        source's saved memory, so it passes a larger max_bytes."""
+        message = _text(text, "text", max_bytes)
         row = self.conn.execute(
             "SELECT s.grp, m.root FROM sessions s "
             "LEFT JOIN session_api_members m ON m.session_key = s.session_key "
@@ -759,8 +764,10 @@ class SessionAPI:
         if cancel_pending:
             self.conn.execute(
                 "UPDATE session_questions SET status = 'cancelled', answered_at = ? "
-                "WHERE (sender = ? OR recipient = ?) AND status IN ('queued', 'accepted')",
-                (int(time.time() * 1000), key, key),
+                "WHERE (status IN ('queued', 'accepted') "
+                "AND (recipient = ? OR (sender = ? AND sender != 'owner'))) "
+                "OR (recipient = ? AND kind = 'broadcast' AND priority = 1 AND status = 'read')",
+                (int(time.time() * 1000), key, key, key),
             )
 
     def enroll(self, key: str, req: dict[str, Any]) -> dict[str, Any]:
@@ -994,6 +1001,20 @@ class SessionAPI:
             params,
         ).fetchone()
         return {"all": row["all_count"], "pending": row["pending"], "answered": row["answered"]}
+
+    def peer_mail(self, since_ms: int, limit: int = 50) -> list[dict[str, Any]]:
+        """Agent-to-agent mail since since_ms, newest first: who wrote to
+        whom and when, never the text. Owner sends and test sessions are left
+        out. The Fleet monitor draws these as arrows between ducks."""
+        rows = self.conn.execute(
+            "SELECT q.id, q.sender, q.recipient, q.kind, q.created_at "
+            "FROM session_questions q WHERE q.created_at >= ? AND q.sender != 'owner' "
+            "AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.test=1 "
+            "AND s.session_key IN (q.sender, q.recipient)) "
+            "ORDER BY q.created_at DESC LIMIT ?",
+            (since_ms, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
 
     def folder_inbox(
         self,

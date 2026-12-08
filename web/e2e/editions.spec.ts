@@ -53,7 +53,11 @@ test("Lite runs continuity, saved artifacts and factual overviews without coding
     await open(page, folder, "lite-agent");
     const views = page.locator(".rd-view-toggle");
     // The e2e server runs with every development flag on, so the flagged Flows tab shows in Lite too.
-    await expect(views.getByRole("button")).toHaveText(["Terminal", "Messages", "Timeline", /^Inbox/, "Artifacts", "Flows", /Shell/]);
+    const buttons = views.locator("button:not(.rd-session-back)");
+    await expect(buttons).toHaveCount(7);
+    for (const [index, name] of ["Terminal", "Messages", "Timeline", /^Inbox/, "Artifacts", "Flows", /Shell/].entries()) {
+      await expect(buttons.nth(index)).toHaveAccessibleName(name);
+    }
     await expect(page.getByRole("button", { name: "Oracle", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "AGENTS.md", exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Connectors" })).toHaveCount(0);
@@ -78,7 +82,7 @@ test("Lite runs continuity, saved artifacts and factual overviews without coding
 
     await views.getByRole("button", { name: "Artifacts" }).click();
     await expect(page.getByRole("region", { name: "Session artifacts" })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Session files" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Code explorer" })).toHaveCount(0);
     await page.locator(".rd-group-name", { hasText: folder }).click();
     const folderView = page.getByRole("region", { name: `Workspace ${folder}` });
     await expect(folderView.getByRole("tab")).toHaveText(["Overview", "Artifacts"]);
@@ -209,20 +213,20 @@ test("desktop folders without the inbox capability use core HTTP despite a nativ
   }
 });
 
-test("Code combines files and artifacts and offers folder chat without the Oracle", async ({ page }) => {
+test("Code separates explorer and artifacts and offers folder chat without the Oracle", async ({ page }) => {
   await forEdition(page, "code", CODE);
   const requests = recordRequests(page);
   await withSession("code-agent", async folder => {
     await open(page, folder, "code-agent");
     const views = page.locator(".rd-view-toggle");
-    for (const name of ["Timeline", "Artifacts", "PRs"]) await expect(views.getByRole("button", { name, exact: true })).toBeVisible();
+    for (const name of ["Timeline", "Code explorer", "Artifacts", "PRs"]) await expect(views.getByRole("button", { name, exact: true })).toBeVisible();
     await expect(views.getByRole("button", { name: /^Inbox/ })).toBeVisible();
     await expect(page.getByRole("button", { name: "Oracle", exact: true })).toHaveCount(0);
-    await views.getByRole("button", { name: "Artifacts" }).click();
-    const files = page.getByRole("region", { name: "Session files" });
+    await views.getByRole("button", { name: "Code explorer" }).click();
+    const files = page.getByRole("region", { name: "Code explorer" });
     await files.getByRole("button", { name: /notes.txt/ }).click();
     await expect(files).toContainText("EDITION_FILE");
-    await expect(files.getByRole("group", { name: "Files filter" })).toBeVisible();
+    await expect(files.getByRole("textbox", { name: "Filter loaded files" })).toBeVisible();
     await page.locator(".rd-group-name", { hasText: folder }).click();
     const folderView = page.getByRole("region", { name: `Workspace ${folder}` });
     await expect(folderView.getByRole("tab")).toHaveText(["Overview", "Chat", "Artifacts", "Pull requests"]);
@@ -247,7 +251,7 @@ test("Full keeps every view, including pull request review", async ({ page }) =>
   await withSession("full-agent", async folder => {
     await open(page, folder, "full-agent");
     const views = page.locator(".rd-view-toggle");
-    for (const name of ["Timeline", "Artifacts", "PRs"]) await expect(views.getByRole("button", { name, exact: true })).toBeVisible();
+    for (const name of ["Timeline", "Code explorer", "Artifacts", "PRs"]) await expect(views.getByRole("button", { name, exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Oracle", exact: true })).toBeVisible();
     await page.locator(".rd-group-name", { hasText: folder }).click();
     // e2e turns every development flag on (global-setup), so autopilot's Flows tab shows too.
@@ -261,7 +265,11 @@ test("an unavailable edition keeps only the core instead of assuming Full", asyn
   await withSession("unknown-agent", async folder => {
     await open(page, folder, "unknown-agent");
     await expect(page.getByText(/Feature list unavailable/)).toBeVisible();
-    await expect(page.locator(".rd-view-toggle").getByRole("button")).toHaveText(["Terminal", "Messages", /Shell/]);
+    const tabs = page.locator(".rd-view-toggle button:not(.rd-session-back)");
+    await expect(tabs).toHaveCount(3);
+    await expect(tabs.nth(0)).toHaveAccessibleName("Terminal");
+    await expect(tabs.nth(1)).toHaveAccessibleName("Messages");
+    await expect(tabs.nth(2)).toHaveAccessibleName(/Shell/);
   });
   expect(requests.filter(path => ADVANCED.some(pattern => pattern.test(path)))).toEqual([]);
 });

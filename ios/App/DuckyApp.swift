@@ -1,39 +1,87 @@
 import DuckyCore
 import SwiftUI
 import UIKit
+import UserNotifications
 
 @main
 @MainActor
 struct DuckyApp: App {
     @StateObject private var model: SessionModel
+    @StateObject private var account: AccountModel
     @Environment(\.scenePhase) private var scene
+    @UIApplicationDelegateAdaptor(PushDelegate.self) private var push
 
     init() {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ducky-status-ui-fixture") {
-            _model = StateObject(wrappedValue: StatusUIFixture.model())
+            let fixture = StatusUIFixture.model()
+            _model = StateObject(wrappedValue: fixture)
+            _account = StateObject(wrappedValue: AccountModel(cloudURL: nil, devices: fixture))
             return
         }
         if ProcessInfo.processInfo.arguments.contains("--ducky-map-ui-fixture") || ProcessInfo.processInfo.arguments.contains("--ducky-analysis-ui-fixture") {
-            _model = StateObject(wrappedValue: MapUIFixture.model())
+            let fixture = MapUIFixture.model()
+            _model = StateObject(wrappedValue: fixture)
+            _account = StateObject(wrappedValue: AccountModel(cloudURL: nil, devices: fixture))
+            return
+        }
+        if ProcessInfo.processInfo.arguments.contains("--ducky-home-ui-fixture") {
+            let fixture = HomeUIFixture.model()
+            _model = StateObject(wrappedValue: fixture)
+            _account = StateObject(wrappedValue: AccountModel(cloudURL: nil, devices: fixture))
             return
         }
         if ProcessInfo.processInfo.arguments.contains("--ducky-chat-ui-fixture") {
-            _model = StateObject(wrappedValue: ChatUIFixture.model())
+            let fixture = ChatUIFixture.model()
+            _model = StateObject(wrappedValue: fixture)
+            _account = StateObject(wrappedValue: AccountModel(cloudURL: nil, devices: fixture))
+            return
+        }
+        if ProcessInfo.processInfo.arguments.contains("--ducky-account-ui-fixture") {
+            let (fixture, account) = AccountUIFixture.models()
+            _model = StateObject(wrappedValue: fixture)
+            _account = StateObject(wrappedValue: account)
             return
         }
         #endif
-        _model = StateObject(wrappedValue: SessionModel())
+        // Empty unless the build sets DUCKY_CLOUD_URL; without it Ducky offers invitations only.
+        let cloudURL = AccountPairing.cloudURL(Bundle.main.object(forInfoDictionaryKey: "DuckyCloudURL"))
+        // Signed in, the phone can also reach its Mac through the account relay, read
+        // when each connection starts so signing in or out applies to the next one.
+        let devices = SessionModel(makeTransport: { host in
+            try DuckyClient(host: host, relay: RelayRoute(cloudURL: cloudURL, session: try? AccountStore().load()))
+        }, pushKey: { try? PushKeyStore().ensure() })
+        _model = StateObject(wrappedValue: devices)
+        _account = StateObject(wrappedValue: AccountModel(cloudURL: cloudURL, devices: devices))
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentView(model: model)
+            ContentView(model: model, account: account)
                 .preferredColorScheme(.dark)
                 .task {
+                    account.restore()
+                    PushDelegate.onToken = { token in
+                        #if DEBUG
+                        let environment = "development"
+                        #else
+                        let environment = "production"
+                        #endif
+                        Task { await account.registerPush(deviceToken: token, environment: environment) }
+                    }
+                    PushDelegate.open = { id in model.selectSession(id) }
                     await model.restore()
+                    await PushDelegate.register(asking: false)
+                }
+                .onChange(of: model.phase) { phase in
+                    // Asked once the Mac has allowed this phone through the account, the first
+                    // moment a push could arrive; QR pairings have no account to push through.
+                    guard phase == .live, model.host?.accountLogin != nil, account.session != nil else { return }
+                    Task { await PushDelegate.register(asking: true) }
                 }
                 .onOpenURL { url in
+                    // Sign-in callbacks belong to the web sheet that started them, never to pairing.
+                    guard url.host != "signed-in" else { return }
                     Task {
                         await model.pair(link: url.absoluteString, name: UIDevice.current.name)
                     }
@@ -48,6 +96,90 @@ struct DuckyApp: App {
                     else { model.enterBackground() }
                 }
         }
+    }
+}
+
+/// APNs registration, how a push behaves while Ducky is open, and what its actions do.
+final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    @MainActor static var onToken: ((Data) -> Void)?
+    /// Shows an agent's conversation. A tap that launched Ducky waits here until the app is ready.
+    @MainActor static var open: ((String) -> Void)? {
+        didSet { if let open, let waiting = waitingToOpen { waitingToOpen = nil; open(waiting) } }
+    }
+    @MainActor private static var waitingToOpen: String?
+
+    /// Reply needs the phone unlocked, so the device credential is readable. There is no
+    /// Approve here: a permission request is answered on the Mac.
+    static let categories: Set<UNNotificationCategory> = {
+        let open = UNNotificationAction(identifier: "open", title: "Open", options: [.foreground])
+        let reply = UNTextInputNotificationAction(identifier: "reply", title: "Reply", options: [.authenticationRequired],
+                                                  textInputButtonTitle: "Send", textInputPlaceholder: "Message agent")
+        return [UNNotificationCategory(identifier: PushContent.replyCategory, actions: [reply, open], intentIdentifiers: []),
+                UNNotificationCategory(identifier: PushContent.openCategory, actions: [open], intentIdentifiers: [])]
+    }()
+
+    /// Registers for pushes when allowed; `asking` shows iOS's permission prompt if it never has.
+    @MainActor static func register(asking: Bool) async {
+        let center = UNUserNotificationCenter.current()
+        var status = await center.notificationSettings().authorizationStatus
+        if status == .notDetermined && asking {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+            status = await center.notificationSettings().authorizationStatus
+        }
+        guard status == .authorized else { return }
+        UIApplication.shared.registerForRemoteNotifications()
+    }
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        UNUserNotificationCenter.current().setNotificationCategories(Self.categories)
+        return true
+    }
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        Task { @MainActor in Self.onToken?(token) }
+    }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        // Only what the Mac sealed decides the agent; without it the tap just opened Ducky.
+        guard let push = PushContent.trusted(response.notification.request.content.userInfo,
+                                             key: PushKeyStore().load(), now: response.notification.date) else { return }
+        let session = push.session
+        if let reply = response as? UNTextInputNotificationResponse {
+            guard push.reply else { return }
+            await Self.send(reply.userText, to: session, name: push.name)
+            return
+        }
+        await MainActor.run {
+            if let open = Self.open { open(session) } else { Self.waitingToOpen = session }
+        }
+    }
+
+    /// Sends a reply typed on the notification through the same queued message route as the
+    /// conversation screen, on its own connection: Ducky may have been woken just for this.
+    private static func send(_ text: String, to session: String, name: String) async {
+        let task = await UIApplication.shared.beginBackgroundTask(withName: "Reply")
+        defer { Task { @MainActor in UIApplication.shared.endBackgroundTask(task) } }
+        let cloudURL = AccountPairing.cloudURL(Bundle.main.object(forInfoDictionaryKey: "DuckyCloudURL"))
+        do {
+            guard OutgoingMessage.validText(text), let host = try CredentialStore().load() else { throw DuckyError.invalidResponse }
+            let client = try DuckyClient(host: host, relay: RelayRoute(cloudURL: cloudURL, session: try? AccountStore().load()))
+            defer { client.close() }
+            let snapshot = try await client.snapshot(cursor: nil)
+            guard let context = snapshot.sessions.first(where: { $0.id == session })?.sendContext else { throw DuckyError.unavailable(404) }
+            _ = try await client.send(OutgoingMessage(sessionID: session, sendContext: context, text: text))
+        } catch {
+            let failed = UNMutableNotificationContent()
+            failed.title = "Couldn't send to \(name)"
+            failed.body = text
+            failed.threadIdentifier = session
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: failed, trigger: nil))
+        }
+    }
+
+    // Open, Ducky already shows the agent live; a banner on top would only repeat it.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([])
     }
 }
 
@@ -194,9 +326,67 @@ private enum ChatUIFixture {
     }
 }
 
+/// Account screens with a synthetic service and Macs: signed out, the Mac list,
+/// waiting for the Mac, denied, and apple (signed in with Apple) (`--ducky-account-mode=`). No network or Keychain.
+private enum AccountUIFixture {
+    static let mode = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--ducky-account-mode=") })?.components(separatedBy: "=").last ?? "signin"
+    static let studio = AccountMac(id: "d1", name: "Studio Mac", lastSeenAt: Int(Date().timeIntervalSince1970) - 120,
+        hostID: String(repeating: "4", count: 32), certificateSHA256: String(repeating: "c", count: 64),
+        tlsName: nil, url: URL(string: "https://192.168.1.24:4430")!)
+    static let air = AccountMac(id: "d2", name: "MacBook Air", lastSeenAt: Int(Date().timeIntervalSince1970) - 7200,
+        hostID: String(repeating: "5", count: 32), certificateSHA256: String(repeating: "d", count: 64),
+        tlsName: nil, url: URL(string: "https://192.168.1.25:4430")!)
+
+    @MainActor static func models() -> (SessionModel, AccountModel) {
+        let paired = ["waiting", "denied"].contains(mode)
+            ? PairedHost(mac: studio, token: String(repeating: "t", count: 43), login: "octo", phoneNonce: String(repeating: "1", count: 32))
+                .with(macNonce: String(repeating: "2", count: 32)) : nil
+        let domain = "com.rubberduckhq.ducky.account-ui-fixture"
+        let defaults = UserDefaults(suiteName: domain)!
+        defaults.removePersistentDomain(forName: domain)
+        let devices = SessionModel(credentials: ChatUIFixtureStore(paired), makeTransport: { _ in AccountUIFixtureMac() },
+            pause: { try await Task.sleep(nanoseconds: 60_000_000_000) }, onLocalNetwork: { true },
+            expansionStore: FolderExpansionStore(defaults: defaults))
+        let session = mode == "signin" ? nil : AccountSession(accountID: String(repeating: "e", count: 32),
+            login: mode == "apple" ? AccountSession.appleLogin : "octo",
+            deviceID: String(repeating: "f", count: 32), sessionToken: String(repeating: "s", count: 43))
+        let account = AccountModel(cloudURL: URL(string: "https://duckterm.utsava.xyz"), devices: devices,
+            store: AccountUIFixtureStore(session), makeTransport: { _ in AccountUIFixtureCloud() })
+        return (devices, account)
+    }
+}
+
+private final class AccountUIFixtureStore: AccountStoring {
+    private var session: AccountSession?
+    init(_ session: AccountSession?) { self.session = session }
+    func save(_ session: AccountSession) { self.session = session }
+    func load() -> AccountSession? { session }
+    func forget() { session = nil }
+}
+
+private final class AccountUIFixtureCloud: AccountTransport {
+    func redeem(code: String, verifier: String, name: String) async throws -> AccountSession { throw AccountError.github }
+    func signInWithApple(code: String, name: String) async throws -> AccountSession { throw AccountError.apple }
+    func macs(token: String) async throws -> [AccountMac] { [AccountUIFixture.studio, AccountUIFixture.air] }
+    func ticket(hostID: String, token: String) async throws -> String { throw AccountError.service }
+    func registerPush(deviceToken: String, environment: String, token: String) async throws {}
+    func signOut(token: String) async throws {}
+    func deleteAccount(token: String) async throws {}
+}
+
+private final class AccountUIFixtureMac: DuckyTransport {
+    func claim(_ invitation: Invitation, name: String) async throws -> PairStatus { throw DuckyError.unavailable(403) }
+    func pairingStatus() async throws -> PairStatus {
+        if AccountUIFixture.mode == "denied" { throw DuckyError.unavailable(403) }
+        return try ChatUIFixture.decode(["id": "account-fixture-device", "status": "pending", "host_id": AccountUIFixture.studio.hostID])
+    }
+    func snapshot(cursor: String?) async throws -> HostSnapshot { throw DuckyError.unavailable(403) }
+    func close() {}
+}
+
 private final class ChatUIFixtureStore: CredentialStoring {
     private var host: PairedHost?
-    init(_ host: PairedHost) { self.host = host }
+    init(_ host: PairedHost?) { self.host = host }
     func save(_ host: PairedHost) { self.host = host }
     func load() -> PairedHost? { host }
     func forget() { host = nil }
@@ -478,6 +668,97 @@ private final class MapUIFixtureTransport: DuckyTransport {
             "updated_at": Int64(Date().timeIntervalSince1970 * 1000), "expires_at": created + 240_000,
             "captured_at": complete ? created : NSNull(), "source_count": scope == .oracle ? 40 : 8,
             "truncated": scope == .oracle]
+    }
+    func close() {}
+}
+/// Home, Teams and Ask DuckTerm with the fleet from the owner's mock (`--ducky-home-mode=empty`
+/// for a Mac with nothing waiting or merged). Synthetic: no network or Keychain.
+private enum HomeUIFixture {
+    static let hostID = "66666666666666666666666666666666"
+    static let empty = ProcessInfo.processInfo.arguments.contains("--ducky-home-mode=empty")
+    static let agents: [(String, String, String, String)] = [
+        ("main-qa-2", "DuckTerm", "codex", "waiting"), ("release-dev", "DuckTerm", "claude-code", "waiting"),
+        ("perf-dev", "DuckTerm", "claude-code", "waiting"), ("ducky", "DuckTerm", "claude-code", "busy"),
+        ("autopilot", "DuckTerm", "claude-code", "busy"), ("main-dev", "DuckTerm", "codex", "busy"),
+        ("docs-keeper", "DuckTerm", "claude-code", "idle"), ("meta-harness-dev", "DuckTerm", "claude-code", "idle"),
+        ("site-dev", "rubber-duck", "claude-code", "idle"), ("launch-qa", "rubber-duck", "codex", "busy"),
+        ("kaho-dev", "workspace-2026", "claude-code", "busy"), ("notes", "workspace-2026", "claude-code", "idle"),
+    ]
+    @MainActor static func model() -> SessionModel {
+        let invitation = Invitation(version: 1, hostID: hostID, invite: String(repeating: "i", count: 43),
+            expiresAt: Int(Date().timeIntervalSince1970) + 600, url: URL(string: "https://127.0.0.1:9")!,
+            certificateSHA256: String(repeating: "e", count: 64))
+        let domain = "com.rubberduckhq.ducky.home-ui-fixture"
+        let defaults = UserDefaults(suiteName: domain)!
+        defaults.removePersistentDomain(forName: domain)
+        // The list reads expansion from the standard store; open DuckTerm so its agents show.
+        FolderExpansionStore().save(["DuckTerm"], hostID: hostID)
+        return SessionModel(credentials: ChatUIFixtureStore(PairedHost(invitation: invitation, token: String(repeating: "t", count: 43))),
+            makeTransport: { _ in HomeUIFixtureTransport() }, pause: { try await Task.sleep(nanoseconds: 60_000_000_000) },
+            onLocalNetwork: { true }, expansionStore: FolderExpansionStore(defaults: defaults))
+    }
+    static func today(_ hour: Int, _ minute: Int) -> Int64 {
+        let date = Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: Date())!
+        return Int64(min(date, Date()).timeIntervalSince1970 * 1000)
+    }
+}
+
+private final class HomeUIFixtureTransport: DuckyTransport {
+    private let now = Int64(Date().timeIntervalSince1970 * 1000)
+    private lazy var chat: [OracleExchange] = HomeUIFixture.empty ? [] : [
+        OracleExchange(id: "4f0c9d2b8e7a4c1d9b3e6f5a2c1d0e9f", q: "@release-dev is 0.4.230 going out tonight?",
+                       a: "Sent to **release-dev**: “is 0.4.230 going out tonight?”. It's in its inbox.", at: now - 120_000,
+                       to: "release-dev", reply: .init(status: "answered", answer: "Not tonight. It waits for main-qa-2 to pass build 12, then ships with #600."))]
+    func oracleChat() async throws -> OracleChat { OracleChat(hostID: HomeUIFixture.hostID, messages: chat) }
+    func clearOracleChat() async throws -> OracleChat { chat = []; return try await oracleChat() }
+    func claim(_ invitation: Invitation, name: String) async throws -> PairStatus { throw DuckyError.unavailable(403) }
+    func pairingStatus() async throws -> PairStatus {
+        try ChatUIFixture.decode(["id": "home-ui-device", "status": "active", "host_id": HomeUIFixture.hostID])
+    }
+    func snapshot(cursor: String?) async throws -> HostSnapshot {
+        let sessions: [[String: Any]] = HomeUIFixture.agents.enumerated().map { index, agent in
+            ["id": "home-agent-\(index)", "name": agent.0, "folder": agent.1, "runtime": agent.2,
+             "state": HomeUIFixture.empty && agent.3 == "waiting" ? "idle" : agent.3,
+             "observed_at": now, "approval_visibility": "observed", "can_read": true, "can_send": true,
+             "send_context": "home-context-\(index)"]
+        }
+        let result: HostSnapshot = try ChatUIFixture.decode([
+            "version": 2, "host_id": HomeUIFixture.hostID, "read_only": true, "generated_at": now,
+            "truncated": false, "reset": false, "notices": [], "notification_delivery": "foreground_refresh",
+            "folders": ["DuckTerm", "rubber-duck", "workspace-2026"], "features": ["conversations", "analysis_jobs"],
+            "capabilities": ["status:read", "conversation:read", "session:send", "analysis:oracle"],
+            "analysis": ["folder_questions": false, "oracle_questions": true], "sessions": sessions])
+        try result.validate(hostID: HomeUIFixture.hostID)
+        return result
+    }
+    func home() async throws -> HomeDigest {
+        if HomeUIFixture.empty { return HomeDigest(hostID: HomeUIFixture.hostID, needs: [], merged: []) }
+        return HomeDigest(hostID: HomeUIFixture.hostID, needs: [
+            NeedsYou(id: "n-1", sessionID: "home-agent-0", name: "main-qa-2", folder: "DuckTerm", kind: "question",
+                     text: "Run the full journey again on build 12, or only the chat tests?", createdAt: now - 120_000),
+            NeedsYou(id: "n-2", sessionID: "home-agent-1", name: "release-dev", folder: "DuckTerm", kind: "approval",
+                     text: "git push origin main", createdAt: now - 20_000),
+            NeedsYou(id: "n-3", sessionID: "home-agent-2", name: "perf-dev", folder: "DuckTerm", kind: "question",
+                     text: "Profile the snapshot route under 65 sessions, or wait for the next release?", createdAt: now - 540_000),
+        ], merged: [
+            MergedPullRequest(number: 599, title: "Release 0.4.229", repo: "duckterm", at: HomeUIFixture.today(16, 1)),
+            MergedPullRequest(number: 593, title: "Ducky: joined acceptance run, and the three bugs it found", repo: "duckterm", at: HomeUIFixture.today(15, 46)),
+            MergedPullRequest(number: 597, title: "Release 0.4.228", repo: "duckterm", at: HomeUIFixture.today(14, 52)),
+            MergedPullRequest(number: 595, title: "Dashboard page sends a Content-Security-Policy that blocks remote loads", repo: "duckterm", at: HomeUIFixture.today(14, 24)),
+            MergedPullRequest(number: 592, title: "Merge packet kept the oldest saved items and cut the newest", repo: "duckterm", at: HomeUIFixture.today(12, 18)),
+        ])
+    }
+    func analysisContext(scope: AnalysisScope) async throws -> AnalysisContext {
+        let scopeObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(scope))
+        let created = now - 300_000
+        let answer = "Three: **main-qa-2** asked which tests to run on build 12, **release-dev** wants to push to main, and **perf-dev** asked when to profile the snapshot route."
+        let history: [[String: Any]] = HomeUIFixture.empty ? [] : [[
+            "request_id": "6f1c2c1e-6a43-4b7e-9d7c-0e6c3f8b2a10", "context_id": "home-ui-context", "scope": scopeObject,
+            "status": "complete", "reason": NSNull(), "question": "Which sessions are waiting on me?", "answer": answer,
+            "created_at": created, "updated_at": created + 4000, "expires_at": created + 240_000,
+            "captured_at": created, "source_count": 12, "truncated": false]]
+        return try ChatUIFixture.decode(["version": 1, "host_id": HomeUIFixture.hostID, "scope": scopeObject,
+            "context_id": "home-ui-context", "expires_at": now + 600_000, "history": history, "pending": NSNull()])
     }
     func close() {}
 }

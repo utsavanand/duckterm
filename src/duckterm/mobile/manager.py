@@ -19,6 +19,8 @@ from duckterm.mobile.analysis import Analysis
 from duckterm.mobile.bridge import Bridge, start
 from duckterm.mobile.cli import address, local_name
 from duckterm.mobile.messages import Messages
+from duckterm.mobile.push import Notifier
+from duckterm.mobile.relay import Connector
 
 if TYPE_CHECKING:
     from duckterm.server import Server
@@ -29,6 +31,8 @@ class Manager:
         self.server = server
         self.directory = directory or instance.home()
         self.bridge: Bridge | None = None
+        self.connector: tuple[Connector, asyncio.Task[None]] | None = None
+        self.notifier: asyncio.Task[None] | None = None
         self.signature: tuple[str, str, str, int] | None = None
         self.status: dict[str, Any] | None = None
         self.messages = Messages(server, self.directory)
@@ -72,6 +76,14 @@ class Manager:
     async def close_listener(self) -> None:
         bridge, self.bridge = self.bridge, None
         self.signature = None
+        if self.notifier is not None:
+            self.notifier.cancel()
+            self.notifier = None
+        if self.connector is not None:
+            connector, runner = self.connector
+            self.connector = None
+            runner.cancel()
+            await connector.close()
         if bridge is not None:
             await bridge.close()
 
@@ -105,6 +117,11 @@ class Manager:
                 return
             await self.messages.start()
             await self.analysis.start()
+            if self.server.edition.includes("ducky_remote"):
+                # Idles until this Mac is signed in; reaches the phone away from the LAN.
+                connector = Connector(self.bridge, self.directory)
+                self.connector = (connector, asyncio.create_task(connector.run()))
+                self.notifier = asyncio.create_task(Notifier(self.server, self.directory).run())
             self.signature = signature
             await self.report({"state": "ready", **status})
         except (OSError, ValueError, KeyError, TypeError):

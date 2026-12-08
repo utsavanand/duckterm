@@ -77,6 +77,11 @@ DEVELOPMENT = frozenset(
         "autopilot",
         "oracle_messages",
         "fleet_monitor",
+        "support",
+        "ask_intents",
+        "idle_stopping",
+        "review_v2",
+        "ducky_remote",
     }
 )
 
@@ -230,6 +235,7 @@ def _path_feature(method: str, path: str, body: bytes) -> str | None:
         ("/connectors", "connectors"),
         ("/transfers", "remote_workspaces"),
         ("/oracle", "oracle"),
+        ("/support", "support"),
         ("/relay", "oracle"),
         ("/voice", "oracle"),
         ("/snapshots", "checkpoints"),
@@ -239,6 +245,7 @@ def _path_feature(method: str, path: str, body: bytes) -> str | None:
             return capability
     exact = {
         "/control-tower": "overview",
+        "/home/pulse": "home",
         "/checkpoint-settings": "checkpoints",
         "/agents-md/suggest": "rule_suggestions",
         "/session-inbox-counts": "inbox",
@@ -253,6 +260,8 @@ def _path_feature(method: str, path: str, body: bytes) -> str | None:
         return "home"
     if path.startswith("/file"):
         return "explorer" if method == "GET" else "file_editing"
+    if path in ("/fleet/pulse", "/fleet/mail"):
+        return "fleet_monitor"
     if path == "/fleet/ask":
         try:
             payload = json.loads(body or b"{}")
@@ -274,6 +283,7 @@ def _path_feature(method: str, path: str, body: bytes) -> str | None:
         return None
     operation = session[1].split("/", 1)[0]
     feature = {
+        "idle-stop": "idle_stopping",
         "mobile-messages": "messages",
         "files": "explorer",
         "file-content": "explorer",
@@ -305,4 +315,6 @@ def _path_feature(method: str, path: str, body: bytes) -> str | None:
             payload = {}
         if isinstance(payload, dict) and "artifact_id" in payload:
             return "artifacts"
+        if isinstance(payload, dict) and "file_path" in payload:
+            return "explorer"
     return feature

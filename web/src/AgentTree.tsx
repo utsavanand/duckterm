@@ -85,7 +85,7 @@ export function AgentTree({
   const [archivesOpen, setArchivesOpen] = expansion?.archives ?? localArchives;
   const search = query.trim();
   const searching = search.length > 0;
-  const namedSessions = visibleSessions.filter(s => matchesAgentName(s.label, search));
+  const namedSessions = visibleSessions.filter(s => matchesAgentName(s.label, search) || matchesAgentName(s.group || "Ungrouped", search));
   const matchingSessions = namedSessions.filter(s => matchesFilters(s, filters, now));
   const filtering = hasFilters(filters) || searching;
   const localFolders = useState<Set<string>>(() => new Set());
@@ -434,6 +434,7 @@ function GroupHeader({
           {leaf}
         </button>
         <span className="rd-group-count">{count}</span>
+        <div className="rd-workspace-actions" role="group" aria-label={`Actions for ${name}`}>
         {onOpenInbox && <button
           className="rd-group-phone"
           title={desktop() ? "View this workspace’s interactions on This Mac" : "View workspace interactions"}
@@ -444,7 +445,13 @@ function GroupHeader({
             <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6 19.8 19.8 0 0 1-3.1-8.7A2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .3 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.5c.9.4 1.8.6 2.8.7a2 2 0 0 1 1.8 2.1z" />
           </svg>
         </button>}
-        <button className={`rd-group-theme-wrap${theme ? " set" : ""}`} aria-label={`Terminal colors for ${name}`} title={`Terminal colors for ${name}`} onClick={onOpenAppearance}>🎨</button>
+        <button className={`rd-group-theme-wrap${theme ? " set" : ""}`} aria-label={`Terminal colors for ${name}`} title={`Terminal colors for ${name}`} onClick={onOpenAppearance}>
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M8 4H4v16h16v-4" />
+            <rect x="8" y="4" width="12" height="12" rx="1" />
+            <path d="M8 16 20 4" />
+          </svg>
+        </button>
         <button
           className="rd-group-grid"
           title="Open this workspace's terminals in a grid"
@@ -507,6 +514,7 @@ function GroupHeader({
         >
           ✕
         </button>
+        </div>
       </div>
       {!collapsed && <div className="rd-group-body">{children}</div>}
     </div>

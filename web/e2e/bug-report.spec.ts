@@ -16,10 +16,14 @@ test("bug report downloads the exact reviewed body and captured attachments", as
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.goto(base());
     await page.getByRole('button', { name: 'Settings', exact: false }).click();
+    // Context includes bounded installed-harness probes; wait for their response
+    // before asserting the removable context, rather than racing a 5 s locator.
+    const contextReady = page.waitForResponse(response => new URL(response.url()).pathname === '/bugreport/context' && response.request().method() === 'GET', { timeout: 15_000 });
     await page.getByRole('button', { name: 'Report a bug', exact: false }).click();
     const report = page.getByRole('dialog', { name: 'Report a bug', exact: true });
     await report.getByRole('textbox', { name: 'Summary' }).fill('Clipboard test');
     await report.getByRole('textbox', { name: 'What happened?' }).fill('Selected terminal text did not copy.\nExpected the selected text in the clipboard.');
+    expect((await contextReady).ok()).toBe(true);
     await expect(report.getByRole('checkbox', { name: /DuckTerm version/ })).toBeChecked();
     await expect(report.getByRole('checkbox', { name: /Resume readiness/ })).toBeChecked();
     await expect(report.getByLabel('Complete report')).toContainText('### Resume readiness');

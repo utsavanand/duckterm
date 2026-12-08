@@ -41,8 +41,21 @@ def resolve(repo: str, ref: str, *, refresh: bool = False) -> Target:
         raise ReviewError(404, "That repository is not available on this computer")
     state = lists._repo_state(repo, [], refresh=refresh)
     pr: dict[str, Any] | None
-    if ref.isdigit():
+    if ref.isdigit() and len(ref) <= 9:
         pr = next((p for p in state["pulls"] if p["number"] == int(ref)), None)
+        unknown = lists.missing_pulls.setdefault(repo, set())
+        if (
+            pr is None
+            and not refresh
+            and int(ref) not in unknown
+            and len(unknown) < lists.MISSING_CAP
+        ):
+            # The copy may predate a pull request opened since it was read.
+            state = lists._repo_state(repo, [], refresh=True)
+            pr = next((p for p in state["pulls"] if p["number"] == int(ref)), None)
+            if pr is None:
+                with lists._lock:
+                    unknown.add(int(ref))
         if pr is None:
             raise ReviewError(404, f"Pull request #{ref} is not in this repository's recent pulls")
         branch = pr["head"]
@@ -110,7 +123,17 @@ def _changed_since(repo: str, since: str | None, head_ref: str) -> set[str] | No
     if not since or git.resolve(repo, since) is None:
         return None
     try:
-        out = git.run(repo, "diff", "--name-only", "--find-renames", since, head_ref)
+        out = git.run(
+            repo,
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--name-only",
+            "--find-renames",
+            "--end-of-options",
+            since,
+            head_ref,
+        )
     except git.ReviewGitError:
         return None
     return set(out.splitlines())
@@ -120,8 +143,10 @@ def diff_payload(target: Target, *, since: str | None, whitespace: bool) -> dict
     args = (
         "diff",
         "--no-ext-diff",
+        "--no-textconv",
         "--no-color",
         "--find-renames",
+        "--end-of-options",
         target.base_sha,
         target.head_ref,
     )

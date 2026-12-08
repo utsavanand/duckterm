@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { api, KitCatalog, KitDetail, KitEnableResult, KitEntry, KitFix, KitPlanRow, KitProcedure, KitReview, KitWorkspace } from "./api";
 import { DirBrowser } from "./DirBrowser";
 import { Button, useToast } from "./ui";
+import { NewTeamModal } from "./NewTeamModal";
 import "./skillKits.css";
 
 // The MetaHarnesses page (Settings › MetaHarnesses): the MetaHarnesses added to DuckTerm,
@@ -69,13 +70,14 @@ export function SkillKitsPage({
   sessionKey?: string;
   onClose: () => void;
   fallback: React.ReactNode;
-  onTeamCreated?: (folder: string) => void;
+  onTeamCreated?: (folder: string, sessionKeys: string[]) => void;
 }) {
   const toast = useToast();
   const [catalog, setCatalog] = useState<KitCatalog | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [view, setView] = useState<View>({ name: "list" });
+  const [teamFor, setTeamFor] = useState<{ kit: string; team: string } | null>(null);
   // The page is a fixed layer under the top bar; at phone width the bar wraps
   // to two rows, so its height is measured rather than assumed.
   const pageRef = useRef<HTMLDivElement>(null);
@@ -225,19 +227,15 @@ export function SkillKitsPage({
     }
   }
 
-  async function createTeam(kit: KitEntry, team: string, name: string) {
-    setBusy(true);
-    try {
-      const project = kit.installed_in[0]?.project ?? null;
-      const out = await api.kitsCreateTeam({ project, kit_path: kit.path, kit: kit.name, team, name }, sessionKey);
-      toast(`Team ${out.team.team}: workspace "${out.team.folder}" created with ${Object.keys(out.team.roles).length} roles`, "ok");
-      onTeamCreated?.(out.team.folder);
-    } catch (e) {
-      toast(`Create team refused: ${(e as Error).message}`, "err");
-    } finally {
-      setBusy(false);
-    }
+  // Create team opens the same dialog as New ▾ › New team, with this team
+  // chosen: the folder, the sessions per role and the request are one path.
+  function createTeam(kit: KitEntry, team: string) {
+    setTeamFor({ kit: kit.name, team });
   }
+  const teamDialog = teamFor && (
+    <NewTeamModal sessionKey={sessionKey} existing={[]} preselect={teamFor} onClose={() => setTeamFor(null)} onOpenKits={() => setTeamFor(null)}
+      onCreated={(folder, keys) => { setTeamFor(null); onTeamCreated?.(folder, keys); }} />
+  );
 
   const current = view.name !== "list" && view.name !== "add" ? entry(view.kit) : null;
   const crumb = (
@@ -253,6 +251,7 @@ export function SkillKitsPage({
 
   return (
     <div className="rd-kits-page" role="dialog" aria-label="MetaHarnesses" ref={pageRef}>
+      {teamDialog}
       <div className="rd-kits-main">
         {crumb}
         {view.name === "list" && (
@@ -327,7 +326,7 @@ function kitState(kit: KitEntry): { text: string; tone: string } {
 function ListView({ catalog, error, busy, onAdd, onOpen, onClose, onCreateTeam }: {
   catalog: KitCatalog | null; error: string | null; busy: boolean;
   onAdd: () => void; onOpen: (name: string) => void; onClose: () => void;
-  onCreateTeam: (kit: KitEntry, team: string, name: string) => void;
+  onCreateTeam: (kit: KitEntry, team: string) => void;
 }) {
   const kits = catalog?.kits ?? [];
   const teams = kits.flatMap((k) => (k.procedures ?? []).map((p) => ({ kit: k, procedure: p })));
@@ -374,7 +373,7 @@ function ListView({ catalog, error, busy, onAdd, onOpen, onClose, onCreateTeam }
         <div className="rd-kits-table">
           <div className="rd-kits-prow"><span>Team</span><span>Roles and rules</span><span /></div>
           {teams.map(({ kit, procedure }) => (
-            <ProcedureRow key={`${kit.name}/${procedure.name}`} procedure={procedure} kit={kit} busy={busy} onCreate={(name) => onCreateTeam(kit, procedure.name, name)} />
+            <ProcedureRow key={`${kit.name}/${procedure.name}`} procedure={procedure} kit={kit} busy={busy} onCreate={() => onCreateTeam(kit, procedure.name)} />
           ))}
           {catalog && teams.length === 0 && <div className="rd-kits-prow" style={{ gridTemplateColumns: "1fr" }}><span className="rd-kits-sub">None of the added kits offers a team.</span></div>}
         </div>
@@ -383,7 +382,7 @@ function ListView({ catalog, error, busy, onAdd, onOpen, onClose, onCreateTeam }
   );
 }
 
-function ProcedureRow({ procedure, kit, busy, onCreate }: { procedure: KitProcedure; kit: KitEntry; busy: boolean; onCreate: (name: string) => void }) {
+function ProcedureRow({ procedure, kit, busy, onCreate }: { procedure: KitProcedure; kit: KitEntry; busy: boolean; onCreate: () => void }) {
   return (
     <div className="rd-kits-prow">
       <div>
@@ -391,27 +390,10 @@ function ProcedureRow({ procedure, kit, busy, onCreate }: { procedure: KitProced
         <div className="rd-kits-sub">{Object.keys(procedure.roles).join(" · ")}</div>
       </div>
       <div style={{ fontSize: "0.75rem" }}>{procedure.rules.map(describeRule).join(" · ") || procedure.description}</div>
-      <CreateTeam name={procedure.name} busy={busy} onCreate={onCreate} />
-    </div>
-  );
-}
-
-function CreateTeam({ name, busy, onCreate }: { name: string; busy: boolean; onCreate: (name: string) => void }) {
-  const [asking, setAsking] = useState(false);
-  const [value, setValue] = useState(name);
-  if (!asking) {
-    return (
       <div className="rd-kits-pills" style={{ justifyContent: "flex-end" }}>
-        <Button size="sm" onClick={() => setAsking(true)} disabled={busy}>Create team</Button>
+        <Button size="sm" onClick={onCreate} disabled={busy}>Create team</Button>
       </div>
-    );
-  }
-  return (
-    <form className="rd-kits-actions" style={{ justifyContent: "flex-end", alignItems: "center" }} onSubmit={(e) => { e.preventDefault(); if (value.trim()) onCreate(value.trim()); setAsking(false); }}>
-      <input type="text" aria-label="Workspace name" value={value} onChange={(e) => setValue(e.target.value)} style={{ width: 200 }} autoFocus />
-      <Button size="sm" disabled={busy || !value.trim()} onClick={() => { if (value.trim()) { onCreate(value.trim()); setAsking(false); } }}>Create workspace</Button>
-      <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(false)}>Cancel</Button>
-    </form>
+    </div>
   );
 }
 
@@ -458,7 +440,7 @@ function AddView({ busy, onCancel, onAdd }: { busy: boolean; onCancel: () => voi
 function KitView({ kit, busy, fromAdd, onEnable, onDisable, onRemove, onVerify, onUninstall, onCreateTeam, onDone }: {
   kit: KitEntry; busy: boolean; fromAdd: boolean; onEnable: () => void; onDisable: () => void; onRemove: () => void;
   onVerify: (project: string) => void; onUninstall: (project: string) => void;
-  onCreateTeam: (kit: KitEntry, team: string, name: string) => void; onDone: () => void;
+  onCreateTeam: (kit: KitEntry, team: string) => void; onDone: () => void;
 }) {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [confirmUninstall, setConfirmUninstall] = useState<string | null>(null);
@@ -497,7 +479,7 @@ function KitView({ kit, busy, fromAdd, onEnable, onDisable, onRemove, onVerify, 
       {errors.map((f) => <div key={f.component + f.message} className="rd-kits-error">{f.component}: {f.message}</div>)}
       {(kit.procedures ?? []).map((p) => (
         <div className="rd-kits-card" key={p.name} style={{ borderColor: "var(--brand-green)" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}><strong>Team: {p.name}</strong><CreateTeam name={p.name} busy={busy} onCreate={(name) => onCreateTeam(kit, p.name, name)} /></div>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}><strong>Team: {p.name}</strong><Button size="sm" onClick={() => onCreateTeam(kit, p.name)} disabled={busy}>Create team</Button></div>
           <div style={{ fontSize: "0.75rem" }}>{Object.keys(p.roles).join(" · ")} · {p.rules.map(describeRule).join(" · ")}</div>
           <div className="rd-kits-note">Creating the team makes a new workspace with these roles and enables this kit for it.</div>
         </div>
@@ -656,7 +638,9 @@ function ReviewView({ kit, view, busy, onBack, onFix, onEnable }: {
   const plan = review.plan;
   const repos = review.repositories;
   const soft = repos.flatMap((r) => r.conflicts.filter((c) => c.kind === "file-exists").map((c) => ({ ...c, project: r.project, workspace: r.workspace })));
-  const hard = repos.flatMap((r) => r.conflicts.filter((c) => c.kind !== "file-exists").map((c) => ({ ...c, project: r.project, workspace: r.workspace })));
+  // An overlap is another MetaHarness in the same repository doing the same job under another name: both install, the owner is told.
+  const overlaps = repos.flatMap((r) => r.conflicts.filter((c) => c.kind === "overlap").map((c) => ({ ...c, project: r.project, workspace: r.workspace })));
+  const hard = repos.flatMap((r) => r.conflicts.filter((c) => c.kind !== "file-exists" && c.kind !== "overlap").map((c) => ({ ...c, project: r.project, workspace: r.workspace })));
   // A manifest error is the kit's, not a repository's: one line however many repositories.
   const errors = Array.from(new Map(plan.findings.filter((f) => f.level === "error").map((f) => [f.component + f.message, f])).values());
   const hooks = kit.inventory?.components.hook?.length ?? 0;
@@ -665,7 +649,7 @@ function ReviewView({ kit, view, busy, onBack, onFix, onEnable }: {
   const fallbackFixes = review.fixes.filter((f): f is Extract<KitFix, { kind: "fallback" }> => f.kind === "fallback");
   const unsupported = plan.harnesses.map((h) => ({ harness: h, count: plan.rows.filter((r) => r.harnesses[h] === "not supported").length })).filter((x) => x.count > 0);
   const workspaceNames = Array.from(new Set(repos.map((r) => workspaceLabel(r.workspace))));
-  const attention = untrusted.length + fallbackFixes.length + soft.length + hard.length + unsupported.reduce((n, u) => n + u.count, 0) - fallbackFixes.reduce((n, f) => n + f.harnesses.length, 0);
+  const attention = untrusted.length + fallbackFixes.length + soft.length + overlaps.length + hard.length + unsupported.reduce((n, u) => n + u.count, 0) - fallbackFixes.reduce((n, f) => n + f.harnesses.length, 0);
   const fixable = (trustFix ? 1 : 0) + fallbackFixes.length + (soft.length && !replace ? 1 : 0);
   const byKind = KIND_ORDER.filter((k) => plan.rows.some((r) => r.kind === k)).map((kind) => ({ kind, rows: plan.rows.filter((r) => r.kind === kind) }));
   return (
@@ -677,7 +661,7 @@ function ReviewView({ kit, view, busy, onBack, onFix, onEnable }: {
         </div>
         <div className="rd-kits-pills">
           <Pill tone={errors.length ? "bad" : "ok"}>{errors.length ? `${errors.length} error${errors.length === 1 ? "" : "s"}` : "validate ok"}</Pill>
-          <Pill tone={hard.length ? "bad" : soft.length && !replace ? "warn" : "ok"}>{soft.length + hard.length} conflict{soft.length + hard.length === 1 ? "" : "s"}</Pill>
+          <Pill tone={hard.length ? "bad" : (soft.length && !replace) || overlaps.length ? "warn" : "ok"}>{soft.length + overlaps.length + hard.length} conflict{soft.length + overlaps.length + hard.length === 1 ? "" : "s"}</Pill>
         </div>
       </div>
 
@@ -698,6 +682,12 @@ function ReviewView({ kit, view, busy, onBack, onFix, onEnable }: {
             <Pill tone={replace ? "ok" : "warn"}>conflict</Pill>
             <span><span className="rd-kits-mono">{c.path}</span> {c.detail} in {workspaceLabel(c.workspace)}'s repository; {replace ? "it will be replaced with the MetaHarness's (the original is snapshotted first)." : "it is kept and the component skipped there."}</span>
             {!replace && <button type="button" className="rd-kits-fix" disabled={busy} onClick={() => onFix({ kind: "replace", project: c.project, path: c.path })}>Fix · replace with the MetaHarness's</button>}
+          </div>
+        ))}
+        {overlaps.map((c) => (
+          <div className="rd-kits-fixrow" key={c.project + c.component + c.detail} data-testid="rd-kits-overlap">
+            <Pill tone="warn">overlap</Pill>
+            <span>{c.detail} in {workspaceLabel(c.workspace)}'s repository. Both install, but one job done twice costs context and can answer twice; enable one of them there.</span>
           </div>
         ))}
         {hard.map((c) => (
@@ -758,7 +748,6 @@ function MatrixSection({ kind, rows, harnesses, fixes, trustAbove, busy, onFix }
           {fixes.map((f) => <span key={f.component} className="rd-kits-pills"><Pill tone="warn">{f.component.split("/")[2]}: no path scope on {f.harnesses.join(", ")}</Pill><button type="button" className="rd-kits-fix" disabled={busy} onClick={(e) => { e.preventDefault(); onFix(f); }}>{describeFix(f)}</button></span>)}
           {needsTrust.map((h) => <Pill key={h} tone="warn">{h}: needs trust{trustAbove ? " · fix above" : ""}</Pill>)}
           {unfixable.map((u) => <Pill key={u.harness} tone="bad">{u.harness}: {u.count} not supported</Pill>)}
-          {unfixable.some((u) => u.harness === "opencode" && kind === "hook") && <Pill tone="mute">no fix yet · plugin planned</Pill>}
           {fixes.length === 0 && unfixable.length === 0 && needsTrust.length === 0 && (kind === "settings" || kind === "team" || (notApplicable && only && only.length < harnesses.length)
             ? <Pill tone="mute">{kind === "team" ? "offered · New team instantiates it" : `${(only || []).join(", ")} only`}</Pill>
             : <Pill tone="ok">installed everywhere</Pill>)}

@@ -1,5 +1,7 @@
 # TODO
 
+- AGENTS.md refinement: moved retirement into the rule editor and optional metadata behind Details. Keep scope guidance under About scope; if global/session scopes become available, extend that control instead of adding another explanatory panel.
+
 - Appearance: removed the misleading live sample. Review colors in the actual terminal through folder defaults and session overrides; keep text sizes separate. Any future sample must exercise program-selected indexed and RGB colors.
 
 - **Re-home approvals.** The right-panel approvals box is removed (2026-09-20)

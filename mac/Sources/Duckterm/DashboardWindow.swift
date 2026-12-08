@@ -9,6 +9,10 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private let remoteSettings: RemoteSettingsControls
     private var web: WKWebView?
     private var dashboardLoaded = false
+    private var material: DashboardMaterial?
+    private var glassRequested = false
+    private var glassTheme = "dark"
+    private var glassTranslucency = 35.0
     private lazy var artifactDownloads = ArtifactDownloads(
         chooseDestination: { [weak self] name, done in
             guard let host = self?.sheetHost() else { done(nil); return }
@@ -43,6 +47,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         var state: [String: Any] = [
             "currentTarget": desktopTarget,
             "testBuild": AppIdentity.isTest,
+            "canSetWindowAppearance": true,
             "canCollaborate": true, "canReportBug": true, "canUpdateApp": true,
             "canApprove": ApprovalSigner.available,
             "targets": [["id": "local", "name": "This Mac"]] + desktopHosts.map {
@@ -64,6 +69,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private func configureDesktop(_ config: WKWebViewConfiguration) {
         config.userContentController.addUserScript(desktopScript())
         config.userContentController.add(self, name: "remoteSession")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "windowAppearance")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "launchRequest")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "approval")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "runtimeSetup")
@@ -105,6 +111,20 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                                didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         let origin = message.frameInfo.securityOrigin
+        if message.name == "windowAppearance" {
+            guard message.webView === web, message.frameInfo.isMainFrame,
+                  origin.protocol == url.scheme, origin.host == url.host, origin.port == url.port,
+                  let request = DashboardAppearanceRequest(message.body) else {
+                replyHandler(nil, "Invalid window appearance request"); return
+            }
+            glassRequested = request.enabled
+            glassTheme = request.theme
+            glassTranslucency = request.translucency
+            applyWindowAppearance()
+            replyHandler(["enabled": material?.glassEnabled == true,
+                          "reduceTransparency": NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency], nil)
+            return
+        }
         if message.name == "appUpdate" {
             guard RuntimeSetupAccess.allows(expected: url, localPort: AppIdentity.localPort,
                   target: desktopTarget, enabled: true, currentWebView: message.webView === web,
@@ -228,6 +248,30 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     init(url: URL, remoteSettings: RemoteSettingsControls? = nil) {
         self.url = url
         self.remoteSettings = remoteSettings ?? RemoteSettingsControls()
+        super.init()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(transparencyChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    }
+
+    deinit { NSWorkspace.shared.notificationCenter.removeObserver(self) }
+
+    private func installMaterial(_ webView: WKWebView, in window: NSWindow) {
+        glassRequested = false
+        let material = DashboardMaterial(webView: webView)
+        self.material = material
+        window.contentView = material
+        applyWindowAppearance()
+    }
+
+    private func applyWindowAppearance() {
+        material?.apply(enabled: glassRequested, theme: glassTheme,
+                        reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
+                        translucency: glassTranslucency)
+    }
+
+    @objc private func transparencyChanged() {
+        applyWindowAppearance()
+        dispatch(name: "desktop-transparency-changed", detail: [:])
     }
 
     func connect(url: URL, remote: Bool, title: String) {
@@ -246,7 +290,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         replacement.navigationDelegate = self
         replacement.uiDelegate = self
         self.web = replacement
-        window.contentView = replacement
+        installMaterial(replacement, in: window)
         replacement.load(entryRequest())
         window.title = title
     }
@@ -362,7 +406,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         )
         win.title = AppIdentity.name
         remoteSettings.attach(to: win)
-        win.contentView = web
+        installMaterial(web, in: win)
         win.center()
         win.delegate = self
         win.isReleasedWhenClosed = false
@@ -416,15 +460,26 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                                      inMainFrame: navigationAction.targetFrame?.isMainFrame ?? true) {
             decisionHandler(.allow)
         } else {
-            if ["https", "http"].contains(destination.scheme ?? "") { NSWorkspace.shared.open(destination) }
+            let origin = navigationAction.sourceFrame.securityOrigin
+            if ["https", "http"].contains(destination.scheme ?? ""),
+               webView === web,
+               dashboardAllowsExternalNavigation(sourceMainFrame: navigationAction.sourceFrame.isMainFrame,
+                   sourceScheme: origin.protocol, sourceHost: origin.host, sourcePort: origin.port, dashboard: url) {
+                NSWorkspace.shared.open(destination)
+            }
             decisionHandler(.cancel)
         }
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        let origin = navigationAction.sourceFrame.securityOrigin
         if let destination = navigationAction.request.url,
-           ["https", "http"].contains(destination.scheme ?? "") { NSWorkspace.shared.open(destination) }
+           ["https", "http"].contains(destination.scheme ?? ""), webView === web,
+           dashboardAllowsExternalNavigation(sourceMainFrame: navigationAction.sourceFrame.isMainFrame,
+               sourceScheme: origin.protocol, sourceHost: origin.host, sourcePort: origin.port, dashboard: url) {
+            NSWorkspace.shared.open(destination)
+        }
         return nil
     }
 

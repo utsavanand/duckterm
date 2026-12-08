@@ -1,6 +1,9 @@
 import XCTest
 import UIKit
 
+/// The fixtures' folder lists live on Teams; Ducky opens on Home.
+private let teams = "--ducky-home-screen=teams"
+
 /// DEBUG-only synthetic states; never connects to a Mac or accesses real credentials.
 @available(iOS 16.4, *)
 final class ConnectionStatusUITests: XCTestCase {
@@ -13,12 +16,12 @@ final class ConnectionStatusUITests: XCTestCase {
         item.name = name; item.lifetime = .keepAlways; add(item)
     }
     @MainActor private func open(_ mode: String, expectsReceipt: Bool = true) {
-        app.launchArguments = ["--ducky-status-ui-fixture", "--ducky-status-mode=" + mode]
+        app.launchArguments = ["--ducky-status-ui-fixture", "--ducky-status-mode=" + mode, teams]
         app.launch()
         let folder = app.buttons["folder:Status fixture"]
         XCTAssertTrue(folder.waitForExistence(timeout: 10))
         if mode.hasPrefix("no-cache-offline") {
-            XCTAssertTrue(app.staticTexts["Showing last known status"].waitForExistence(timeout: 5))
+            XCTAssertTrue(element("stale-notice").waitForExistence(timeout: 5))
         }
         let session = app.buttons["session:status-ui-agent"]
         if !session.exists { folder.tap() }
@@ -211,7 +214,7 @@ final class ViewerTests: XCTestCase {
             app.buttons["Forget this Mac"].tap()
             app.buttons["Forget now"].tap()
         }
-        app.buttons["Agents"].tap()
+        app.buttons["Teams"].tap()
         XCTAssertTrue(app.staticTexts["Your agents, at a glance"].exists)
         capture("invite")
         let invitation = try await command("invitation")
@@ -235,7 +238,7 @@ final class ViewerTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["This pilot cannot alert you in the background yet."].exists ||
             app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "cannot alert you in the background")).firstMatch.exists)
         capture("settings")
-        app.buttons["Agents"].tap()
+        app.buttons["Teams"].tap()
 
         _ = try await command("notice")
         XCTAssertTrue(app.buttons["Dismiss notification"].waitForExistence(timeout: 25))
@@ -279,7 +282,7 @@ final class ChatPolishTests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        app.launchArguments = ["--ducky-chat-ui-fixture"]
+        app.launchArguments = ["--ducky-chat-ui-fixture", teams]
     }
 
     override func tearDownWithError() throws {
@@ -301,7 +304,7 @@ final class ChatPolishTests: XCTestCase {
         app.launch()
         let folder = app.buttons["folder:UI Test"]
         XCTAssertTrue(folder.waitForExistence(timeout: 10))
-        XCTAssertTrue(element("global-header").exists, "The list retains its global header")
+        XCTAssertTrue(element("back-home").exists, "The list keeps its way back to Home")
         XCTAssertTrue(element("global-tabs").exists, "The list retains its navigation")
         let session = app.buttons["session:chat-ui-test"]
         if !session.exists { folder.tap() }
@@ -331,7 +334,7 @@ final class ChatPolishTests: XCTestCase {
     @MainActor
     func testConversationUsesCompactNavigationAndReturnsToTheList() {
         launchConversation()
-        XCTAssertFalse(element("global-header").exists)
+        XCTAssertFalse(element("back-home").exists)
         XCTAssertFalse(element("global-tabs").exists)
         XCTAssertFalse(app.buttons["Settings"].exists)
         XCTAssertTrue(app.buttons["conversation-back"].isHittable)
@@ -339,7 +342,7 @@ final class ChatPolishTests: XCTestCase {
 
         app.buttons["conversation-back"].tap()
         XCTAssertTrue(app.buttons["session:chat-ui-test"].waitForExistence(timeout: 5))
-        XCTAssertTrue(element("global-header").exists)
+        XCTAssertTrue(element("back-home").exists)
         XCTAssertTrue(element("global-tabs").exists)
     }
 
@@ -526,7 +529,7 @@ final class ConstellationUITests: XCTestCase {
     private let app = XCUIApplication()
     override func setUpWithError() throws {
         continueAfterFailure = false
-        app.launchArguments = ["--ducky-map-ui-fixture"]
+        app.launchArguments = ["--ducky-map-ui-fixture", teams]
         XCUIDevice.shared.orientation = .portrait
     }
     override func tearDownWithError() throws {
@@ -699,7 +702,7 @@ final class ConstellationUITests: XCTestCase {
         XCTAssertFalse(element("global-tabs").exists)
         rotate(.portrait)
         app.buttons["Show list"].tap()
-        XCTAssertTrue(element("global-header").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("back-home").waitForExistence(timeout: 5))
         XCTAssertTrue(element("global-tabs").exists)
     }
 
@@ -763,7 +766,7 @@ final class AnalysisUITests: XCTestCase {
     @MainActor override func setUp() {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["--ducky-analysis-ui-fixture"]
+        app.launchArguments = ["--ducky-analysis-ui-fixture", teams]
         XCUIDevice.shared.orientation = .portrait
     }
     @MainActor override func tearDown() { app.terminate(); XCUIDevice.shared.orientation = .portrait }
@@ -848,5 +851,134 @@ final class AnalysisUITests: XCTestCase {
         openMap(); node("DuckTerm").tap(); XCTAssertFalse(element("constellation-ask").exists)
         element("constellation-mode-oracle").tap(); XCTAssertFalse(element("analysis-composer").exists)
         capture("analysis-lite-no-questions")
+    }
+}
+
+/// Account screens on the synthetic service: never reaches Apple, GitHub or a Mac.
+final class AccountUITests: XCTestCase {
+    private let app = XCUIApplication()
+    override func setUpWithError() throws { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }
+    override func tearDownWithError() throws { app.terminate() }
+    @MainActor private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+    @MainActor private func capture(_ name: String) {
+        let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        item.name = name; item.lifetime = .keepAlways; add(item)
+    }
+    @MainActor func testSignInOffersAppleBesideGitHub() {
+        app.launchArguments = ["--ducky-account-ui-fixture", "--ducky-account-mode=signin"]
+        app.launch()
+        let apple = element("account-sign-in-apple"), github = element("account-sign-in")
+        XCTAssertTrue(apple.waitForExistence(timeout: 10)); XCTAssertTrue(github.exists)
+        XCTAssertTrue(apple.isHittable)
+        XCTAssertGreaterThanOrEqual(apple.frame.height, 44, "Apple's button at least as prominent as GitHub's")
+        capture("account-sign-in")
+    }
+    @MainActor func testSettingsDeletesTheAccountOnlyAfterConfirming() {
+        app.launchArguments = ["--ducky-account-ui-fixture", "--ducky-account-mode=apple"]
+        app.launch()
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Signed in with Apple"].waitForExistence(timeout: 10))
+        let delete = element("account-delete")
+        app.swipeUp()
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        capture("account-settings")
+        delete.tap()
+        XCTAssertTrue(app.staticTexts["This can’t be undone."].waitForExistence(timeout: 5))
+        capture("account-delete-confirm")
+        element("account-delete-confirm").tap()
+        // The fixture service deletes it: the iPhone is signed out and offers sign-in again.
+        app.buttons["Teams"].firstMatch.tap()
+        XCTAssertTrue(element("account-sign-in-apple").waitForExistence(timeout: 5))
+        capture("account-deleted")
+    }
+}
+
+/// The joined journey: the production app against a real account service, Mac and relay
+/// (scripts/ducky_journey.sh). Only GitHub's and Apple's sign-in and the Mac's Touch ID are
+/// stand-ins; the Mac is reachable only through the relay.
+@available(iOS 17, *)
+final class AccountJourneyTests: XCTestCase {
+    private var control: URL!
+    private let app = XCUIApplication()
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        guard let value = ProcessInfo.processInfo.environment["DUCKY_JOURNEY_CONTROL"],
+              let url = URL(string: value), url.host == "127.0.0.1" else {
+            throw XCTSkip("Run scripts/ducky_journey.sh, which starts the fixture and sets DUCKY_JOURNEY_CONTROL.")
+        }
+        control = url
+    }
+
+    override func tearDownWithError() throws { app.terminate() }
+
+    private func fixture(_ path: String) async throws -> String {
+        let (data, response) = try await URLSession.shared.data(from: URL(string: control.absoluteString + "/" + path)!)
+        let body = String(decoding: data, as: UTF8.self)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "\(path): \(body)")
+        return body
+    }
+
+    @MainActor private func element(_ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    @MainActor private func capture(_ name: String) {
+        let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        item.name = name; item.lifetime = .keepAlways; add(item)
+    }
+
+    @MainActor func testSignInOnBothAllowOnTheMacSeeAgentsThenDeleteTheAccount() async throws {
+        try await journey("github")
+        try await journey("apple")
+    }
+
+    @MainActor private func journey(_ provider: String) async throws {
+        _ = try await fixture("mac/signin?provider=" + provider)
+        app.launchArguments = provider == "apple" ? ["--ducky-apple-code=" + (try await fixture("apple/code"))] : []
+        app.launch()
+        if provider == "github" {
+            element("account-sign-in").tap()
+            // iOS asks before the app opens a sign-in page.
+            let proceed = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Continue"]
+            XCTAssertTrue(proceed.waitForExistence(timeout: 15)); proceed.tap()
+        } else {
+            element("account-sign-in-apple").tap()
+        }
+        // One Mac on the account, so the app asks it straight away and shows the code.
+        let code = element("account-matching-code")
+        XCTAssertTrue(code.waitForExistence(timeout: 30), "\(provider): no matching code")
+        let digits = code.label.filter(\.isNumber)
+        XCTAssertEqual(digits.count, 4)
+        capture(provider + "-matching-code")
+        // Allowed only if the Mac shows the same code; the fixture signs as Touch ID would.
+        let allowed = try await fixture("mac/allow?code=" + digits)
+        XCTAssertTrue(allowed.contains("\"approved\""), allowed)
+        // The first pairing asks to send notifications.
+        let notify = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
+        if notify.waitForExistence(timeout: 10) { notify.tap() }
+        let folder = element("folder:Journey")
+        XCTAssertTrue(folder.waitForExistence(timeout: 30), "\(provider): the Mac's agents not shown")
+        if !app.staticTexts["test-agent"].exists { folder.tap() }
+        XCTAssertTrue(app.staticTexts["test-agent"].waitForExistence(timeout: 10), "\(provider): agent not shown")
+        capture(provider + "-agents")
+
+        app.buttons["Settings"].firstMatch.tap()
+        let delete = element("account-delete")
+        app.swipeUp()
+        XCTAssertTrue(delete.waitForExistence(timeout: 10))
+        delete.tap()
+        element("account-delete-confirm").tap()
+        app.buttons["Teams"].firstMatch.tap()
+        XCTAssertTrue(element("account-sign-in").waitForExistence(timeout: 15), "\(provider): still signed in after deleting")
+        capture(provider + "-deleted")
+        let state = try await fixture("state")
+        XCTAssertTrue(state.contains("\"accounts\": 0"), state)
+        // Apple's grant to both clients is revoked: the Mac's browser sign-in and the iPhone's.
+        if provider == "apple" {
+            XCTAssertTrue(state.contains("\"apple_revoked\": [\"com.rubberduckhq.ducky\", \"com.rubberduckhq.ducky.signin\"]"), state)
+        }
+        app.terminate()
     }
 }

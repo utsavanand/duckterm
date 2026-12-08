@@ -1,3 +1,4 @@
+import { isFileComment } from "./fileComments";
 import { routedFetch as fetch } from "./hostTransport";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, authHeaders } from "./api";
@@ -6,6 +7,7 @@ import { Annotation, locatedAnnotations } from "./annotationHighlights";
 import "./messageAnnotations.css";
 import { useToast } from "./ui";
 import { Message, MessagePin, PinTarget } from "./MessagePins";
+import { diagramSourceSafe, diagramSvgSafe, MERMAID_SAFE } from "./render";
 import { useSessionResource } from "./useSessionResource";
 import { MobilePending } from "./MobilePending";
 import "./messages.css";
@@ -39,7 +41,7 @@ export function Messages({ sessionKey, sessionName = "Messages", active = true, 
   const messageState = useSessionResource<Message>(sessionKey, "messages", active);
   const annotationState = useSessionResource<Annotation>(sessionKey, "annotations", active, annotationVersion);
   const annotations = useMemo(() => (annotationState.items ?? []).filter(note =>
-    typeof note.id === "string" && typeof note.quote === "string" && typeof note.note === "string"), [annotationState.items]);
+    typeof note.id === "string" && typeof note.quote === "string" && typeof note.note === "string" && !isFileComment(note.quote)), [annotationState.items]);
   const annotationError = annotationState.error ? "Could not load comments. Retrying…" : "";
   const messages = useMemo(() => messageState.items ?? [], [messageState.items]);
   const transcript = messageState.transcript;
@@ -99,18 +101,20 @@ export function Messages({ sessionKey, sessionName = "Messages", active = true, 
       const dark =
         document.documentElement.getAttribute("data-theme") !== "light";
       mermaid.initialize({
+        ...MERMAID_SAFE,
         startOnLoad: false,
-        securityLevel: "strict",
         theme: dark ? "dark" : "default",
       });
       for (const el of [...blocks]) {
         el.setAttribute("data-rendered", "1");
         const src = el.textContent ?? "";
+        if (!diagramSourceSafe(src)) continue;
         try {
           const { svg } = await mermaid.render(
             `rdm-${++mermaidSeq}`,
             src,
           );
+          if (!diagramSvgSafe(svg)) continue;
           const host = document.createElement("div");
           host.className = "rd-mermaid-svg";
           host.innerHTML = svg;

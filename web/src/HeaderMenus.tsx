@@ -1,3 +1,4 @@
+import { GlassEffectSettings, type GlassControls } from "./GlassEffectSettings";
 import type { Theme } from "./useTheme";
 import { UpdateDuckTerm } from "./UpdateDuckTerm";
 import { useEffect, useRef, useState } from "react";
@@ -9,7 +10,8 @@ import { LocalVoiceStatus } from "./api";
 import { useEdition } from "./edition";
 
 type Menu = "settings" | "new";
-export function HeaderMenus({ theme, onTheme, density, onDensity, notifyOn, onNotify, notificationHelp, voiceLevel, onVoiceLevel, voice, onAction }: {
+export function HeaderMenus({ glassControls, theme, onTheme, density, onDensity, notifyOn, onNotify, notificationHelp, voiceLevel, onVoiceLevel, voice, harness, onAction }: {
+  glassControls?: GlassControls;
   theme?: Theme;
   onTheme?: (theme: Theme) => void;
   density: SidebarDensity;
@@ -30,7 +32,8 @@ export function HeaderMenus({ theme, onTheme, density, onDensity, notifyOn, onNo
     onInstall: () => void;
     onRemove: () => void;
   };
-  onAction: (action: "launch" | "folder" | "harnesses" | "backup" | "bugreport" | "collaboration" | "checkpointing" | "aimodels" | "appearance" | "agentsetup" | "featureflags") => void;
+  harness?: { present: string[]; value: string | null; effective: string | null; onChange: (value: string | null) => void };
+  onAction: (action: "launch" | "folder" | "team" | "harnesses" | "backup" | "bugreport" | "collaboration" | "checkpointing" | "aimodels" | "appearance" | "agentsetup" | "featureflags") => void;
 }) {
   const [open, setOpen] = useState<Menu | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -61,7 +64,7 @@ export function HeaderMenus({ theme, onTheme, density, onDensity, notifyOn, onNo
     };
   }, [open]);
 
-  const action = (value: "launch" | "folder" | "harnesses" | "backup" | "bugreport" | "collaboration" | "checkpointing" | "aimodels" | "appearance" | "agentsetup" | "featureflags") => {
+  const action = (value: "launch" | "folder" | "team" | "harnesses" | "backup" | "bugreport" | "collaboration" | "checkpointing" | "aimodels" | "appearance" | "agentsetup" | "featureflags") => {
     setOpen(null);
     onAction(value);
   };
@@ -75,9 +78,14 @@ export function HeaderMenus({ theme, onTheme, density, onDensity, notifyOn, onNo
       {open === "settings" && <section id="header-settings-panel" className="rd-header-popup rd-settings-popup" aria-label="Settings">
         <button className="rd-header-menu-item" onClick={() => action("appearance")}>Text sizes <span aria-hidden="true">›</span></button>
         {onTheme && <label className="rd-header-menu-field">App theme<select value={theme} onChange={e => onTheme(e.target.value as Theme)}><option value="system">Follow system</option><option value="dark">Dark</option><option value="light">Light</option></select></label>}
+        {glassControls && <GlassEffectSettings {...glassControls} />}
         <label className="rd-header-menu-field">Sidebar density<select value={density} onChange={(event) => onDensity(event.target.value as SidebarDensity)}>
           <option value="compact">Compact</option><option value="standard">Standard</option><option value="relaxed">Relaxed</option>
         </select></label>
+        {has("skill_kits") && harness && <label className="rd-header-menu-field" title="The coding harness a new team's sessions start on when nothing names one">Default harness<select value={harness.value ?? ""} onChange={(event) => harness.onChange(event.target.value || null)}>
+          <option value="">Automatic{harness.effective ? ` (${harness.effective})` : ""}</option>
+          {harness.present.map((h) => <option key={h} value={h}>{h}</option>)}
+        </select></label>}
         <div className="rd-header-menu-divider" />
         <div className="rd-header-notifications">
           <label>Desktop notifications<input type="checkbox" checked={notifyOn} disabled={!notificationsAvailable} onChange={onNotify} aria-describedby="header-notification-help" /></label>
@@ -121,6 +129,7 @@ export function HeaderMenus({ theme, onTheme, density, onDensity, notifyOn, onNo
       }}>
         <button className="rd-header-menu-item" onClick={() => action("launch")}>New session</button>
         <button className="rd-header-menu-item" onClick={() => action("folder")}>New workspace</button>
+        {has("skill_kits") && <button className="rd-header-menu-item" title="A workspace with a procedure, from a MetaHarness's team template" onClick={() => action("team")}>New team</button>}
       </section>}
     </div>
   </div>;
