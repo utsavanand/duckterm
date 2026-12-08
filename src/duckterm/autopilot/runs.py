@@ -832,11 +832,19 @@ def _deliver(root: Path) -> None:
         return
     if merge_by == "agent":
         agent = entry.get("merge_agent") or {}
-        _update(
-            root,
-            stage="handoff",
-            handoff={"key": agent.get("key"), "name": agent.get("name"), "asked_at": _now()},
+        handoff = {"key": agent.get("key"), "name": agent.get("name")}
+        if not reasons:
+            _update(root, stage="handoff", handoff={**handoff, "asked_at": _now()})
+            return
+        # A change that is not low risk waits for the owner's Touch ID before
+        # any agent may merge it, as every merge does (owner, 2026-11-28).
+        gate = delivery.merge_gate(reasons, "off", head, pr)
+        assert gate is not None  # reasons make a gate
+        gate["question"] = (
+            f"Hand pull request #{pr['number']} to {handoff['name'] or 'the agent'} to merge?"
         )
+        gate["handoff"] = handoff
+        _update(root, state="waiting_gate", stage="merge-gate", merge_gate=gate)
         return
     gate = delivery.merge_gate(reasons, mode, head, pr)
     if gate:
@@ -952,6 +960,18 @@ def merge_approve(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
                 "at": int(time.time() * 1000),
             }
         )
+        if gate.get("handoff"):
+            # approved for the merging agent: the server delivers it next
+            _apply(
+                meta,
+                {
+                    "state": "running",
+                    "stage": "handoff",
+                    "handoff": {**gate["handoff"], "asked_at": _now()},
+                },
+            )
+            _write_meta(root, meta)
+            return {"ok": True}
         _apply(meta, {"state": "running", "stage": "merging"})
         _write_meta(root, meta)
     threading.Thread(
@@ -1343,7 +1363,11 @@ def handoff_text(meta: dict[str, Any]) -> str:
         "Please review and merge it as you would any pull request handed to you.",
     ]
     if reasons:
-        lines.append("Why it needs a person: " + "; ".join(str(r) for r in reasons) + ".")
+        lines.append(
+            "The owner approved handing it to you with Touch ID. It is not low risk: "
+            + "; ".join(str(r) for r in reasons)
+            + "."
+        )
     return "\n\n".join(lines)
 
 

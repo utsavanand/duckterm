@@ -1449,7 +1449,7 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
   useEffect(() => {
     if (draft.merge_by !== "agent" || !draft.workspace) { setAgents([]); return; }
     let stopped = false;
-    api.broadcastTargets(draft.workspace).then(r => { if (!stopped) setAgents(r.targets); }).catch(() => { if (!stopped) setAgents([]); });
+    api.broadcastTargets(draft.workspace).then(r => { if (!stopped) setAgents(r.targets.filter(t => t.eligible)); }).catch(() => { if (!stopped) setAgents([]); });
     return () => { stopped = true; };
   }, [draft.merge_by, draft.workspace]);
 

@@ -624,14 +624,15 @@ it("the gates tab shows the highest reading in each field, and Issue activity li
     .toHaveAttribute("href", "https://github.com/o/duckterm/issues/42#issuecomment-12");
 });
 
-it("who merges: handing to an agent picks one of the workspace's sessions", async () => {
+it("who merges: handing to an agent picks one of the workspace's sessions that has an inbox", async () => {
   earnedAutopilot();
   overview.autopilots[0].workspace = "Team";
   vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input), method = init?.method ?? "GET";
     sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const body = path === "/api/autopilot" ? overview : path === "/folders" ? { folders: ["Team"] }
-      : path === "/folders/Team/broadcast" ? { targets: [{ session_id: "9e0f", name: "release-dev", state: "idle", eligible: true, reason: null }] }
+      : path === "/folders/Team/broadcast" ? { targets: [{ session_id: "9e0f", name: "release-dev", state: "idle", eligible: true, reason: null },
+        { session_id: "a1b2", name: "loose-dev", state: "idle", eligible: false, reason: "not enrolled in a shared folder" }] }
       : path === "/api/autopilot/repositories" ? ["o/duckterm"] : {};
     return new Response(JSON.stringify(body), { status: 200 });
   });
@@ -640,6 +641,7 @@ it("who merges: handing to an agent picks one of the workspace's sessions", asyn
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   // auto-approve belongs to the autopilot merging; an agent merges by its own judgement
   expect(screen.queryByRole("checkbox", { name: "Auto-approve low-risk merges" })).toBeNull();
+  expect(within(screen.getByLabelText("Agent")).queryByRole("option", { name: "loose-dev" })).toBeNull();
   fireEvent.change(screen.getByLabelText("Agent"), { target: { value: "9e0f" } });
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
   expect(sent.find(r => r.method === "PATCH")?.body).toMatchObject({ merge_by: "agent", merge_agent: { key: "9e0f", name: "release-dev" } });
