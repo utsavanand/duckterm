@@ -27,12 +27,14 @@ describe("a fleet question the web view drops", () => {
   beforeEach(() => { vi.useFakeTimers({ now: 1_000 }); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it("waits for the answer saved after it was asked", async () => {
+  it.each([undefined, "c".repeat(32)])("waits for the saved answer with progress ID %s", async progressId => {
     vi.mocked(routedFetch)
       .mockImplementationOnce(dropAt60s)
       .mockResolvedValueOnce(chatOf(exchange("What is ongoing?", 500)))
       .mockResolvedValueOnce(chatOf(exchange("What is ongoing?", 500), exchange("What is ongoing?", 70_000)));
-    const answer = api.fleetAsk("What is ongoing?");
+    const answer = api.fleetAsk("What is ongoing?", undefined, undefined, undefined, progressId);
+    const headers = new Headers(vi.mocked(routedFetch).mock.calls[0][1]?.headers);
+    expect(headers.get("X-DuckTerm-Chat-Progress")).toBe(progressId ?? null);
     await vi.advanceTimersByTimeAsync(70_000);
     await expect(answer).resolves.toEqual({ answer: "The 0.4.226 release is in progress.", exchange: exchange("What is ongoing?", 70_000), sessions: [] });
     expect(vi.mocked(routedFetch).mock.calls.map(c => c[0])).toEqual(["/fleet/ask", "/oracle/chat", "/oracle/chat"]);

@@ -1,3 +1,30 @@
+## 2026-12-07 — Keep response recovery and progress tracking together
+
+Refreshing chat progress collided with newer slow-answer recovery and model
+rendering. Preserve the existing cancellation argument and append the progress
+ID separately; otherwise a progress string can replace the AbortSignal. Test
+both tracked and legacy requests through a dropped response, retain literal
+inbox replies, and keep the newer model renderer for generated answers. Remove
+obsolete fallback colors when integrating the shared theme; its page-CSS check
+covers new components as well as files changed by the original theme work.
+
+## 2026-11-28 — Agent replies are text, not embedded page content
+
+Oracle reused the Markdown renderer for inbox replies, allowing image URLs in
+peer text to become browser requests. Render these replies as text nodes, as
+Home does, preserving line breaks. Verify both the literal text and absence of
+image requests in a real browser; HTML sanitization alone does not prevent loads.
+
+## 2026-11-27 — Chat progress must describe work, not guessed delays
+
+A single static “checking agents” line concealed both elapsed time and the step
+holding up an answer. Record stages where the work actually starts, carry a
+bounded receipt in the existing saved answer, and keep progress reads separate
+from submission so a missed poll cannot resend a question. Inbox delivery is
+not an answer: keep its clock running until a recorded reply or terminal status.
+Test concurrent requests, failed polling, stopped clocks and reloads, not just
+the spinner appearance.
+
 ## 2026-11-29 — Shared task visibility is not mutation authority
 
 The sibling-folder handoff checked shared-root membership but not task ownership.
