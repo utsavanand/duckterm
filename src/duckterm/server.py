@@ -1084,10 +1084,19 @@ class Server:
         if pin_match and method in {"GET", "POST", "DELETE"}:
             await self._message_pins(writer, headers, pin_match[1], pin_match[2], method, body)
             return
-        shell_match = re.fullmatch(r"/sessions/([A-Za-z0-9._-]{1,128})/shell(/terminal)?", path)
+        shell_match = re.fullmatch(
+            r"/sessions/([A-Za-z0-9._-]{1,128})/shell(?:/([0-9]{1,10}))?(/terminal)?", path
+        )
         if shell_match:
             await self._session_shell(
-                reader, writer, headers, shell_match[1], bool(shell_match[2]), method, body
+                reader,
+                writer,
+                headers,
+                shell_match[1],
+                bool(shell_match[3]),
+                method,
+                body,
+                shell_match[2],
             )
             return
         inbox_path = urllib.parse.urlsplit(path)
@@ -7748,13 +7757,16 @@ class Server:
         terminal: bool,
         method: str,
         body: bytes,
+        shell_id: str | None = None,
     ) -> None:
         if not security.owner_authenticated(headers, self.token):
             await _write_json(writer, 401, {"error": "owner credential required"})
             return
         try:
+            if shell_id is not None and not self.edition.includes("multiple_shells"):
+                raise APIError(403, "Multiple companion shells are not enabled on this host")
             if terminal and method == "GET":
-                shell = await self.shells.terminal(key)
+                shell = await self.shells.terminal(key, shell_id)
                 await self._stream_terminal(
                     reader,
                     writer,
@@ -7774,12 +7786,29 @@ class Server:
                 raise APIError(405, "Method not allowed")
             if method == "GET":
                 result = await self.shells.status(key)
+                if shell_id is not None:
+                    row = next((s for s in result["shells"] if s["id"] == shell_id), None)
+                    if row is None:
+                        raise APIError(404, "Shell is closed")
+                    result = row
             elif method == "POST":
-                if json.loads(body or b"{}") != {}:
+                data = json.loads(body or b"{}")
+                if (
+                    shell_id is not None
+                    or data not in ({}, {"create": True})
+                    or (data and type(data.get("create")) is not bool)
+                ):
                     raise APIError(
                         400, "Shell open accepts no command, host or environment overrides"
                     )
-                result = await self.shells.open(key)
+                if data.get("create") and not self.edition.includes("multiple_shells"):
+                    raise APIError(403, "Multiple companion shells are not enabled on this host")
+                result = await self.shells.open(key, create=data.get("create", False))
+            elif method == "PATCH" and shell_id is not None:
+                data = json.loads(body or b"{}")
+                if not isinstance(data, dict) or set(data) != {"name"}:
+                    raise APIError(400, "Invalid shell rename request")
+                result = await self.shells.rename(key, shell_id, data["name"])
             elif method == "DELETE":
                 data = json.loads(body or b"{}")
                 if (
@@ -7789,10 +7818,14 @@ class Server:
                 ):
                     raise APIError(400, "Invalid shell close request")
                 result = await self.shells.close(
-                    key, force=data.get("force", False), expected=data.get("confirmation_token")
+                    key,
+                    shell_id=shell_id,
+                    force=data.get("force", False),
+                    expected=data.get("confirmation_token"),
                 )
             else:
                 raise APIError(405, "Method not allowed")
+            result["multiple"] = self.edition.includes("multiple_shells")
             await _write_json(writer, 409 if result.get("closed") is False else 200, result)
         except (APIError, ValueError, OSError) as exc:
             await _write_json(

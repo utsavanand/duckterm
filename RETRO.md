@@ -1,3 +1,12 @@
+## 2026-12-07 — A shell tab needs an exact, verified tmux window
+
+Extra companion shells share an owned tmux session, but a tmux window ID may
+resolve outside the named session. Verify both returned session and owner tag
+before attaching, renaming or closing. Query session options with an exact window
+target: the session-only form returned an empty shell binary and misclassified
+idle shells as busy. Exercise real tmux processes, changed-job confirmation,
+foreign IDs and surviving drafts, alongside the old single-shell client.
+
 ## 2026-11-29 — Shared task visibility is not mutation authority
 
 The sibling-folder handoff checked shared-root membership but not task ownership.

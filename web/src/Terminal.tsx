@@ -28,6 +28,7 @@ export const Terminal = memo(function Terminal({
   active = true,
   focusRequest = 0,
   kind = "agent",
+  shellId,
   onConnection,
   theme = DEFAULT_TERM_THEME,
 }: {
@@ -36,6 +37,7 @@ export const Terminal = memo(function Terminal({
   active?: boolean;
   focusRequest?: number;
   kind?: "agent" | "shell";
+  shellId?: string;
   onConnection?: (connected: boolean) => void;
   theme?: string;
 }) {
@@ -214,7 +216,7 @@ export const Terminal = memo(function Terminal({
       snapshotSizing = false;
       cancelAttachScroll();
       pendingOpenScroll = visible;
-      ws = terminalSocket(sessionKey, kind);
+      ws = terminalSocket(sessionKey, kind, shellId);
       ws.binaryType = "arraybuffer";
       ws.onopen = () => {
         connectionRef.current?.(true);
@@ -353,7 +355,7 @@ export const Terminal = memo(function Terminal({
     // live terminal in place — re-running this one would tear down the WS and
     // rebuild the terminal on every theme switch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionKey, kind]);
+  }, [sessionKey, kind, shellId]);
 
   // Live theme switch (e.g. toggling the app light/dark): set the new palette
   // and force a full repaint so already-rendered rows recolor immediately,

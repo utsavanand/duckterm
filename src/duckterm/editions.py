@@ -82,6 +82,7 @@ DEVELOPMENT = frozenset(
         "idle_stopping",
         "review_v2",
         "ducky_remote",
+        "multiple_shells",
     }
 )
 

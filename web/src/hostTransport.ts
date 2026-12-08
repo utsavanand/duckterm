@@ -121,9 +121,9 @@ class NativeTerminal implements TerminalSocket {
       this.onmessage?.({ data: bytes.buffer });
     }
   };
-  constructor(private host: string, key: string, kind: "agent" | "shell" = "agent") {
+  constructor(private host: string, key: string, kind: "agent" | "shell" = "agent", shellId?: string) {
     window.addEventListener("remote-terminal", this.listener);
-    this.opened = destinationRequest(host, "terminal-open", { id: this.id, key, ...(kind === "shell" ? { kind } : {}) });
+    this.opened = destinationRequest(host, "terminal-open", { id: this.id, key, ...(kind === "shell" ? { kind, ...(shellId ? { shell_id: shellId } : {}) } : {}) });
     void this.opened.catch(() => this.finish());
   }
   send(data: string | Uint8Array): void {
@@ -150,11 +150,11 @@ class NativeTerminal implements TerminalSocket {
   }
 }
 
-export function terminalSocket(ref: string, kind: "agent" | "shell" = "agent"): TerminalSocket {
+export function terminalSocket(ref: string, kind: "agent" | "shell" = "agent", shellId?: string): TerminalSocket {
   const { host, key } = splitSessionRef(ref);
-  if (host !== "local") return new NativeTerminal(host, key, kind);
+  if (host !== "local") return new NativeTerminal(host, key, kind, shellId);
   const protocol = location.protocol === "https:" ? "wss" : "ws";
-  const path = `/sessions/${encodeURIComponent(key)}/${kind === "shell" ? "shell/" : ""}terminal`;
+  const path = `/sessions/${encodeURIComponent(key)}/${kind === "shell" ? `shell/${shellId ? `${encodeURIComponent(shellId)}/` : ""}` : ""}terminal`;
   const token = document.querySelector('meta[name="duckterm-token"]')?.getAttribute("content") ?? "";
   return new WebSocket(`${protocol}://${location.host}${path}`, kind === "shell" ? ["duckterm-shell", `duckterm-owner.${token}`] : []) as unknown as TerminalSocket;
 }

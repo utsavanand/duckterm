@@ -2,7 +2,8 @@
 
 The owner's shell is a separate `rd_<session-key>-sh` tmux session on the owning
 host. It opens only on request, using the session worktree (or cwd) and the
-owner's configured login shell. No database identity or schema migration is added.
+owner's configured login shell. Additional shells are detached tmux windows in
+that same session, with a maximum of eight. No database identity or schema migration is added.
 
 All routes require the owner credential, including GET. Session API bearer
 credentials are rejected. Browser cross-origin protection applies as usual.
@@ -10,9 +11,31 @@ credentials are rejected. Browser cross-origin protection applies as usual.
 | Route | Behavior |
 | --- | --- |
 | GET `/sessions/:key/shell` | Read status without spawning |
-| POST `/sessions/:key/shell` | Open or return the existing shell; empty JSON object only |
+| POST `/sessions/:key/shell` | Open or return the existing shell; `{}` is idempotent; `{"create":true}` opens another shell |
 | DELETE `/sessions/:key/shell` | Close, or request confirmation for a foreground job |
-| GET `/sessions/:key/shell/terminal` | WebSocket attached to an already-open shell |
+| GET `/sessions/:key/shell/terminal` | WebSocket attached to the first already-open shell |
+| GET `/sessions/:key/shell/:id` | Status of one existing shell |
+| PATCH `/sessions/:key/shell/:id` | Rename with `{"name":"Server"}` (1–32 printable characters) |
+| DELETE `/sessions/:key/shell/:id` | Close only that shell, using the same foreground confirmation |
+| GET `/sessions/:key/shell/:id/terminal` | WebSocket attached to the verified shell pane |
+
+Additional-shell creation and all `:id` routes require the default-off
+`multiple_shells` feature on the owning host. No commands or host/cwd/environment
+overrides are accepted. Status includes a `multiple` capability boolean so a new
+client retains the single-shell controls when connected to an older remote host.
+Collection status includes `shells`, each with a stable numeric tmux window `id`,
+`name`, `cwd`, and the foreground fields below. Create also returns `selected_id`.
+The legacy routes without an ID select the first surviving shell. A close never
+closes another window; archive/delete removes the entire owned shell session.
+Window IDs are checked against both the session name and its owner tag; tmux can
+otherwise resolve an ID belonging to another session.
+
+Names and shell processes survive application/server restarts in tmux. Selection,
+panel height and collapsed state are per-agent browser preferences. Switching or
+collapsing destroys only the viewer; background commands and drafts remain.
+Double-click or F2 renames a tab. Within the shell panel, Control+Tab switches,
+Control+Shift+Tab switches back and Control+Shift+backtick creates a shell.
+These shortcuts do not intercept input in the agent terminal.
 
 An open status includes `open`, `pane_id`, `foreground`, `confirmation_required`
 and `confirmation_token`. A closed status has `open:false`, `foreground:null`
