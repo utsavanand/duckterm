@@ -957,7 +957,11 @@ def test_a_pull_request_handed_to_an_agent_waits_in_the_outbox_until_delivered(
     assert (run["state"], run["stage"]) == ("running", "handoff") and "ended_at" not in run
     assert run["plan"][-1] == "handoff"
     [waiting] = runs.handoffs()
-    assert (waiting["run_id"], waiting["key"]) == (run_id, "9e0f")
+    assert (waiting["run_id"], waiting["key"], waiting["workspace"]) == (
+        run_id,
+        "9e0f",
+        entry["workspace"],
+    )
     assert "o/r#5" in waiting["text"] and "CI passed" in waiting["text"]
     runs.recover()  # a restart keeps it in the outbox
     assert runs.get(run_id)["stage"] == "handoff"
