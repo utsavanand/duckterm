@@ -10,6 +10,7 @@ test("compact workspace rows reveal stable actions on hover and keyboard focus",
     await page.goto("/");
     const header = workspaceHeader(page, folder);
     await expect(header).toBeVisible();
+    await header.scrollIntoViewIfNeeded();
     await page.mouse.move(1000, 700);
     const actions = header.locator(".rd-workspace-actions");
     await expect(actions).toBeHidden();
