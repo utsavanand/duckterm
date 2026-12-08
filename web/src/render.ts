@@ -111,11 +111,15 @@ export function modelHtml(md: string): string {
 // refused diagram stays as readable source.
 const UNSAFE_SOURCE = /%%\{|^\s*---|\b(properties|details)\s[^\n:;]*:|url\s*\(|@import|image-set|<[a-z/!?]|@\{|[#&]#?\w+;/im;
 // Quoted label text is skipped here, so A["go; click here"] still renders.
+// Only quotes paired on one line are skipped: mermaid strings span lines, and
+// a %% comment can hold a lone quote, so any unpaired quote shifts the pairing
+// (QA on #621) and the whole source is checked instead.
 const STATEMENT = /(^|[;}])\s*(classDef|style|linkStyle|click)\s/im;
 const STYLES = /classDef|style|linkStyle|todayMarker|\$\w+\s*=|^\s*C4\w*/im;
 export function diagramSourceSafe(source: string): boolean {
   if (source.includes("\\") && STYLES.test(source)) return false;
-  if (STATEMENT.test(source.replace(/"[^"\n]*"/g, '""'))) return false;
+  const unquoted = source.replace(/"[^"\n]*"/g, "");
+  if (STATEMENT.test(unquoted.includes('"') ? source : unquoted)) return false;
   return !UNSAFE_SOURCE.test(source.replace(/<br\s*\/?>|<<\w+>>/gi, ""));
 }
 

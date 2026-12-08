@@ -6,6 +6,12 @@ backslash rule listed the style statements by name, which missed gantt's
 todayMarker, whose value mermaid also writes as CSS (security on #590). Match
 statement keywords only outside quoted text, and when a rule enumerates
 grammar keywords, check the grammar for every statement that carries CSS.
+
+Follow-up (QA on #621): "outside quoted text" first paired quotes per line,
+but mermaid strings span lines, so A["x⏎y"] shifted the pairing and hid a
+style. Pairing across lines instead lets a lone quote in a %% comment hide
+one the same way. Skip quoted text only when every quote pairs on its line;
+otherwise check the whole source.
 ## 2026-12-07 — Disabled flags must retain the existing workflow
 
 Hiding Send report still changed the default email reporter's primary action,

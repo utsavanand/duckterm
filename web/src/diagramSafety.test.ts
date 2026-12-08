@@ -85,6 +85,12 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     // Skipping quoted labels must not skip a statement that follows one.
     ["a style after a quoted label", 'graph LR\n  A["x"] --> B; style A fill:red'],
     ["a click after a quoted label", 'graph LR\n  A["x; y"] --> B; click A call cb()'],
+    // QA on #621: a label spanning lines must not shift the quote pairing.
+    ["a style after a multiline label", 'graph LR\n  A["x\n  y"] --> B; style A fill:red; C["z"]'],
+    ["a classDef after a multiline label", 'graph LR\n  A["x\n  y"] --> B; classDef big font-size:90px; C["z"]'],
+    ["a linkStyle after a multiline label", 'graph LR\n  A["x\n  y"] --> B; linkStyle 0 stroke:red; C["z"]'],
+    // A lone quote in a %% comment (mermaid skips the line) must not pair with a label's.
+    ["a style after a quote in a comment", 'graph LR\n  %% "\n  A --> B; style A fill:red\n  C["z"]'],
     ["a tag hidden behind a stereotype", "classDiagram\n  class A{\n    <<interface>><img src='https://evil.example/y'>\n  }"],
   ])("keeps a diagram with %s as source", (_, source) => {
     expect(diagramSourceSafe(source)).toBe(false);
