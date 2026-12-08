@@ -82,7 +82,7 @@ final class SessionTransport: NSObject, URLSessionTaskDelegate, URLSessionWebSoc
         return URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }()
     private var generation = 0
-    private var sockets: [String: (host: String, socket: URLSessionWebSocketTask)] = [:]
+    private var sockets: [String: (host: String, key: String, socket: URLSessionWebSocketTask)] = [:]
     var onTerminal: (([String: Any]) -> Void)?
     var onTerminalData: (([String: Any]) async -> Void)?
 
@@ -304,7 +304,7 @@ final class SessionTransport: NSObject, URLSessionTaskDelegate, URLSessionWebSoc
             request.setValue(base.absoluteString, forHTTPHeaderField: "Origin")
             let socket = terminalSession.webSocketTask(with: request)
             socket.maximumMessageSize = 4 * 1024 * 1024
-            sockets[id] = (host, socket)
+            sockets[id] = (host, key, socket)
             socket.resume()
             Task { [weak self] in
                 var failure: String?
@@ -346,6 +346,16 @@ final class SessionTransport: NSObject, URLSessionTaskDelegate, URLSessionWebSoc
             try await entry.socket.send(.data(bytes))
         } else { throw LaunchDestination.Failure.message("Invalid terminal input") }
         return ["sent": true]
+    }
+
+    /// Native handoff closes only this agent's viewers, including its shells.
+    /// Other windows and other agents retain their sockets and dimensions.
+    func closeSession(host: String, key: String) {
+        for (id, entry) in sockets where entry.host == host && entry.key == key {
+            sockets.removeValue(forKey: id)
+            entry.socket.cancel(with: .goingAway, reason: nil)
+            onTerminal?(["id": id, "closed": true])
+        }
     }
 
     func close(host: String? = nil) {

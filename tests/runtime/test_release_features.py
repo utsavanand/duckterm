@@ -116,7 +116,9 @@ def test_inventory_and_local_override_survive_restart(isolated):
             server = Server(history=history, edition=editions.FULL)
             code, inventory = request(server, "GET", "/feature-flags")
             assert code == 200
-            assert {flag["id"] for flag in inventory["flags"]} == set(release_features.FLAGS)
+            assert {flag["id"] for flag in inventory["flags"]} == set(
+                release_features.FLAGS
+            ) | editions.DEVELOPMENT
             assert {
                 "autopilot",
                 "oracle_messages",

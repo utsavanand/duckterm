@@ -83,6 +83,7 @@ DEVELOPMENT = frozenset(
         "review_v2",
         "ducky_remote",
         "multiple_shells",
+        "floating_agents",
     }
 )
 

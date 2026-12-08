@@ -1,3 +1,5 @@
+import { FloatingPlaceholder, useFloatedAway } from "./floatingAgents";
+import type { ComponentProps } from "react";
 import { useTerminalStyling, resolveStyling } from "./terminalStyling";
 import "./terminalStyling.css";
 import { terminalPalette } from "./terminalPalette";
@@ -22,7 +24,7 @@ import { DEFAULT_TERM_THEME, TERM_THEMES } from "./termThemes";
 //
 // The WS is a GET, so it rides the same 127.0.0.1 loopback gate as the rest of
 // the GET API — no token needed (only state-changing POSTs are token-gated).
-export const Terminal = memo(function Terminal({
+const LiveTerminal = memo(function LiveTerminal({
   sessionKey,
   folder,
   active = true,
@@ -397,3 +399,9 @@ export const Terminal = memo(function Terminal({
     />
   );
 });
+
+// Every dashboard/grid/cache renderer obeys the same native-window ownership.
+export function Terminal(props: ComponentProps<typeof LiveTerminal>) {
+  const away = useFloatedAway(props.sessionKey);
+  return away ? props.kind === "shell" ? null : <FloatingPlaceholder sessionKey={props.sessionKey} /> : <LiveTerminal {...props} />;
+}

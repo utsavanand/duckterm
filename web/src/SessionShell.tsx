@@ -1,3 +1,5 @@
+import { useFloatedAway } from "./floatingAgents";
+import type { ComponentProps } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { authHeaders } from "./api";
@@ -16,7 +18,7 @@ function load(key: string): Preference {
     return { selected: typeof value?.selected === "string" ? value.selected : undefined, expanded: value?.expanded === true, height: typeof value?.height === "number" && Number.isFinite(value.height) ? Math.max(130, Math.min(800, value.height)) : 230 };
   } catch { return { expanded: false, height: 230 }; }
 }
-export function SessionShell({ session, active, theme }: { session: SessionView; active: boolean; theme: string }) {
+function OwnedSessionShell({ session, active, theme }: { session: SessionView; active: boolean; theme: string }) {
   const key = session.key;
   const enabled = useFeature("multiple_shells");
   const [renameId, setRenameId] = useState<string | null>(null);
@@ -186,4 +188,9 @@ export function SessionShell({ session, active, theme }: { session: SessionView;
       <footer><button disabled={busy} autoFocus onClick={() => setConfirmation(null)}>Keep open</button><button disabled={busy} onClick={collapse}>Collapse</button><button className="rd-shell-danger" disabled={busy || offline || !confirmation?.confirmation_token} onClick={() => void close(confirmation?.confirmation_token, confirmation)}>{busy ? "Closing…" : "Close shell"}</button></footer>
     </dialog>, document.body)}
   </>;
+}
+
+export function SessionShell(props: ComponentProps<typeof OwnedSessionShell>) {
+  const away = useFloatedAway(props.session.key);
+  return away ? null : <OwnedSessionShell {...props} />;
 }

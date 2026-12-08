@@ -1,3 +1,11 @@
+## 2026-12-07 — Moving a terminal needs a completed disconnect
+
+Two terminal viewers can fight over the same tmux dimensions. Floating an agent
+must synchronously remove the main/grid viewer, await its WebSocket/native close,
+and only then create the new window. Docking reverses that order. Include the
+companion shells, focus caches, remote sockets, pending opens and native Edit-menu
+clipboard routing; hiding a DOM node alone leaves an active viewer attached.
+
 ## 2026-12-07 — A shell tab needs an exact, verified tmux window
 
 Extra companion shells share an owned tmux session, but a tmux window ID may
