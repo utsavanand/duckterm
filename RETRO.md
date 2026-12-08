@@ -1,3 +1,101 @@
+## 2026-11-29 — Check new components when integrating shared styles
+
+A shared-theme branch fell behind newer Autopilot controls and compact navigation. Resolve both the textual conflicts and the automatically merged styling: keep the new controls, route their shapes and colors through shared tokens, and preserve the compact icon strip when older density overrides load later. Check the combined application, not only each branch separately.
+
+## 2026-11-29 — Simplify rule presentation without simplifying stored instructions
+
+The rules editor repeated identity, scope labels and metadata before the actual instructions. Keep one file heading, compact section filters, and details behind an expander. Editing a title must preserve hidden examples, exceptions and evidence. Verify draft/discard/save and conflict behavior against the real API, including older untitled rules; use subtle state colors rather than tinting entire panels.
+
+## 2026-11-29 — Verify the installed release before announcing a UI change
+
+An accepted candidate was described as released while its PR still conflicted with main. Read the installed build stamp and bundled styles before introducing shipped UI. During integration, preserve newer navigation and security assertions, and bridge Glass through canonical tokens rather than creating a second palette.
+
+## 2026-11-29 — Density overrides must preserve short-window navigation
+
+Compact shared row padding overrode the existing short-window one-line navigation. Reapply its height-specific spacing after shared rules, and check narrow sidebar wrapping and workspace-header interactions across the full browser suite. Read the final summary: a running test index is not a pass count.
+
+## 2026-11-29 — Compact sidebars need stable click targets
+
+Making the sidebar narrower exposed hover actions that covered workspace names or moved the session below the pointer. Reserve a stable action row instead of changing header height on hover. Check normal workspace and session clicks after resizing, in addition to screenshots.
+
+## 2026-11-29 — Match component density, not just the palette
+
+A neutral palette did not make Sessions or AGENTS.md match Home: legacy heading sizes, control borders and padding remained oversized. Use Home’s actual typography and spacing in the components, verify populated desktop renders, and retain adjustable interface sizes. Mock approval is not native acceptance.
+
+## 2026-11-29 — Neutral gradients still create an unwanted raised sidebar
+
+Removing hue did not fix the rejected 3D treatment: grayscale gradients, inset highlights and selected-control shadows still made the sidebar look beveled. Follow the approved Home reference with flat shared surfaces, hairline boundaries, plain grey row selection and underlined tabs. Validate computed backgrounds and shadows in populated dark/light screens, not just whether palette channels are neutral. Keep symbol labels and keyboard behavior independent from surface styling.
+
+## 2026-11-28 — Icon navigation must preserve names and separate depth from tint
+
+A neutral palette can flatten every region into one surface; adding green everywhere does not fix the hierarchy. Use shared neutral surface and elevation tokens, reserving color for status. For icon-only tabs, retain accessible names and counts, show hover/focus labels outside clipped panes, and support Escape without activating navigation. Verify real populated screens in both themes and narrow layouts; do not infer acceptance of tint from acceptance of icons.
+
+## 2026-11-28 — Shared typography and palettes must include defaults and portals
+
+Home, workspace and review styling diverged because each page carried its own palette. Centralize the approved values and font faces, keep old names as aliases, and reject local literals in a guard test. Check the appearance hook as well: its stored default was overriding the bundled font. Preserve explicit font choices, terminal palettes and status colors. Replacing a shadow must preserve meaningful focus and selection indicators as borders or outlines; inspect populated wide and narrow screens in both themes.
+
+## 2026-12-05 — #606 broke the Ducky UI suite and nothing noticed
+
+The Mono lab Home made Ducky open on Home instead of the folder list, and renamed the
+Agents tab to Teams. Every chat, status and map UI test still launched expecting the
+folder list, so 15 of 28 failed — but CI runs only the Swift package tests, and I
+checked #606 with screenshots and unit tests, never the UI suite. Running it also found
+two real defects: the Teams Map button was 30pt tall (under the 44pt minimum), and Teams
+showed old statuses with no "last said" notice when the Mac was offline, which Home had.
+
+Lesson: a change to Ducky's first screen or navigation runs the full UI suite
+(xcodebuild test -scheme Ducky) before it goes to release-dev; screenshots aren't a
+substitute.
+
+## 2026-11-30 — A hand edit to AGENTS.md stopped every DuckTerm autopilot run
+
+## 2026-11-29 — Hidden Home continued late-answer polling
+
+An abort tied only to component unmount did not run when Home was hidden but kept mounted. Pass the page visibility through the Home widget context and cancel the pending recovery when it becomes inactive. Reload saved answers when reopening. Test the real Home navigation control, not just unmounting HomeChat in isolation.
+
+## 2026-11-28 — "Load failed" on a question the server answered
+
+Ask DuckTerm on Home showed "Load failed" twice for "What are some major tasks ongoing right now?", yet oracle-chat.json held both answers. The Mac app's web view drops a request with no reply for 60 s, and a deep fleet answer may take up to the server's 180 s model limit, so the server finished after the page had given up. Unit tests never wait a minute, and no one tried it in the app on real data. The fix: a fleet question the connection drops now waits for its saved exchange in the Oracle chat. When a server-side limit is longer than the client's, check the client's own timeout too.
+
+## 2026-11-30 — Match utility icons to the surrounding controls
+
+The workspace terminal-colors button used a multicolor palette emoji among
+outline controls. Use the approved currentColor SVG swatch so it follows both
+app themes, while retaining the existing accessible label and appearance action.
+Review utility icons at their actual sidebar size, not only as enlarged assets.
+
+## 2026-11-29 — A line start isn't the only statement start
+
+The diagram source check refused style, classDef and click only at the start
+of a line. Mermaid also starts a statement after ";", so `graph LR; A --> B;
+style A …` reached render (QA saw it as stray error graphics on #509; security
+listed `click` after ";"). Match the grammar's statement boundary, not the
+line: when a check names a language's statements, read how that language
+separates them.
+
+That fix failed security the same day: mermaid has more than one grammar.
+block-beta starts a statement after a space and stateDiagram-v2 after "}", so
+both still fetched. Chasing statement boundaries across every diagram type
+loses; the check now also refuses what a fetch needs in any position (url(,
+a CSS escape, @import, image-set). Block the capability, not each way of
+reaching it.
+
+And it failed again: a sequence actor's `properties` icon is an image mermaid
+loads while measuring, with no CSS involved, while the blanket backslash rule
+refused the repo's own docs diagram (`\n` line breaks). A blocklist misses a
+route each round, so the page CSP is next (owner: pattern fix first, CSP
+after); until then, test each refusal against a real diagram that must render.
+
+## 2026-12-04 — QA parked isolated testing as if it needed owner authority
+
+main-qa twice recorded release-dev's QA requests (the Ducky fixes, #574,
+#590, #594, #617) and ran nothing. Its reasoning: a peer-routed assignment
+needs a readable approval record. That record rule exists for acting on the
+owner's authority. Isolated testing that changes nothing outside the test
+needs no authority, and parking it held seven PRs at QA for two days.
+Peer-requested testing now runs without a record; merging, pushing and
+releasing still need the owner's word.
+
 ## 2026-11-30 — A hand edit to AGENTS.md stopped every DuckTerm autopilot run
 
 The first DuckTerm autopilot runs (duckterm-reports #2 and #3) failed in 20
@@ -26,6 +124,159 @@ Every test, gate and QA pass ran from a source tree, where the bit was set, so
 nothing exercised the installed wheel. The kits are now excluded from package
 discovery and build_package.sh validates the kits from the installed wheel.
 Check what ships, not the tree it was built from.
+
+## 2026-11-30 — One odd character could stop every Ducky push
+
+Sealing pushes as UTF-8 JSON (ensure_ascii=False) made a lone surrogate in an
+agent's question (a JSON "\ud800" in a tool input) raise UnicodeEncodeError.
+The notifier only caught AccountError, so its loop ended and no phone got
+another push until DuckTerm restarted. Release-dev caught it; QA also found
+that an untrusted push kept the relay's own title and body. Now text is made
+encodable before sealing, one failed event is logged and skipped, and an
+untrusted push shows only the fixed words. Lesson: a long-running loop that
+handles outside data must survive any single item, not just the errors its
+author expected.
+
+## 2026-11-29 — The sealed push trusted the unsealed fields beside it
+
+Ducky's smart notifications sealed which agent and why so the relay couldn't
+read them, but the tap and Reply handlers read the agent from plain
+userInfo fields the extension copied out, and from the APNs category. A
+hostile relay could skip mutable-content, add its own "session" and the
+Reply category, and aim the owner's typed reply at an agent of its choice.
+Release-dev's security review caught it. Now the sealed message stays in the
+notification and is opened again for every tap and reply; nothing unsealed
+names an agent, and a push sealed over ten minutes earlier gets no actions.
+Lesson: when part of a message is authenticated, act only on that part, and
+check every consumer, not just the one that decrypts.
+
+## 2026-11-29 — A push said "An agent needs you" and nothing else
+
+Pushes carried fixed words so nothing about an agent passed through the relay
+or Apple, which left the owner unlocking the phone and hunting for which agent
+wanted what. The first plan, fetching the details from the Mac when a push
+arrives, fails in the common case: the phone is locked, its device credential
+is only readable unlocked, and the Mac may be unreachable. The Mac now seals the
+name and reason under a key the phone handed it over the pinned connection,
+and a notification extension opens it; the relay still sees only the kind. The
+server has no AES, so the seal is HMAC-SHA256 encrypt-then-MAC, and a shared
+test vector proves Python and CryptoKit produce the same bytes. Lesson: test a
+design against the state the device is actually in when it runs (locked, in
+the background), not the state it's in on the developer's desk.
+
+## 2026-11-30 — Exempting the reply's own text let "1. Yes" pick "1. Yes"
+
+The first fix for the post-paste menu race refused a numbered menu unless its
+selected line equalled the pasted reply, so a reply could be told apart from a
+menu that happened to echo it. QA replied "1. Yes" while Claude's permission
+menu appeared: the menu line equalled the reply and the Enter went through. A
+check that trusts content the attacker or the coincidence controls is no check.
+Now the Enter needs positive evidence against the screen captured before the
+paste: the input line holds the reply, and every line above it is unchanged
+apart from scrolling. Lesson: compare against a known-good snapshot, don't
+whitelist by value.
+
+## 2026-11-29 — An old question let a new permission menu take the Enter
+
+#602 let a phone reply reach an agent waiting on an open question. QA drew a
+Claude Code permission menu between the paste and the Enter: the Enter picked
+"1. Yes". The check before Enter asked the runtime whether an approval prompt
+was showing, and Claude Code's runtime always says no (its permissions come
+through hooks), while the state check no longer failed because "waiting" was
+now allowed. The Enter now waits on what the screen shows for every runtime
+(no numbered menu with its first option selected) and on the session's state
+being the same as before the paste. Lesson: a check that returns a default for
+some runtimes is not a check for those runtimes; test the guard on each one.
+
+The first Kaho run on 0.4.230 refused to start: the kit's scripts/*.py were
+"not executable". Git had them at 755, but setuptools found the kit folders as
+namespace packages and copied the scripts as modules, which drops file modes.
+Every test, gate and QA pass ran from a source tree, where the bit was set, so
+nothing exercised the installed wheel. The kits are now excluded from package
+discovery and build_package.sh validates the kits from the installed wheel.
+Check what ships, not the tree it was built from.
+
+## 2026-11-30 — Permission read once, used after a slow read
+
+Ask DuckTerm's chat route decided whether a phone could see the owner's @
+messages from the grant it had when the request started, then read the chat,
+then rechecked only Oracle access. A re-pair that dropped conversation:read
+in between still got the full text (QA reproduced it over TLS). Now the
+route decides from the grant as it stands after its last check. Home's route
+also answered with the Mac's Home flag off; it now follows the flag.
+Lesson: decide what a response may contain from the last authorization
+check, not the first.
+
+## 2026-11-30 — One odd character could stop every Ducky push
+
+Sealing pushes as UTF-8 JSON (ensure_ascii=False) made a lone surrogate in an
+agent's question (a JSON "\ud800" in a tool input) raise UnicodeEncodeError.
+The notifier only caught AccountError, so its loop ended and no phone got
+another push until DuckTerm restarted. Release-dev caught it; QA also found
+that an untrusted push kept the relay's own title and body. Now text is made
+encodable before sealing, one failed event is logged and skipped, and an
+untrusted push shows only the fixed words. Lesson: a long-running loop that
+handles outside data must survive any single item, not just the errors its
+author expected.
+## 2026-11-29 — A status-only phone could read what the owner told an agent
+
+Ask DuckTerm's new phone route hid an agent's answer from a phone without
+conversation:read, but still sent the "@agent text" line and the "Sent to"
+echo, which carry the owner's message. Release-dev's review also asked that
+the inbox write happen while the phone's grant is held (as messages.accept
+does), that the text pass the same control-character and 4096-byte check as
+other phone messages, and that phone request keys live in their own
+namespace. Lesson: when gating content by capability, gate every field that
+repeats it, not only the one named "answer".
+
+## 2026-11-29 — The sealed push trusted the unsealed fields beside it
+
+Ducky's smart notifications sealed which agent and why so the relay couldn't
+read them, but the tap and Reply handlers read the agent from plain
+userInfo fields the extension copied out, and from the APNs category. A
+hostile relay could skip mutable-content, add its own "session" and the
+Reply category, and aim the owner's typed reply at an agent of its choice.
+Release-dev's security review caught it. Now the sealed message stays in the
+notification and is opened again for every tap and reply; nothing unsealed
+names an agent, and a push sealed over ten minutes earlier gets no actions.
+Lesson: when part of a message is authenticated, act only on that part, and
+check every consumer, not just the one that decrypts.
+## 2026-11-29 — Ducky's Home fixture hid two layout bugs until screenshotted
+
+Building the Mono lab Home for Ducky, the first simulator screenshot showed the
+Teams and Map tiles stretched to a third of the screen (a Spacer inside a
+button grows without a fixed height) and the carousel clipping its cards' top
+hairline. Both compiled and passed every test. The Ask screen also never
+opened from its launch argument, because connecting to the Mac resets Ask, the
+same reset a real Mac switch needs. Lesson: for UI work the screenshot is the
+test; take it before reporting, at real size, with the fixture's real data.
+
+## 2026-11-29 — A push said "An agent needs you" and nothing else
+
+Pushes carried fixed words so nothing about an agent passed through the relay
+or Apple, which left the owner unlocking the phone and hunting for which agent
+wanted what. The first plan, fetching the details from the Mac when a push
+arrives, fails in the common case: the phone is locked, its device credential
+is only readable unlocked, and the Mac may be unreachable. The Mac now seals the
+name and reason under a key the phone handed it over the pinned connection,
+and a notification extension opens it; the relay still sees only the kind. The
+server has no AES, so the seal is HMAC-SHA256 encrypt-then-MAC, and a shared
+test vector proves Python and CryptoKit produce the same bytes. Lesson: test a
+design against the state the device is actually in when it runs (locked, in
+the background), not the state it's in on the developer's desk.
+
+## 2026-11-29 — A phone reply never reached the agent that asked for it
+
+The owner answered the autopilot agent from Ducky and the message sat at
+"waiting for a safe prompt" with the Mac on. The agent had ended its turn with
+a question for the owner, so DuckTerm showed it as "waiting" (Needs you), and
+phone delivery only typed into "idle" agents. Every agent that asks the owner
+something was unreachable from the phone, the one case the phone is for. The
+test suite even listed "waiting" as unsafe, because a permission wait looked
+the same. Now an agent waiting on an open question note takes the reply; a
+permission or menu wait still doesn't, and the screen is checked as before.
+Lesson: when a state guards an action, check what produces that state, not
+only the case the guard was written for.
 
 ## 2026-11-28 — Support looked finished in screenshots and odd in use
 
@@ -69,6 +320,33 @@ step now gets the lines before the log's first ##[error], fetched from the
 job-log redirect without the token. Lesson: read a real failure through a new
 API before building on its fields; the fake that returned a summary was
 written from the docs, not from GitHub.
+
+## 2026-11-29 — Both #600 fixes guessed where they needed evidence
+
+QA broke both halves of the double-message and dictation fix. The duplicate
+check read a transcript message with no timestamp as "after the send", so an
+old identical message hid a new one. The dictation fallback read a changed
+opening word as a new phrase, so "recognize" corrected to "Recognise" kept
+both. Now a transcript message only stands for a send if it was not on the
+phone's screen when the message went (or is dated after it), and a phrase
+only ends on the recognizer's own mark. A second guess from the words ("a
+nice cream" revised to "icecream" shares none) failed QA again, so there is
+no word-based fallback at all.
+Lesson: a missing value is not evidence either way; make the rule require a
+positive signal and test the case where the signal is absent.
+
+## 2026-11-29 — Ducky printed sent messages twice and dictation lost words after a pause
+
+The owner's first remote use found both. A delivered message showed twice because the
+phone kept its own copy after the agent's transcript had it; an earlier test even said
+"do not guess receipt/transcript associations", so nothing ever retired the copy. Now a
+user message in the transcript with the same words, written after the send, stands in
+for one delivered receipt. Dictation used each recognition result as the whole
+transcript, but after a pause on-device recognition reports only the new phrase, so
+each phrase replaced the last. It now keeps finished phrases, using the phrase-end
+metadata and, where that's missing, a phrase that stops starting with the same words.
+Lesson: simulator tests fed the recognizer one growing string; the real one restarts.
+Model the device's actual sequence in the fake.
 
 ## 2026-11-29 — A login label isn't an identity, and a 401 isn't a deletion
 
@@ -782,6 +1060,10 @@ it current. Message-count checkpoints now wait for a turn end or a quiet
 minute, the fallback copy is refused, and the log says which step refused.
 Lesson: a fallback that is right for one reader (search) can be wrong for
 another (a checkpoint); mark it, and have each reader decide.
+
+## 2026-11-26 — Roll out visual themes at explicit surface boundaries
+
+A whole-app restyle is difficult to review when it also recolors terminal output, ducks, or unrelated page work. Scope Mono lab to workspace chrome and keep semantic status colors and terminal palettes owned by their existing components. Verify populated dark/light views and navigation before expanding to another surface.
 
 ## 2026-11-26 — A waiting reply needs a recipient that can still answer
 

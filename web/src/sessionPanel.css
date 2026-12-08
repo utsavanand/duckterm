@@ -2,10 +2,10 @@
 .rd-context-pane #context-view-session { padding: 0; background: var(--bg-soft); font-size: .8125rem; line-height: 1.5; }
 .rd-session-overview { padding: 16px 20px; }
 .rd-session-overview-title { display: flex; align-items: center; gap: 9px; }
-.rd-session-overview-title h2 { margin: 0; font-size: 1.125rem; font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.rd-session-overview-title h2 { margin: 0; font-size: 1.125rem; font-weight: 500; overflow-wrap: anywhere; min-width: 0; }
 .rd-session-overview-state { margin-left: auto; color: var(--text-soft); font-size: .75rem; }
 .rd-session-overview .rd-section-purpose { margin: 6px 0 0; overflow-wrap: anywhere; }
-.rd-session-work { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 12px 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--text); font: inherit; text-align: left; width: 100%; overflow-wrap: anywhere; }
+.rd-session-work { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 12px 0; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--text); font: inherit; text-align: left; width: 100%; overflow-wrap: anywhere; }
 button.rd-session-work { cursor: pointer; }
 .rd-session-work.open { display: block; }
 .rd-session-overview-model { color: var(--text-soft); font-size: .75rem; overflow-wrap: anywhere; }
@@ -36,7 +36,7 @@ button.rd-session-work { cursor: pointer; }
 .rd-session-facts dt { color: var(--text-soft); flex-shrink: 0; }
 .rd-session-facts dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-variant-numeric: tabular-nums; }
 .rd-section-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
-.rd-section-actions > .rd-btn { font-size: .75rem; padding: 5px 10px; border-radius: 4px; flex: none; }
+.rd-section-actions > .rd-btn { font-size: .75rem; padding: 5px 10px; border-radius: var(--radius); flex: none; }
 .rd-section-actions > span { color: var(--text-soft); font-size: .75rem; }
 .rd-section-separated { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
 .rd-session-section .rd-timeline-link { color: var(--text); font-size: .75rem; }
@@ -50,7 +50,7 @@ button.rd-session-work { cursor: pointer; }
 .rd-panel-theme select { width: 100%; min-width: 0; font-size: .8125rem; margin-bottom: 9px; }
 .rd-context .rd-context-git, .rd-context .rd-context-folder { margin: 0; }
 .rd-context-pane .rd-checkpoint-progress { margin: 12px 20px; }
-.rd-context-pane .rd-session-controls { margin: 0; border: 0; border-radius: 0; background: transparent; }
+.rd-context-pane .rd-session-controls { margin: 0; border: 0; border-radius: var(--radius); background: transparent; }
 .rd-session-controls .rd-session-controls-meta > div { padding: 4px 0; border: 0; display: flex; justify-content: space-between; gap: 12px; }
 .rd-session-controls .rd-session-controls-meta dt { font-size: .8125rem; color: var(--text-soft); }
 .rd-session-controls .rd-session-controls-meta dd { font-size: .8125rem; text-align: right; margin: 0; }

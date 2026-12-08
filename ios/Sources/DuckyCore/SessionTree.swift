@@ -4,7 +4,7 @@ public extension AgentStatus {
     var isActive: Bool { !["terminated", "stopped", "interrupted", "archived", "merged"].contains(state) }
     var stateLabel: String {
         switch state {
-        case "busy": return "Busy"
+        case "busy": return "Working"
         case "waiting": return "Needs you"
         case "idle": return "Idle"
         case "terminated": return "Finished"
@@ -18,11 +18,12 @@ public extension AgentStatus {
     }
 }
 
+/// Active is what DuckTerm's desktop counts as active: agents working or waiting on the owner.
 public enum SessionFilter: String, CaseIterable {
     case all, active, waiting
     public var label: String { self == .all ? "All" : self == .active ? "Active" : "Needs you" }
     public func matches(_ session: AgentStatus) -> Bool {
-        self == .all || (self == .active && session.isActive) || (self == .waiting && session.state == "waiting")
+        self == .all || (self == .active && ["busy", "waiting"].contains(session.state)) || (self == .waiting && session.state == "waiting")
     }
 }
 

@@ -1,5 +1,6 @@
 # TODO
 
+- AGENTS.md refinement: moved retirement into the rule editor and optional metadata behind Details. Keep scope guidance under About scope; if global/session scopes become available, extend that control instead of adding another explanatory panel.
 - **Project-level setup memory (parked until projects exist).** Owner,
   2026-11-29: a repo's own setup, deploy commands, ADRs and wikis are the repo
   author's job, and DuckTerm's AGENTS.md must not carry any one repo's deploy
