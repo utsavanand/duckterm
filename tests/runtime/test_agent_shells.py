@@ -65,6 +65,8 @@ def test_real_capture_is_bounded_plain_text_and_own_session_only(rig, tmp_path):
     enable(rig)
     assert dispatch(rig, "GET", ROOT + "/shells", headers)[0] == 404
     first = asyncio.run(rig.shells.open("shell-test"))
+    owner = {"x-duckterm-token": rig.token}
+    assert dispatch(rig, "GET", "/sessions/shell-test/shell", owner)[1]["agent_read"] is True
     second = asyncio.run(rig.shells.open("shell-test", create=True))
     second_id = second["selected_id"]
     asyncio.run(rig.shells.rename("shell-test", second_id, "Build log"))

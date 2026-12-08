@@ -7834,6 +7834,9 @@ class Server:
             else:
                 raise APIError(405, "Method not allowed")
             result["multiple"] = self.edition.includes("multiple_shells")
+            result["agent_read"] = all(
+                self.edition.includes(feature) for feature in ("multiple_shells", "shell", "inbox")
+            )
             await _write_json(writer, 409 if result.get("closed") is False else 200, result)
         except (APIError, ValueError, OSError) as exc:
             await _write_json(

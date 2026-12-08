@@ -56,7 +56,7 @@ it("switches and renames specific shells; closing a busy background tab keeps th
     { ...state("one", "zsh"), id: "1", name: "Shell 1", cwd: "/tmp", pane_id: "%1", confirmation_required: false },
     { ...state("two", "sleep"), id: "2", name: "Server", cwd: "/tmp/web", pane_id: "%2" },
   ];
-  const collection = () => ({ ...shells[0], multiple: true, shells });
+  const collection = () => ({ ...shells[0], multiple: true, agent_read: true, shells });
   request.mockImplementation((path, init) => {
     if (init?.method === "PATCH") {
       const id = String(path).split("/").pop();
@@ -72,6 +72,7 @@ it("switches and renames specific shells; closing a busy background tab keeps th
   await screen.findByText("2 shells", { exact: false });
   fireEvent.click(screen.getByRole("button", { name: "Expand" }));
   await screen.findByRole("tab", { name: "Shell 1" });
+  expect(screen.getByText(/Agent can read/).getAttribute("title")).toContain("It cannot type, open or close shells");
   fireEvent.doubleClick(screen.getByRole("tab", { name: "Shell 1" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Shell name" }), { target: { value: "Scratch" } });
   fireEvent.keyDown(screen.getByRole("textbox", { name: "Shell name" }), { key: "Enter" });
@@ -96,5 +97,6 @@ it("keeps old-host controls even when the local multi-shell flag is on", async (
   await screen.findByRole("button", { name: "Expand" });
   fireEvent.click(screen.getByRole("button", { name: "Expand" }));
   expect(screen.queryByRole("button", { name: "New shell" })).toBeNull();
+  expect(screen.queryByText(/Agent can read/)).toBeNull();
   expect(screen.getByRole("button", { name: "Close shell" })).toBeTruthy();
 });

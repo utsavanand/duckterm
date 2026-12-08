@@ -9,7 +9,7 @@ import { Terminal } from "./Terminal";
 import type { SessionView } from "./types";
 import "./sessionShell.css";
 
-type ShellStatus = { id?: string; name?: string; cwd?: string; shells?: ShellStatus[]; multiple?: boolean; selected_id?: string; open: boolean; pane_id?: string; foreground?: string | null; confirmation_required: boolean; confirmation_token?: string; closed?: boolean };
+type ShellStatus = { id?: string; name?: string; cwd?: string; shells?: ShellStatus[]; multiple?: boolean; agent_read?: boolean; selected_id?: string; open: boolean; pane_id?: string; foreground?: string | null; confirmation_required: boolean; confirmation_token?: string; closed?: boolean };
 type Preference = { expanded: boolean; height: number; selected?: string };
 const storageKey = (key: string) => `rd.sessionShell.${key}`;
 function load(key: string): Preference {
@@ -176,7 +176,7 @@ function OwnedSessionShell({ session, active, theme }: { session: SessionView; a
           {unavailable ? <div className="rd-shell-unavailable"><strong>{supported ? "Shell unavailable" : "Shell not supported for this session"}</strong><p>{unavailable}</p>{remote && <p>Commands stay on the owning host.</p>}{supported && <button disabled={busy} onClick={() => void refresh()}>Retry connection</button>}</div>
             : active && selected?.open ? <div id="rd-shell-content" className="rd-shell-content" role={multiple ? "tabpanel" : undefined} aria-label={multiple ? selected.name : undefined}><Terminal key={selected.pane_id} sessionKey={key} kind="shell" shellId={multiple ? selected.id : undefined} active folder={session.group} theme={theme} onConnection={setConnected} /></div>
               : <p className="rd-shell-loading" role="status">{busy ? "Opening shell…" : "Checking shell…"}</p>}
-          {multiple && <div className="rd-shell-footer"><span title={heading}>{heading}</span><span>{process} · {hostName(key)}</span></div>}
+          {(multiple || status?.agent_read) && <div className="rd-shell-footer"><span title={status?.agent_read ? `This agent can read output from its own shells. It cannot type, open or close shells. ${heading}` : heading}>{status?.agent_read && "Agent can read · "}{heading}</span><span>{process} · {hostName(key)}</span></div>}
         </section>
       </> : <div className="rd-shell-collapsed"><strong>›_ {multiple ? `${shells.length} ${shells.length === 1 ? "shell" : "shells"}` : "Shell"}</strong><span className={unavailable ? "unavailable" : ""}>{unavailable ? "Unavailable" : multiple ? `${running} running` : process}</span><small>{unavailable ? "Reconnect to continue" : status?.confirmation_required ? "Keeps running" : "Ready when you return"}</small><button onClick={() => void open()}>Expand</button>{!multiple && <button aria-label="Close collapsed shell" disabled={busy || !!unavailable} onClick={() => void close()}>×</button>}</div>}
     </div>
