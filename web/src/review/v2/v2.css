@@ -1,23 +1,14 @@
 /* Review page v2 (flag review_v2) in the Mono lab style: neutral greys, white-alpha
    text, hairlines instead of cards, square corners, uppercase mono labels. Color
    only means something: amber waiting/partial, red blocking/conflict, green merged/added.
-   Geist Sans and Geist Mono ship with the app (@fontsource), so the page looks the same on every machine. */
+   Fonts and theme colors come from the shared app tokens. */
 .rv2 {
-  --m-bg: #0e0e0e; --m-panel: #141415; --m-raise: #1b1b1c; --m-line: rgba(255,255,255,.12); --m-soft: rgba(255,255,255,.07);
-  --m-fg: #f4f4f4; --m-body: rgba(255,255,255,.74); --m-muted: rgba(255,255,255,.56); --m-faint: rgba(255,255,255,.34);
-  --m-ok: #8fd19e; --m-bad: #f07167; --m-warn: #e0b45c;
-  --m-add: rgba(120,200,140,.10); --m-add-n: rgba(120,200,140,.16); --m-del: rgba(240,113,103,.10); --m-del-n: rgba(240,113,103,.16); --m-sel: rgba(255,255,255,.07);
-  --m-ui: "Geist Sans", "Geist", "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --m-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   /* Review mode takes the whole window; Back returns to where it was opened. */
   position: fixed; inset: 0; z-index: 60;
   display: flex; flex-direction: column; min-height: 0; background: var(--m-bg); color: var(--m-fg); font: 14px/1.5 var(--m-ui);
-  -webkit-font-smoothing: antialiased; color-scheme: dark; container-type: inline-size;
-  /* The shared chat panel and dialogs read the app theme; point it at Mono lab here. */
-  --bg: var(--m-bg); --bg-soft: var(--m-panel); --bg-code: var(--m-panel); --card: var(--m-raise); --border: var(--m-line); --border-strong: rgba(255,255,255,.2);
-  --text: var(--m-fg); --text-soft: var(--m-body); --muted: var(--m-muted); --accent: var(--m-fg); --accent-fg: var(--m-bg);
-  --brand-green: var(--m-fg); --brand-green-strong: var(--m-fg); --danger: var(--m-bad); --danger-soft: rgba(240,113,103,.1);
-  --amber-bg: transparent; --amber-border: var(--m-line); --amber-text: var(--m-warn);
+  -webkit-font-smoothing: antialiased; container-type: inline-size;
+  /* Palette and legacy aliases are inherited from the shared theme. */
+  --bg-code: var(--panel);
 }
 .rv2 * { border-radius: 0 !important; }
 .rv2 button { font: inherit; color: inherit; background: none; border: 1px solid var(--m-line); padding: 3px 10px; cursor: pointer; }
@@ -151,8 +142,8 @@
 .rv2-table tr.del td { background: var(--m-del); } .rv2-table tr.del td.n { background: var(--m-del-n); }
 .rv2-table td.c.add { background: var(--m-add); } .rv2-table td.c.del { background: var(--m-del); }
 .rv2-table td.empty { background: repeating-linear-gradient(135deg, transparent 0 6px, var(--m-soft) 6px 7px); }
-.rv2-table tr.sel td { box-shadow: inset 0 0 0 999px var(--m-sel); }
-.rv2-table tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--m-fg), inset 0 0 0 999px var(--m-sel); }
+.rv2-table tr.sel td { background-image: linear-gradient(var(--m-sel), var(--m-sel)); }
+.rv2-table tr.sel td:first-child { border-left: 2px solid var(--m-fg); }
 .rv2-askrow td { white-space: normal; font: 13px/1.5 var(--m-ui); background: var(--m-panel); }
 .rv2-ask { margin: 6px 14px 10px 66px; border: 1px solid var(--m-line); background: var(--m-raise); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; max-width: 780px; }
 .rv2-ask-head { display: flex; justify-content: space-between; gap: 10px; }
@@ -294,7 +285,7 @@
   .rv2-hide-narrow, .rv2-crumb { display: none; }
   .rv2-ask { margin-left: 8px; }
   /* A narrow window keeps the board its full width; chat opens over it. */
-  .rv2-chat { position: absolute; top: 0; right: 0; bottom: 0; width: min(380px, 100%); z-index: 5; box-shadow: -12px 0 24px rgba(0,0,0,.45); }
+  .rv2-chat { position: absolute; top: 0; right: 0; bottom: 0; width: min(380px, 100%); z-index: 5; border-left: 1px solid var(--m-line); }
   .rv2-delta { grid-template-columns: minmax(0, 1fr); }
   .rv2-lede { grid-template-columns: minmax(0, 1fr); }
   .rv2-rrow { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }

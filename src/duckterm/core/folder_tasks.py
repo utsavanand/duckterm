@@ -71,21 +71,31 @@ class FolderTasks:
             result.append(item)
         return result
 
-    def handoff_context(self, owner: str) -> str:
-        """Bounded current work for a new harness, derived without changing tasks."""
-        # Match the owner's current grant, including after a folder move. Limit
-        # both rows and text in SQLite so a long task history is never loaded.
-        rows = self.conn.execute(
-            "SELECT t.id, t.status, substr(t.title,1,201) AS title FROM folder_tasks t "
+    def _owned_open_rows(self, owner: str, *, brief: bool = False) -> list[sqlite3.Row]:
+        """Owned unfinished tasks within the owner's current, valid shared root."""
+        # Both the CLI and handoff must follow the same grant after a folder move.
+        # The handoff still bounds rows and title text inside SQLite.
+        columns = (
+            "t.id, t.status, substr(t.title,1,201) AS title"
+            if brief
+            else "t.*, s.name AS owner_name, s.state AS owner_state, m.activity, "
+            "0 AS owner_deleted"
+        )
+        return self.conn.execute(
+            f"SELECT {columns} FROM folder_tasks t "
             "JOIN session_api_members m ON m.session_key=t.owner_session "
             "JOIN sessions s ON s.session_key=t.owner_session "
             "WHERE t.owner_session=? AND t.status IN ('in_progress','parked') "
             "AND m.root!='' AND m.folder=coalesce(s.grp,'') "
             "AND (t.folder=m.root OR substr(t.folder,1,length(m.root)+1)=m.root||'/') "
             "ORDER BY CASE t.status WHEN 'in_progress' THEN 0 ELSE 1 END, t.created_at, t.id "
-            "LIMIT 11",
+            + ("LIMIT 11" if brief else ""),
             (owner,),
         ).fetchall()
+
+    def handoff_context(self, owner: str) -> str:
+        """Bounded current work for a new harness, derived without changing tasks."""
+        rows = self._owned_open_rows(owner, brief=True)
         if not rows:
             return ""
         lines = [
@@ -139,6 +149,10 @@ class FolderTasks:
             folder = query.get("folder", [member["folder"]])[0]
             self.scoped(member, folder)
             if method == "GET":
+                if "folder" not in query:
+                    return {
+                        "tasks": [dict(row) for row in self._owned_open_rows(member["session_key"])]
+                    }
                 return {"tasks": self.list_tasks(folder, shared_root=member["root"])}
             if method != "POST" or set(req) != {"title"}:
                 raise APIError(400, "Task start needs a title")
@@ -149,6 +163,8 @@ class FolderTasks:
         self.scoped(member, row["folder"])
         with self.conn:
             if len(bits) == 3 and method == "PATCH":
+                if row["owner_session"] != member["session_key"]:
+                    raise APIError(403, "Only the task owner can update this task")
                 return {"task": self.update(row["id"], req)}
             if (
                 len(bits) == 4
@@ -157,11 +173,41 @@ class FolderTasks:
                 and set(req) == {"session"}
             ):
                 target = api._peer(member["session_key"], _text(req["session"], "session", 200))
-                if not within(target["folder"], row["folder"]):
-                    raise APIError(400, "Choose an owner in the task folder or a subfolder")
+                # Signed approvals bind a particular recipient; ordinary task
+                # reassignment must never transfer that authority.
+                if row["id"].startswith("approval-"):
+                    raise APIError(
+                        403, "Approval tasks cannot be handed off; request a new approval"
+                    )
+                # A retry is a read-only success, even if the recipient has
+                # moved since receiving the task. Shared visibility is not
+                # permission to mutate another session's work.
+                if row["owner_session"] == target["session_key"]:
+                    return {"task": row}
+                if row["owner_session"] != member["session_key"]:
+                    raise APIError(403, "Only the task owner can hand off this task")
+                note = row["note"]
+                if target["folder"] != row["folder"]:
+                    sender = member.get("name") or member["session_key"]
+                    trail = f"Handed off from {row['folder']} by {sender}."
+                    note = _text(
+                        note + ("\n" if note else "") + trail,
+                        "Task note including handoff history",
+                        16384,
+                    )
+                # _peer validates both memberships and enforces the shared-root
+                # boundary. Keep the task in its new owner's folder and preserve
+                # the note atomically; a full note must never be silently cut.
                 self.conn.execute(
-                    "UPDATE folder_tasks SET owner_session = ?, updated_at = ? WHERE id = ?",
-                    (target["session_key"], int(time.time() * 1000), row["id"]),
+                    "UPDATE folder_tasks SET owner_session = ?, folder = ?, note = ?, "
+                    "updated_at = ? WHERE id = ?",
+                    (
+                        target["session_key"],
+                        target["folder"],
+                        note,
+                        int(time.time() * 1000),
+                        row["id"],
+                    ),
                 )
                 return {"task": self.get(row["id"])}
         raise APIError(404, "Task operation not found")

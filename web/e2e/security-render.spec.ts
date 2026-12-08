@@ -14,7 +14,7 @@ test("patched diagram dependencies render while message HTML stays sanitized", a
   expect(launched.status).toBe(200);
   const key = launched.body.session_key as string;
   const remote: string[] = [];
-  await page.route("https://render.invalid/**", (route) => { remote.push(route.request().url()); return route.abort(); });
+  await page.route(/^https?:\/\/render\.invalid\//, (route) => { remote.push(route.request().url()); return route.abort(); });
   await page.route(`**/sessions/${key}/messages`, (route) => route.fulfill({
     json: {
       messages: [{
@@ -30,9 +30,16 @@ test("patched diagram dependencies render while message HTML stays sanitized", a
             // Arrows and stereotypes are not HTML; these render (security LOW on #509/#557).
             "```mermaid\nclassDiagram\n  Animal <|-- Duck\n  class Shape{\n    <<interface>>\n    draw()\n  }\n```",
             "```mermaid\nstateDiagram-v2\n  state check <<choice>>\n  [*] --> check\n  check --> Done: x < 3\n```",
-            // A stereotype named like a tag stays text, so nothing after it is read as CSS.
+            // A stereotype named like a tag with CSS after it: the url( and @import keep it
+            // as source (security on #590), so it never reaches mermaid.
             "```mermaid\nclassDiagram\n  class Pond{\n    <<style>>\n    @import url(https://render.invalid/stereotype);\n  }\n```",
-            "```mermaid\ngraph LR; A --> B; style A background-image:url(https://render.invalid/inline-style)\n```",
+            "```mermaid\ngraph LR\n  A --> B -->\n```",
+            // Security on #590: mermaid loads an actor icon while measuring, so it stays as source.
+            '```mermaid\nsequenceDiagram\n  participant A\n  A->>B: hi\n  properties A: {"icon": "https://render.invalid/actor-icon"}\n```',
+            '```mermaid\nsequenceDiagram\n  participant A\n  loop x\n  A->>A: hi\n  end properties A: {"icon": "https://render.invalid/end-icon"}\n```',
+            '```mermaid\nsequenceDiagram\n  participant A B\n  properties A B: {"icon": "https://render.invalid/space-icon"}\n  A B->>A B: y\n```',
+            // QA on #590: C4 styles through UpdateElementStyle, and Chromium decodes \\75rl( to url(.
+            '```mermaid\nC4Context\n  Person(A, "A", "User")\n  UpdateElementStyle(A, $bgColor="\\75rl(//render.invalid/c4fill)")\n```',
           ].join("\n\n"),
         }],
       }],
@@ -43,8 +50,13 @@ test("patched diagram dependencies render while message HTML stays sanitized", a
     expect(response?.headers()["x-frame-options"]).toBe("DENY");
     expect(response?.headers()["cache-control"]).toBe("no-store");
     await page.locator(".rd-row-name", { hasText: "security-render" }).click();
-    await page.locator(".rd-view-toggle button", { hasText: "Messages" }).click();
-    await expect(page.locator(".rd-mermaid-svg svg")).toHaveCount(5);
+    await page.locator(".rd-view-toggle").getByRole("button", { name: "Messages", exact: true }).click();
+    await expect(page.locator(".rd-mermaid-svg svg")).toHaveCount(4);
+    await expect(page.locator(".rd-msg-text")).toContainText("@import url(https://render.invalid/stereotype)");
+    await expect(page.locator(".rd-msg-text")).toContainText("https://render.invalid/actor-icon");
+    await expect(page.locator(".rd-msg-text")).toContainText("https://render.invalid/end-icon");
+    await expect(page.locator(".rd-msg-text")).toContainText("https://render.invalid/space-icon");
+    await expect(page.locator(".rd-msg-text")).toContainText("render.invalid/c4fill");
     await expect(page.locator(".rd-mermaid-svg").nth(2)).toContainText("Duck");
     await expect(page.locator(".rd-mermaid-svg").nth(3)).toContainText("Done");
     await expect(page.locator(".rd-mermaid-svg").first()).toContainText("Safe");

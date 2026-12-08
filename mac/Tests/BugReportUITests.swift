@@ -80,7 +80,7 @@ struct BugReportUITests {
         }
         let report = BugReportController(screenshot: screenshot, loadResumeReadiness: {
             await withCheckedContinuation { finishContext = $0 }
-        }, chooseSaveDestination: { window, completion in
+        }, delivery: BugReportDelivery { _ in fatalError("Disabled reporter attempted upload") }, chooseSaveDestination: { window, completion in
             if let exportDestination { completion(exportDestination); return }
             let picker = NSSavePanel()
             picker.beginSheetModal(for: window) { response in
@@ -93,11 +93,16 @@ struct BugReportUITests {
         try await wait { try await js(web, "typeof window.updateReport === 'function'") as? Bool == true }
         try await wait { try await js(web, "document.activeElement.id === 'summary'") as? Bool == true }
         verify(report.isOpen)
+        verify(try await js(web, "document.getElementById('send').hidden") as? Bool == true)
+        verify(try await js(web, "!document.getElementById('email').hidden") as? Bool == true)
+
         verify(try await js(web, "document.getElementById('save').disabled") as? Bool == true)
         try await wait { finishContext != nil }
         finishContext?.resume(returning: readiness)
         finishContext = nil
         try await wait { try await js(web, "!document.getElementById('save').disabled") as? Bool == true }
+        // A forged bridge action cannot bypass the flag after context is ready.
+        _ = try await js(web, "window.webkit.messageHandlers.bugReport.postMessage({action:'send',summary:'Disabled'});true")
         let reviewedDiagnostics = try await js(web, "document.getElementById('logs').textContent") as? String ?? ""
         verify(reviewedDiagnostics.contains("Local server resume readiness:\n" + readiness))
         report.show()
@@ -133,6 +138,15 @@ struct BugReportUITests {
             verify(try await js(web, "document.documentElement.scrollWidth <= window.innerWidth") as? Bool == true)
             _ = try await js(web, "document.getElementById('save').scrollIntoView({block:'end'})")
             verify(try await js(web, "document.getElementById('save').getBoundingClientRect().bottom <= innerHeight") as? Bool == true)
+            if let directory = ProcessInfo.processInfo.environment["RT_REPORT_SCREENSHOTS"] {
+                let image: NSImage? = await withCheckedContinuation { continuation in
+                    web.takeSnapshot(with: nil) { image, _ in continuation.resume(returning: image) }
+                }
+                if let tiff = image?.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+                   let png = bitmap.representation(using: .png, properties: [:]) {
+                    try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("bug-report-actions-\(width).png"))
+                }
+            }
             _ = try await js(web, "window.scrollTo(0,0)")
             if let directory = ProcessInfo.processInfo.environment["RT_REPORT_SCREENSHOTS"] {
                 let image: NSImage? = await withCheckedContinuation { continuation in
@@ -201,6 +215,55 @@ struct BugReportUITests {
         verify(failedDiagnostics.contains("could not read local server diagnostics") && !failedDiagnostics.contains("/private/owner/token"))
         _ = try await js(failedWeb, "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))")
         try await wait { !failedReport.isOpen }
+        // Actual native form -> immutable ZIP -> injected delivery. No report leaves this test.
+        var sent: [Data] = []
+        let sender = BugReportDelivery { request in
+            sent.append(request.httpBody!)
+            let status = sent.count == 1 ? 503 : 200
+            let number = sent.count == 2 ? 42 : 43
+            return (Data("{\"ok\":true,\"id\":\(number)}".utf8),
+                HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        var deliveryAllowed = true
+        let deliveryReport = BugReportController(screenshot: nil, canSendReport: { deliveryAllowed }, delivery: sender)
+        deliveryReport.show()
+        guard let deliveryPanel = NSApp.windows.first(where: { $0.title == panel.title && $0.isVisible }),
+              let deliveryWeb = deliveryPanel.contentView as? WKWebView else { fatalError("Missing delivery report") }
+        try await wait { try await js(deliveryWeb, "typeof window.updateReport === 'function'") as? Bool == true }
+        try await wait { try await js(deliveryWeb, "!document.getElementById('send').hidden") as? Bool == true }
+        verify(sent.isEmpty, "Opening the form must not transmit anything")
+        _ = try await js(deliveryWeb, "document.getElementById('summary').value='Synthetic private report';document.getElementById('details').value='Selected report text';document.getElementById('diagnostics').checked=false;document.getElementById('send').click()")
+        try await wait { try await js(deliveryWeb, "document.getElementById('send').textContent === 'Retry report' && !document.getElementById('send').disabled") as? Bool == true }
+        verify(sent.count == 1)
+        verify(try await js(deliveryWeb, "!document.getElementById('email').hidden") as? Bool == true)
+        _ = try await js(deliveryWeb, "document.getElementById('send').click()")
+        try await wait { try await js(deliveryWeb, "document.getElementById('status').textContent.includes('Report #42 filed privately')") as? Bool == true }
+        verify(sent.count == 2)
+        // Multipart boundaries can change between manual attempts; the JSON ID
+        // and ZIP must not. Strip only the random framing boundary for comparison.
+        func normalized(_ data: Data) -> Data {
+            let firstLine = data.range(of: Data("\r\n".utf8))!
+            let boundary = data.subdata(in: 0..<firstLine.lowerBound)
+            var result = data
+            while let range = result.range(of: boundary) { result.replaceSubrange(range, with: Data("BOUNDARY".utf8)) }
+            return result
+        }
+        verify(normalized(sent[0]) == normalized(sent[1]), "Retry must keep the exact report ID, metadata and ZIP")
+        verify(try await js(deliveryWeb, "document.getElementById('send').disabled") as? Bool == true)
+        _ = try await js(deliveryWeb, "document.getElementById('summary').value='Edited synthetic report';document.getElementById('summary').dispatchEvent(new Event('input',{bubbles:true}))")
+        try await wait { try await js(deliveryWeb, "!document.getElementById('send').disabled") as? Bool == true }
+        _ = try await js(deliveryWeb, "document.getElementById('send').click()")
+        try await wait { try await js(deliveryWeb, "document.getElementById('status').textContent.includes('Report #43 filed privately')") as? Bool == true }
+        verify(sent.count == 3 && normalized(sent[1]) != normalized(sent[2]), "Edited contents must create a new submission")
+        // A flag disabled after opening the form must block even a previously enabled action.
+        deliveryAllowed = false
+        _ = try await js(deliveryWeb, "document.getElementById('summary').value='Revoked report';document.getElementById('summary').dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('send').click()")
+        try await wait { try await js(deliveryWeb, "document.getElementById('send').hidden && !document.getElementById('save').disabled") as? Bool == true }
+        verify(sent.count == 3, "Revocation must prevent upload")
+        verify(try await js(deliveryWeb, "!document.getElementById('email').hidden") as? Bool == true)
+        _ = try await js(deliveryWeb, "document.getElementById('cancel').click()")
+        try await wait { !deliveryReport.isOpen }
+        print("PASS: native explicit send, failed-service fallback, immutable retry, receipt and edited submission")
         var finishClosed: CheckedContinuation<String?, Never>?
         let closedReport = BugReportController(screenshot: nil, loadResumeReadiness: {
             await withCheckedContinuation { finishClosed = $0 }

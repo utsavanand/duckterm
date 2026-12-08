@@ -16,6 +16,22 @@ test("optional glass persists, follows both themes and restores the original app
     await expect(toggle).not.toBeChecked();
     await toggle.check();
     await expect(page.locator("html")).toHaveAttribute("data-glass", "true");
+    const expectSharedPalette = async () => {
+      const tokens = await page.locator("html").evaluate(element => {
+        const style = getComputedStyle(element);
+        return [
+          ["--fg", "--text", "--m-fg"],
+          ["--body", "--text-soft", "--m-body"],
+          ["--panel", "--card", "--m-panel"],
+          ["--line", "--border", "--m-line"],
+        ].map(names => names.map(name => style.getPropertyValue(name).trim()));
+      });
+      for (const values of tokens) {
+        expect(values[0]).not.toBe("");
+        expect(new Set(values).size).toBe(1);
+      }
+    };
+    await expectSharedPalette();
     await expect(page.getByRole("slider", { name: "Green tint" })).toHaveCount(0);
     await expect(page.getByRole("slider", { name: "Translucency" })).toBeDisabled();
     await expect(page.getByText("Background transparency requires the updated Mac app.")).toBeVisible();
@@ -23,6 +39,7 @@ test("optional glass persists, follows both themes and restores the original app
     await theme.selectOption("light");
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     await expect(toggle).toBeChecked();
+    await expectSharedPalette();
     await page.screenshot({ path: "/tmp/duckterm-glass-settings-light.png" });
     await page.reload();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
