@@ -1,3 +1,12 @@
+## 2026-12-07 — Prepending to a file truncated it first
+
+A one-line script added a RETRO entry with open(p, 'w').write(entry +
+open(p).read()). Opening for writing empties the file before the read runs,
+so the commit replaced all of RETRO.md with one entry, and the full gate
+passed because nothing checks it. A later merge conflict exposed it. Read the
+file into a variable before opening it for writing, and check a doc change's
+--numstat against main before pushing: an append should delete nothing.
+
 ## 2026-12-03 — A fix to one copy of a clip left the other copy broken
 
 #576 clipped the switch brief's latest messages by encoded bytes, after a
