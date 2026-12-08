@@ -13,10 +13,13 @@ test("shell tabs isolate drafts and running commands through rename, collapse, r
     await page.locator("#rd-shell-toggle button").click();
     const shell = page.getByRole("region", { name: "Session shell" });
     await expect(shell.getByRole("tab", { name: "Shell 1", exact: true })).toBeVisible();
+    await expect(shell.locator(".xterm-rows")).toContainText(/\S/);
     await shell.locator(".xterm-helper-textarea").focus();
     await page.keyboard.type("DRAFT_IN_FIRST");
+    await expect(shell.locator(".xterm-rows")).toContainText("DRAFT_IN_FIRST");
     await shell.getByRole("button", { name: "New shell", exact: true }).click();
     await expect(shell.getByRole("tab", { name: "Shell 2", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(shell.locator(".xterm-rows")).toContainText(/\S/);
     await shell.locator(".xterm-helper-textarea").focus();
     await page.keyboard.type("sleep 120\n");
     await expect(shell.locator(".rd-shell-footer")).toContainText("sleep", { timeout: 10000 });

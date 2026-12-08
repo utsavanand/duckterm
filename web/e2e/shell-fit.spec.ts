@@ -28,9 +28,10 @@ test("shell screen fits its panel and keeps the latest output visible", async ({
       }).toBe(true);
       await expect(shell.locator(".xterm-rows")).toContainText(/\S/);
       await shell.locator(".xterm-helper-textarea").focus();
-      await page.keyboard.type("seq 1 40; printf '\\nFIT_%s\\n' DONE\n");
-      await expect(shell.locator(".xterm-rows")).toContainText("FIT_DONE");
-      const line = shell.locator(".xterm-rows > div").filter({ hasText: "FIT_DONE" }).last();
+      const markerText = `FIT_${theme}`;
+      await page.keyboard.type(`seq 1 40; printf '\\nFIT_%s\\n' ${theme}\n`);
+      await expect(shell.locator(".xterm-rows")).toContainText(markerText);
+      const line = shell.locator(".xterm-rows > div").filter({ hasText: markerText }).last();
       const marker = await line.boundingBox(), outer = await content.boundingBox();
       expect(marker!.y + marker!.height).toBeLessThanOrEqual(outer!.y + outer!.height + 1);
       if (process.env.SHELL_SCREENSHOTS) await page.screenshot({ path: `/tmp/shell-fit-${process.env.RD_TEST_EDITION}-${theme}.png` });
