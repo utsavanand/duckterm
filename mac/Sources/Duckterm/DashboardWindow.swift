@@ -506,6 +506,11 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         installMaterial(web, in: win)
         win.center()
         if let key = floatingSession {
+            // A floated agent is always an independent OS window, even when
+            // macOS prefers tabs or the main dashboard is in full screen.
+            win.tabbingMode = .disallowed
+            win.tabbingIdentifier = "floatingAgent." + key
+            win.collectionBehavior.insert(.fullScreenAuxiliary)
             win.title = "Agent — DuckTerm"
             win.minSize = NSSize(width: 480, height: 360)
             win.setFrameAutosaveName("floatingAgent." + key)
@@ -633,6 +638,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         }
         guard floatingWindows[key] === child, !child.floatingClosing else { return }
         for opening in terminalOpenings.values { _ = try? await opening.value }
+        guard floatingWindows[key] === child, !child.floatingClosing else { return }
         onFloatingRelease?(key)
         persistFloating()
         child.show()
