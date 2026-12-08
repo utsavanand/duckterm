@@ -1,3 +1,30 @@
+## 2026-11-29 — Shared task visibility is not mutation authority
+
+The sibling-folder handoff checked shared-root membership but not task ownership.
+A peer could take or redirect another session's task; the older status-update
+route also let peers change task status and notes. Require the current owner
+for both mutations. A handoff to the existing owner is a read-only result, not
+another update, including when that recipient has moved folders. Tests must
+include hostile peers in the same root and assert that every stored field stays
+unchanged on denial or retry. Root-boundary tests alone did not catch this gap.
+
+## 2026-11-29 — Task handoff should follow the shared root
+
+Task assignment checked both the permitted shared root and the task's original
+folder, blocking sibling teams that could already collaborate. Keep the root
+boundary, move ordinary tasks to the recipient's folder, and append attribution
+without losing existing notes. Test recipient discovery and repeated handoffs,
+not just the owner field. Signed approval tasks must remain non-transferable:
+ordinary reassignment cannot turn an approval for one recipient into another's.
+
+## 2026-11-28 — Task discovery must survive a folder move
+
+The default task list used the current folder, hiding earlier tasks owned by the
+same session after a move. Reuse handoff's owned, unfinished, current-root query
+for the default list; preserve explicit folder views. Test real rows across a
+move, including peers, completed tasks, and old grants outside the current root.
+Keep the handoff's row and text bounds when sharing its selection logic.
+
 ## 2026-12-07 — Prepending to a file truncated it first
 
 A one-line script added a RETRO entry with open(p, 'w').write(entry +
