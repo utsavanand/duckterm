@@ -1,14 +1,30 @@
 # Private bug report delivery
 
-Status: the approved Send report wording and native/browser submission flows are
-implemented locally. No endpoint has been deployed and no real reports have been
-uploaded by these tests.
+Status: native/browser submission flows are implemented behind the default-off
+`send_report` release flag. This change does not deploy or verify the reporting
+service; its rollout is separate. Tests use synthetic reports and mocked delivery.
 
 The approved scope is to keep DuckTerm's existing report fields, screenshot,
 removable diagnostics and attachment selection. The delivery target changes from
 an email composer to a private GitHub issue. Email and ZIP export stay available.
 An explicit Send report action is required; preparing or saving a report must
 never upload it.
+
+## Availability
+
+`send_report` defaults off in Lite, Code and Full. Settings → Feature flags lists
+its effective value. To opt in, add `"send_report": true` to the `flags` object
+in the instance's `feature-flags.json`, preserving other settings, then restart.
+Do not bundle that local file with a release.
+
+When off, both report forms hide Send report and retry controls. The server
+refuses `POST /bugreport/file` before reading or uploading the saved bundle.
+The browser uses the selected server's context response; an older server without
+an explicit availability value leaves submission off. The Mac form starts with
+submission hidden and reads the local server's edition; it checks again before
+every upload, including retries. An unavailable server does not grant permission.
+Local ZIP preparation, download and email drafts remain available. A flag change
+requires a server restart; it does not cancel an upload already in flight.
 
 ## Components
 
@@ -71,6 +87,7 @@ it exercises actual compression and the existing diagnostic opt-out. It does
 not change the installed app or send email.
 
 Release the service first and verify synthetic submissions on both hostnames.
-Then release the app through release-dev. Until service setup is complete, the
-app reports that filing is unavailable and retains email/ZIP export; do not
-advertise private filing as live before the deployed verification succeeds.
+Then release the app through release-dev with submission still default-off.
+Enable it only on installations where the deployed service has been verified.
+An enabled installation retains email/ZIP export if delivery fails; do not
+advertise private filing as live before deployed verification succeeds.
