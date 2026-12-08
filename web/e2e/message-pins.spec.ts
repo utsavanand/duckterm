@@ -36,12 +36,12 @@ test("pins persist, open the exact older message, preserve terminal drafts, and 
     await expect(page.locator(".rd-pin-strip")).toHaveCount(0);
     await terminal.focus();
     await page.keyboard.type("UNSUBMITTED_DRAFT");
-    await page.locator(".rd-view-toggle button", { hasText: "Messages" }).click();
+    await page.locator(".rd-view-toggle").getByRole("button", { name: "Messages", exact: true }).click();
     await page.getByRole("button", { name: "Previous turn", exact: true }).click();
     const message = page.locator(".rd-message", { hasText: "Use the existing project for this test." });
     await message.getByRole("button", { name: "Pin", exact: true }).click();
     await expect(message.getByRole("button", { name: "Unpin", exact: true })).toBeEnabled();
-    await page.locator(".rd-view-toggle button", { hasText: "Terminal" }).click();
+    await page.locator(".rd-view-toggle").getByRole("button", { name: "Terminal", exact: true }).click();
     await expect(page.locator(".rd-terminal-slot:visible .xterm-rows")).toContainText("UNSUBMITTED_DRAFT");
     const chip = page.getByRole("button", { name: "Open pinned message: Use the existing project for this test.", exact: true });
     await expect(chip).toHaveText("");

@@ -5,7 +5,7 @@ import { FolderRecipient, FolderRecipientPicker } from "./FolderRecipientPicker"
 import { Modal } from "./ui";
 import { ArtifactsView } from "./ArtifactsView";
 import { desktop } from "./desktop";
-import { html } from "./render";
+import { modelHtml } from "./render";
 import "./folderView.css";
 import "./folderDetails.css";
 import { FolderDetails, FolderActions } from "./FolderDetails";
@@ -143,7 +143,7 @@ function FolderChat({ folder, active }: { folder: string; active: boolean }) {
       const result = await progress.run<{ exchange: OracleExchange } | { plan: FolderMessagePlan }>(id => target ? api.folderDispatch(folder, {
         assign, identity: target.identity, target: { kind: target.kind, id: target.id }, text: value,
         request_key: submission.current!.key, recipients: target.recipients.filter(r => r.eligible).map(r => r.session_id),
-      }, id) : api.fleetAsk(value, folder, answerOnly ? undefined : submission.current!.key, id), target ? "sending" : "starting");
+      }, id) : api.fleetAsk(value, folder, answerOnly ? undefined : submission.current!.key, undefined, id), target ? "sending" : "starting");
       if (assign) window.dispatchEvent(new Event("folder-tasks-refresh"));
       if ("plan" in result) {
         // Asking again after Cancel yields the same plan; reusing its key means
@@ -191,7 +191,7 @@ function FolderChat({ folder, active }: { folder: string; active: boolean }) {
     <div ref={log} className="rd-folder-conversation" aria-live="polite" aria-label="Workspace conversation">
       {!loaded && !error && <p role="status">Loading conversation…</p>}
       {loaded && messages.length === 0 && !pending && <p className="rd-folder-intro">Ask what needs your attention or what the sessions in this workspace are working on.</p>}
-      {messages.map((message, index) => <div className="rd-folder-exchange" key={`${message.at}-${index}`}><div className="rd-folder-question"><small>You{message.dispatch?.assigned ? " · Assigned" : ""}{message.dispatch ? ` → ${message.dispatch.label}` : ""}</small><p>{message.q}</p></div>{message.dispatch ? <div className="rd-folder-delivery">{message.dispatch.recipients.map(r => <div key={r.message_id}><AgentReplyProgress at={message.at} status={r.status} answeredAt={r.answered_at} name={r.name} /><small>{r.name} · {({ queued: "Queued in inbox", accepted: "Accepted", read: "Read", answered: "Answered", declined: "Declined", expired: "Expired", cancelled: "Cancelled", blocked: "Access changed" })[r.status]}</small>{r.answer && <div className="rd-folder-answer"><small>{r.name} · Reply</small><div dangerouslySetInnerHTML={{ __html: html(r.answer) }} /></div>}</div>)}</div> : <div className="rd-folder-answer"><small>Workspace answer</small><div dangerouslySetInnerHTML={{ __html: html(message.a) }} /><ChatProgress value={message.progress} /></div>}</div>)}
+      {messages.map((message, index) => <div className="rd-folder-exchange" key={`${message.at}-${index}`}><div className="rd-folder-question"><small>You{message.dispatch?.assigned ? " · Assigned" : ""}{message.dispatch ? ` → ${message.dispatch.label}` : ""}</small><p>{message.q}</p></div>{message.dispatch ? <div className="rd-folder-delivery">{message.dispatch.recipients.map(r => <div key={r.message_id}><AgentReplyProgress at={message.at} status={r.status} answeredAt={r.answered_at} name={r.name} /><small>{r.name} · {({ queued: "Queued in inbox", accepted: "Accepted", read: "Read", answered: "Answered", declined: "Declined", expired: "Expired", cancelled: "Cancelled", blocked: "Access changed" })[r.status]}</small>{r.answer && <div className="rd-folder-answer"><small>{r.name} · Reply</small><div dangerouslySetInnerHTML={{ __html: modelHtml(r.answer) }} /></div>}</div>)}</div> : <div className="rd-folder-answer"><small>Workspace answer</small><div dangerouslySetInnerHTML={{ __html: modelHtml(message.a) }} /><ChatProgress value={message.progress} /></div>}</div>)}
       {pending !== null && <div className="rd-folder-exchange"><div className="rd-folder-question"><small>You</small><p>{pending}</p></div><ChatProgress value={progress.value} startedAt={progress.startedAt} /></div>}
     </div>
     {!pending && progress.value?.state === "finished" && !progress.saved && <ChatProgress value={progress.value} complete="Ready" />}

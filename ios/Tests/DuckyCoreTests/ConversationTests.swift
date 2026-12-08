@@ -50,10 +50,19 @@ final class SessionTreeTests: XCTestCase {
         let states = ["idle", "busy", "waiting", "unknown", "stopped", "interrupted", "terminated", "archived", "merged"]
         let tree = SessionTree(sessions: states.map { agent($0, state: $0) }, folders: [])
         XCTAssertEqual(tree.matching(filter: .all, query: "").count, 7)
-        XCTAssertEqual(tree.matching(filter: .active, query: "").map(\.state), Array(states.prefix(4)))
+        XCTAssertEqual(tree.matching(filter: .active, query: "").map(\.state), ["busy", "waiting"])
         XCTAssertEqual(tree.matching(filter: .waiting, query: "").map(\.state), ["waiting"])
+        XCTAssertEqual(agent("working", state: "busy").stateLabel, "Working")
         XCTAssertEqual(agent("ended", state: "terminated").stateLabel, "Finished")
         XCTAssertEqual(agent("stopped", state: "stopped").stateLabel, "Stopped")
+    }
+    func testActiveCountsWorkingAndWaitingAgentsNotIdleOnes() {
+        // The Teams header said "3 need you · 5 working" while ACTIVE read 12, the same as ALL.
+        let states = Array(repeating: "waiting", count: 3) + Array(repeating: "busy", count: 5) + Array(repeating: "idle", count: 4)
+        let tree = SessionTree(sessions: states.enumerated().map { agent("a\($0.offset)", state: $0.element) }, folders: [])
+        XCTAssertEqual(tree.matching(filter: .all, query: "").count, 12)
+        XCTAssertEqual(tree.matching(filter: .active, query: "").count, 8)
+        XCTAssertEqual(tree.rows(filter: .active, query: "", expanded: ["Work"]).compactMap { $0.session?.state }.filter { $0 == "idle" }, [])
     }
     func testExpansionIsHostScopedAndEmptyFolderKeyDoesNotCollide() {
         let name = "ducky-expansion-test-" + UUID().uuidString

@@ -94,6 +94,10 @@ class Commands:
         if action == "cancel" and set(command) == {"action"}:
             return command
         expected = {"action", "device_id"}
+        if action == "approve" and "signature" in command:
+            expected.add("signature")
+            if not isinstance(command["signature"], str) or len(command["signature"]) > 200:
+                raise CeremonyError("invalid_command")
         if action == "approve" and "capabilities" in command:
             expected.add("capabilities")
             if not isinstance(command["capabilities"], list):

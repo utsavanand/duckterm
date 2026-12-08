@@ -1,7 +1,7 @@
 import { ChatProgress, useChatProgress } from "./ChatProgress";
 import { useEffect, useRef, useState } from "react";
 import { api, OracleExchange } from "./api";
-import { html } from "./render";
+import { modelHtml } from "./render";
 import "./support.css";
 
 const SUGGESTIONS = [
@@ -102,7 +102,7 @@ export function SupportChat() {
           {log.map((x) => (
             <div key={`x-${x.at}`} className="rd-oracle-exchange">
               <div className="rd-oracle-q">{x.q}</div>
-              <div className="rd-oracle-a rd-msg-text" dangerouslySetInnerHTML={{ __html: html(x.a) }} /><ChatProgress value={x.progress} />
+              <div className="rd-oracle-a rd-msg-text" dangerouslySetInnerHTML={{ __html: modelHtml(x.a) }} /><ChatProgress value={x.progress} />
             </div>
           ))}
           {pending !== null && (

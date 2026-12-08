@@ -301,6 +301,21 @@ def _mid(prefix: str, suffix: str) -> dict[str, str]:
 # The bundle and icons carry no owner data, and the locked page needs them.
 _PUBLIC_ICONS = frozenset({"/favicon.svg", "/favicon.ico"})
 
+# The dashboard shows agent and model text, and libraries such as mermaid put
+# it into the live page before anything can check it. Each source check has
+# missed a route (#509, #590 twice), so the page itself may load nothing from
+# another origin: images, styles, fonts, media and connections stay on this
+# server or in data:/blob: URLs. Artifact previews are srcdoc frames, which
+# inherit this policy on top of their own stricter one; their selection
+# reporter and interactive artifacts are inline scripts and handlers, so
+# script-src allows inline but no other origin.
+DASHBOARD_POLICY = (
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob:; "
+    "media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+
 _LOCKED_PAGE = """<!doctype html><meta charset="utf-8"><title>DuckTerm</title>
 <body style="font:15px -apple-system,system-ui,sans-serif;margin:3em">
 <p>DuckTerm is running, but this page needs your sign-in link.</p>
@@ -462,10 +477,34 @@ _ROUTES: list[Route] = [
           lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.create, body=b)),
     Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.run_once, seg, body=b),
           **_mid("/api/autopilot/autopilots/", "/run")),
+    Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.backlog, seg, body=b),
+          **_mid("/api/autopilot/autopilots/", "/backlog")),
     Route("PATCH", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.update, seg, body=b),
           prefix="/api/autopilot/autopilots/"),
     Route("DELETE", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.delete, seg),
           prefix="/api/autopilot/autopilots/"),
+    Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.answer, seg, body=b),
+          **_mid("/api/autopilot/runs/", "/gate")),
+    Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.cancel, seg, body=b),
+          **_mid("/api/autopilot/runs/", "/cancel")),
+    Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.rerun, seg, body=b),
+          **_mid("/api/autopilot/runs/", "/rerun")),
+    Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.transcript, seg, body=b),
+          **_mid("/api/autopilot/runs/", "/transcript")),
+    # A merge is approved only with a Touch ID signature from the Mac app.
+    Route("POST", "",
+          lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.merge_challenge, seg, body=b),
+          **_mid("/api/autopilot/runs/", "/merge/challenge")),
+    Route("POST", "",
+          lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.merge_approve, seg, body=b),
+          **_mid("/api/autopilot/runs/", "/merge/approve")),
+    # Auto-merge turns on only with a Touch ID signature too.
+    Route("POST", "",
+          lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.auto_merge_challenge, seg, body=b),
+          **_mid("/api/autopilot/autopilots/", "/auto-merge/challenge")),
+    Route("POST", "",
+          lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.auto_merge_approve, seg, body=b),
+          **_mid("/api/autopilot/autopilots/", "/auto-merge/approve")),
     Route("GET", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.run, seg),
           prefix="/api/autopilot/runs/"),
     # ── connectors (GitHub, Railway, … — credentials + MCP install) ──
@@ -1225,7 +1264,7 @@ class Server:
                     SELF_PROBE_HEADER: "1",
                     "Cache-Control": "no-store",
                     "X-Frame-Options": "DENY",
-                    "Content-Security-Policy": "frame-ancestors 'none'",
+                    "Content-Security-Policy": DASHBOARD_POLICY,
                     "X-Content-Type-Options": "nosniff",
                 },
             )
@@ -2318,7 +2357,14 @@ class Server:
                 session=None,
                 local=True,
             )
-            await cards.generate_all(target, diff, row, only=only, author_facts=author_facts)
+            await cards.generate_all(
+                target,
+                diff,
+                row,
+                only=only,
+                author_facts=author_facts,
+                design=self.edition.includes("review_v2"),
+            )
 
         self._review_tasks[str(target.directory)] = asyncio.get_running_loop().create_task(run())
 
@@ -5901,6 +5947,9 @@ class Server:
     _PULSE_TTL_MS = 30_000
 
     async def _fleet_pulse(self, writer: asyncio.StreamWriter) -> None:
+        await _write_json(writer, 200, {"events": await self.pulse_events()})
+
+    async def pulse_events(self) -> list[dict[str, Any]]:
         """Artifacts, PR merges and releases for the Fleet monitor's Pulse.
         Git reads are cached briefly: every open dashboard polls this. One
         refresh runs at a time; polls that arrive during it wait for it."""
@@ -5924,7 +5973,7 @@ class Server:
         # is cached. They never trigger more Git work or invalidate its refresh.
         pulse = [*cached[1], *self.idle_stops.pulse(now)]
         pulse.sort(key=lambda event: event["at"], reverse=True)
-        await _write_json(writer, 200, {"events": pulse[: fleet_pulse.LIMIT]})
+        return pulse[: fleet_pulse.LIMIT]
 
     _FLEET_MAIL_MS = 10 * 60_000
 
@@ -5970,6 +6019,49 @@ class Server:
             },
         )
 
+    def inbox_message(
+        self,
+        session_key: str,
+        text: object,
+        *,
+        request_key: Any = None,
+        merged_from: object = None,
+        priority: bool = False,
+        asked: str = "",
+    ) -> dict[str, Any]:
+        """Owner message into one session's inbox. `asked` is the Ask Oracle line
+        it came from: then the send is kept in the chat history, where the
+        session's answer is filled in later (oracle_chat)."""
+        chat = asked != "" and self.edition.includes("oracle_messages")
+        row = self.history.session(session_key) or {}
+        name = str(row.get("name") or session_key)
+        if chat and row.get("state") in _ENDED_STATES:
+            # Home's chat waits under the question for the answer, and an
+            # ended session never gives one.
+            raise APIError(409, f"{name} has ended. Nothing was sent.")
+        message_id = self.history.session_api.owner_message(
+            session_key,
+            text,
+            request_key=request_key,
+            merged_from=merged_from,
+            priority=priority,
+        )
+        if priority:
+            self._oracle_soon()  # an idle agent shouldn't wait for the next pass
+        reply: dict[str, Any] = {"delivered": "inbox", "message_id": message_id}
+        if chat:
+            # Sent from Ask Oracle: keep it in the chat history like a
+            # plain-language send, so it survives a reload.
+            reply["exchange"] = oracle.append_chat(
+                paths.home() / "oracle-chat.json",
+                asked[:8000],
+                _sent_line(name, str(text)),
+                int(time.time() * 1000),
+                key=message_id,
+                to=name,
+            )
+        return reply
+
     async def _session_message(
         self, writer: asyncio.StreamWriter, session_key: str, body: bytes
     ) -> None:
@@ -5990,39 +6082,18 @@ class Server:
                 return
             raw_asked = req.get("oracle_chat")
             asked = raw_asked.strip() if isinstance(raw_asked, str) else ""
-            chat = asked != "" and self.edition.includes("oracle_messages")
-            row = self.history.session(session_key) or {}
-            name = str(row.get("name") or session_key)
-            if chat and row.get("state") in _ENDED_STATES:
-                # Home's chat waits under the question for the answer, and an
-                # ended session never gives one.
-                await _write_json(writer, 409, {"error": f"{name} has ended. Nothing was sent."})
-                return
             try:
-                message_id = self.history.session_api.owner_message(
+                reply = self.inbox_message(
                     session_key,
                     req.get("text"),
                     request_key=req.get("request_key"),
                     merged_from=req.get("merged_from"),
                     priority=priority,
+                    asked=asked,
                 )
             except APIError as exc:
                 await _write_json(writer, exc.status, {"error": str(exc)})
                 return
-            if priority:
-                self._oracle_soon()  # an idle agent shouldn't wait for the next pass
-            reply: dict[str, Any] = {"delivered": "inbox", "message_id": message_id}
-            if chat:
-                # Sent from Ask Oracle: keep it in the chat history like a
-                # plain-language send, so it survives a reload.
-                reply["exchange"] = oracle.append_chat(
-                    paths.home() / "oracle-chat.json",
-                    asked[:8000],
-                    _sent_line(name, str(req.get("text"))),
-                    int(time.time() * 1000),
-                    key=message_id,
-                    to=name,
-                )
             await _write_json(writer, 200, reply)
             return
         text = req.get("text")
@@ -6131,11 +6202,15 @@ class Server:
         return None
 
     async def _oracle_chat(self, writer: asyncio.StreamWriter, *, clear: bool = False) -> None:
+        await _write_json(writer, 200, {"messages": self.oracle_chat(clear=clear)})
+
+    def oracle_chat(self, *, clear: bool = False) -> list[dict[str, Any]]:
+        """Ask Oracle's history, shared by the dashboard and Ducky, with each sent
+        message's reply copied in."""
         path = paths.home() / "oracle-chat.json"
         if clear:
             oracle.clear_chat(path)
-            await _write_json(writer, 200, {"messages": oracle.load_chat(path)})
-            return
+            return oracle.load_chat(path)
         self.history.session_api._sweep()
 
         def lookup(message_id: str) -> dict[str, Any] | None:
@@ -6145,7 +6220,7 @@ class Server:
             ).fetchone()
             return dict(row) if row else None
 
-        await _write_json(writer, 200, {"messages": oracle.refresh_replies(path, lookup)})
+        return oracle.refresh_replies(path, lookup)
 
     async def _support_ask(self, writer: asyncio.StreamWriter, body: bytes) -> None:
         try:
