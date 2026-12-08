@@ -3188,15 +3188,21 @@ class Server:
             if harness is None:
                 break
             command = harness_preferences.command_for(harness)
+            key = uuid.uuid4().hex
             try:
                 key = await self.orchestrator.launch(
                     runtime=_build_runtime(harness, command),
                     cwd=project,
+                    session_key=key,
                     prompt=kits_api.role_prompt(team, role),
                     name=role,
                     test=payload.get("test") is True,
                 )
             except (GitError, ValueError, OSError) as exc:
+                # The supervisor's SessionEnd leaves an archived row for a spawn
+                # that failed; a role that never started is not one of the
+                # team's sessions, so the row goes (main-qa on #518).
+                self.history.delete_session(key, now=int(time.time() * 1000))
                 failed.append({"role": role, "error": str(exc)})
                 continue
             self.history.set_meta(key, name=role, group=folder)

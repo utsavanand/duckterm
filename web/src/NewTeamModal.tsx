@@ -23,7 +23,7 @@ export function NewTeamModal({
   preselect?: { kit: string; team: string };
   onClose: () => void;
   onOpenKits: () => void;
-  onCreated: (folder: string) => void;
+  onCreated: (folder: string, sessionKeys: string[]) => void;
 }) {
   const toast = useToast();
   const [teams, setTeams] = useState<Offer[] | null>(null);
@@ -87,7 +87,7 @@ export function NewTeamModal({
           (failed.length ? `; not started: ${failed.map((f) => `${f.role} (${f.error})`).join(", ")}` : ""),
         failed.length ? "err" : "ok",
       );
-      onCreated(out.team.folder);
+      onCreated(out.team.folder, (out.sessions ?? []).map((s) => s.session_key));
     } catch (e) {
       toast(`Create team refused: ${(e as Error).message}`, "err");
     } finally {

@@ -42,7 +42,7 @@ it("lists every added MetaHarness's team, takes the installed repository as the 
   fireEvent.change(name, { target: { value: "Payments" } });
   fireEvent.click(screen.getByRole("button", { name: "Create team · 1 session" }));
   await waitFor(() => expect(api.kitsCreateTeam).toHaveBeenCalledWith({ project: "/ws/duckterm", kit_path: "/kits/uv-suite", kit: "uv-suite", team: "uv-coding", name: "Payments", sessions: true }, "s1"));
-  await waitFor(() => expect(done).toHaveBeenCalledWith("Payments"));
+  await waitFor(() => expect(done).toHaveBeenCalledWith("Payments", ["k-architect"]));
 });
 
 it("preselects the only team, needs a folder, and refuses a workspace name that exists", async () => {

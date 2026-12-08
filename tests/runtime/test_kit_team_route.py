@@ -247,3 +247,59 @@ def test_no_session_starts_when_the_kit_did_not_land_in_the_folder(
     ]
     assert "feature-squad" in store.folders()
     assert api.team_for_folder("feature-squad")["sessions"] == []
+
+
+def test_a_role_that_fails_to_start_leaves_no_archived_session_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """main-qa on #518: a failed spawn writes an archived row through the
+    supervisor's SessionEnd. The answer names the role; the sidebar must not
+    also show a dead session for it."""
+    monkeypatch.setattr(instance, "home", lambda: tmp_path / "dthome")
+    monkeypatch.setattr(harness_preferences, "present", lambda: ["claude-code"])
+    project = tmp_path / "repo"
+    project.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    store = HistoryStore(tmp_path / "db.sqlite")
+    store.add_harness("sample-kit", str(SAMPLE), 1)
+    keys: dict[str, str] = {}
+
+    async def fake_launch(self: Orchestrator, **kw: Any) -> str:
+        keys[kw["name"]] = kw["session_key"]
+        if kw["name"] == "reviewer":
+            # what SessionSupervisor.start emits before launch() re-raises
+            store.record(
+                {
+                    "event_type": "SessionEnd",
+                    "session_key": kw["session_key"],
+                    "lifecycle": "archived",
+                    "launch_error": "FileNotFoundError: claude",
+                    "_ts": 1,
+                    "_id": "end-reviewer",
+                }
+            )
+            raise ValueError("could not start agent: claude")
+        return kw["session_key"]
+
+    monkeypatch.setattr(Orchestrator, "launch", fake_launch)
+    body = {
+        "kit": "sample-kit",
+        "team": "feature-squad",
+        "kit_path": str(SAMPLE),
+        "project": str(project),
+    }
+
+    async def scenario() -> tuple[int, dict]:
+        server = Server(history=store, edition=KITS_ON)
+        srv = await asyncio.start_server(server.handle, "127.0.0.1", 0)
+        async with srv:
+            return await _owner_post(
+                srv.sockets[0].getsockname()[1], server.token, "/kits/team", body
+            )
+
+    status, out = asyncio.run(scenario())
+    assert status == 200
+    assert out["failed"] == [{"role": "reviewer", "error": "could not start agent: claude"}]
+    assert [s["session_key"] for s in out["sessions"]] == [keys["dev"]]
+    assert store.session(keys["reviewer"]) is None
+    assert [s["session_key"] for s in store.sessions() if s.get("state") == "archived"] == []

@@ -303,6 +303,16 @@ function Dashboard() {
   useEffect(() => {
     void refreshFolders();
   }, [sessions.length, refreshFolders]);
+  // A team's sessions reach the sidebar through the stream before the server
+  // sets their group, so they would sit ungrouped until a reload (main-qa on
+  // #518); patch them the way LaunchModal's handler does.
+  const teamCreated = (folder: string, sessionKeys: string[]) => {
+    for (const key of sessionKeys) patchSession(key, { group: folder });
+    window.dispatchEvent(new CustomEvent("reveal-sidebar-folder", { detail: folder }));
+    refreshFolders();
+    setModal(null);
+    setSelectedFolder(folder);
+  };
 
   async function deleteSession(key: string): Promise<boolean> {
     try {
@@ -734,7 +744,7 @@ function Dashboard() {
           sessionKey={selected?.key}
           onClose={() => setModal(null)}
           fallback={<HarnessesModal sessionKey={selected?.key} onClose={() => setModal(null)} />}
-          onTeamCreated={(folder) => { refreshFolders(); setModal(null); setSelectedFolder(folder); }}
+          onTeamCreated={teamCreated}
         />
       )}
       {actionAnchor && actionSession && <SessionActions key={actionSession.key + ":" + actionAnchor.x + ":" + actionAnchor.y} anchor={actionAnchor} session={actionSession}
@@ -763,7 +773,7 @@ function Dashboard() {
           existing={folders}
           onClose={() => setModal(null)}
           onOpenKits={() => setModal("harnesses")}
-          onCreated={(folder) => { refreshFolders(); setModal(null); setSelectedFolder(folder); }}
+          onCreated={teamCreated}
         />
       )}
       {modal === "folder" && (

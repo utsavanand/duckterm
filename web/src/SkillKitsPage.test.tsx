@@ -207,7 +207,7 @@ it("a manifest error is shown once in the review and blocks Enable", async () =>
 it("creates a team as a new workspace from the kit's installed repository, with a session per role", async () => {
   vi.mocked(api.kitsCatalog).mockResolvedValue(catalog);
   vi.mocked(api.harnessPreferences).mockResolvedValue({ default_harness: "codex", present: ["claude-code", "codex"], effective: "codex" });
-  vi.mocked(api.kitsCreateTeam).mockResolvedValue({ team: { folder: "Payments squad", team: "uv-coding", description: "", kit: "uv-suite", kit_version: "0.34.0", project: "/ws/duckterm", roles: procedure.roles, rules: procedure.rules, created_at: 1 } });
+  vi.mocked(api.kitsCreateTeam).mockResolvedValue({ team: { folder: "Payments squad", team: "uv-coding", description: "", kit: "uv-suite", kit_version: "0.34.0", project: "/ws/duckterm", roles: procedure.roles, rules: procedure.rules, created_at: 1 }, sessions: Object.keys(procedure.roles).map((role) => ({ role, session_key: `k-${role}` })), failed: [], harness: "codex" });
   const created = vi.fn();
   render(<SkillKitsPage onClose={() => {}} fallback={null} onTeamCreated={created} />);
   fireEvent.click(await screen.findByRole("button", { name: "Create team" }));
@@ -217,7 +217,7 @@ it("creates a team as a new workspace from the kit's installed repository, with 
   fireEvent.change(name, { target: { value: "Payments squad" } });
   fireEvent.click(await screen.findByRole("button", { name: "Create team · 2 sessions" }));
   await waitFor(() => expect(api.kitsCreateTeam).toHaveBeenCalledWith({ project: "/ws/duckterm", kit_path: "/Users/me/ws-uv-suite", kit: "uv-suite", team: "uv-coding", name: "Payments squad", sessions: true }, ""));
-  await waitFor(() => expect(created).toHaveBeenCalledWith("Payments squad"));
+  await waitFor(() => expect(created).toHaveBeenCalledWith("Payments squad", Object.keys(procedure.roles).map((role) => `k-${role}`)));
 });
 
 it("browses to a kit folder: plain folders cannot be picked, a multi-kit folder offers each kit", async () => {

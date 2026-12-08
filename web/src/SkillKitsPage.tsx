@@ -70,7 +70,7 @@ export function SkillKitsPage({
   sessionKey?: string;
   onClose: () => void;
   fallback: React.ReactNode;
-  onTeamCreated?: (folder: string) => void;
+  onTeamCreated?: (folder: string, sessionKeys: string[]) => void;
 }) {
   const toast = useToast();
   const [catalog, setCatalog] = useState<KitCatalog | null>(null);
@@ -234,7 +234,7 @@ export function SkillKitsPage({
   }
   const teamDialog = teamFor && (
     <NewTeamModal sessionKey={sessionKey} existing={[]} preselect={teamFor} onClose={() => setTeamFor(null)} onOpenKits={() => setTeamFor(null)}
-      onCreated={(folder) => { setTeamFor(null); onTeamCreated?.(folder); }} />
+      onCreated={(folder, keys) => { setTeamFor(null); onTeamCreated?.(folder, keys); }} />
   );
 
   const current = view.name !== "list" && view.name !== "add" ? entry(view.kit) : null;
