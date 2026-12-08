@@ -117,3 +117,27 @@ def test_new_routes_are_owner_only_and_default_off(rig):
         )
     for payload in ({"create": 1}, {"create": True, "command": "bad"}, {"cwd": "/"}):
         assert dispatch(rig, "POST", root, owner, json.dumps(payload).encode())[0] == 400
+
+
+def test_renames_keep_names_unique_and_allow_unchanged_names(rig):
+    if not tmux.has_tmux():
+        pytest.skip("tmux unavailable")
+
+    async def scenario():
+        first = await rig.shells.open("shell-test")
+        second = await rig.shells.open("shell-test", create=True)
+        first_id, second_id = first["id"], second["selected_id"]
+        await rig.shells.rename("shell-test", first_id, "Build")
+        await rig.shells.rename("shell-test", first_id, " Build ")
+        with pytest.raises(APIError, match="already uses"):
+            await rig.shells.rename("shell-test", second_id, " Build ")
+        results = await asyncio.gather(
+            rig.shells.rename("shell-test", first_id, "Shared"),
+            rig.shells.rename("shell-test", second_id, "Shared"),
+            return_exceptions=True,
+        )
+        assert sum(isinstance(result, APIError) for result in results) == 1
+        names = [row["name"] for row in (await rig.shells.status("shell-test"))["shells"]]
+        assert len(names) == len(set(names)) == 2
+
+    asyncio.run(scenario())

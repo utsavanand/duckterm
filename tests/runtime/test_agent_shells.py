@@ -125,7 +125,14 @@ def test_real_capture_is_bounded_plain_text_and_own_session_only(rig, tmp_path):
     finally:
         tmux.kill_session("=" + foreign)
         rig.history.delete_session("other")
-    asyncio.run(rig.shells.rename("shell-test", first["id"], "Build log"))
+    # Existing/externally renamed shells still fail closed on ambiguous names.
+    assert tmux._tmux(
+        "set-window-option",
+        "-t",
+        "=" + target_for("shell-test") + ":@" + first["id"],
+        "@duckterm_shell_label",
+        "Build log",
+    )[0]
     assert dispatch(rig, "GET", ROOT + "/shell/read?shell=Build+log", headers)[0] == 409
     # A window re-tagged outside ownership must not be readable.
     assert tmux._tmux(
@@ -163,3 +170,17 @@ def test_cli_read_prints_text_and_returns_nonzero_for_no_shell(monkeypatch, caps
     args = build_parser().parse_args(["session", "shells"])
     assert session_client.main(args) == 1
     assert "No open companion shells" in capsys.readouterr().err
+
+
+def test_capture_removes_unicode_format_controls_without_losing_readable_text(monkeypatch):
+    from duckterm import agent_shells
+
+    monkeypatch.setattr(agent_shells, "inspect_shell", lambda *_: {"open": True, "pane_id": "%7"})
+    controls = (
+        "\u00ad\u061c\u200b\u200c\u200d\u200e\u200f\u202a\u202b"
+        "\u202c\u202d\u202e\u2060\u2066\u2067\u2068\u2069\ufeff"
+    )
+    monkeypatch.setattr(
+        tmux, "_tmux", lambda *_: (True, "first\n" + controls + "café 日本語\tOK\n")
+    )
+    assert agent_shells._capture("own", "1", 1) == "café 日本語\tOK"

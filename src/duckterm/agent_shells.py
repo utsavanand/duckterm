@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import unicodedata
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -37,6 +38,7 @@ def _capture(key: str, shell_id: str, lines: int) -> str:
     if not ok:
         raise APIError(409, "Shell closed or became unavailable; list shells and retry")
     clean = _CONTROL.sub("", _ESCAPE.sub("", output))
+    clean = "".join(char for char in clean if unicodedata.category(char) != "Cf")
     return "\n".join(clean.rstrip("\n").splitlines()[-lines:])
 
 

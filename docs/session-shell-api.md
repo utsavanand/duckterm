@@ -91,7 +91,9 @@ duckterm session shell read "Dev server" --lines 200
 
 `session shells` returns IDs, names, directories and foreground commands.
 `session shell read [SHELL]` prints a plain-text snapshot, selecting the first
-open shell by default, or an exact ID/name. Duplicate names require an ID.
+open shell by default, or an exact ID/name. Renaming refuses a name already used
+by another shell in the same session. Existing duplicates created outside DuckTerm
+require an ID.
 The default is 200 lines; the accepted range is 1–2000. A closed or missing shell
 returns a useful error and CLI exit code 1. No shell is opened automatically.
 
@@ -102,7 +104,8 @@ The server checks the owning session and tmux ownership tag before capturing the
 verified pane. Revoked credentials, foreign IDs, ambiguous names and unavailable
 hosts fail closed. Existing owner controls and WebSocket routes remain owner-only.
 
-Capture is one-shot and strips terminal escape/control sequences. There is no
+Capture is one-shot and strips terminal escape/control sequences and Unicode
+format characters, including invisible direction overrides. There is no
 agent input, creation, close, rename or streaming endpoint. Output is not copied
 into DuckTerm's history or automatically added to prompts. Shell output is
 untrusted data and may contain secrets typed by the owner; enabling this feature

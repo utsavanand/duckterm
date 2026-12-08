@@ -31,7 +31,7 @@
 .rd-shell-confirm .rd-shell-danger { color: var(--danger); border-color: var(--danger); }
 @media(max-width:700px) { .rd-shell-state, .rd-shell-collapsed small { display: none; } .rd-shell-path { max-width: 32%; } .rd-shell-actions { gap: 2px; } }
 
-.rd-shell-content { flex: 1; min-height: 0; display: flex; }
+.rd-shell-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .rd-session-shell > header.rd-shell-tab-header { padding: 0 5px 0 0; gap: 0; min-height: 43px; }
 .rd-shell-tabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
 .rd-shell-tab { display: flex; flex: 0 0 auto; min-width: 138px; max-width: 220px; border-right: 1px solid var(--border); border-bottom: 2px solid transparent; }

@@ -277,6 +277,10 @@ class SessionShells:
             status = await asyncio.to_thread(inspect_shell, key, shell_id)
             if not status["open"]:
                 raise APIError(404, "Shell is closed")
+            name = name.strip()
+            siblings = (await self.status(key))["shells"]
+            if any(s["id"] != shell_id and s["name"] == name for s in siblings):
+                raise APIError(409, "Another shell already uses this name")
             ok, _ = await asyncio.to_thread(
                 tmux._tmux,
                 "set-window-option",

@@ -1,3 +1,12 @@
+## 2026-12-08 — Check terminal geometry, not just text in the DOM
+
+A shared shell wrapper used row flex layout while its terminal child needed a
+column to grow from height zero. Text assertions passed even though the prompt
+was outside the panel. Check the fitted screen and latest output bounds with
+release flags off as well as on. Shell names must remain unique under the same
+session lock; plain-text snapshots must strip Unicode format controls as well
+as ANSI and ASCII controls.
+
 ## 2026-12-07 — Reply text is not a turn-end signal
 
 Messages stopped showing progress once any reply text existed, although the agent was still running tools. Drive the indicator from the sidebar's effective session state, not transcript length. Keep waiting/offline/stopped distinct, suppress progress on historical turns, and show elapsed time only from an observed or submitted prompt.
