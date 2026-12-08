@@ -1284,6 +1284,7 @@ def handoffs() -> list[dict[str, Any]]:
         {
             "run_id": m["id"],
             "key": str((m.get("handoff") or {}).get("key") or ""),
+            "workspace": str(m.get("workspace") or ""),
             "text": handoff_text(m),
         }
         for m in list_runs()

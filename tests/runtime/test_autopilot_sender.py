@@ -60,30 +60,61 @@ def test_a_hand_off_reaches_the_agent_labelled_as_autopilot_not_the_owner(
         api.owner_message("b", "x", sender="a")
 
 
-def test_saving_a_hand_off_agent_outside_the_workspace_inbox_is_refused(
-    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def server(store: HistoryStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Server:
+    monkeypatch.setenv("DUCKTERM_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(ap_api, "create", ap_store.create)  # skips the GitHub checks
     enroll(store, "b")
-    saved: list[dict[str, Any]] = []
-    monkeypatch.setattr(ap_store, "get", lambda _id: {"id": _id, "workspace": "work"})
-    monkeypatch.setattr(ap_api, "update", lambda _id, body: saved.append(body) or {"id": _id})
     server = Server(history=store)
     server.edition = EditionConfig(server.edition.name, server.edition.features | {"autopilot"})
-    owner = {"x-duckterm-token": server.token}
+    return server
 
-    def patch(body: dict[str, Any]) -> tuple:
-        return dispatch(
-            server, "PATCH", "/api/autopilot/autopilots/ap-1", owner, json.dumps(body).encode()
-        )
 
+def _save(server: Server, body: dict[str, Any], autopilot_id: str = "") -> tuple:
+    return dispatch(
+        server,
+        "PATCH" if autopilot_id else "POST",
+        "/api/autopilot/autopilots" + (f"/{autopilot_id}" if autopilot_id else ""),
+        {"x-duckterm-token": server.token},
+        json.dumps(body).encode(),
+    )
+
+
+AGENT_B = {"merge_by": "agent", "merge_agent": {"key": "b", "name": "Approve me"}}
+
+
+def test_a_hand_off_agent_outside_the_workspace_inbox_is_refused(server: Server) -> None:
+    status, saved = _save(
+        server,
+        {
+            "flow": "autopilot/issue-to-merge",
+            "repo": "o/r",
+            "workspace": "work",
+            "triggers": {"github-issue": {"labels": ["autopilot"]}},
+            **AGENT_B,
+        },
+    )
+    assert status == 200
+    # the Touch ID question names the agent: its name is the session's, not the request's
+    assert saved["merge_agent"] == {"key": "b", "name": "Session b"}
+    refused = (400, "Choose an agent in this workspace that has an inbox")
+    # an empty merge_by falls back to the saved "agent", so these are checked too;
     # "c" is in another workspace
-    for key in ("c", "nobody"):
-        status, result = patch({"merge_by": "agent", "merge_agent": {"key": key, "name": key}})
-        assert (status, result["error"]) == (
-            400,
-            "Choose an agent in this workspace that has an inbox",
-        )
-    assert saved == []
-    assert patch({"merge_by": "agent", "merge_agent": {"key": "b", "name": "b"}})[0] == 200
-    assert patch({"name": "renamed"})[0] == 200  # other edits are not checked
-    assert len(saved) == 2
+    for body in (
+        {"merge_by": "", "merge_agent": {"key": "c"}},
+        {"merge_by": None, "merge_agent": {"key": "nobody"}},
+        {"merge_by": 0, "workspace": "other"},
+        {"workspace": "other"},
+        {"merge_by": "agent", "merge_agent": {"key": "c", "name": "c"}},
+    ):
+        status, result = _save(server, body, saved["id"])
+        assert (status, result.get("error")) == refused, body
+    assert ap_store.get(saved["id"])["merge_agent"]["key"] == "b"
+    assert _save(server, {"name": "renamed"}, saved["id"])[0] == 200
+    assert _save(server, {"merge_by": "autopilot", "workspace": "other"}, saved["id"])[0] == 200
+
+
+def test_no_session_can_take_the_autopilot_senders_key(store: HistoryStore) -> None:
+    store.record({"_id": "x", "_ts": 1, "event_type": "SessionStart", "session_key": "autopilot"})
+    with pytest.raises(APIError):
+        store.session_api.enroll("autopilot", {"root": "work"})

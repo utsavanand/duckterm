@@ -6250,30 +6250,34 @@ class Server:
     ) -> None:
         """Create or edit an autopilot. The agent it hands pull requests to
         must be a session in its workspace that an inbox message reaches;
-        checked here, where the session database is."""
+        checked here, where the session database is, on the saved result so
+        an empty merge_by that falls back to "agent" is checked too."""
         try:
             req = json.loads(body or b"{}")
-        except json.JSONDecodeError:
-            req = None
-        if isinstance(req, dict) and {"merge_by", "merge_agent", "workspace"} & req.keys():
-            try:
-                entry = await asyncio.to_thread(ap_store.get, args[0]) if args else {}
-            except KeyError:
-                entry = {}
-            merged = {**entry, **req}
-            if merged.get("merge_by") == "agent":
-                agent = merged.get("merge_agent")
-                key = agent.get("key") if isinstance(agent, dict) else None
-                workspace = str(merged.get("workspace") or "").strip().strip("/")
-                targets = self.history.session_api.broadcast_targets(workspace) if workspace else []
-                if not any(t["session_id"] == key and t["eligible"] for t in targets):
-                    await _write_json(
-                        writer,
-                        400,
-                        {"error": "Choose an agent in this workspace that has an inbox"},
-                    )
-                    return
+            if args:
+                entry = await asyncio.to_thread(ap_store.get, args[0])
+                result = ap_store.validated({**entry, **req}, entry)
+            else:
+                result = ap_store.validated(req, {"id": "", "created_at": 0})
+        except (json.JSONDecodeError, AttributeError, TypeError, ValueError, KeyError):
+            # the save itself answers with its own error
+            await self._autopilot(writer, fn, *args, body=body)
+            return
+        if result["merge_by"] == "agent":
+            target = self._merge_target(result["workspace"], result["merge_agent"]["key"])
+            if target is None:
+                await _write_json(
+                    writer, 400, {"error": "Choose an agent in this workspace that has an inbox"}
+                )
+                return
+            # the Touch ID question names the agent, so the name is the session's own
+            req["merge_agent"] = {"key": target["session_id"], "name": target["name"]}
+            body = json.dumps(req).encode()
         await self._autopilot(writer, fn, *args, body=body)
+
+    def _merge_target(self, workspace: str, key: str) -> dict[str, Any] | None:
+        targets = self.history.session_api.broadcast_targets(workspace) if workspace else []
+        return next((t for t in targets if t["session_id"] == key and t["eligible"]), None)
 
     async def _autopilot_loop(self) -> None:
         """The GitHub issues trigger: poll every autopilot that is on."""
@@ -6292,12 +6296,20 @@ class Server:
         database. Once per run, by request key."""
         for h in await asyncio.to_thread(ap_api.handoffs):
             message_id, error = None, ""
-            try:
-                message_id = self.history.session_api.owner_message(
-                    h["key"], h["text"], request_key=f"autopilot-{h['run_id']}", sender="autopilot"
-                )
-            except APIError as exc:
-                error = str(exc)
+            # checked again: the session may have left the workspace since the save
+            if self._merge_target(h["workspace"], h["key"]) is None:
+                where = h["workspace"] or "the workspace"
+                error = f"it is no longer a session in {where} with an inbox"
+            else:
+                try:
+                    message_id = self.history.session_api.owner_message(
+                        h["key"],
+                        h["text"],
+                        request_key=f"autopilot-{h['run_id']}",
+                        sender="autopilot",
+                    )
+                except APIError as exc:
+                    error = str(exc)
             await asyncio.to_thread(ap_api.handed, h["run_id"], message_id, error)
 
     async def _list_harnesses(self, writer: asyncio.StreamWriter) -> None:
