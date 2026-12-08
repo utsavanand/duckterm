@@ -50,7 +50,7 @@ test("patched diagram dependencies render while message HTML stays sanitized", a
     expect(response?.headers()["x-frame-options"]).toBe("DENY");
     expect(response?.headers()["cache-control"]).toBe("no-store");
     await page.locator(".rd-row-name", { hasText: "security-render" }).click();
-    await page.locator(".rd-view-toggle button", { hasText: "Messages" }).click();
+    await page.locator(".rd-view-toggle").getByRole("button", { name: "Messages", exact: true }).click();
     await expect(page.locator(".rd-mermaid-svg svg")).toHaveCount(4);
     await expect(page.locator(".rd-msg-text")).toContainText("@import url(https://render.invalid/stereotype)");
     await expect(page.locator(".rd-msg-text")).toContainText("https://render.invalid/actor-icon");

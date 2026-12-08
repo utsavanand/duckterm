@@ -12,8 +12,9 @@ public protocol DictationAudio: AnyObject {
     func removeTap()
     func startEngine() throws
     func stopEngine()
-    /// Reports the transcript so far; `final` means recognition ended.
-    func recognize(_ result: @escaping (_ text: String?, _ final: Bool) -> Void)
+    /// Reports the current phrase's transcript so far; `phraseEnded` means the next result
+    /// starts a new phrase, and `final` means recognition ended.
+    func recognize(_ result: @escaping (_ text: String?, _ phraseEnded: Bool, _ final: Bool) -> Void)
     func endRecognition()
 }
 
@@ -76,9 +77,19 @@ public final class DictationLifecycle: ObservableObject {
         // Dictation adds to what is already typed rather than replacing it.
         let prefix = draft.isEmpty || draft.last?.isWhitespace == true ? draft : draft + " "
         recognizing = true
-        audio.recognize { [weak self] text, final in
+        // After a pause the recognizer starts a new phrase and reports only that phrase.
+        // Before, each new phrase replaced everything said earlier in the draft.
+        var said = "", phrase = ""
+        audio.recognize { [weak self] text, phraseEnded, final in
             guard let self, mine == self.attempt else { return }
-            if let text { update(prefix + text) }
+            if let text {
+                // Each result revises the current phrase, however much it changes; only the
+                // recognizer's own mark (phraseEnded) closes a phrase. Guessing a boundary from
+                // the words kept both versions of a correction.
+                phrase = text
+                update(prefix + said + phrase)
+            }
+            if phraseEnded, !phrase.isEmpty { said += phrase + " "; phrase = "" }
             if final { self.stop() }
         }
     }

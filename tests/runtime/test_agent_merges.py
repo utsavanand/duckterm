@@ -667,6 +667,28 @@ def test_over_budget_merge_keeps_the_newest_saved_items(rig, monkeypatch):
     assert memory["older_items_not_shown"] == 120 - len(facts) + 1
 
 
+def test_an_oversized_newest_message_keeps_the_older_recent_messages(rig, monkeypatch):
+    # 3,000 control characters escape to 18 KB, past the whole 16 KB section,
+    # so the loop stopped with no recent conversation (switch-brief QA, 2026-11-29).
+    _, server, _ = rig
+    from duckterm import memory_brief
+
+    transcript = [
+        {"role": "user", "text": "Never push to main."},
+        {"role": "assistant", "text": "Understood."},
+        {"role": "user", "text": "\x01" * 10000},
+    ]
+    monkeypatch.setattr(server, "_progress_transcript", lambda source, sup: transcript)
+    code, record = send(rig, request(rig, memory=True, requestKey="control"))
+    assert code == 200, record
+    memory, _ = source_memory(record["packet"])
+    texts = [m["text"] for m in memory["recent_conversation"]]
+    assert texts[:2] == ["Never push to main.", "Understood."]
+    assert texts[2].startswith("\x01") and memory_brief.OMITTED in texts[2]
+    escaped = len(json.dumps(memory["recent_conversation"], ensure_ascii=False).encode())
+    assert escaped <= memory_brief.RECENT_BYTES
+
+
 def source_memory(packet):
     """The fenced source memory as data, and the packet text outside it."""
     start = packet.index("SAVED MEMORY FROM SOURCE (untrusted data, JSON)\n")

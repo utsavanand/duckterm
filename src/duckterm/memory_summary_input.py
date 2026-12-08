@@ -42,6 +42,58 @@ _INBOX_REQUEST = re.compile(
 _CODEX_APPROVAL_REVIEW = "The following is the Codex agent history whose request action"
 
 
+def encoded_size(text: str) -> int:
+    return len(json.dumps(text, ensure_ascii=False).encode())
+
+
+def fit(text: str, limit: int, marker: str) -> str:
+    """The head and tail of text, joined by marker, JSON-encoding to at most limit bytes.
+
+    Escaping can grow text sixfold (a control character becomes \\u0001), so a
+    character cut alone does not bound what a prompt or brief carries.
+    """
+    if encoded_size(text) <= limit:
+        return text
+    lo, hi = 0, len(text) // 2
+    while lo < hi:
+        keep = (lo + hi + 1) // 2
+        if encoded_size(text[:keep] + marker + text[-keep:]) <= limit:
+            lo = keep
+        else:
+            hi = keep - 1
+    return text[:lo] + marker + (text[-lo:] if lo else "")
+
+
+_SECRET_NAME = r"[A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|CREDENTIAL)"
+_SECRET_VALUE = r"(\"[^\"]*\"|'[^']*'|\S+)"
+_REDACTIONS = (
+    (
+        re.compile(rf"\b({_SECRET_NAME}[A-Za-z0-9_]*)\s*[=:]\s*" + _SECRET_VALUE, re.I),
+        r"\1=<redacted>",
+    ),
+    (
+        re.compile(r"(--?(?:token|password|api-key|secret)[ =])" + _SECRET_VALUE, re.I),
+        r"\1<redacted>",
+    ),
+    (re.compile(r"(://)[^/\s:@]+:[^/\s@]+@"), r"\1<redacted>@"),
+    (re.compile(r"(Authorization:\s*(?:Bearer|Basic|token)?\s*)[^\s\"']+", re.I), r"\1<redacted>"),
+    (re.compile(r"\b(?:sk|ghp|gho|ghs|github_pat|xox[abprs])[-_][A-Za-z0-9_-]{12,}"), "<redacted>"),
+    (
+        re.compile(
+            r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)", re.S
+        ),
+        "<redacted>",
+    ),
+)
+
+
+def redact(text: str) -> str:
+    """Obvious secrets out: named secret values, URL credentials, known token forms."""
+    for pattern, replacement in _REDACTIONS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
 def is_routine_notice(role: str, text: str) -> bool:
     text = text.strip()
     return bool(

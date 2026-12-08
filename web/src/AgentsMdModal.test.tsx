@@ -41,6 +41,7 @@ it("submits accepted example proposals without duplicating the existing rule", a
   expect(body.proposals[0].status).toBe("accepted");
   expect(body.version).toBe("version-one");
   fireEvent.click(screen.getByRole("button", { name: "Rules 1" }));
+  fireEvent.click(screen.getByText("Details", { exact: true }));
   expect(screen.getByText("Read it after the gate exits.", { exact: false })).toBeVisible();
 });
 
@@ -83,7 +84,9 @@ it.each([
   vi.mocked(sessionFetch).mockResolvedValue(Response.json(catalog));
   await act(async () => { render(<AgentsMdModal dir="/project" onClose={vi.fn()} />, { wrapper: edition(features) }); });
   expect(screen.getByRole("button", { name: /Add rule/ })).toBeEnabled();
-  expect(!!screen.queryByRole("button", { name: "Suggest from corrections" })).toBe(enabled);
+  fireEvent.click(screen.getByRole("button", { name: "Suggestions 0" }));
+  expect(!!screen.queryByRole("button", { name: "Review corrections" })).toBe(enabled);
+  fireEvent.click(screen.getByRole("button", { name: "Rules 1" }));
   fireEvent.click(screen.getByRole("button", { name: /Add rule/ }));
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "New behavior" } });
   fireEvent.change(screen.getByLabelText("Instruction"), { target: { value: "Keep examples concise." } });
@@ -95,4 +98,59 @@ it.each([
   } else {
     expect(screen.getByRole("button", { name: "Compare with existing rules" })).toBeEnabled();
   }
+});
+
+it("keeps hidden details intact when editing, and discards staged changes without a write", async () => {
+  const rich = { ...rule, examples: [{ situation: "Release", do: "Read exit status", avoid: "Pipes", explanation: "Keep failures visible" }], exceptions: ["Reading a saved log"], source_refs: ["event:4"], note: "Owner reviewed", evidence: 3 };
+  vi.mocked(sessionFetch).mockResolvedValue(Response.json({ ...catalog, rules: [rich] }));
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  await act(async () => { render(<AgentsMdModal dir="/project" onClose={vi.fn()} />); });
+  expect(screen.queryByRole("button", { name: "Retire rule" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Read the gate result" } });
+  fireEvent.click(screen.getByRole("button", { name: "Keep changes" }));
+  expect(screen.getByRole("status")).toHaveTextContent("1 unsaved change");
+  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+  expect(screen.getByText("Preserve exit status")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  expect(sessionFetch).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Read the gate result" } });
+  fireEvent.click(screen.getByRole("button", { name: "Keep changes" }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+  const body = JSON.parse(vi.mocked(sessionFetch).mock.calls[1][2]!.body as string);
+  expect(body.rules).toEqual([{ ...rich, title: "Read the gate result" }]);
+  confirm.mockRestore();
+});
+
+it("combines section, name, runtime and status filters and clears them together", async () => {
+  const codex = { ...rule, id: "codex", scope: "codex", title: "Codex approvals", heading: "Runtime" };
+  vi.mocked(sessionFetch).mockResolvedValue(Response.json({ ...catalog, rules: [rule, codex, { ...codex, id: "retired", status: "retired" }] }));
+  await act(async () => { render(<AgentsMdModal dir="/project" onClose={vi.fn()} />); });
+  fireEvent.click(screen.getByRole("button", { name: "Runtime 1" }));
+  expect(screen.queryByText("Preserve exit status")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Who it targets"), { target: { value: "codex" } });
+  fireEvent.change(screen.getByLabelText("Search rules"), { target: { value: "no match" } });
+  expect(screen.getByText("No rules match these filters.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(screen.getByText("Preserve exit status")).toBeVisible();
+  expect(screen.getByText("Codex approvals")).toBeVisible();
+  expect(screen.getByLabelText("Who it targets")).toHaveValue("any");
+});
+
+it("stages retirement in the editor and restores its saved state on discard", async () => {
+  vi.mocked(sessionFetch).mockResolvedValue(Response.json(catalog));
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  await act(async () => { render(<AgentsMdModal dir="/project" onClose={vi.fn()} />); });
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retire rule" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("Preserve exit status")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Rule status"), { target: { value: "retired" } });
+  expect(screen.getByText("Preserve exit status")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+  fireEvent.change(screen.getByLabelText("Rule status"), { target: { value: "active" } });
+  expect(screen.getByText("Preserve exit status")).toBeVisible();
+  expect(sessionFetch).toHaveBeenCalledTimes(1);
+  confirm.mockRestore();
 });

@@ -1,8 +1,8 @@
-.rd-session-controls { margin: 0 0 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-soft); container-type: inline-size; }
+.rd-session-controls { margin: 0 0 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-soft); container-type: inline-size; }
 .rd-session-controls-identity { padding: 16px; }
 .rd-session-controls-caption { color: var(--text-soft); font-size: 0.6875rem; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 8px; }
 .rd-session-controls-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.rd-session-controls-title > strong { font-size: 1.125rem; font-weight: 550; overflow-wrap: anywhere; min-width: 0; }
+.rd-session-controls-title > strong { font-size: 1.125rem; font-weight: 500; overflow-wrap: anywhere; min-width: 0; }
 .rd-session-controls-title .rd-state { flex: 0 0 auto; }
 .rd-session-controls-folder { margin-top: 6px; display: flex; justify-content: space-between; gap: 12px; color: var(--text-soft); font-size: 0.75rem; }
 .rd-session-controls-folder > span { overflow-wrap: anywhere; min-width: 0; }
@@ -16,4 +16,4 @@
 
 .rd-session-harness dd { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .rd-session-harness dd > span { min-width: 0; }
-.rd-session-harness dd > button { flex: none; padding: 6px 9px; background: var(--card); color: var(--text); border: 1px solid var(--border-strong); border-radius: 6px; }
+.rd-session-harness dd > button { flex: none; padding: 6px 9px; background: var(--card); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius); }
