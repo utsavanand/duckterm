@@ -35,18 +35,20 @@ struct LegacyWorkspaceNotice: Equatable {
         return data
     }
 
-    var name: String { "DuckTerm \(edition.capitalized)" }
+    var name: String { EditionDisplayNames.name(edition) }
     var title: String { "Start a separate \(name) workspace?" }
     var home: String { "~/.duckterm-\(edition)" }
     var downloadURL: URL? {
         edition == "lite" ? URL(string: "https://github.com/utsavanand/duckterm/releases/download/v0.4.178/DuckTerm-Lite-macos-arm64.zip") : nil
     }
+    // Historical release name stays fixed even if current editions are renamed.
+    var legacyDownloadLabel: String { "download DuckTerm Lite 0.4.178" }
     var paragraphs: [String] {
         [
             "This version of \(name) keeps its sessions in a new workspace, \(home).",
             "Your earlier \(edition.capitalized) workspace in ~/.duckterm is not moved or changed. Agents still running there keep running.",
             "To go back to that work, open your earlier \(name) app." + (edition == "lite"
-                ? " If this download replaced it, download DuckTerm Lite 0.4.178 again and keep it under a different name. That version runs with the DuckTerm command-line tool you already installed." : ""),
+                ? " If this download replaced it, \(legacyDownloadLabel) again and keep it under a different name. That version runs with the DuckTerm command-line tool you already installed." : ""),
         ]
     }
 }
@@ -147,7 +149,7 @@ final class LegacyWorkspaceNoticeController: NSObject, NSTextViewDelegate {
             if range.location != NSNotFound { body.addAttribute(.font, value: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular), range: range) }
         }
         if let url = notice.downloadURL {
-            body.addAttribute(.link, value: url, range: plain.range(of: "download DuckTerm Lite 0.4.178"))
+            body.addAttribute(.link, value: url, range: plain.range(of: notice.legacyDownloadLabel))
         }
         text.linkTextAttributes = [.foregroundColor: WorkspaceNoticeColors.link, .cursor: NSCursor.pointingHand]
         text.textStorage?.setAttributedString(body)

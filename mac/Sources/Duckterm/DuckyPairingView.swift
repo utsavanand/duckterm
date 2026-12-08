@@ -106,7 +106,7 @@ final class DuckyPairingView: NSView {
                 y = addScopeLabel("Questions", x: inset + 12, y: y + 10, width: column - 24, weight: .semibold) + 6
                 for (id, title, caption, checked, enabled) in [
                     ("folderQuestions", "Allow folder questions", "Ask about the sessions in any folder on this Mac.", allowsFolderQuestions, availability.folder),
-                    ("oracleQuestions", "Allow Oracle questions", availability.oracle ? "Ask about every session on this Mac." : "Needs DuckTerm Full.", allowsOracleQuestions, availability.oracle)
+                    ("oracleQuestions", "Allow Oracle questions", availability.oracle ? "Ask about every session on this Mac." : "Needs \(EditionDisplayNames.name("full")).", allowsOracleQuestions, availability.oracle)
                 ] {
                     let control = PairingCheckbox(title: title, target: self, action: #selector(scopeChanged(_:)))
                     control.setButtonType(.switch); control.identifier = NSUserInterfaceItemIdentifier(id)

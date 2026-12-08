@@ -34,13 +34,18 @@ def status() -> dict[str, Any]:
             result.update(
                 release_url="https://duckterm.utsava.xyz/",
                 check_status="unavailable",
-                reason=f"Duckterm {profile['edition'].title()} updates use your invite-only "
+                reason=instance.EDITION_NAMES[profile["edition"]].replace(
+                    "DuckTerm ", "Duckterm ", 1
+                )
+                + " updates use your invite-only "
                 "download. Replace only this edition's app; its workspace stays in place.",
             )
             return result
         result.update(
             release_url="https://duckterm.utsava.xyz/",
-            reason="Download Duckterm Lite and replace DuckTerm Lite.app. "
+            reason="Download "
+            f"{instance.EDITION_NAMES['lite'].replace('DuckTerm ', 'Duckterm ', 1)} "
+            "and replace DuckTerm Lite.app. "
             "Its workspace stays in place; other editions keep their own apps and data.",
         )
     if os.environ.get("DUCKTERM_RELEASE_CHECK") == "off":
@@ -94,7 +99,9 @@ def status() -> dict[str, Any]:
                 result.update(
                     latest_version=None,
                     update_available=None,
-                    reason="A matching Duckterm Lite app is not available in the latest release. "
+                    reason="A matching "
+                    f"{instance.EDITION_NAMES['lite'].replace('DuckTerm ', 'Duckterm ', 1)} "
+                    "app is not available in the latest release. "
                     "Use the verified Lite download on the website.",
                 )
     except (OSError, ValueError, urllib.error.URLError) as exc:

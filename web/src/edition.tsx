@@ -17,6 +17,12 @@ export type EditionState =
   | { status: "ready"; description: EditionDescription };
 
 const RETRY_MS = 5000;
+// Compatibility for pre-display_name servers only; current names come from Python.
+const LEGACY_NAMES = { lite: "DuckTerm Lite", code: "DuckTerm Code", full: "DuckTerm Full" };
+export function editionDisplayName(description: EditionDescription): string {
+  return typeof description.display_name === "string" && description.display_name.trim()
+    ? description.display_name : LEGACY_NAMES[description.id];
+}
 
 // Without a provider nothing advanced is available, so a component rendered
 // outside the dashboard can never start an advanced request by default.
@@ -26,10 +32,10 @@ function parse(value: unknown): EditionDescription {
   const description = value as Partial<EditionDescription> | null;
   if (!["lite", "code", "full"].includes(description?.id as string) || !Array.isArray(description?.features)
     || !description.features.every(feature => typeof feature === "string")) throw new Error("Malformed edition description");
-  return { id: description.id!, features: description.features };
+  return { id: description.id!, features: description.features, display_name: editionDisplayName(description as EditionDescription) };
 }
 
-const same = (a: EditionDescription, b: EditionDescription) => a.id === b.id && a.features.join() === b.features.join();
+const same = (a: EditionDescription, b: EditionDescription) => a.id === b.id && a.display_name === b.display_name && a.features.join() === b.features.join();
 
 export function EditionProvider({ children, onError }: { children: ReactNode; onError?: (message: string) => void }) {
   const [state, setState] = useState<EditionState>({ status: "loading" });
@@ -75,7 +81,7 @@ export function useEdition() {
   const { state, refresh } = useContext(EditionContext);
   const has = useCallback((feature: Feature) =>
     state.status === "ready" && state.description.features.includes(feature), [state]);
-  return { state, has, refresh, id: state.status === "ready" ? state.description.id : null };
+  return { state, has, refresh, displayName: state.status === "ready" ? editionDisplayName(state.description) : "DuckTerm", id: state.status === "ready" ? state.description.id : null };
 }
 
 export function useFeature(feature: Feature): boolean {

@@ -151,6 +151,8 @@ values = collect(root, sys.argv[2])
 with (contents / 'Info.plist').open('rb') as f:
     info = plistlib.load(f)
 info['DucktermBundledRuntime'] = True
+names = runpy.run_path(str(root / 'src/duckterm/helpers/instance.py'))
+info['DucktermEditionNames'] = names['EDITION_NAMES']
 profile = json.loads(sys.argv[4])
 info['DucktermProfile'] = profile['profile_id']
 info['DucktermHome'] = profile['home_name']

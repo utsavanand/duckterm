@@ -21,7 +21,7 @@ type Work = { request: string; runtime: SetupRuntime; action: "status" | "instal
 type Selection = { selection_handle: string; display_name: string };
 
 export function RuntimeSetupWizard({ onClose }: { onClose: () => void }) {
-  const { id: edition } = useEdition();
+  const { id: edition, displayName } = useEdition();
   const [selected, setSelected] = useState<SetupAgent>(desktop()?.agentSetup?.default_agent ?? "claude");
   const [custom, setCustom] = useState(desktop()?.agentSetup?.default_agent === "custom" ? desktop()?.agentSetup?.default_command ?? "" : "");
   const [found, setFound] = useState<FoundRuntime[] | null>(null), [discoveryError, setDiscoveryError] = useState(false);
@@ -240,7 +240,7 @@ export function RuntimeSetupWizard({ onClose }: { onClose: () => void }) {
   if (aiSettings) return <AiModelsModal onClose={() => setAISettings(false)} />;
   return createPortal(<dialog className="rd-agent-setup" ref={dialog} aria-labelledby="rd-setup-heading"
     onCancel={event => { event.preventDefault(); void close(); }}>
-    <header className="rd-setup-titlebar"><span>DuckTerm {edition ? edition[0].toUpperCase() + edition.slice(1) : ""}</span>
+    <header className="rd-setup-titlebar"><span>{displayName}</span>
       <small>Agent setup</small><button aria-label="Close agent setup" onClick={() => void close()} disabled={closing}>×</button></header>
     <div className="rd-setup-content">
       <ol className="rd-setup-steps"><li aria-current={step === 0 ? "step" : undefined}><b>1</b> Your agent</li><li aria-current={step === 1 ? "step" : undefined}><b>2</b> DuckTerm AI · Optional</li></ol>

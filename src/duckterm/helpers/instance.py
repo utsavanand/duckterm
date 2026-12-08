@@ -22,6 +22,15 @@ import urllib.request
 from pathlib import Path
 from typing import Any, TypedDict
 
+# Display names are independent of profile IDs, paths, sockets and updater assets.
+# Keep today's names until the separately reviewed brand switch.
+APP_NAME = "DuckTerm"
+EDITION_NAMES = {
+    "lite": f"{APP_NAME} Lite",
+    "code": f"{APP_NAME} Code",
+    "full": f"{APP_NAME} Full",
+}
+
 _DEFAULT_PORT = 4300
 # Ports for derived instances live above the default so they don't collide with
 # a plain (no-instance) server on 4300. Range chosen to stay well clear of it.
@@ -69,8 +78,7 @@ def desktop_profile(edition: str, *, test: bool = False) -> DesktopProfile:
         "tmux_socket": f"duckterm-{iid}" if iid else "duckterm",
         "port": _port_for(iid),
         "bundle_id": "com.rubberduckhq.rubberterm" + suffix,
-        "app_name": "DuckTerm"
-        + ("" if edition == "full" else f" {edition.title()}")
+        "app_name": (APP_NAME if edition == "full" else EDITION_NAMES[edition])
         + (" Test" if test else ""),
     }
 

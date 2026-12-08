@@ -588,7 +588,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard await ensureLocalServer() else { throw LaunchDestination.Failure.message("Local server is unavailable") }
         let current = try await refreshEdition()
         guard current.includes(feature) else {
-            throw LaunchDestination.Failure.message("This action is unavailable in Duckterm \(current.id.capitalized)")
+            // Preserve existing sentence casing until the reviewed brand flip.
+            let name = current.displayName.replacingOccurrences(of: "DuckTerm ", with: "Duckterm ")
+            throw LaunchDestination.Failure.message("This action is unavailable in \(name)")
         }
     }
 

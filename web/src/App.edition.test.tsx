@@ -256,3 +256,11 @@ it("Support sits below Oracle and Autopilot only with its flag, and opens its ch
   expect(screen.queryByRole("button", { name: "Support" })).toBeNull();
   expect(probe.requests.filter(path => path.startsWith("/support"))).toEqual([]);
 });
+
+it("requires both the Full edition and Oracle capability", async () => {
+  await mount(FULL, "code");
+  expect(screen.queryByRole("button", { name: "Oracle main chat" })).not.toBeInTheDocument();
+  cleanup();
+  await mount(CODE, "full");
+  expect(screen.queryByRole("button", { name: "Oracle main chat" })).not.toBeInTheDocument();
+});
