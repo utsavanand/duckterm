@@ -1,3 +1,10 @@
+## 2026-12-07 — Disabled flags must retain the existing workflow
+
+Hiding Send report still changed the default email reporter's primary action,
+recipient information and result instructions. Restore the existing mail JSX
+when submission is disabled or unknown. Verify the default workflow's labels
+and primary button styling as well as checking that the new controls are absent.
+
 ## 2026-12-07 — Gate every report upload path, keep local export available
 
 A release flag on the dashboard alone misses the native Mac reporter, which

@@ -99,7 +99,14 @@ it.each([false, undefined])("hides submission when availability is %s and keeps 
   await edit();
   expect(screen.queryByRole("button", { name: "Send report" })).not.toBeInTheDocument();
   expect(screen.queryByText("Private support repository")).not.toBeInTheDocument();
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save ZIP / email" })); });
+  expect(screen.getByRole("button", { name: "Prepare mail draft" })).toHaveClass("rd-btn-primary");
+  expect(screen.getByText("To support@example.test · Email draft")).toBeVisible();
+  expect(screen.getByText("Creates a draft and a download bundle. You review and send from your mail app.")).toBeVisible();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Prepare mail draft" })); });
+  expect(screen.getByRole("heading", { name: "Draft prepared" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "1. Open the mail draft" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "2. Download the report bundle" })).toBeVisible();
+  expect(screen.queryByText("Email fallback")).not.toBeInTheDocument();
   expect(bugReport.file).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: /Send report|Retry report/ })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Open mail draft" })).toBeVisible();
