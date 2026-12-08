@@ -36,6 +36,7 @@ final class GitHubSignIn: NSObject, ASWebAuthenticationPresentationContextProvid
 /// one-time code the service redeems.
 struct AppleSignInButton: View {
     @ObservedObject var account: AccountModel
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         #if DEBUG
@@ -46,7 +47,7 @@ struct AppleSignInButton: View {
             Button("Sign in with Apple") {
                 account.beginAppleSignIn()
                 Task { await account.finishAppleSignIn(code: Data(code.utf8), name: UIDevice.current.name) }
-            }.frame(maxWidth: .infinity, minHeight: 48).background(.white).foregroundStyle(.black)
+            }.frame(maxWidth: .infinity, minHeight: 48).background(Color.ink).foregroundStyle(Palette.background)
                 .accessibilityIdentifier("account-sign-in-apple")
         } else {
             appleButton
@@ -69,7 +70,7 @@ struct AppleSignInButton: View {
                 account.cancelSignIn((error as? ASAuthorizationError)?.code == .canceled ? nil : AccountError.apple)
             }
         }
-        .signInWithAppleButtonStyle(.white)
+        .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
         .frame(height: 48)
         .disabled(account.phase == .signingIn)
         .accessibilityIdentifier("account-sign-in-apple")

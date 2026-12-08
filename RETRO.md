@@ -121,6 +121,19 @@ A neutral palette can flatten every region into one surface; adding green everyw
 
 Home, workspace and review styling diverged because each page carried its own palette. Centralize the approved values and font faces, keep old names as aliases, and reject local literals in a guard test. Check the appearance hook as well: its stored default was overriding the bundled font. Preserve explicit font choices, terminal palettes and status colors. Replacing a shadow must preserve meaningful focus and selection indicators as borders or outlines; inspect populated wide and narrow screens in both themes.
 
+## 2026-12-08 — Ducky Light shipped colours I never measured
+
+I built the Light palette by eye from screenshots. QA measured it: faint text, map
+keys, the ended dot and the amber and mint labels were 2.6–4.2:1, under WCAG's 4.5:1
+for text. Swapping Mono's tiers to a shared `ink.opacity` also brightened Dark's faint
+text (0.34 → 0.38), and the map's shadows and glows read embossed on white. Light now
+has its own values, all at least 4.5:1 on the darkest surface they sit on (3:1 for
+the ended dot), Dark is back to its old numbers, and the map is flat in Light.
+
+Lesson: a new palette gets a contrast table against every surface before review, and
+a shared token that serves two themes is checked in both — "Dark unchanged" is a
+diff of values, not a look at screenshots.
+
 ## 2026-12-05 — #606 broke the Ducky UI suite and nothing noticed
 
 The Mono lab Home made Ducky open on Home instead of the folder list, and renamed the
