@@ -832,6 +832,14 @@ class Server:
                 if urllib.parse.urlsplit(path).path.startswith("/api/v1/session/memory/"):
                     result = await self.memory.session_request(method, path, headers, body)
                     status = 200
+                elif urllib.parse.urlsplit(path).path in {
+                    "/api/v1/session/shells",
+                    "/api/v1/session/shell/read",
+                }:
+                    from duckterm.agent_shells import request as shell_request
+
+                    result = await shell_request(self, method, path, headers, body)
+                    status = 200
                 elif urllib.parse.urlsplit(path).path.startswith("/api/v1/session/kits/"):
                     status, result = await self._session_kits(method, path, headers, body)
                 else:

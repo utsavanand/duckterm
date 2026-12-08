@@ -1,5 +1,9 @@
 ## 2026-12-07 — Moving a terminal needs a completed disconnect
 
+## Agent shell snapshots: derive ownership from credentials
+
+A read-only shell API must not inherit the owner's arbitrary session targeting. Resolve the caller from its active credential, enumerate only that session's verified shells, and capture a verified pane with bounded plain-text output. Regression checks cover foreign IDs, revoked credentials, disabled flags, mutation methods, invalid counts and tmux ownership tags.
+
 Two terminal viewers can fight over the same tmux dimensions. Floating an agent
 must synchronously remove the main/grid viewer, await its WebSocket/native close,
 and only then create the new window. Docking reverses that order. Include the
