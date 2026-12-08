@@ -4,7 +4,9 @@ Refreshing chat progress collided with newer slow-answer recovery and model
 rendering. Preserve the existing cancellation argument and append the progress
 ID separately; otherwise a progress string can replace the AbortSignal. Test
 both tracked and legacy requests through a dropped response, retain literal
-inbox replies, and keep the newer model renderer for generated answers.
+inbox replies, and keep the newer model renderer for generated answers. Remove
+obsolete fallback colors when integrating the shared theme; its page-CSS check
+covers new components as well as files changed by the original theme work.
 
 ## 2026-11-28 — Agent replies are text, not embedded page content
 
