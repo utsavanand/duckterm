@@ -58,8 +58,19 @@ final class FakeTransport: DuckyTransport {
         if let claimError { throw claimError }
         return try pairStatus("pending")
     }
+    var tickets: [String] = []
+    var macNonce = String(repeating: "2", count: 32)
+    func claimAccount(ticket: String) async throws -> PairStatus {
+        tickets.append(ticket)
+        if let claimError { throw claimError }
+        return try JSONDecoder().decode(PairStatus.self, from: JSONSerialization.data(withJSONObject: [
+            "id": device, "status": "pending", "host_id": host.hostID, "mac_nonce": macNonce,
+        ]))
+    }
+    var statusError: Error?
     func pairingStatus() async throws -> PairStatus {
         statusReads += 1
+        if let statusError { throw statusError }
         return try pairStatus(status)
     }
     func snapshot(cursor: String?) async throws -> HostSnapshot {
@@ -67,6 +78,17 @@ final class FakeTransport: DuckyTransport {
         if holdNextSnapshot { holdNextSnapshot = false; await withCheckedContinuation { hold = $0 } }
         return try (snapshots.isEmpty ? .success(makeSnapshot(host: host.hostID)) : snapshots.removeFirst()).get()
     }
+    var pushKeys: [String] = []
+    func registerPushKey(_ key: String) async throws { pushKeys.append(key) }
+    var chat: [OracleExchange] = []
+    var asked: [(String, String)] = []
+    func oracleChat() async throws -> OracleChat { OracleChat(hostID: host.hostID, messages: chat) }
+    func sendOracleChat(sessionID: String, text: String, requestID: String) async throws -> OracleChat {
+        asked.append((sessionID, text))
+        chat.append(OracleExchange(id: requestID, q: "@\(sessionID) \(text)", a: "Sent", at: 1, to: sessionID, reply: .init(status: "queued", answer: nil)))
+        return try await oracleChat()
+    }
+    func clearOracleChat() async throws -> OracleChat { chat = []; return try await oracleChat() }
     func close() { closed = true }
     private func pairStatus(_ value: String) throws -> PairStatus {
         try JSONDecoder().decode(PairStatus.self, from: JSONSerialization.data(withJSONObject: ["id": device, "status": value, "host_id": host.hostID]))
@@ -156,6 +178,29 @@ final class SessionModelTests: XCTestCase {
         await m.refresh()
         XCTAssertEqual(m.phase, .live)
         XCTAssertNotNil(m.snapshot)
+    }
+
+    func testAnAgentsAnswerShowsOnTheNextReadAndForgettingTheMacDropsTheChat() async throws {
+        store = FakeStore(paired(hostA))
+        let m = model()
+        await m.restore()
+        try await m.askAgent("status of #446?", sessionID: "discounts")
+        XCTAssertEqual(transports[0].asked.map(\.1), ["status of #446?"])
+        XCTAssertEqual(m.oracleChat.map(\.awaitingReply), [true])
+
+        let sent = m.oracleChat[0]
+        transports[0].chat = [OracleExchange(id: sent.id, q: sent.q, a: sent.a, at: sent.at, to: sent.to,
+                                             reply: .init(status: "answered", answer: "Rebased, CI green."))]
+        await m.refreshOracleChat()
+        XCTAssertEqual(m.oracleChat.first?.reply?.answer, "Rebased, CI green.")
+        XCTAssertEqual(m.oracleChat.map(\.awaitingReply), [false])
+
+        try await m.clearOracleChat()
+        XCTAssertEqual(m.oracleChat, [])
+        transports[0].chat = [sent]
+        await m.refreshOracleChat()
+        m.forget()
+        XCTAssertEqual(m.oracleChat, [], "another Mac must not show this Mac's chat")
     }
 
     func testInvalidLinkSavesNothing() async {

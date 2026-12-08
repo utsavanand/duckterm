@@ -1,30 +1,29 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 const rows = ["Autopilot", "Oracle main chat", "Support"];
 
-async function rowHeights(page: Page) {
+test.use({ viewport: { width: 1440, height: 900 } });
+
+test("Autopilot, Oracle and Support share one strip of icons, and Support fills the work area", async ({ page }) => {
   await page.goto("/");
-  const heights = [];
+  const boxes = [];
   for (const name of rows) {
     const row = page.locator(".rd-sidebar-tops").getByRole("button", { name, exact: true });
     await expect(row).toBeVisible();
-    heights.push((await row.boundingBox())!.height);
+    boxes.push((await row.boundingBox())!);
   }
-  return heights;
-}
+  for (const box of boxes) {
+    expect(box.y).toBe(boxes[0].y);
+    expect(box.height).toBeLessThan(44);
+  }
+  // The label stays for screen readers but takes one pixel.
+  expect((await page.locator(".rd-sidebar-tops").getByText("How DuckTerm works").boundingBox())!.width).toBeLessThanOrEqual(1);
+  await expect(page.getByRole("button", { name: "Support", exact: true })).toHaveAttribute("title", "Support · how DuckTerm works");
 
-test.describe("short window", () => {
-  test.use({ viewport: { width: 1280, height: 760 } });
-  test("Autopilot, Oracle and Support shrink to one line each", async ({ page }) => {
-    for (const height of await rowHeights(page)) expect(height).toBeLessThan(40);
-    await expect(page.locator(".rd-sidebar-tops small").first()).toBeHidden();
-  });
-});
-
-test.describe("tall window", () => {
-  test.use({ viewport: { width: 1280, height: 900 } });
-  test("the rows keep their subtitles", async ({ page }) => {
-    for (const height of await rowHeights(page)) expect(height).toBeGreaterThan(50);
-    await expect(page.locator(".rd-sidebar-tops").getByText("How DuckTerm works")).toBeVisible();
-  });
+  await page.getByRole("button", { name: "Support", exact: true }).click();
+  const chat = (await page.getByRole("complementary", { name: "Support chat" }).boundingBox())!;
+  const sidebar = (await page.locator(".rd-sidebar-tops").boundingBox())!;
+  // The chat starts at the sidebar's edge and runs to the window's: no centred column.
+  expect(Math.abs(chat.x - (sidebar.x + sidebar.width))).toBeLessThan(4);
+  expect(chat.x + chat.width).toBeGreaterThan(1440 - 4);
 });

@@ -23,6 +23,10 @@ REPAIR_HEADROOM_BYTES = 8192
 # One pasted log must not fail the whole span as oversized. Its middle stays
 # retrievable through memory read; the writer sees the head and the tail.
 MAX_RECORD_CHARS = 12000
+# Escaped, 12,000 control characters are 72 KB, past the whole batch, and failed
+# the span as oversized (QA, #576). Bytes bound what one record can take.
+MAX_RECORD_BYTES = 36000
+RECORD_OMITTED = "\n[... middle omitted; read the original record ...]\n"
 
 
 def repair_input_limit() -> int:
@@ -147,9 +151,11 @@ def prompt(plan: dict[str, Any]) -> str:
 
 def clip(text: str) -> str:
     if len(text) <= MAX_RECORD_CHARS:
-        return text
+        return memory_summary_input.fit(text, MAX_RECORD_BYTES, RECORD_OMITTED)
     half = MAX_RECORD_CHARS // 2
-    return text[:half] + "\n[... middle omitted; read the original record ...]\n" + text[-half:]
+    return memory_summary_input.fit(
+        text[:half] + RECORD_OMITTED + text[-half:], MAX_RECORD_BYTES, RECORD_OMITTED
+    )
 
 
 def full_ref(row: dict[str, Any]) -> str:

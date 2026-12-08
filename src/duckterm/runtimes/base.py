@@ -140,6 +140,10 @@ class Harness(ABC):
     @abstractmethod
     def __init__(self, command: str) -> None: ...
 
+    # The character that starts the agent's input line, for checking that a phone
+    # reply landed there. None means unknown, and phone replies are never submitted.
+    prompt_marker: str | None = None
+
     def prompt_is_empty(self, screen: str) -> bool:
         """Whether the visible screen (ANSI escapes intact) shows the agent's
         input box with nothing typed in it. Oracle pastes an inbox reminder

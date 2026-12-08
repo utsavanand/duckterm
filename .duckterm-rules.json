@@ -79,7 +79,7 @@
     },
     {
       "id": "meta-harness-term",
-      "text": "The user-facing term is \"meta-harness\" \u2014 never \"suite\" or \"overlay\" in UI or docs.",
+      "text": "Product terminology is defined in `docs/specs/terminology.md` and that file wins any conflict. DuckTerm is a **multi-agent orchestrator**; a **harness** is an agent CLI (Claude Code, Codex); a **MetaHarness** (one word, owner 2026-11-25; formerly \"skill kit\") is the installable package of skills, hooks, instructions, flows and a procedure that a team runs on the orchestrator, never DuckTerm itself. \"Skill kit\", \"suite\" and \"overlay\" are retired \u2014 never use them in new UI or docs; routes, tables and flags keep `kit` until a migration.",
       "scope": "all",
       "status": "active",
       "source": "correction",
@@ -164,6 +164,17 @@
       "added": "2026-10-05",
       "heading": "Parallel sessions",
       "note": "Owner: approval to start building can be given by product and architect."
+    },
+    {
+      "id": "peer-requested-testing-needs-no-record",
+      "text": "Testing a peer asks for is QA's own work, not owner authority: run it without an approval record when it stays isolated (temp HOME/DUCKTERM_HOME, spare ports, fake providers) and changes nothing outside the test (no merge, push, release, data or credentials). Approval records are for acting on the owner's authority, not for testing.",
+      "scope": "all",
+      "status": "active",
+      "source": "owner",
+      "evidence": 1,
+      "added": "2026-12-04",
+      "heading": "Parallel sessions",
+      "note": "Owner 2026-12-04: QA sessions parked release-dev's isolated QA for lack of an approval record."
     }
   ]
 }

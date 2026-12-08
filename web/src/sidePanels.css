@@ -10,7 +10,7 @@
 .rd-panels-3 > section { min-width: 0; }
 .rd-panel-head { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 .rd-panel-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rd-panel-toggle { width: 26px; height: 26px; display: grid; place-items: center; flex-shrink: 0; margin-left: auto; padding: 0; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--muted); cursor: pointer; }
+.rd-panel-toggle { width: 26px; height: 26px; display: grid; place-items: center; flex-shrink: 0; margin-left: auto; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--muted); cursor: pointer; }
 .rd-panel-toggle:hover { color: var(--text); background: var(--bg-soft); }
 .rd-panel-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .rd-side-collapsed > :not(.rd-panel-head) { display: none !important; }
