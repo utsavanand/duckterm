@@ -1171,6 +1171,21 @@ def apply_policies(registry: list[dict[str, Any]], folder: str, project: str) ->
     return done
 
 
+def install_problem(kit_name: str, project: str) -> str:
+    """Why `project` does not carry `kit_name` at the tree its policy pinned,
+    or "" when it does. Read from the home-side record this DuckTerm wrote,
+    never the repository's copy, which a clone or an agent can plant; an
+    install from before the owner re-enabled the kit has another digest and
+    counts as missing, so no team starts on it (security on #518)."""
+    entry = install._load_home(Path(project)).get(kit_name)
+    if not isinstance(entry, dict):
+        return "nothing was installed"
+    pinned = (policies().get(kit_name) or {}).get("digest")
+    if not pinned or entry.get("digest") != pinned:
+        return "the folder carries another tree of the MetaHarness than the one enabled"
+    return ""
+
+
 def policy_target(launch: str | None, event: dict[str, Any]) -> str | None:
     """Where a SessionStart may install enabled kits: the folder DuckTerm
     launched the session in (`launch_folder`, written by the launcher and by

@@ -16,7 +16,7 @@ from tests.runtime.test_harness_suites import KITS_ON
 from duckterm import harness_preferences, release_features
 from duckterm.core.orchestrator import Orchestrator
 from duckterm.helpers import instance
-from duckterm.kits import api
+from duckterm.kits import api, install
 from duckterm.persistence.history import HistoryStore
 from duckterm.server import Server
 
@@ -303,3 +303,56 @@ def test_a_role_that_fails_to_start_leaves_no_archived_session_row(
     assert [s["session_key"] for s in out["sessions"]] == [keys["dev"]]
     assert store.session(keys["reviewer"]) is None
     assert [s["session_key"] for s in store.sessions() if s.get("state") == "archived"] == []
+
+
+@pytest.mark.parametrize("record", ["stale", "planted"])
+def test_an_old_or_planted_install_record_does_not_count_as_the_kit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, record: str
+) -> None:
+    """Security on #518: `kit in record["kits"]` passed for an install from
+    before the owner re-enabled the kit, and for a record committed to the
+    repository. Installed means the home-side record names the kit at the
+    pinned digest; anything else starts no session."""
+    monkeypatch.setattr(instance, "home", lambda: tmp_path / "dthome")
+    monkeypatch.setattr(harness_preferences, "present", lambda: ["claude-code"])
+    project = tmp_path / "repo"
+    project.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    # the repository's copy says the kit is there, so SessionStart installs nothing
+    (project / ".duckterm").mkdir()
+    (project / ".duckterm" / "installed.json").write_text(
+        json.dumps({"kits": {"sample-kit": {"version": "0.1.0", "digest": "0" * 64}}})
+    )
+    if record == "stale":
+        install._save_home(project, {"sample-kit": {"version": "0.1.0", "digest": "0" * 64}})
+    store = HistoryStore(tmp_path / "db.sqlite")
+    store.add_harness("sample-kit", str(SAMPLE), 1)
+    launched: list[dict[str, Any]] = []
+
+    async def fake_launch(self: Orchestrator, **kw: Any) -> str:
+        launched.append(kw)
+        return "key"
+
+    monkeypatch.setattr(Orchestrator, "launch", fake_launch)
+    body = {
+        "kit": "sample-kit",
+        "team": "feature-squad",
+        "kit_path": str(SAMPLE),
+        "project": str(project),
+    }
+
+    async def scenario() -> tuple[int, dict]:
+        server = Server(history=store, edition=KITS_ON)
+        srv = await asyncio.start_server(server.handle, "127.0.0.1", 0)
+        async with srv:
+            return await _owner_post(
+                srv.sockets[0].getsockname()[1], server.token, "/kits/team", body
+            )
+
+    status, out = asyncio.run(scenario())
+    assert status == 200 and launched == []
+    assert out["sessions"] == [] and out["harness"] is None
+    reason = "another tree" if record == "stale" else "nothing was installed"
+    assert reason in out["failed"][0]["error"]
+    assert not (project / ".claude" / "skills" / "review-diff").exists()
+    assert api.team_for_folder("feature-squad")["sessions"] == []

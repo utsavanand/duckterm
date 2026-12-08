@@ -3145,8 +3145,7 @@ class Server:
             registry = [dict(r) for r in self.history.harnesses()]
             try:
                 await asyncio.to_thread(kits_api.apply_policies, registry, folder, project)
-                record = await asyncio.to_thread(kits_api.planning.load_record, Path(project))
-                problem = "" if kit in record["kits"] else "nothing was installed"
+                problem = await asyncio.to_thread(kits_api.install_problem, kit, project)
             except (OSError, kits_api.KitApiError) as exc:
                 problem = str(exc)
             if problem:

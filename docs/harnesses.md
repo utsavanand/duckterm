@@ -328,8 +328,11 @@ MetaHarness's hooks would otherwise run in every session on the machine; a
 template may name at most 12 roles (lowercase names, a card under 300
 characters, each rule under 200), and its roles come from the added
 MetaHarness's manifest, never from the repository's copy of the install record.
-If the MetaHarness does not land in the folder, no session starts: the
-workspace stands and the answer says why. `kit-policy.json` is written atomically
+If the MetaHarness does not land in the folder at the enabled digest, no
+session starts: the workspace stands and the answer says why. Installed means
+the home-side record (never the repository's copy) names the MetaHarness at the
+digest the policy pinned; an install from before the owner re-enabled it counts
+as missing. `kit-policy.json` is written atomically
 and never through a symlink. A MetaHarness's name is unique in the registry;
 registering a second MetaHarness or suite of that name is refused.
 
