@@ -328,8 +328,13 @@ MetaHarness's hooks would otherwise run in every session on the machine; a
 template may name at most 12 roles (lowercase names, a card under 300
 characters, each rule under 200), and its roles come from the added
 MetaHarness's manifest, never from the repository's copy of the install record.
-If the MetaHarness does not land in the folder, no session starts: the
-workspace stands and the answer says why. `kit-policy.json` is written atomically
+If the MetaHarness does not land in the folder at the enabled digest, no
+session starts: the workspace stands and the answer says why. Installed means
+the home-side record (never the repository's copy) names the MetaHarness at the
+digest the policy pinned; an install from before the owner re-enabled it, or a
+record that cannot be read, counts as missing. Enable treats a folder whose
+record names the MetaHarness as done, so the way back is uninstall it from that
+folder on the MetaHarnesses page, then enable again. `kit-policy.json` is written atomically
 and never through a symlink. A MetaHarness's name is unique in the registry;
 registering a second MetaHarness or suite of that name is refused.
 
@@ -343,7 +348,9 @@ the record (roles and rules copied from the installed MetaHarness's template, wi
 MetaHarness and version) is `<home>/teams/<name>.json`, the workspace is registered
 like New workspace, the MetaHarness is installed into `project`, one session
 per role is started there (`sessions`, `failed` and `harness` in the answer,
-and in the record), and the workspace view shows one card per role.
+and in the record; `problem` is one plain sentence when the workspace stands
+but no session could start, and the roles then start from their cards), and
+the workspace view shows one card per role.
 
 **A run shows in the app while it runs.** The session's Flows tab lists the
 repository's runs, the session's own first, each with its steps and, at a

@@ -84,8 +84,9 @@ export function NewTeamModal({
       toast(
         `Team ${out.team.team}: workspace "${out.team.folder}" created with ${Object.keys(out.team.roles).length} roles` +
           (started ? `, ${started} session${started === 1 ? "" : "s"} started on ${out.harness}` : "") +
-          (failed.length ? `; not started: ${failed.map((f) => `${f.role} (${f.error})`).join(", ")}` : ""),
-        failed.length ? "err" : "ok",
+          (failed.length ? `; not started: ${failed.map((f) => `${f.role} (${f.error})`).join(", ")}` : "") +
+          (out.problem ? `. ${out.problem}` : ""),
+        failed.length || out.problem ? "err" : "ok",
       );
       onCreated(out.team.folder, (out.sessions ?? []).map((s) => s.session_key));
     } catch (e) {
