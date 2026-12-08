@@ -1,3 +1,13 @@
+## 2026-12-08 — A permission check read the request, while the save read a fallback
+
+The #610 check that a hand-off agent belongs to the autopilot's workspace ran
+only when the request merged with the saved entry said merge_by == "agent".
+The store's validation treats "", null and 0 as "keep the saved value", so a
+PATCH with merge_by "" and a session in another workspace passed the check and
+saved that session as the agent. Release-dev's security review found it. The
+check now runs on the validated result, the same dict that gets saved, and
+again at hand-off. A guard must read what will be stored, not what was sent.
+
 ## 2026-11-29 — Trigger a timeout at the phase the test exercises
 
 The OpenCode recovery test gave creation, selection, submission, and observation
