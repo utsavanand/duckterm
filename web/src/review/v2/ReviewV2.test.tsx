@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, type DiffFile, type ReviewCard, type ReviewDiff, type ReviewHeader } from "../../api";
 import { StaticEdition } from "../../edition";
 import { ReviewWorkspace } from "../ReviewWorkspace";
+import { forgetOpenedReviews } from "./ReviewV2";
 
 vi.mock("../../api", () => ({ api: {
   reviewHeader: vi.fn(), reviewDiff: vi.fn(), markViewed: vi.fn(), reviewCards: vi.fn(), reviewChat: vi.fn(), reviewAsk: vi.fn(),
@@ -38,7 +39,7 @@ beforeEach(() => {
   vi.mocked(api.releases).mockResolvedValue({ releases: [], maps: {}, touched: [], shipped: null });
   localStorage.clear();
 });
-afterEach(() => { cleanup(); vi.resetAllMocks(); });
+afterEach(() => { cleanup(); vi.resetAllMocks(); forgetOpenedReviews(); });
 
 function open() {
   render(<StaticEdition features={["pr_review", "review_v2"]}><ReviewWorkspace repo={header.repo} target="9" onBack={vi.fn()} /></StaticEdition>);
@@ -67,7 +68,7 @@ it("lists files in folders and asks about the clicked line with that line quoted
   expect(await screen.findByText("Claude becomes a valid provider.")).toBeInTheDocument();
   const sent = vi.mocked(api.reviewAsk).mock.calls[0][2];
   expect(sent.question).toBe("What else must accept claude?");
-  expect(sent.hunk).toBe("shared/proto/auth.proto:113\n-  string provider = 2;  // gemini | openai\n+  string provider = 2;  // gemini | openai | claude");
+  expect(sent.hunk).toBe("shared/proto/auth.proto:113\n-  string provider = 2;  // gemini | openai");
 });
 
 it("collects line notes into the request-changes review", async () => {
@@ -82,22 +83,121 @@ it("collects line notes into the request-changes review", async () => {
   fireEvent.submit(note.closest("form")!);
   fireEvent.click(screen.getByRole("button", { name: "Request changes · 1 note" }));
   const body = screen.getByRole("textbox", { name: "Review body" }) as HTMLTextAreaElement;
-  expect(body.value).toBe("**backend/entourage/services/ai_connection.py:114**\napi_key needs a length cap");
+  expect(body.value).toBe("Changes requested in 1 line comment.");
+  expect(screen.getByRole("list", { name: "Line comments" })).toHaveTextContent("backend/entourage/services/ai_connection.py:114 api_key needs a length cap");
   fireEvent.click(screen.getByRole("button", { name: "Post as review" }));
-  expect(api.reviewGithub).toHaveBeenCalledWith(header.repo, "9", { event: "REQUEST_CHANGES", body: body.value });
+  // The note goes as a comment on its line, not as text in the body.
+  expect(api.reviewGithub).toHaveBeenCalledWith(header.repo, "9", { event: "REQUEST_CHANGES", body: body.value,
+    notes: [{ path: "backend/entourage/services/ai_connection.py", from: 114, to: 114, text: "api_key needs a length cap", side: "RIGHT" }] });
+  expect(await screen.findByText("Changes requested on GitHub with 1 line comment.")).toBeInTheDocument();
+});
+
+it("shows GitHub's refusal in the request-changes dialog instead of closing it", async () => {
+  vi.mocked(api.reviewGithub).mockRejectedValue(new Error("Can not request changes on your own pull request"));
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Request changes" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Review body" }), { target: { value: "Please fix" } });
+  fireEvent.click(screen.getByRole("button", { name: "Post as review" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("GitHub refused the review: Can not request changes on your own pull request");
+  expect(screen.getByRole("textbox", { name: "Review body" })).toBeInTheDocument();
+});
+
+it("requests changes from My notes", async () => {
+  open();
+  fireEvent.click(await screen.findByRole("tab", { name: /Files/ }));
+  await screen.findByRole("navigation", { name: "Changed files" });
+  fireEvent.click(screen.getAllByRole("button", { name: "Line 112" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Note for the author" }));
+  const note = screen.getByRole("textbox", { name: "Note for the author" });
+  fireEvent.change(note, { target: { value: "old comment is wrong" } });
+  fireEvent.submit(note.closest("form")!);
+  fireEvent.click(screen.getByRole("button", { name: /Chat · notes 1/ }));
+  fireEvent.click(screen.getByRole("button", { name: "My notes · 1" }));
+  fireEvent.click(screen.getByRole("button", { name: "Request changes with 1 note" }));
+  expect(screen.getByRole("textbox", { name: "Review body" })).toHaveValue("Changes requested in 1 line comment.");
+});
+
+it("leaves the viewed mark alone when v is pressed on another tab", async () => {
+  vi.mocked(api.markViewed).mockResolvedValue(undefined as never);
+  open();
+  fireEvent.click(await screen.findByRole("tab", { name: /Files/ }));
+  await screen.findByRole("navigation", { name: "Changed files" });
+  fireEvent.click(screen.getByRole("tab", { name: /Map/ }));
+  fireEvent.keyDown(window, { key: "v" });
+  fireEvent.keyDown(window, { key: "j" });
+  expect(api.markViewed).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("tab", { name: /Files/ }));
+  fireEvent.keyDown(window, { key: "v" });
+  expect(api.markViewed).toHaveBeenCalledTimes(1);
+});
+
+it("names where you are in the crumb", async () => {
+  withDesign(); open();
+  const crumb = await screen.findByLabelText("Where you are");
+  expect(crumb).toHaveTextContent("PR #9");
+  fireEvent.click(within(screen.getByRole("img", { name: /Map of the system/ })).getByRole("button", { name: "Key check: 1 files" }));
+  expect(crumb.textContent).toBe("PR #9Key checkai_connection.py");
+});
+
+it("opens a cited file from an inline answer", async () => {
+  Element.prototype.scrollIntoView = vi.fn();  // jsdom has no layout
+  vi.mocked(api.reviewAsk).mockResolvedValue({ q: "", a: "See the service.", citations: [{ path: "backend/entourage/services/auth_service.py", line: 113 }], hunk: null, files: [], at: 1 });
+  open();
+  fireEvent.click(await screen.findByRole("tab", { name: /Files/ }));
+  const tree = await screen.findByRole("navigation", { name: "Changed files" });
+  fireEvent.click(within(tree).getByRole("button", { name: /auth\.proto/ }));
+  fireEvent.click(screen.getAllByRole("button", { name: "Line 113" })[0]);
+  fireEvent.submit(screen.getByRole("textbox", { name: "Question about the selected lines" }).closest("form")!);
+  fireEvent.click(await screen.findByRole("button", { name: "backend/entourage/services/auth_service.py:113" }));
+  expect(screen.getByText("backend/entourage/services/auth_service.py", { selector: ".rv2-fname" })).toBeInTheDocument();
+});
+
+it("says above the diff who calls the file from outside it and which tests are named for it", async () => {
+  const blast: ReviewCard = { id: "blast", number: 4, title: "Blast radius", status: "ready", data: { symbols: [
+    { symbol: "set_api_key", kind: "function", path: "backend/entourage/services/auth_service.py", line: 20, change: "changed", callers_in_diff: [], callers_outside: ["gateway/handlers/auth.go", "backend/chat.py"], outside_count: 2, tested: false }],
+    diagram: "", index: { base_files: 1, head_files: 1 }, limits: "", consequence: "", risks: [], model_status: "ready", verdict: "" } };
+  const tests: ReviewCard = { id: "tests", number: 6, title: "Tests", status: "ready", data: { coverage: [], gaps: [], suggested: [], slop: [], report: null, gate: null,
+    existing_tests: { "backend/entourage/services/auth_service.py": ["backend/tests/test_auth_service.py"] } } };
+  vi.mocked(api.reviewCards).mockResolvedValue({ head_sha: "9fc926e2222", stale: false, running: false, cards: [release, blast, tests] });
+  open();
+  fireEvent.click(await screen.findByRole("tab", { name: /Files/ }));
+  const tree = await screen.findByRole("navigation", { name: "Changed files" });
+  fireEvent.click(within(tree).getByRole("button", { name: /auth_service\.py/ }));
+  const strip = document.querySelector(".rv2-ctx")!;
+  expect(strip).toHaveTextContent("Called from outside the diff: gateway/handlers/auth.go, backend/chat.py");
+  expect(strip).toHaveTextContent("No test reaches set_api_key");
+  expect(strip).toHaveTextContent("Tests named for it: test_auth_service.py");
+});
+
+const sentMerge = { head: "9fc926e2222", card: "release", row: "merge", to: "inbox" as const, session: "s-main", message_id: "m1", url: null, text: "Rebase it", at: 5 };
+
+it("keeps a sent fix request on its row and in the chat log after a reload", async () => {
+  vi.mocked(api.reviewChat).mockResolvedValue({ messages: [], suggestions: [], sent: [sentMerge] });
+  open();
+  fireEvent.click(await screen.findByRole("tab", { name: /Release readiness/ }));
+  expect(await screen.findByText("Sent to main · waiting")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Ask main to fix →" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Chat · notes/ }));
+  const rail = screen.getByRole("complementary", { name: "Review chat" });
+  expect(within(rail).getByText("chat uses main's session digest")).toBeInTheDocument();
+  expect(await within(rail).findByText("Rebase it")).toBeInTheDocument();
+  expect(within(rail).getByText("Sent to main · waiting")).toBeInTheDocument();
 });
 
 it("sends a blocking readiness item to the authoring session's inbox in one click", async () => {
-  vi.mocked(api.reviewSend).mockResolvedValue({ delivered: "inbox", message_id: "m1", session: "s-main" });
+  vi.mocked(api.reviewSend).mockResolvedValue({ delivered: "inbox", message_id: "m1", session: "s-main", record: sentMerge });
   open();
   fireEvent.click(await screen.findByRole("tab", { name: /Release readiness/ }));
   expect(await screen.findByText("Not ready to release")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Ask main to fix →" }));
   const text = screen.getByRole("textbox", { name: "Fix request" }) as HTMLTextAreaElement;
   expect(text.value).toContain("Rebase feat/ai-connections onto main");
+  // The draft takes the chat composer's place: one composer, not two.
+  expect(screen.queryByRole("textbox", { name: "Ask about this pull request" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Send to main" }));
-  expect(await screen.findByText("Sent to main · waiting")).toBeInTheDocument();
-  expect(api.reviewSend).toHaveBeenCalledWith(header.repo, "9", { card: "release", items: [text.value], session: "s-main" });
+  expect(await screen.findAllByText("Sent to main · waiting")).toHaveLength(2);
+  expect(api.reviewSend).toHaveBeenCalledWith(header.repo, "9", { card: "release", row: "merge", items: [text.value], session: "s-main" });
+  expect(screen.getByRole("textbox", { name: "Ask about this pull request" })).toBeInTheDocument();
 });
 
 const design: ReviewCard = { id: "design", number: 11, title: "Design", status: "ready", data: {
@@ -122,6 +222,16 @@ const design: ReviewCard = { id: "design", number: 11, title: "Design", status: 
 function withDesign() {
   vi.mocked(api.reviewCards).mockResolvedValue({ head_sha: "9fc926e2222", stale: false, running: false, cards: [release, design] });
 }
+
+it("offers only changes with a place on the map as map chips", async () => {
+  const changes = [...(design.data!.changes as unknown[]),
+    { category: "Supporting files", problem: "Tests", solution: "test_ai_connection.py", files: [], components: ["check"] },
+    { category: "Fix and hardening", problem: "", solution: "Logs only the exception class", files: [], components: [] }];
+  vi.mocked(api.reviewCards).mockResolvedValue({ head_sha: "9fc926e2222", stale: false, running: false, cards: [release, { ...design, data: { ...design.data, changes } }] });
+  open();
+  await screen.findByRole("img", { name: /Map of the system/ });
+  expect([...document.querySelectorAll(".rv2-chips button")].map(el => el.textContent)).toEqual(["Check the key with one live call before saving", "Claude's default model changes for every caller"]);
+});
 
 it("draws the map from the design card and opens a part's files from it", async () => {
   withDesign(); open();
@@ -191,4 +301,75 @@ it("collects line notes in the chat's My notes view", async () => {
   fireEvent.click(within(rail).getByRole("button", { name: "Remove" }));
   expect(within(rail).queryByText("cap the key length")).toBeNull();
   expect(screen.getByRole("button", { name: "My notes" })).toBeInTheDocument();
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void, reject!: (cause: Error) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+it("opens a pull request with named steps, then lands on Files while cards are written", async () => {
+  const head = deferred<ReviewHeader>(), changes = deferred<ReviewDiff>();
+  vi.mocked(api.reviewHeader).mockReturnValue(head.promise);
+  vi.mocked(api.reviewDiff).mockReturnValue(changes.promise);
+  vi.mocked(api.reviewCards).mockResolvedValue({ head_sha: "9fc926e2222", stale: false, running: true, cards: [release, { ...release, id: "intent", status: "pending" }] });
+  open();
+  const loader = screen.getByRole("status", { name: "Opening #9" });
+  const step = (name: string) => within(loader).getByText(name).closest("li")!;
+  expect(step("Pull request from GitHub")).toHaveClass("is-run");
+  expect(step("Diff against the base branch")).toHaveClass("is-wait");
+  expect(screen.getByRole("tab", { name: /Files/ })).toBeDisabled();
+  head.resolve(header);
+  expect(await within(loader).findByText("Diff against main")).toBeInTheDocument();
+  expect(step("Pull request from GitHub")).toHaveClass("is-ok");
+  expect(step("Diff against main")).toHaveClass("is-run");
+  changes.resolve(diff);
+  expect(await screen.findByRole("tab", { name: /Files/ })).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByRole("status", { name: "Opening #9" })).toBeNull();
+  expect(screen.getByText("Review cards 1 of 2")).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: /Map/ })).toHaveTextContent("1/2");
+});
+
+it("shows a pull request opened before at once, and says when it is up to date", async () => {
+  open();
+  expect(await screen.findByText(/Up to date/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: /Files/ }));
+  cleanup();
+  const head = deferred<ReviewHeader>();
+  vi.mocked(api.reviewHeader).mockReturnValue(head.promise);
+  open();
+  // No loader: the copy from the first visit is on screen while it refreshes.
+  expect(screen.queryByRole("status", { name: "Opening #9" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "#9 Verified AI connections" })).toBeInTheDocument();
+  expect(screen.getByText("Updating…")).toBeInTheDocument();
+  // It reopens on the tab that was open when the owner left.
+  expect(screen.getByRole("tab", { name: /Files/ })).toHaveAttribute("aria-selected", "true");
+  head.resolve(header);
+  expect(await screen.findByText(/Up to date/)).toBeInTheDocument();
+});
+
+it("names the step that failed and retries it", async () => {
+  vi.mocked(api.reviewHeader).mockRejectedValueOnce(new Error("GitHub did not answer: gh is signed out"));
+  open();
+  const loader = await screen.findByRole("status", { name: "Opening #9" });
+  const failed = (await within(loader).findByText("GitHub did not answer: gh is signed out")).closest("li")!;
+  expect(failed).toHaveClass("is-fail");
+  fireEvent.click(within(loader).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("tab", { name: /Map/ })).toBeEnabled();
+  expect(api.reviewHeader).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the copy on screen when the branch moved, until asked to show the new commits", async () => {
+  open();
+  expect(await screen.findByText(/Up to date/)).toBeInTheDocument();
+  cleanup();
+  const moved = { ...header, head_sha: "aaaa1111bbbb", commits: 2 };
+  vi.mocked(api.reviewHeader).mockResolvedValue(moved);
+  open();
+  const strip = await screen.findByText("New commits on this branch since you opened it");
+  expect(screen.getByText("head 9fc926e")).toBeInTheDocument();
+  fireEvent.click(within(strip.parentElement!).getByRole("button", { name: "Show them" }));
+  expect(await screen.findByText("head aaaa111")).toBeInTheDocument();
+  expect(screen.queryByText("New commits on this branch since you opened it")).toBeNull();
 });

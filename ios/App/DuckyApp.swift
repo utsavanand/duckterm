@@ -58,7 +58,6 @@ struct DuckyApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView(model: model, account: account)
-                .preferredColorScheme(.dark)
                 .task {
                     account.restore()
                     PushDelegate.onToken = { token in

@@ -636,14 +636,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window?.captureForReport { [weak self] image in
             guard let self else { return }
             self.capturingReport = false
-            self.bugReport = BugReportController(screenshot: image, loadResumeReadiness: self.reportResumeReadiness)
+            self.bugReport = BugReportController(screenshot: image, loadResumeReadiness: self.reportResumeReadiness, canSendReport: self.canSendReport)
             self.bugReport?.show()
         }
         if window == nil {
             capturingReport = false
-            bugReport = BugReportController(screenshot: nil, loadResumeReadiness: reportResumeReadiness)
+            bugReport = BugReportController(screenshot: nil, loadResumeReadiness: reportResumeReadiness, canSendReport: canSendReport)
             bugReport?.show()
         }
+    }
+
+    private func canSendReport() async -> Bool {
+        (try? await refreshEdition())?.includes("send_report") == true
     }
 
     private func reportResumeReadiness() async throws -> String? {

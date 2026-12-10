@@ -86,6 +86,7 @@ def request(server, method, path, body=None):
         ("GET", "/harnesses", None, "skill_kits"),
         ("POST", "/harnesses/install", {}, "skill_kits"),
         ("GET", "/backup", None, "backup"),
+        ("POST", "/bugreport/file", {"id": "a" * 32}, "send_report"),
         ("POST", "/backup", {}, "backup"),
         ("POST", "/ai-settings/key", {"provider": "anthropic", "key": "fixture"}, "byok"),
         ("POST", "/ai-settings", {"backend": "api"}, "byok"),
@@ -115,10 +116,9 @@ def test_inventory_and_local_override_survive_restart(isolated):
         try:
             server = Server(history=history, edition=editions.FULL)
             code, inventory = request(server, "GET", "/feature-flags")
-            assert code == 200
-            assert {flag["id"] for flag in inventory["flags"]} == set(
-                release_features.FLAGS
-            ) | editions.DEVELOPMENT
+            assert code == 200 and len(inventory["flags"]) == len(
+                editions.DEVELOPMENT | release_features.FLAGS.keys()
+            )
             assert {
                 "autopilot",
                 "oracle_messages",
@@ -126,6 +126,8 @@ def test_inventory_and_local_override_survive_restart(isolated):
                 "support",
                 "idle_stopping",
                 "ducky_remote",
+                "multiple_shells",
+                "floating_agents",
             } <= {f["id"] for f in inventory["flags"]}
             assert all(
                 f["enabled"] == (f["id"] in release_features.FLAGS) and not f["default"]

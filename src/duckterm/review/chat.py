@@ -9,6 +9,7 @@ import re
 import time
 from typing import Any
 
+from duckterm.core import chat_progress
 from duckterm.core.session_api import APIError
 from duckterm.llm import backend
 from duckterm.review import cards, git, store
@@ -51,9 +52,10 @@ def transcript(target: Target) -> list[dict[str, Any]]:
 
 def _append(target: Target, entry: dict[str, Any]) -> None:
     with store._lock:
+        state = store.load(target.directory, FILE)
         messages = transcript(target)
         messages.append(entry)
-        store.save(target.directory, FILE, {"messages": messages[-200:]})
+        store.save(target.directory, FILE, {**state, "messages": messages[-200:]})
 
 
 def _file_text(target: Target, path: str) -> str | None:
@@ -126,6 +128,7 @@ async def ask(
     value: dict[str, Any] | None = None
     for _round in range(2):
         prompt = _prompt(target, ctx, ready, digest, history, question, hunk, files)
+        chat_progress.mark("answer")
         reply = (await backend.complete(prompt, tier="deep", schema=SCHEMA)).text
         value = cards._parse_reply(reply)
         if value is None or "answer" not in value:
@@ -135,6 +138,7 @@ async def ask(
         ]
         if not wanted or files:
             break
+        chat_progress.mark("files")
         for path in wanted[:MAX_FILES]:
             text = _file_text(target, path)
             if text is not None:
@@ -161,6 +165,7 @@ async def ask(
         "files": sorted(files),
         "at": int(time.time()),
     }
+    chat_progress.attach(entry)
     _append(target, entry)
     return entry
 
@@ -191,13 +196,39 @@ def draft_review(target: Target) -> str:
     return "\n".join(lines).strip()
 
 
-def record_sent(target: Target, card: str, session: str, message_id: str) -> None:
+def record_sent(
+    target: Target,
+    card: str,
+    *,
+    to: str,
+    text: str,
+    row: str | None = None,
+    session: str | None = None,
+    message_id: str | None = None,
+    url: str | None = None,
+) -> dict[str, Any]:
+    """A fix request sent from the review, kept with the chat so the readiness
+    row and the chat log still show it after a reload or a regenerate. `to` is
+    "inbox" (the authoring session) or "github" (a PR comment)."""
+    record = {
+        "head": target.head_sha,
+        "card": card,
+        "row": row,
+        "to": to,
+        "session": session,
+        "message_id": message_id,
+        "url": url,
+        "text": text[:4000],
+        "at": int(time.time()),
+    }
     with store._lock:
-        state = store.load(target.directory, cards.FILE)
-        entry = (state.get("cards") or {}).get(card)
-        if not entry:
-            return
-        entry.setdefault("sent", []).append(
-            {"session": session, "message_id": message_id, "at": int(time.time())}
-        )
-        store.save(target.directory, cards.FILE, state)
+        state = store.load(target.directory, FILE)
+        records = [r for r in state.get("sent") or [] if isinstance(r, dict)]
+        store.save(target.directory, FILE, {**state, "sent": [*records, record][-200:]})
+    return record
+
+
+def sent(target: Target) -> list[dict[str, Any]]:
+    """Fix requests sent for this head; a new head starts with none."""
+    records = store.load(target.directory, FILE).get("sent")
+    return [r for r in records or [] if isinstance(r, dict) and r.get("head") == target.head_sha]

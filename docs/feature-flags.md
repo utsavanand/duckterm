@@ -23,7 +23,7 @@ do not keep anyone out.
 
 ## Release switches
 
-All six switches default off in distributed Lite, Code and Full builds. Local
+All seven switches default off in distributed Lite, Code and Full builds. Local
 Claude/Codex sessions and their existing sign-in continue to work.
 
 | Flag | Controls hidden and operations blocked while off |
@@ -33,6 +33,7 @@ Claude/Codex sessions and their existing sign-in continue to work.
 | `harness_management` | Harness installation and setup. Existing local harnesses remain usable. |
 | `byok` | API-key configuration and use, including deleting a saved key. Existing keys are retained; enable the flag to remove one through DuckTerm. |
 | `byoc` | Cloud/remote workspace management, including native Mac Settings controls. Available only in Full even when opted in. |
+| `send_report` | Send/retry controls in the Mac and browser bug reporters and `POST /bugreport/file`. ZIP download and email drafts remain available. |
 | `backup` | Backup controls and operations. Existing backups are retained. Cloud destinations also require BYOC. |
 
 These switches are configured in `feature-flags.json` in the instance home:
