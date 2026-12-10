@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let collaborationSetup = CollaborationSetup()
     private let server = ServerProcess()
     private lazy var appUpdater = AppUpdater()
+    private let editionSwitcher = EditionSwitcher()
     private var localStart: Task<Bool, Never>?
     private var pollers: [String: SessionPoller] = [:]
     private var window: DashboardWindow?
@@ -97,6 +98,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             _ = await self.ensureLocalServer()
         }
+        window?.onEditionSwitch = { [weak self] id in
+            guard let self else { throw LaunchDestination.Failure.message("App is closing") }
+            return try await self.editionSwitcher.perform(id,
+                preflight: {
+                    guard AppIdentity.profile?.isCanonicalFull == true,
+                          self.server.ownsRunningServer, !self.runtimeSetup.isRunning,
+                          !self.appUpdater.blocksEditionSwitch else {
+                        throw LaunchDestination.Failure.message("Finish setup or updating first. If a separate server is running, quit it and reopen this app before switching.")
+                    }
+                    let response = try await self.launchAPI.perform(base: self.server.url, operation: "edition", params: [:])
+                    let current = try DesktopEdition(response: response)
+                    try current.validate(edition: AppIdentity.edition, profile: AppIdentity.profile)
+                    guard current.includes("edition_switch"),
+                          let raw = response as? [String: Any], raw.keys.contains("app_update_blocked") else {
+                        throw LaunchDestination.Failure.message("Edition switching is unavailable on this installation.")
+                    }
+                    if let reason = raw["app_update_blocked"] as? String { throw LaunchDestination.Failure.message(reason) }
+                },
+                save: { _ = try await self.launchAPI.perform(base: self.server.url, operation: "edition-selection", params: ["id": id]) },
+                stop: { try await self.server.stopForUpdate() },
+                start: { await self.ensureLocalServer() },
+                current: { try await self.refreshEdition().id })
+        }
         window?.onAppUpdateRequest = { [weak self] operation in
             guard let self else { throw LaunchDestination.Failure.message("App is closing") }
             return try await self.appUpdater.perform(operation)
@@ -108,13 +132,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.window?.refreshDesktop()
         }
         window?.onRuntimeSetupRequest = { [weak self] operation, params, isCurrent in
-            guard let self else { throw RuntimeSetupController.Failure.unavailable }
+            guard let self, !self.editionSwitcher.isRunning else { throw RuntimeSetupController.Failure.unavailable }
             // Keystrokes and cancellation must not wait on independent HTTP
             // probes, which could reorder input or prevent stopping setup.
             if !["input", "resize", "cancel"].contains(operation) {
                 try await self.requireFeature("harness_management")
             }
-            guard isCurrent() else { throw RuntimeSetupController.Failure.stale }
+            guard isCurrent(), !self.editionSwitcher.isRunning else { throw RuntimeSetupController.Failure.stale }
             return try await self.runtimeSetup.perform(operation: operation, params: params)
         }
         window?.onReportBug = { [weak self] in self?.reportBug(nil) }
@@ -367,7 +391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func checkAppUpdateReadiness() async throws {
-        guard !runtimeSetup.isRunning, server.ownsRunningServer else {
+        guard !runtimeSetup.isRunning, !editionSwitcher.isRunning, server.ownsRunningServer else {
             throw LaunchDestination.Failure.message("Finish agent setup, or quit the separately started server and reopen this app before updating.")
         }
         let response = try await launchAPI.perform(base: server.url, operation: "edition", params: [:])

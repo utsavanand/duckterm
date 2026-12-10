@@ -20,17 +20,23 @@ struct AppProfile: Equatable {
             && home.standardizedFileURL == URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".duckterm")
     }
 
+    func acceptsEdition(_ selected: String) -> Bool {
+        isCanonicalFull ? ["code", "full"].contains(selected) : selected == edition
+    }
+
     /// The complete context the backend validates; the empty instance clears a stale one.
     var environment: [String: String] {
-        [
+        var values = [
             "DUCKTERM_DESKTOP_PROFILE": id,
-            "DUCKTERM_EDITION": edition,
             "DUCKTERM_INSTANCE": instance ?? "",
             "DUCKTERM_HOME": home.path,
             "DUCKTERM_TMUX_SOCKET": tmuxSocket,
             "DUCKTERM_PORT": String(port),
             "DUCKTERM_URL": url,
         ]
+        // The canonical Full install reads edition.json. Legacy/test profiles stay fixed.
+        if !isCanonicalFull { values["DUCKTERM_EDITION"] = edition }
+        return values
     }
 }
 

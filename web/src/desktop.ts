@@ -8,6 +8,7 @@ type Desktop = {
   canReportBug?: boolean;
   canSetWindowAppearance?: boolean;
   canUpdateApp?: boolean;
+  canSwitchEdition?: boolean;
   canCollaborate?: boolean;
   canApprove?: boolean;
   canSetUpAgents?: boolean;
@@ -26,6 +27,7 @@ declare global {
         remoteSession?: { postMessage: (message: unknown) => void };
         launchRequest?: { postMessage: (message: unknown) => Promise<unknown> };
         approval?: { postMessage: (message: unknown) => Promise<unknown> };
+        editionSwitch?: { postMessage: (message: { id: "code" | "full" }) => Promise<{ id: "code" | "full"; confirmed: boolean }> };
         appUpdate?: { postMessage: (message: unknown) => Promise<unknown> };
         runtimeSetup?: { postMessage: (message: unknown) => Promise<unknown> };
       };
@@ -146,4 +148,16 @@ export function approvalSigner(): { publicKey: () => Promise<string>; sign: (pay
     publicKey: async () => await bridge.postMessage({ operation: "public-key" }) as string,
     sign: async (payload: string) => await bridge.postMessage({ operation: "sign", payload }) as string,
   };
+}
+
+export function canSwitchEdition(): boolean {
+  return desktop()?.currentTarget === "local" && desktop()?.canSwitchEdition === true && !!window.webkit?.messageHandlers?.editionSwitch;
+}
+
+export async function switchEdition(id: "code" | "full") {
+  const bridge = window.webkit?.messageHandlers?.editionSwitch;
+  if (!canSwitchEdition() || !bridge) throw new Error("Edition switching is available in the local Mac app.");
+  const result = await bridge.postMessage({ id });
+  if (result.id !== id || result.confirmed !== true) throw new Error("The selected edition was not confirmed. Reopen Settings to check.");
+  return result.id;
 }

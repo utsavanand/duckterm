@@ -69,6 +69,7 @@ from duckterm import (
     bug_reports,
     connectors,
     doctor,
+    edition_settings,
     editions,
     release_features,
     suites,
@@ -607,6 +608,7 @@ class Server:
         flag_values, flag_error = release_features.overrides()
         self.edition = release_features.apply(edition or editions.configured(), flag_values)
         self.feature_flags = release_features.inventory(self.edition, flag_values, flag_error)
+        self.update_subscription = edition_settings.UpdateSubscription(instance.home())
         instance.validate_desktop_context(self.edition.name)
         self._lifecycle_locks: dict[str, asyncio.Lock] = {}
         self._transfer_sources: set[str] = set()
@@ -917,6 +919,34 @@ class Server:
                     await self._dispatch(method, path, reader, writer, forwarded, body)
             except chat_progress.InvalidProgress as exc:
                 await _write_json(writer, 400, {"error": str(exc)})
+            return
+
+        if route_path in {"/edition/selection", "/edition/subscription"}:
+            try:
+                edition_settings.require_available(self.edition)
+                if method == "GET" and route_path.endswith("subscription"):
+                    result = self.update_subscription.status()
+                elif method == "POST" and len(body) <= 4096:
+                    payload = json.loads(body)
+                    if not isinstance(payload, dict):
+                        raise APIError(400, "Expected a settings object")
+                    if route_path.endswith("selection"):
+                        if (
+                            self._backup_jobs
+                            and self._backup_jobs.task
+                            and not self._backup_jobs.task.done()
+                        ):
+                            raise APIError(409, "Wait until the backup finishes before switching")
+                        result = edition_settings.select(self.edition, payload)
+                    else:
+                        result = await self.update_subscription.request(payload)
+                else:
+                    raise APIError(400, "Unsupported settings request")
+                await _write_json(writer, 200, result)
+            except APIError as exc:
+                await _write_json(writer, exc.status, {"error": str(exc)})
+            except (ValueError, OSError):
+                await _write_json(writer, 400, {"error": "Settings could not be saved"})
             return
 
         if method == "GET" and urllib.parse.urlsplit(path).path == "/feature-flags":
@@ -8234,6 +8264,12 @@ class Server:
             await server.start_serving()
             if on_listening is not None:
                 on_listening(host, port)
+            if self.edition.includes("edition_switch"):
+                try:
+                    edition_settings.require_available(self.edition)
+                    self.update_subscription.start()
+                except APIError:
+                    pass
             self.archives.recover()
             sweeper = asyncio.create_task(self._sweep_dead_loop())
             idle_stops = asyncio.create_task(self.idle_stops.loop())
