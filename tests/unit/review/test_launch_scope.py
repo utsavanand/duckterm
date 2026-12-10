@@ -368,3 +368,93 @@ def test_a_record_without_a_common_dir_ignores_a_folder_swapped_for_a_symlink(
     assert evil.resolve() not in roots
     with pytest.raises(git.ReviewGitError):
         git.run(folder, "status")
+
+
+def test_launch_facts_read_a_checkout_and_its_linked_worktree(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    run(repo, "init", "-q", "-b", "main")
+    run(
+        repo,
+        "-c",
+        "user.email=a@b",
+        "-c",
+        "user.name=a",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "s",
+    )
+    worktree = tmp_path / "wt"
+    run(repo, "worktree", "add", "-q", str(worktree), "-b", "wt")
+    (worktree / "sub").mkdir()
+    facts = (str(repo.resolve()), str((repo / ".git").resolve()))
+    assert git.launch_facts(repo) == facts
+    assert git.launch_facts(worktree / "sub") == facts
+
+
+@pytest.mark.parametrize("how", ["gitfile", "core.worktree"])
+def test_launch_facts_refuse_a_git_dir_that_does_not_point_back(
+    tmp_path: Path, planted: tuple[Path, Path], how: str
+) -> None:
+    """Security on #591 at f4995d62: a .git file naming another repository's
+    git dir, or a copy of a git dir whose core.worktree is another
+    repository, was taken as that repository."""
+    import shutil
+
+    victim, _ = planted
+    folder = tmp_path / "agent-folder"
+    folder.mkdir()
+    if how == "gitfile":
+        (folder / ".git").write_text(f"gitdir: {victim / '.git'}\n")
+    else:
+        shutil.copytree(victim / ".git", folder / ".git")
+        run(folder, "config", "core.worktree", str(victim))
+    # Git itself takes the folder as the victim's checkout ...
+    common, top = git.run(
+        folder,
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+        "--show-toplevel",
+        launched_only=False,
+    ).splitlines()
+    named = Path(common) if how == "gitfile" else Path(top)
+    assert named.resolve() == (victim / ".git" if how == "gitfile" else victim).resolve()
+    # ... and the launch record refuses it.
+    assert git.launch_facts(folder) is None
+
+
+def test_launch_facts_read_a_submodule_and_a_separate_git_dir(tmp_path: Path) -> None:
+    separate = tmp_path / "separate"
+    separate.mkdir()
+    run(separate, "init", "-q", "--separate-git-dir", str(tmp_path / "meta"))
+    assert git.launch_facts(separate) == (
+        str(separate.resolve()),
+        str((tmp_path / "meta").resolve()),
+    )
+    inner = tmp_path / "inner"
+    inner.mkdir()
+    run(inner, "init", "-q", "-b", "main")
+    run(
+        inner,
+        "-c",
+        "user.email=a@b",
+        "-c",
+        "user.name=a",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "s",
+    )
+    outer = tmp_path / "outer"
+    outer.mkdir()
+    run(outer, "init", "-q", "-b", "main")
+    run(outer, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(inner), "sub")
+    facts = git.launch_facts(outer / "sub")
+    assert facts == (
+        str((outer / "sub").resolve()),
+        str((outer / ".git" / "modules" / "sub").resolve()),
+    )

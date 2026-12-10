@@ -313,8 +313,55 @@ def launch_facts(folder: str | Path) -> tuple[str, str] | None:
     if len(out) != 2:
         return None
     common, top = Path(out[0]).resolve(), Path(out[1]).resolve()
+    if not Path(folder).resolve().is_relative_to(top) or not _points_back(top, common):
+        return None
     main = common.parent if common.name == ".git" else top
+    if main != top and not _points_back(main, common):
+        return None
     return str(main), str(common)
+
+
+def _points_back(top: Path, common: Path) -> bool:
+    """Whether checkout `top` is one of `common`'s own: a main checkout's .git
+    is that directory; a linked worktree's .git file names
+    common/worktrees/<name>, whose gitdir file names the .git file back; and a
+    submodule's .git file names `common`, whose core.worktree names `top`. An
+    agent can write a .git file naming any repository's git dir, or a copy
+    with core.worktree set; neither has the back-pointer, which lives inside
+    the other repository's git dir (security on #591 at f4995d62)."""
+    dotgit = top / ".git"
+    try:
+        if dotgit.is_symlink():
+            return False
+        if dotgit.is_dir():
+            return dotgit.resolve() == common
+        named = dotgit.read_text().removeprefix("gitdir:").strip()
+        gitdir = (top / named).resolve()
+        if gitdir == common:
+            # --separate-git-dir leaves no core.worktree. Its git dir is then
+            # this checkout's alone (main = top), unless it is another
+            # checkout's own .git directory.
+            named_tree = _config_worktree(common)
+            if named_tree is None:
+                return common.name != ".git"
+            return (common / named_tree).resolve() == top
+        back = Path((gitdir / "gitdir").read_text().strip())
+        return gitdir.parent == common / "worktrees" and (gitdir / back).resolve() == dotgit
+    except (OSError, ValueError):
+        return False
+
+
+def _config_worktree(common: Path) -> str | None:
+    """core.worktree from a git dir's config file, read as a file: no
+    repository is opened, so nothing its config names runs."""
+    result = subprocess.run(
+        ["git", "config", "--file", str(common / "config"), "--get", "core.worktree"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull},
+    )
+    return None if result.returncode else result.stdout.strip()
 
 
 def launched(path: str | Path, roots: Collection[Path] | None = None) -> bool:

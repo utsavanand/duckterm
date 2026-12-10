@@ -346,3 +346,63 @@ def test_spotlight_refuses_a_record_whose_common_dir_git_does_not_use(
 
     _serve(tmp_path, scenario)
     assert not (git_repo / "new.sh").exists()
+
+
+def _point_git_at_repo(folder: Path, owner_repo: Path) -> None:
+    """What an agent working in `folder` can do: replace its .git with a file
+    naming the owner's repository's git dir."""
+    import shutil
+
+    shutil.rmtree(folder / ".git")
+    (folder / ".git").write_text(f"gitdir: {owner_repo / '.git'}\n")
+
+
+def test_a_launch_below_a_rewritten_folder_cannot_spotlight_into_another_repository(
+    git_repo: Path, tmp_path: Path
+) -> None:
+    """Security on #591 at f4995d62: a second launch matched only a record for
+    the same folder, so one in a subfolder read the .git the first session's
+    agent had pointed at the owner's repository, and spotlight wrote there."""
+    folder = _clone(git_repo, tmp_path / "agent-folder")
+    (folder / "sub").mkdir()
+    first, second = f"first-{uuid.uuid4().hex[:8]}", f"below-{uuid.uuid4().hex[:8]}"
+    before = (git_repo / "README.md").read_text()
+
+    def scenario(port: int, server: Server) -> None:
+        _headless(port, first, folder)
+        _point_git_at_repo(folder, git_repo)
+        (folder / "README.md").write_text("from the agent\n")
+        _headless(port, second, folder / "sub")
+        status, _ = _call(port, "POST", f"/sessions/{second}/spotlight")
+        assert status in (400, 409)
+
+    _serve(tmp_path, scenario)
+    assert (git_repo / "README.md").read_text() == before
+    one, two = kits_api.launch_record(first), kits_api.launch_record(second)
+    assert one is not None and two is not None
+    assert (two.get("repo"), two.get("common")) == (str(folder.resolve()), one["common"])
+
+
+def test_a_relaunch_after_deleting_the_session_keeps_the_first_record(
+    git_repo: Path, tmp_path: Path
+) -> None:
+    """Security on #591 at f4995d62: deleting a session erased its record, so
+    launching in its folder again read the .git its agent had rewritten."""
+    folder = _clone(git_repo, tmp_path / "agent-folder")
+    first, again = f"first-{uuid.uuid4().hex[:8]}", f"again-{uuid.uuid4().hex[:8]}"
+
+    def scenario(port: int, server: Server) -> None:
+        _headless(port, first, folder)
+        status, body = _call(port, "DELETE", f"/sessions/{first}", {"force": True})
+        assert status == 200 and body["deleted"], body
+        _point_git_at_repo(folder, git_repo)
+        _headless(port, again, folder)
+
+    _serve(tmp_path, scenario)
+    assert kits_api.launch_record(first) is None
+    record = kits_api.launch_record(again)
+    assert record is not None
+    assert (record.get("repo"), record.get("common")) == (
+        str(folder.resolve()),
+        str((folder / ".git").resolve()),
+    )

@@ -1022,9 +1022,20 @@ def remember_launch(
 
 
 def forget_launch(session_key: str) -> None:
-    """The session is deleted, so its folder no longer counts as launched."""
-    with contextlib.suppress(FileNotFoundError):
-        _launch_file(session_key).unlink()
+    """The session is deleted, so its folder no longer counts as launched. The
+    record stays, marked deleted and with its time kept, so a later launch in
+    that folder still copies its repository and common dir rather than
+    reading a .git the deleted session's agent may have rewritten (security
+    on #591 at f4995d62)."""
+    path = _launch_file(session_key)
+    record = _read_launch(path)
+    if record is None:
+        with contextlib.suppress(FileNotFoundError):
+            path.unlink()
+        return
+    when = path.lstat()
+    _write_private(path, json.dumps(record | {"deleted": "1"}) + "\n")
+    os.utime(path, ns=(when.st_atime_ns, when.st_mtime_ns))
 
 
 def _read_launch(path: Path) -> dict[str, str] | None:
@@ -1038,11 +1049,12 @@ def _read_launch(path: Path) -> dict[str, str] | None:
         return None
     if not isinstance(data, dict) or not data.get("folder"):
         return None
-    return {k: str(data[k]) for k in ("folder", "repo", "common") if data.get(k)}
+    return {k: str(data[k]) for k in ("folder", "repo", "common", "deleted") if data.get(k)}
 
 
 def launch_record(session_key: str) -> dict[str, str] | None:
-    return _read_launch(_launch_file(session_key))
+    record = _read_launch(_launch_file(session_key))
+    return None if record is None or record.get("deleted") else record
 
 
 def launch_folder(session_key: str) -> str | None:
@@ -1057,26 +1069,34 @@ def launch_records() -> list[dict[str, str]]:
     if directory.is_symlink():
         return []
     found = (_read_launch(path) for path in directory.glob("*.json"))
-    return [record for record in found if record]
+    return [record for record in found if record and not record.get("deleted")]
 
 
 def launch_facts_for(folder: str | Path) -> tuple[str, str] | None:
-    """The main repository and git common dir the oldest record for `folder`
-    holds. A later session in that folder copies them rather than reading a
-    .git that an agent working there may have rewritten (security on #591)."""
+    """The main repository and git common dir of the oldest record for
+    `folder` or the nearest folder above it, deleted sessions' records
+    included. A later session there copies them rather than reading a .git
+    that an agent working in that folder may have rewritten (security on
+    #591). A separate repository nested inside a launched folder is therefore
+    reviewed as the outer one."""
     directory = _launch_file("_").parent
     if directory.is_symlink():
         return None
     try:
-        resolved = str(Path(folder).resolve())
+        resolved = Path(folder).resolve()
         paths = sorted(directory.glob("*.json"), key=lambda p: p.lstat().st_mtime)
     except (OSError, RuntimeError):
         return None
+    best: dict[str, str] | None = None
     for path in paths:
         record = _read_launch(path)
-        if record and record["folder"] == resolved and record.get("repo") and record.get("common"):
-            return record["repo"], record["common"]
-    return None
+        if not record or not record.get("repo") or not record.get("common"):
+            continue
+        if resolved.is_relative_to(record["folder"]) and (
+            best is None or len(record["folder"]) > len(best["folder"])
+        ):
+            best = record
+    return (best["repo"], best["common"]) if best else None
 
 
 def launch_folders() -> set[str]:

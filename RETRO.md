@@ -1,3 +1,15 @@
+## 2026-12-09 — A record keyed on one folder leaves every other door open
+
+#591 stopped a second session re-reading a folder's .git by copying the
+first session's launch record, but matched only the exact folder. A launch in
+a subfolder, or a relaunch after the session was deleted (which erased its
+record), read the rewritten .git again, and spotlight wrote into the owner's
+repository (security at f4995d62). Records now match the nearest launched
+folder above, survive deletion marked deleted, and a .git read from disk must
+point back: the repository's own git dir has to name this checkout. When a
+check depends on finding an earlier record, list every way of arriving
+without one.
+
 ## 2026-11-29 — Choose where to run, not only what runs
 
 Review hardened every git call against programs a repository's config names
