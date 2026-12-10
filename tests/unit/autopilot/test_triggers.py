@@ -418,6 +418,26 @@ def test_a_test_command_is_kept_and_one_that_cannot_be_split_is_refused(home: Pa
         store.create(_body(test_command="pytest -k 'broken"))
 
 
+def test_spec_approval_on_visible_changes_is_on_unless_turned_off(home: Path) -> None:
+    assert store.create(_body())["approvals"]["spec_on_visible"] is True
+    off = store.create(_body(approvals={"spec_on_visible": False}))
+    assert off["approvals"]["spec_on_visible"] is False
+
+
+def test_who_merges_is_saved_and_an_agent_must_be_named(home: Path) -> None:
+    assert store.create(_body())["merge_by"] == "autopilot"
+    assert "merge_agent" not in store.create(_body(merge_by="owner"))
+    agent = {"key": "9e0f", "name": "release-dev"}
+    entry = store.create(_body(merge_by="agent", merge_agent=agent))
+    assert (entry["merge_by"], entry["merge_agent"]) == ("agent", agent)
+    # switching away from an agent drops it
+    assert "merge_agent" not in store.update(entry["id"], {"merge_by": "owner"})
+    with pytest.raises(ValueError, match="agent that merges"):
+        store.create(_body(merge_by="agent"))
+    with pytest.raises(ValueError, match="who merges"):
+        store.create(_body(merge_by="anyone"))
+
+
 CI_FLOW = "autopilot/fix-failing-ci"
 
 

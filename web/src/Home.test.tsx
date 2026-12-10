@@ -56,7 +56,7 @@ it("opens Teams from its tile and counts sessions by state across folders", asyn
 
 it("opens Autopilot from its tile, leading with runs waiting on the owner, and shows no counts when the summary failed", async () => {
   const open = vi.fn();
-  await show(undefined, { autopilot: { summary: { available: true, active: 2, waiting_gate: 1, done_today: 3, failed_today: 0 }, open } });
+  await show(undefined, { autopilot: { summary: { available: true, active: 2, waiting_gate: 1, done_today: 3, merged_today: 0, failed_today: 0, tokens_today: 0 }, open } });
   const tile = within(screen.getByRole("article", { name: "Autopilot" })).getByRole("button");
   expect([...tile.querySelectorAll(".rd-home-chip")].map(chip => chip.textContent)).toEqual(["1 need you", "2 running", "3 done today", "0 failed"]);
   fireEvent.click(tile);

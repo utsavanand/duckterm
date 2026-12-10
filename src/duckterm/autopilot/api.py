@@ -9,7 +9,15 @@ from pathlib import Path
 from typing import Any
 
 from duckterm import github_projects
-from duckterm.autopilot import catalog, github_ci, github_push, github_watch, runs, store
+from duckterm.autopilot import (
+    catalog,
+    github_ci,
+    github_push,
+    github_watch,
+    repo_check,
+    runs,
+    store,
+)
 
 POLL_SECONDS = 120
 # Per autopilot: when the GitHub watcher last looked, and what went wrong.
@@ -39,6 +47,7 @@ def overview(workspace: str | None = None) -> dict[str, Any]:
         "runs": [r for r in runs.list_runs() if in_workspace(r, workspace)][:200],
         "summary": runs.summary(),
         "problems": runs.readiness(),
+        "defaults": {"path_rules": list(store.DEFAULT_PATH_RULES)},
     }
 
 
@@ -287,6 +296,24 @@ def _fixing(autopilot_id: str) -> bool:
 
 def _checks(repo: str, token: str) -> github_ci.Checks:
     return lambda sha: github_push.checks(repo, sha, token)
+
+
+def check_repo(body: dict[str, Any]) -> dict[str, Any]:
+    """Test commands the code repository's own CI and project files run,
+    for the setup's Check repo button."""
+    repo = github_projects.repository_name(str(body.get("repo") or ""))
+    github_watch.check_access(_github(), repo, repo)
+    found = repo_check.check(_github(), repo)
+    note = "" if found else f"No test command found in {repo}'s CI workflows or project files."
+    return {"candidates": found, "note": note}
+
+
+def handoffs() -> list[dict[str, Any]]:
+    return runs.handoffs()
+
+
+def handed(run_id: str, message_id: str | None, error: str = "") -> None:
+    runs.handed(run_id, message_id, error)
 
 
 def repositories() -> list[str]:
