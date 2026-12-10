@@ -1,3 +1,22 @@
+## 2026-11-29 — A line number doesn't say which side it's on
+
+A removed line and its replacement can share a number. Review v2 tracked only
+the number, so selecting removed line 113 also selected new line 113 and the
+note posted on RIGHT; in split view the removed half couldn't be selected at
+all (QA on #588). Carry the clicked side through selection, quoting and the
+note, keep shift-ranges to one side, and test a replacement in both layouts.
+
+## 2026-11-29 — A hidden tab still hears the keyboard
+
+Review v2 keeps every tab mounted and hides the inactive ones, so the Files
+tab's window key listener kept running: pressing v on Map or Release readiness
+marked a file viewed that nobody was looking at (mock audit before 0.4.227).
+The same audit found notes posted as review text instead of on their lines,
+and fix requests that a reload forgot. A listener on window belongs to
+whatever is on screen, not to whatever is mounted. Check it with a test that
+presses the key on another tab. Read the approved mock against the build
+item by item before calling a page done.
+
 ## 2026-12-05 — A statement boundary inside a label is text
 
 Widening the diagram check to statements after ";" also caught ";" inside
@@ -740,6 +759,14 @@ regex that knew only href and src, so srcset, poster and background got
 through (security MEDIUM on #509). Decide on the input before anything renders
 it: diagrams with HTML, entity codes, node images or click links stay as
 source, and the rendered SVG passes an element allowlist parsed as XML.
+
+## 2026-11-28 — A spinner hides which wait is slow
+
+The review page showed "Loading 3…" and "Loading…" until every request had
+answered, so the owner saw a blank page for up to 10 s with no way to tell
+GitHub from git from the model. The page now lists its real requests as steps
+with their times, opens Files once the diff is in, and keeps every pull request
+it has shown, so going back to one is instant and refreshes behind the page.
 
 ## 2026-11-28 — A schema check on keys isn't a type check
 
