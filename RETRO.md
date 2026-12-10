@@ -1,3 +1,14 @@
+## 2026-12-10 — Fuzz a regex with the input that repeats its own prefix
+
+The diagram check's `\b(properties|details)\s[^\n:;]*:` rescanned to the line
+end from every keyword, 6.3 s on 400 KB (release-dev on #621). Timing every
+pattern on repeated prefixes found worse: three line-start `^\s*` patterns ran
+across every following blank line, 150 s on 400 KB of newlines, enough to
+freeze the page on a model reply. Keep line-start whitespace to one line, and
+move "keyword, then a colon later in the statement" into code that scans each
+statement once. Time each new pattern on its own prefix repeated before
+shipping it.
+
 ## 2026-11-29 — A line number doesn't say which side it's on
 
 A removed line and its replacement can share a number. Review v2 tracked only
