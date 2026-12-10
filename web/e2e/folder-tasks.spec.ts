@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { apiDelete, apiPost, base, seedSession } from "./helpers";
+import { workspaceHeader, apiDelete, apiPost, base, seedSession } from "./helpers";
 
 test("explicit assignment creates a visible task and ordinary messages do not", async ({ page }) => {
   const folder = `Tasks ${Date.now()}`, key = `tasks-agent-${Date.now()}`;
@@ -9,7 +9,7 @@ test("explicit assignment creates a visible task and ordinary messages do not", 
     expect(enrollment.status).toBe(200);
     const tasks = async () => { const response = await fetch(`${base()}/api/v1/session/tasks`, { headers: { Authorization: `Bearer ${enrollment.body.token}` } }); expect(response.ok).toBe(true); return (await response.json()).tasks; };
     await page.setViewportSize({ width: 1440, height: 1000 }); await page.emulateMedia({ colorScheme: "dark" }); await page.goto(base());
-    await page.locator(".rd-group-head").filter({ has: page.getByRole("button", { name: `View interactions in ${folder}`, exact: true }) }).locator(".rd-group-name").click();
+    await workspaceHeader(page, `${folder}`).locator(".rd-group-name").click();
     const input = page.getByRole("textbox", { name: "Ask this workspace" });
     await input.fill("@"); await page.getByRole("option", { name: /Design agent/ }).click();
     await input.fill("Review the mobile navigation");

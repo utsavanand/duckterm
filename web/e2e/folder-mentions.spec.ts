@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { apiDelete, apiPatch, apiPost, base } from "./helpers";
+import { workspaceHeader, apiDelete, apiPatch, apiPost, base } from "./helpers";
 
 test("folder mentions deliver owner questions, retain replies, and review broadcasts", async ({ page }) => {
   test.setTimeout(60_000);
@@ -18,7 +18,7 @@ test("folder mentions deliver owner questions, retain replies, and review broadc
       const enrolled = await apiPost(`/sessions/${key}/collaboration`, { root: folder });
       credentials.push(String(enrolled.body.token));
     }
-    const header = () => page.locator('.rd-group-head').filter({ has: page.getByRole('button', { name: `View interactions in ${folder}`, exact: true }) }).locator('.rd-group-name');
+    const header = () => workspaceHeader(page, `${folder}`).locator('.rd-group-name');
     const inbox = async (index: number) => (await fetch(`${base()}/api/v1/session/inbox`, { headers: { Authorization: `Bearer ${credentials[index]}` } })).json();
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.emulateMedia({ colorScheme: 'dark' });

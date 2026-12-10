@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { apiDelete, apiPatch, apiPost } from "./helpers";
+import { workspaceAction, apiDelete, apiPatch, apiPost } from "./helpers";
 
 test("appearance persists, scales the interface independently, and refits the live terminal without reconnecting", async ({ page }) => {
   const result = await apiPost("/sessions/launch", { command: "sh -c 'printf \"APPEARANCE_READY\\n\"; exec cat'", cwd: "/tmp", name: "Appearance live review", in_terminal: false, test: true });
@@ -84,7 +84,7 @@ test("folder colors inherit, session overrides persist, and explicit program col
     const color = (text: string) => term.locator(".xterm-rows > div").filter({ hasText: text }).first().locator("span").first().evaluate(e => getComputedStyle(e).color);
     const originalWhite = await color("FIXED_WHITE");
     const originalGreen = await color("INDEX_GREEN");
-    await page.getByRole("button", { name: `Terminal colors for ${group}`, exact: true }).click();
+    await workspaceAction(page, `${group}`, "Appearance");
     await page.getByRole("combobox", { name: "Workspace theme", exact: true }).selectOption("gruvbox-dark");
     await expect.poll(() => color("FIXED_WHITE")).toBe("rgb(235, 219, 178)");
     expect(await color("FIXED_WHITE")).not.toBe(originalWhite);
@@ -108,7 +108,7 @@ test("folder colors inherit, session overrides persist, and explicit program col
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("combobox", { name: "App theme", exact: true }).selectOption("light");
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: `Terminal colors for ${group}`, exact: true }).click();
+    await workspaceAction(page, `${group}`, "Appearance");
     await expect.poll(() => color("FIXED_WHITE")).not.toBe("rgb(255, 255, 255)");
     await page.getByRole("combobox", { name: "Text contrast", exact: true }).selectOption("preserve");
     await expect.poll(() => color("FIXED_WHITE")).toBe("rgb(255, 255, 255)");

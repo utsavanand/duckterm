@@ -1,4 +1,4 @@
-import { sessionMenu } from "./helpers";
+import { workspaceAction, workspaceHeader, sessionMenu } from "./helpers";
 import { expect, test } from "@playwright/test";
 import { apiDelete, apiPatch, apiPost, expandFolder, postEvent, seedSession } from "./helpers";
 
@@ -137,15 +137,13 @@ test("nested folder moves to top level via the unnest button", async ({
   try {
     await page.goto("/");
     await expandFolder(page, parent);
-    const inner = page.locator(".rd-group-head").filter({
-      has: page.getByRole("button", { name: `Terminal colors for ${parent}/${child}`, exact: true }),
-    });
+    const inner = workspaceHeader(page, `${parent}/${child}`);
     await expect(inner).toBeVisible();
     await inner.hover();
-    await inner.locator(".rd-group-unnest").click();
+    await workspaceAction(page, `${parent}/${child}`, "Move to top level");
 
     // The moved folder is top-level, and its session follows the move.
-    const moved = page.getByRole("button", { name: `Terminal colors for ${child}`, exact: true }).locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' rd-group-head ')][1]");
+    const moved = workspaceHeader(page, `${child}`).locator(".rd-group-name").locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' rd-group-head ')][1]");
     await expect(moved).toBeVisible();
     await expect.poll(() => moved.evaluate((el) => parseInt(getComputedStyle(el).paddingLeft))).toBe(14);
     await expect(inner).toHaveCount(0);
@@ -200,7 +198,7 @@ test("restart collapses parent and nested folders without losing sessions", asyn
     await expect(parentHead.locator(".rd-group-caret")).toHaveText("▸");
     await expect(row).toHaveCount(0);
     await expandFolder(page, parent);
-    const childHead = page.locator(".rd-group-head", { hasText: "Child" }).filter({ has: page.getByRole("button", { name: `View interactions in ${parent}/Child`, exact: true }) });
+    const childHead = workspaceHeader(page, `${parent}/Child`);
     await expect(childHead.locator(".rd-group-caret")).toHaveText("▸");
     await expect(row).toHaveCount(0);
     await expandFolder(page, `${parent}/Child`);
@@ -221,17 +219,17 @@ test("empty folders created and moved elsewhere appear without reloading", async
   await apiPost("/folders", { name: source });
   try {
     await page.goto("/");
-    const rootPhone = page.getByRole("button", { name: `View interactions in ${root}`, exact: true });
+    const rootPhone = workspaceHeader(page, `${root}`).locator(".rd-group-name");
     await expect(rootPhone).toBeVisible();
     await expandFolder(page, root);
     await apiPost("/folders", { name: child });
-    const childPhone = page.getByRole("button", { name: `View interactions in ${child}`, exact: true });
+    const childPhone = workspaceHeader(page, `${child}`).locator(".rd-group-name");
     await expect(childPhone).toBeVisible({ timeout: 8000 });
     await expect(childPhone.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' rd-group-head ')][1]").locator(".rd-group-count")).toHaveText("0");
     expect((await apiPatch(`/folders/${encodeURIComponent(source)}`, { parent: root })).status).toBe(200);
-    const moved = page.getByRole("button", { name: `View interactions in ${root}/${source}`, exact: true });
+    const moved = workspaceHeader(page, `${root}/${source}`).locator(".rd-group-name");
     await expect(moved).toBeVisible({ timeout: 8000 });
-    await expect(page.getByRole("button", { name: `View interactions in ${source}`, exact: true })).toHaveCount(0);
+    await expect(workspaceHeader(page, `${source}`).locator(".rd-group-name")).toHaveCount(0);
     await expect(moved.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' rd-group-head ')][1]").locator(".rd-group-count")).toHaveText("0");
     await page.reload();
     await expandFolder(page, root);
@@ -252,7 +250,7 @@ test("folder remains visible after its last session is ungrouped", async ({ page
     const row = page.locator(".rd-row", { has: page.getByText("Last session", { exact: true }) });
     await row.locator(".rd-row-click").click();
     await (await sessionMenu(page)).getByRole("menuitem", { name: "Remove from workspace", exact: true }).click();
-    const header = page.getByRole("button", { name: `View interactions in ${folder}`, exact: true }).locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' rd-group-head ')][1]");
+    const header = workspaceHeader(page, `${folder}`).locator(".rd-group-name").locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' rd-group-head ')][1]");
     await expect(header).toBeVisible();
     await expect(header.locator(".rd-group-count")).toHaveText("0");
     await page.reload();
