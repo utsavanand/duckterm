@@ -49,7 +49,7 @@ test("OpenCode recovery retains verified Messages, labels uncertainty, and clear
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(base());
     await page.getByText("OpenCode recovery check", { exact: true }).first().click();
-    await page.locator(".rd-view-toggle button", { hasText: "Messages" }).click();
+    await page.locator(".rd-view-toggle").getByRole("button", { name: "Messages", exact: true }).click();
     await expect(page.locator(`[data-session-key="${key}"] .rd-state`)).toHaveAttribute("aria-label", "Status unavailable");
     await expect(page.locator(".rd-native-history-notice")).toContainText("Showing the last verified conversation");
     await expect(page.getByText("The endpoint is implemented and the focused tests pass.", { exact: true })).toBeVisible();
@@ -57,7 +57,7 @@ test("OpenCode recovery retains verified Messages, labels uncertainty, and clear
     await page.evaluate(() => localStorage.setItem("rd-theme", "dark"));
     await page.reload();
     await page.getByText("OpenCode recovery check", { exact: true }).first().click();
-    await page.locator(".rd-view-toggle button", { hasText: "Messages" }).click();
+    await page.locator(".rd-view-toggle").getByRole("button", { name: "Messages", exact: true }).click();
     await expect(page.locator(".rd-native-history-notice")).toBeVisible();
     await page.screenshot({ path: "/tmp/duckterm-opencode-recovery-dark.png" });
     await expect(page.getByLabel("Follow-up message")).toBeDisabled();

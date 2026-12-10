@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { APPEARANCE_KEY, DEFAULT_APPEARANCE, loadAppearance, normalizeAppearance, useAppearance } from "./appearance";
+import { APPEARANCE_KEY, DEFAULT_APPEARANCE, loadAppearance, normalizeAppearance, useAppearance, useInterfaceAppearance } from "./appearance";
 
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 it("recovers corrupt preferences and rejects unknown fonts and invalid sizes", () => {
@@ -26,4 +26,16 @@ it("does not report or apply a change when saving fails", () => {
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("unavailable"); });
   expect(() => act(() => hook.result.current.update({ uiSize: 20 }))).toThrow("unavailable");
   expect(hook.result.current.appearance).toEqual(DEFAULT_APPEARANCE);
+});
+
+it("uses the shared interface font by default and preserves an explicit custom font", () => {
+  const hook = renderHook(useInterfaceAppearance);
+  expect(document.documentElement.style.getPropertyValue("--ui-font")).toBe("var(--ui)");
+  act(() => hook.result.current.update({ uiFont: "georgia", terminalFont: "monaco" }));
+  expect(document.documentElement.style.getPropertyValue("--ui-font")).toBe("Georgia, serif");
+  expect(loadAppearance().terminalFont).toBe("monaco");
+  act(() => hook.result.current.update({ uiFont: "system" }));
+  expect(document.documentElement.style.getPropertyValue("--ui-font")).toBe("var(--ui)");
+  document.documentElement.style.removeProperty("--ui-font");
+  document.documentElement.style.removeProperty("--ui-scale");
 });

@@ -65,12 +65,14 @@ private final class SpeechAudio: DictationAudio {
 
     func stopEngine() { engine.stop() }
 
-    func recognize(_ result: @escaping (String?, Bool) -> Void) {
-        guard let recognizer, let request else { result(nil, true); return }
+    func recognize(_ result: @escaping (String?, Bool, Bool) -> Void) {
+        guard let recognizer, let request else { result(nil, false, true); return }
         task = recognizer.recognitionTask(with: request) { outcome, error in
             let text = outcome?.bestTranscription.formattedString
+            // Metadata comes with the last result of a phrase, before a pause.
+            let phraseEnded = outcome?.speechRecognitionMetadata != nil
             let final = error != nil || outcome?.isFinal == true
-            Task { @MainActor in result(text, final) }
+            Task { @MainActor in result(text, phraseEnded, final) }
         }
     }
 
