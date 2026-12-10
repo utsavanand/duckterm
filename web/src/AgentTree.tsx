@@ -1,3 +1,4 @@
+import { FloatingMarker } from "./floatingAgents";
 import { sameSiblings, useSidebarOrder } from "./sidebarOrder";
 import { useSidebarDrag, type SidebarDrag } from "./useSidebarDrag";
 import "./sidebarOrder.css";
@@ -699,6 +700,7 @@ function TreeRow({
               </span>
             )}
             <span className="rd-row-name"><HighlightName name={s.label} query={nameQuery} /></span>
+            <FloatingMarker sessionKey={s.key} />
             <span className={`rd-state st-${effState}`} title={stateLabel} aria-label={stateLabel}>{stateLabel}</span>
             {!!s.inboxPending && (
               <button

@@ -1,3 +1,44 @@
+## 2026-12-08 — Check terminal geometry, not just text in the DOM
+
+A shared shell wrapper used row flex layout while its terminal child needed a
+column to grow from height zero. Text assertions passed even though the prompt
+was outside the panel. Check the fitted screen and latest output bounds with
+release flags off as well as on. Shell names must remain unique under the same
+session lock; plain-text snapshots must strip Unicode format controls as well
+as ANSI and ASCII controls.
+
+## 2026-12-07 — Reply text is not a turn-end signal
+
+Messages stopped showing progress once any reply text existed, although the agent was still running tools. Drive the indicator from the sidebar's effective session state, not transcript length. Keep waiting/offline/stopped distinct, suppress progress on historical turns, and show elapsed time only from an observed or submitted prompt.
+
+## Agent shell snapshots: derive ownership from credentials
+
+A read-only shell API must not inherit the owner's arbitrary session targeting. Resolve the caller from its active credential, enumerate only that session's verified shells, and capture a verified pane with bounded plain-text output. Regression checks cover foreign IDs, revoked credentials, disabled flags, mutation methods, invalid counts and tmux ownership tags.
+## Floating means an independent macOS window
+
+Do not leave floating-agent windows subject to macOS automatic tab grouping. Explicitly disallow tabbing and allow the window alongside a full-screen dashboard. Recheck ownership after asynchronous terminal release before showing the window. Native review must verify independent movement outside the main dashboard.
+
+## Floating windows: exercise the shared theme and terminal mocks
+
+The full gate caught a missing transport export in the terminal test mock and shell styles that bypassed shared tokens. Keep transport mocks aligned when adding lifecycle hooks, and use theme tokens even for small status dots. Focused terminal/theme checks pass after correction.
+
+## 2026-12-07 — Moving a terminal needs a completed disconnect
+
+Two terminal viewers can fight over the same tmux dimensions. Floating an agent
+must synchronously remove the main/grid viewer, await its WebSocket/native close,
+and only then create the new window. Docking reverses that order. Include the
+companion shells, focus caches, remote sockets, pending opens and native Edit-menu
+clipboard routing; hiding a DOM node alone leaves an active viewer attached.
+
+## 2026-12-07 — A shell tab needs an exact, verified tmux window
+
+Extra companion shells share an owned tmux session, but a tmux window ID may
+resolve outside the named session. Verify both returned session and owner tag
+before attaching, renaming or closing. Query session options with an exact window
+target: the session-only form returned an empty shell binary and misclassified
+idle shells as busy. Exercise real tmux processes, changed-job confirmation,
+foreign IDs and surviving drafts, alongside the old single-shell client.
+
 ## 2026-12-10 — Two Ducky message routes, two sets of checks
 
 /v2/messages refuses text that starts with "/", "!" or "#", because a harness would run
