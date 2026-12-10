@@ -262,6 +262,16 @@ writer, which rightly refuses to overwrite a hand edit. Kaho has no rules
 file, so its runs never hit this. Change rules in .duckterm-rules.json (or the
 Rules page) and let AGENTS.md be rendered from it.
 
+## 2026-11-30 — A Spec link pointed at a file GitHub never had
+
+The owner asked for the Spec tab to be a link, not the text. The first build
+linked to the spec path on the pushed branch. On a real run that path is
+`.duckterm/runs/<runner>/spec/1/spec.md`, which the clone's
+.git/info/exclude keeps out of every commit, so the link would 404. The spec
+reaches GitHub only in the pull request's body. The tab now links there and
+names the file on this Mac. A path from a receipt is not a path in the repo:
+check `git ls-files` before linking to it.
+
 ## 2026-11-30 — Runs that failed before their first step had no progress at all
 
 The new progress bars drew one bar per step attempt. In sample data every run

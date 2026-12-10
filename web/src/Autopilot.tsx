@@ -1,4 +1,4 @@
-import { ReactNode, useCallback, useEffect, useState } from "react";
+import { Fragment, ReactNode, useCallback, useEffect, useState } from "react";
 import {
   AutopilotAttempt, AutopilotChanges, AutopilotDraft, AutopilotEntry, AutopilotFlow, AutopilotOverview, AutopilotRun,
   AutopilotRunDetail, AutopilotSummary, AutopilotTranscript, autopilotApi, Classification, TriggerSettings, TriggerType,
@@ -594,15 +594,14 @@ type RunTab = "steps" | "spec" | "changes" | "gates" | "issue";
 
 const CI_LABEL: Record<string, string> = { pass: "Passed", fail: "Failed", timeout: "Timed out", none: "No CI here" };
 
-// A run opened from the runs list: what each step did, the spec it wrote,
-// the change on its branch and the issue it started from.
+// A run opened from the runs list: a header of plain chips, four tiles (what
+// it touches, its approvals, tokens against the budget, the sandbox), then
+// tabs. Laid out after mock X231mN3b.
 function RunDetail({ id, tab: firstTab, back, onBack }: { id: string; tab?: RunTab; back: string; onBack: () => void }) {
   const [run, setRun] = useState<AutopilotRunDetail | null>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<RunTab>(firstTab ?? "steps");
   const [reload, setReload] = useState(0);
-  const [reading, setReading] = useState<AutopilotAttempt | null>(null);
-  const [picked, setPicked] = useState<number | null>(null);
 
   useEffect(() => {
     let stopped = false;
@@ -613,7 +612,7 @@ function RunDetail({ id, tab: firstTab, back, onBack }: { id: string; tab?: RunT
         if (stopped) return;
         setRun(next);
         setError("");
-        if (["starting", "running", "waiting_gate"].includes(next.state)) timer = setTimeout(tick, POLL_MS);
+        if (LIVE.includes(next.state)) timer = setTimeout(tick, POLL_MS);
       } catch (e) {
         if (!stopped) setError((e as Error).message);
       }
@@ -622,39 +621,32 @@ function RunDetail({ id, tab: firstTab, back, onBack }: { id: string; tab?: RunT
     return () => { stopped = true; clearTimeout(timer); };
   }, [id, reload]);
 
-  const crumb = <button type="button" className="ap-link ap-back" onClick={onBack}>← {back}</button>;
+  const crumb = <div className="ap-crumb"><button type="button" className="ap-link ap-back" onClick={onBack}>← {back}</button>
+    <span>/ run <code>{id}</code></span></div>;
   if (!run) return <div className="ap-run">{crumb}<p className={error ? "ap-error" : "ap-muted"}>{error || "Loading…"}</p></div>;
 
-  const ended = run.ended_at ?? (["starting", "running", "waiting_gate"].includes(run.state) ? Date.now() : run.started_at);
   const files = run.changes?.files ?? [];
-  const shown = picked ?? run.attempts.length - 1;
-  const attempt = run.attempts[shown];
   const isCi = run.trigger === "github-ci";
+  const rows = stepRows(run);
+  const activity = run.activity ?? [];
 
   return <div className="ap-run">
     {crumb}
     <header className="ap-run-head">
-      <h1>{run.item.number ? <span className="ap-num">#{run.item.number}</span> : null} {run.item.title ?? run.id}</h1>
-      <div className="ap-meta">
-        <RunState run={run} /> · {run.autopilot_name} · <b>{run.repo}</b> · started {new Date(run.started_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
-        {run.item.started_by ? ` by ${run.item.started_by}` : ""}
+      <div className="ap-run-title">
+        <h1>{run.item.number ? <span className="ap-num">#{run.item.number}</span> : null} {run.item.title ?? run.id}</h1>
+        <RunControls run={run} onChanged={() => setReload(n => n + 1)} />
       </div>
-      <div className="ap-meta">
-        {run.pr && <><a href={run.pr.url} target="_blank" rel="noreferrer">Pull request #{run.pr.number}</a> into {run.pr.base} · </>}
-        {run.item.url && <><a href={run.item.url} target="_blank" rel="noreferrer">{isCi ? `Failed commit ${run.item.sha?.slice(0, 7) ?? ""}` : `Issue${run.item.number ? ` #${run.item.number}` : ""}`}</a> · </>}
-        Branch <code>{run.branch}</code> {run.pushed ? "on GitHub" : "on this Mac"}
-      </div>
-      <RiskChips c={run.classification} />
-      <RunControls run={run} onChanged={() => setReload(n => n + 1)} />
+      <RunMeta run={run} />
     </header>
 
     {run.error && <p className="ap-error" role="alert">{run.error}</p>}
     {run.state === "cancelled" && <p className="ap-warn">Cancelled{run.cancel_reason ? `: ${run.cancel_reason}` : ""}. The branch{run.pr ? " and the pull request" : ""} stay.</p>}
-    {run.outcome && run.state !== "cancelled" && <p className="ap-warn">{run.state === "declined" ? (isCi ? "No fix" : "Declined at triage") : "The issue needs more information"}: {run.outcome}</p>}
+    {run.outcome && ["needs_info", "declined"].includes(run.state) && <p className="ap-warn">{run.state === "declined" ? (isCi ? "No fix" : "Declined at triage") : "The issue needs more information"}: {run.outcome}</p>}
     {run.pr_error && <p className="ap-error">Could not open the pull request: {run.pr_error}</p>}
     {run.pr_skipped && <p className="ap-warn">No pull request: {run.pr_skipped}.</p>}
     {run.gate && <section className="ap-gate">
-      <div className="ap-gate-kind">{run.gate.step === "spec-gate" ? "Spec approval" : run.gate.step === "merge-gate" ? `Merge approval${run.gate.shadow ? " · shadow mode" : ""}` : "Waiting for you"}</div>
+      <div className="ap-gate-kind">{run.gate.step === "spec-gate" ? "Spec approval" : run.gate.step === "merge-gate" ? "Merge approval" : "Waiting for you"}</div>
       <h3>{run.gate.question || run.gate.step}</h3>
       <Why run={run} />
       {run.gate.step === "merge-gate"
@@ -663,60 +655,21 @@ function RunDetail({ id, tab: firstTab, back, onBack }: { id: string; tab?: RunT
           onRead={run.gate.step === "spec-gate" && tab !== "spec" ? () => setTab("spec") : undefined} />}
     </section>}
 
-    <dl className="ap-facts">
-      <div><dt>Duration</dt><dd>{duration((ended - run.started_at) / 1000)}</dd></div>
-      <div><dt>Tokens</dt><dd className="ap-mono-num">{tokens(run.tokens)}</dd></div>
-      <div><dt>CI</dt><dd>{CI_LABEL[run.ci ?? ""] ?? (run.pr ? "Not checked yet" : "No pull request")}{run.ci_fixes ? ` · fixed ${run.ci_fixes}×` : ""}</dd></div>
-      <div><dt>Sandbox</dt><dd>Docker on this Mac{run.ended_at ? ", removed" : ""}</dd></div>
-    </dl>
+    <RunTiles run={run} />
 
     <div className="ap-tabs" role="tablist">
-      {([["steps", "Steps", run.attempts.length], ["spec", isCi ? "Cause" : "Spec", null], ["changes", "Changes", files.length], ["gates", "Gates", null], ["issue", isCi ? "Failure" : "Issue", null]] as const)
+      {([["steps", "Steps", rows.filter(r => r.status !== "todo").length], ["spec", isCi ? "Cause" : "Spec", null],
+        ["changes", "Changes", files.length ? `${files.length} files` : null], ["gates", "Why these gates", null],
+        ["issue", isCi ? "Failure" : "Issue activity", isCi ? null : activity.length || null]] as const)
         .map(([key, label, count]) => <button key={key} type="button" role="tab" aria-selected={tab === key}
           className={tab === key ? "ap-tab-on" : ""} onClick={() => setTab(key)}>
           {label}{count ? <span className="ap-tab-count">{count}</span> : null}
         </button>)}
     </div>
 
-    {tab === "steps" && (run.attempts.length === 0
-      ? <p className="ap-muted">No step has started yet.</p>
-      : <div className="ap-split">
-        <ol className="ap-attempts">{run.attempts.map((a, i) => <li key={`${a.step}-${a.attempt}`}>
-          <button type="button" className={i === shown ? "ap-sel" : ""} onClick={() => setPicked(i)}>
-            <i className={`ap-ic ap-ic-${attemptStatus(a)}`} />
-            <span className="ap-att-main">
-              <span className="ap-att-name">{a.step}{a.attempt > 1 ? <span className="ap-att-n">attempt {a.attempt}</span> : null}
-                <span className="ap-att-kind">{kindLabel(a)}</span></span>
-              <span className={`ap-att-out${a.exit ? " ap-att-bad" : ""}`}>{firstLine(a)}</span>
-            </span>
-            <span className="ap-att-time">{a.started_at ? duration((a.finished_at ?? Date.now() / 1000) - a.started_at) : ""}</span>
-          </button>
-        </li>)}</ol>
-        {attempt && <section className="ap-panel">
-          <h3>{attempt.step}{attempt.attempt > 1 ? ` · attempt ${attempt.attempt}` : ""}</h3>
-          <div className="ap-meta">
-            {kindLabel(attempt)}
-            {attempt.started_at ? ` · ${new Date(attempt.started_at * 1000).toLocaleTimeString()}` : ""}
-            {attempt.started_at ? ` · ${duration((attempt.finished_at ?? Date.now() / 1000) - attempt.started_at)}` : ""}
-            {attempt.choice ? ` · chose ${attempt.choice}` : ""}
-            {attempt.exit ? ` · exit ${attempt.exit}` : ""}
-            {run.loops[attempt.step] ? ` · looped back ${run.loops[attempt.step]}×` : ""}
-          </div>
-          {attempt.reason
-            ? <div className="ap-doc" dangerouslySetInnerHTML={{ __html: modelHtml(attempt.reason) }} />
-            : <p className="ap-muted">{attempt.status === "started" ? "Still running." : "This step left no summary."}</p>}
-          {(attempt.kind === "run" || attempt.kind === "decide") && attempt.status !== "started" &&
-            <div><Button size="sm" variant="ghost" onClick={() => setReading(attempt)}>Full transcript</Button></div>}
-        </section>}
-        {reading && <TranscriptDialog runId={run.id} attempt={reading} onClose={() => setReading(null)} />}
-      </div>)}
-
-    {tab === "spec" && (run.spec
-      ? <div className="ap-doc ap-doc-box" dangerouslySetInnerHTML={{ __html: modelHtml(run.spec) }} />
-      : <p className="ap-muted">{isCi ? "Triage has not written the cause yet." : "This run wrote no spec."}</p>)}
-
+    {tab === "steps" && <StepsTab run={run} rows={rows} />}
+    {tab === "spec" && <SpecTab run={run} />}
     {tab === "changes" && <Changes changes={run.changes} />}
-
     {tab === "gates" && <GatesTab run={run} />}
     {tab === "issue" && isCi && <div className="ap-doc-box">
       <h3>{run.item.title ?? "CI failed"}</h3>
@@ -725,19 +678,264 @@ function RunDetail({ id, tab: firstTab, back, onBack }: { id: string; tab?: RunT
         : <p className="ap-muted">GitHub gave no log for the failed checks.</p>}
       {run.item.url && <p className="ap-small"><a href={run.item.url} target="_blank" rel="noreferrer">Open the commit on GitHub</a></p>}
     </div>}
-    {tab === "issue" && !isCi && <div className="ap-doc-box">
-      <h3>{run.item.title ?? "Untitled"}</h3>
-      {run.issue_body
-        ? <div className="ap-doc" dangerouslySetInnerHTML={{ __html: modelHtml(run.issue_body) }} />
-        : <p className="ap-muted">The issue has no description.</p>}
-      {run.item.url && <p className="ap-small"><a href={run.item.url} target="_blank" rel="noreferrer">Open on GitHub</a></p>}
-      <h3>Posted on the issue</h3>
-      {Object.keys(run.comments ?? {}).length === 0
-        ? <p className="ap-muted">Nothing yet. The run comments when it starts, waits for you, opens or merges its pull request, and ends.</p>
-        : <ul className="ap-posted">{Object.entries(run.comments ?? {}).map(([kind, id]) => <li key={kind}>
-          {run.item.url && id ? <a href={`${run.item.url}#issuecomment-${id}`} target="_blank" rel="noreferrer">{COMMENT_LABEL[kind] ?? kind}</a> : COMMENT_LABEL[kind] ?? kind}
-        </li>)}</ul>}
-    </div>}
+    {tab === "issue" && !isCi && <IssueActivity run={run} />}
+  </div>;
+}
+
+const github = (repo: string, path: string) => `https://github.com/${repo}/${path}`;
+const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+// One line of plain chips: state and what it is doing, then where to find
+// the issue, branch and pull request, the flow, when it started and who
+// labelled the issue.
+function RunMeta({ run }: { run: AutopilotRunDetail }) {
+  const isCi = run.trigger === "github-ci";
+  const live = LIVE.includes(run.state);
+  const startedDay = new Date(run.started_at).toDateString() === new Date().toDateString();
+  const took = (run.ended_at ?? Date.now()) - run.started_at;
+  return <div className="ap-run-meta">
+    {/* an error has its own banner below */}
+    <span><RunState run={run} />{!run.error && runNote(run) && <span className="ap-muted"> · {runNote(run)}</span>}</span>
+    {run.item.url && <a href={run.item.url} target="_blank" rel="noreferrer">
+      {isCi ? `commit ${run.item.sha?.slice(0, 7) ?? ""}` : `issue #${run.item.number ?? ""}`}</a>}
+    {run.pushed
+      ? <a href={github(run.repo, `tree/${run.branch}`)} target="_blank" rel="noreferrer">branch {run.branch}</a>
+      : <span title="not pushed to GitHub">branch <code>{run.branch}</code> on this Mac</span>}
+    {run.pr && <a href={run.pr.url} target="_blank" rel="noreferrer">PR #{run.pr.number}</a>}
+    <span>flow <b>{flowTitle(run.flow.split("/").pop() ?? run.flow)}</b></span>
+    <span>started {startedDay ? clock(run.started_at) : new Date(run.started_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
+      {live ? ` · ${ago(run.started_at)}` : ` · took ${duration(took / 1000)}`}</span>
+    {run.item.started_by && <span>{isCi ? "pushed by" : "labelled by"} {run.item.started_by}</span>}
+  </div>;
+}
+
+const MARK_LONG: Record<GateMark, string> = {
+  skip: "not required", req: "will be required", wait: "waiting for you", ok: "approved", rej: "rejected", none: "not decided yet",
+};
+
+function RunTiles({ run }: { run: AutopilotRunDetail }) {
+  const c = run.classification;
+  const marks = gateMarks(run);
+  const budget = (run.budget_m ?? 0) * 1e6;
+  const live = LIVE.includes(run.state);
+  const merger = run.handoff ? run.handoff.name : null;
+  return <section className="ap-tiles">
+    <div className="ap-tile"><div className="ap-tile-lbl">Classification</div>
+      {c ? <>
+        <div className="ap-tile-val">{[...(c.surfaces ?? []), ...(c.ai && c.ai !== "deterministic" ? ["AI behaviour"] : [])].join(" · ") || "—"}</div>
+        <div className="ap-sub">regression: {c.regression?.level ?? "—"} · security: {c.security?.level ?? "—"} · data: {c.data ?? "—"}{c.size ? ` · ${c.size}` : ""}</div>
+      </> : <div className="ap-tile-val ap-muted">{run.state === "needs_info" ? "triage asked questions" : "not classified yet"}</div>}
+    </div>
+    <div className="ap-tile"><div className="ap-tile-lbl">Approvals</div>
+      <div className="ap-gaterow">
+        {run.trigger !== "github-ci" && <div><span className={`ap-g ap-g-${marks.S}`}>S</span>Spec: {MARK_LONG[marks.S]}</div>}
+        <div><span className={`ap-g ap-g-${marks.M}`}>M</span>Merge: {merger ? `handed to ${merger}` : MARK_LONG[marks.M]}</div>
+        <div><span className="ap-g ap-g-skip">D</span>Deploy: not in this flow</div>
+      </div>
+    </div>
+    <div className="ap-tile"><div className="ap-tile-lbl">Tokens</div>
+      <div className="ap-tile-val">{tokens(run.tokens)}{budget ? <span className="ap-sub"> of {run.budget_m}M</span> : null}</div>
+      {budget > 0 && <div className="ap-meter"><i style={{ width: `${Math.min(100, ((run.tokens ?? 0) / budget) * 100)}%` }} /></div>}
+      <div className="ap-sub">counted by the model proxy, cache reads at a tenth</div>
+    </div>
+    <div className="ap-tile"><div className="ap-tile-lbl">Sandbox</div>
+      <div className="ap-tile-val ap-mono">{run.sandbox ?? "—"}</div>
+      <div className="ap-sub">Docker on this Mac · {!live ? "removed" : run.state === "waiting_gate" || run.stage ? "stopped while it waits" : "running"}</div>
+    </div>
+  </section>;
+}
+
+type StepRow =
+  | { kind: "attempt"; status: "done" | "now" | "fail" | "skipped" | "gate"; attempt: AutopilotAttempt; index: number }
+  | { kind: "stage"; status: Bar; step: string }
+  | { kind: "todo"; status: "todo"; step: string };
+
+const STEP_TITLE: Record<string, string> = {
+  pr: "open pull request", ci: "wait for CI", "merge-gate": "merge approval", merging: "merge", handoff: "hand to an agent",
+};
+
+// Every step the run took, then the server's delivery stages, then what is
+// still to come, greyed.
+function stepRows(run: AutopilotRunDetail): StepRow[] {
+  const live = LIVE.includes(run.state);
+  const rows: StepRow[] = run.attempts.map((attempt, index) => ({ kind: "attempt", attempt, index,
+    status: run.state === "waiting_gate" && attempt.status === "started" && attempt.kind === "gate" ? "gate" : attemptStatus(attempt) }));
+  const plan = run.plan ?? [];
+  const flow = plan.filter(s => !DELIVERY_STEPS.includes(s));
+  const seen = new Set(run.attempts.map(a => a.step));
+  const delivery = plan.filter(s => DELIVERY_STEPS.includes(s)).map(step => ({ step, status: deliveryBar(run, step) }));
+  const flowDone = delivery.some(d => d.status !== "todo");
+  if (live && !flowDone) {
+    const last = Math.max(-1, ...run.attempts.map(a => flow.indexOf(a.step)));
+    for (const step of flow.slice(last + 1)) if (!seen.has(step)) rows.push({ kind: "todo", status: "todo", step });
+  }
+  for (const d of delivery) {
+    if (d.status !== "todo") rows.push({ kind: "stage", status: d.status, step: d.step });
+    else if (live) rows.push({ kind: "todo", status: "todo", step: d.step });
+  }
+  return rows;
+}
+
+const ROW_ICON: Record<string, string> = { done: "", now: "now", fail: "fail", skipped: "skipped", skip: "skipped", gate: "gate", todo: "todo" };
+
+function StepsTab({ run, rows }: { run: AutopilotRunDetail; rows: StepRow[] }) {
+  const [picked, setPicked] = useState<number | null>(null);
+  const [reading, setReading] = useState<AutopilotAttempt | null>(null);
+  if (rows.length === 0) return <p className="ap-muted">{LIVE.includes(run.state)
+    ? "No step has started yet. The sandbox is being created and the repository cloned."
+    : "The run ended before its first step started."}</p>;
+  const latest = rows.reduce((at, r, i) => r.status === "todo" ? at : i, 0);
+  const shown = picked != null && rows[picked]?.status !== "todo" ? picked : latest;
+  const row = rows[shown];
+  const times = stageTimes(run);
+  return <div className="ap-split">
+    <ol className="ap-attempts">{rows.map((r, i) => {
+      const name = r.kind === "attempt" ? r.attempt.step : STEP_TITLE[r.step] ?? stepName(r.step);
+      const next = rows[i + 1];
+      // a failed step followed by more work: the flow looped back to fix it
+      const loop = r.status === "fail" && next && next.status !== "todo"
+        ? <li className="ap-loopnote">↺ {r.kind === "stage" && r.step === "ci" ? "CI failed → fix CI" : `${name} failed → back to ${next.kind === "attempt" ? next.attempt.step : stepName(next.step)}`}</li> : null;
+      return <Fragment key={i}><li className={r.status === "todo" ? "ap-todo" : ""}>
+        <button type="button" className={i === shown ? "ap-sel" : ""} disabled={r.status === "todo"} onClick={() => setPicked(i)}>
+          <i className={`ap-ic ap-ic-${ROW_ICON[r.status] || "done"}`} />
+          <span className="ap-att-main">
+            <span className="ap-att-name">{name}
+              {r.kind === "attempt" && r.attempt.attempt > 1 ? <span className="ap-att-n">attempt {r.attempt.attempt}</span> : null}
+              <span className="ap-att-kind">{r.kind === "attempt" ? kindLabel(r.attempt) : r.step === "merge-gate" ? "your approval" : r.kind === "stage" ? "DuckTerm" : ""}</span></span>
+            {r.kind === "attempt" && <span className={`ap-att-out${r.attempt.exit ? " ap-att-bad" : ""}`}>{firstLine(r.attempt)}</span>}
+            {r.kind === "stage" && <span className={`ap-att-out${r.status === "fail" ? " ap-att-bad" : ""}`}>{stageLine(run, r.step)}</span>}
+          </span>
+          <span className="ap-att-time">{r.kind === "attempt" && r.attempt.started_at
+            ? duration((r.attempt.finished_at ?? Date.now() / 1000) - r.attempt.started_at)
+            : r.kind === "stage" && times[r.step] ? clock(times[r.step]) : ""}</span>
+        </button>
+      </li>{loop}</Fragment>;
+    })}</ol>
+    {row.kind === "attempt" && <section className="ap-panel">
+      <h3>{row.attempt.step}{row.attempt.attempt > 1 ? ` · attempt ${row.attempt.attempt}` : ""}</h3>
+      <div className="ap-meta">
+        {kindLabel(row.attempt)}
+        {row.attempt.started_at ? ` · ${new Date(row.attempt.started_at * 1000).toLocaleTimeString()}` : ""}
+        {row.attempt.started_at ? ` · ${duration((row.attempt.finished_at ?? Date.now() / 1000) - row.attempt.started_at)}` : ""}
+        {row.attempt.choice ? ` · chose ${row.attempt.choice}` : ""}
+        {row.attempt.exit ? ` · exit ${row.attempt.exit}` : ""}
+        {run.loops[row.attempt.step] ? ` · looped back ${run.loops[row.attempt.step]}×` : ""}
+      </div>
+      {row.attempt.reason
+        ? <div className="ap-doc" dangerouslySetInnerHTML={{ __html: modelHtml(row.attempt.reason) }} />
+        : <p className="ap-muted">{row.attempt.status === "started" ? "Still running." : "This step left no summary."}</p>}
+      {(row.attempt.kind === "run" || row.attempt.kind === "decide") && row.attempt.status !== "started" &&
+        <div><Button size="sm" variant="ghost" onClick={() => setReading(row.attempt)}>Full transcript</Button></div>}
+    </section>}
+    {row.kind === "stage" && <StagePanel run={run} step={row.step} at={times[row.step]} />}
+    {reading && <TranscriptDialog runId={run.id} attempt={reading} onClose={() => setReading(null)} />}
+  </div>;
+}
+
+// When each delivery stage began, from the run's stage log (#610). The merge
+// gate's time is when the server asked.
+function stageTimes(run: AutopilotRun): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const e of run.stages ?? []) out[e.stage === "merged" ? "merging-done" : e.stage] ??= e.at;
+  if (run.handoff) out.handoff ??= run.handoff.asked_at;
+  return out;
+}
+
+function stageLine(run: AutopilotRunDetail, step: string): string {
+  switch (step) {
+    case "pr": return run.pr ? `#${run.pr.number} into ${run.pr.base}` : run.pr_error ?? "";
+    case "ci": return run.stage === "fixing-ci" ? "fixing CI" : run.stage === "ci" ? "waiting for checks"
+      : `${CI_LABEL[run.ci ?? ""] ?? "not checked"}${run.ci_fixes ? ` · fixed ${run.ci_fixes}×` : ""}`;
+    case "merge-gate": {
+      if (run.gate?.step === "merge-gate") return "waiting for you";
+      const a = (run.answers ?? []).filter(x => x.step === "merge-gate").at(-1);
+      return a ? `${a.answer === "approve" ? "approved" : "rejected"} by ${a.by === "owner" ? "you" : a.by}` : "not required";
+    }
+    case "merging": return run.state === "merged" ? `merged${run.merged_sha ? ` at ${run.merged_sha.slice(0, 7)}` : ""}` : "merging";
+    case "handoff": return run.handoff?.sent_at ? `sent to ${run.handoff.name}` : `sending to ${run.handoff?.name ?? "the agent"}`;
+  }
+  return "";
+}
+
+function StagePanel({ run, step, at }: { run: AutopilotRunDetail; step: string; at?: number }) {
+  const kv = (pairs: [string, ReactNode][]) => <dl className="ap-kv">{pairs.map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>)}</dl>;
+  let body: ReactNode = null;
+  if (step === "pr") body = kv([
+    ["Pull request", run.pr ? <a href={run.pr.url} target="_blank" rel="noreferrer">#{run.pr.number}</a> : run.pr_error ?? "not opened"],
+    ["Into", run.pr?.base ?? "—"],
+    ["Body", "built from the run: the spec, classification, approvals and review findings"],
+    ["Opened by", "DuckTerm, outside the sandbox; the sandbox never held a GitHub token"]]);
+  if (step === "ci") body = kv([
+    ["Result", stageLine(run, "ci")],
+    ["Commit", run.ci_head ? <code>{run.ci_head.slice(0, 7)}</code> : "—"],
+    ["While waiting", "the sandbox is stopped; DuckTerm reads the checks on the pull request's head"]]);
+  if (step === "merge-gate") {
+    const a = (run.answers ?? []).filter(x => x.step === "merge-gate").at(-1);
+    body = kv([
+      ["Answer", stageLine(run, "merge-gate")],
+      ...(a ? [["At", new Date(a.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })] as [string, ReactNode]] : []),
+      ["Required because", run.merge_reasons?.length ? run.merge_reasons.join("; ") : "no rule; merges are not approved automatically"],
+      ["Approval", "Touch ID on this Mac, for this pull request and commit only"]]);
+  }
+  if (step === "merging") body = kv([
+    ["Result", stageLine(run, "merging")],
+    ["Rule", "merges only the commit CI passed on; branch protection still applies"]]);
+  if (step === "handoff") body = kv([
+    ["Agent", run.handoff?.name ?? "—"],
+    ["Asked", run.handoff ? new Date(run.handoff.asked_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "—"],
+    ["Result", run.handoff?.sent_at ? "in the agent's inbox; it reviews and merges the pull request" : "being sent"]]);
+  return <section className="ap-panel">
+    <h3>{STEP_TITLE[step] ?? stepName(step)}</h3>
+    <div className="ap-meta">{step === "merge-gate" ? "your approval" : "DuckTerm"}{at ? ` · ${new Date(at).toLocaleTimeString()}` : ""}</div>
+    {body}
+  </section>;
+}
+
+// The spec is kept on this Mac in the run's clone (git ignores it) and goes
+// into the pull request's body; this tab links there. Until a pull request
+// exists the text is the only copy, so it shows open.
+function SpecTab({ run }: { run: AutopilotRunDetail }) {
+  const isCi = run.trigger === "github-ci";
+  if (!run.spec) return <p className="ap-muted">{isCi ? "Triage has not written the cause yet." : run.state === "needs_info" ? "No spec: triage asked questions instead." : "This run wrote no spec."}</p>;
+  return <div className="ap-changes">
+    <div className="ap-panel">
+      <h3>{isCi ? "Cause" : "Spec"}</h3>
+      <ul className="ap-links">
+        {run.pr
+          ? <li><a href={run.pr.url} target="_blank" rel="noreferrer">In the body of pull request #{run.pr.number}</a></li>
+          : <li>Goes into the pull request's body when the run opens it.</li>}
+        {run.spec_path && <li>On this Mac: <code>{run.spec_path}</code> in the run's clone</li>}
+      </ul>
+    </div>
+    <details className="ap-spec-text" open={!run.pr}>
+      <summary>{run.pr ? "Show the text here" : "The text"}</summary>
+      <div className="ap-doc ap-doc-box" dangerouslySetInnerHTML={{ __html: modelHtml(run.spec) }} />
+    </details>
+  </div>;
+}
+
+// What the run posted on the issue, with times. Runs from before the log
+// was kept list only which comments they posted.
+function IssueActivity({ run }: { run: AutopilotRunDetail }) {
+  const activity = run.activity ?? [];
+  const posted = Object.entries(run.comments ?? {});
+  return <div className="ap-panel ap-narrow">
+    {activity.length > 0
+      ? <ul className="ap-events">{activity.map((e, i) => <li key={i}>
+        <span>{clock(e.at)}</span>
+        <span>{run.item.url && run.comments?.[e.kind]
+          ? <a href={`${run.item.url}#issuecomment-${run.comments[e.kind]}`} target="_blank" rel="noreferrer"><b>DuckTerm autopilot</b> commented</a>
+          : <b>DuckTerm autopilot</b>}: {e.text}</span>
+      </li>)}</ul>
+      : posted.length > 0
+        ? <ul className="ap-posted">{posted.map(([kind, cid]) => <li key={kind}>
+          {run.item.url && cid ? <a href={`${run.item.url}#issuecomment-${cid}`} target="_blank" rel="noreferrer">{COMMENT_LABEL[kind] ?? kind}</a> : COMMENT_LABEL[kind] ?? kind}
+        </li>)}</ul>
+        : <p className="ap-muted">Nothing posted yet. The run comments when it starts, waits for you, opens or merges its pull request, and ends.</p>}
+    <p className="ap-muted ap-small">Status goes to the issue as comments. Approvals are never read from issue or pull request comments.
+      {run.item.url && <> <a href={run.item.url} target="_blank" rel="noreferrer">Open the issue</a></>}</p>
+    {run.issue_body && <details className="ap-spec-text"><summary>The issue as the run read it</summary>
+      <div className="ap-doc ap-doc-box" dangerouslySetInnerHTML={{ __html: modelHtml(run.issue_body) }} /></details>}
   </div>;
 }
 
@@ -752,24 +950,58 @@ const CLASS_ROWS: [string, (c: Classification) => string][] = [
 ];
 const RULE_FIELD: Record<string, string> = { security: "security", data: "data", AI: "ai" };
 
+const ORDER_OF: Record<string, string[]> = {
+  regression: ["none", "contained", "broad"], security: ["none", "touches"], ai: ["deterministic", "model_dependent"],
+  size: ["small", "medium", "large"],
+};
+const higher = (field: string, a?: string, b?: string) => {
+  const order = ORDER_OF[field] ?? [];
+  return order.indexOf(b ?? "") > order.indexOf(a ?? "") ? b : a ?? b;
+};
+
+// The reading the policy used: the higher of the spec's and the review's in
+// each field, raised by any path rule that matched (as policy.py combines them).
+function used(spec: Classification, diff: Classification | null | undefined, hits: { field: string; path: string }[]): Classification {
+  const d = diff ?? {};
+  const c: Classification = {
+    surfaces: [...new Set([...(spec.surfaces ?? []), ...(d.surfaces ?? [])])],
+    user_visible: !!(spec.user_visible || d.user_visible),
+    regression: higher("regression", spec.regression?.level, d.regression?.level) === d.regression?.level && d.regression ? d.regression : spec.regression,
+    security: higher("security", spec.security?.level, d.security?.level) === d.security?.level && d.security ? d.security : spec.security,
+    ai: higher("ai", spec.ai, d.ai),
+    data: spec.data && spec.data !== "none" ? spec.data : d.data ?? spec.data,
+    size: higher("size", spec.size, d.size),
+  };
+  for (const h of hits) {
+    if (h.field === "security") c.security = { level: "touches", areas: [...new Set([...(c.security?.areas ?? []), "path rule"])] };
+    if (h.field === "ai") c.ai = "model_dependent";
+    if (h.field === "data" && (!c.data || c.data === "none")) c.data = "schema";
+  }
+  return c;
+}
+
 // What the policy read and what it decided: the spec's classification, the
-// security review's reading of the diff, and the path rules that matched.
+// security review's reading of the diff, the path rules that matched, and
+// the highest of the three, which is what the policy used.
 function GatesTab({ run }: { run: AutopilotRunDetail }) {
   if (run.trigger === "github-ci") return <p className="ap-muted">A CI fix has no spec gate, and always asks you before it merges.</p>;
   if (!run.spec_class) return <p className="ap-muted">No classification yet: the run has not written its spec.</p>;
   const specGate = run.attempts.filter(a => a.step === "spec-policy").at(-1);
   const hits = run.path_hits ?? [];
+  const top = used(run.spec_class, run.diff_class, hits);
   return <div className="ap-changes">
     <div className="ap-table-wrap"><table className="ap-table">
-      <thead><tr><th>Field</th><th>Spec</th><th>Security review (diff)</th><th>Path rules</th></tr></thead>
+      <thead><tr><th>Field</th><th>Spec</th><th>Security review (diff)</th><th>Path rules</th><th>Used (highest)</th></tr></thead>
       <tbody>{CLASS_ROWS.map(([name, show]) => {
         const field = RULE_FIELD[name];
         const matched = field ? hits.filter(h => h.field === field).map(h => h.path) : [];
         const spec = show(run.spec_class!);
         const diff = run.diff_class ? show(run.diff_class) : "not reviewed yet";
+        const best = show(top);
         return <tr key={name}><td>{name}</td><td>{spec}</td>
-          <td className={run.diff_class && diff !== spec ? "ap-higher" : ""}>{diff}</td>
-          <td>{matched.length ? matched.map(p => <code key={p}>{p}</code>) : field ? "none" : "—"}</td></tr>;
+          <td>{diff}</td>
+          <td>{matched.length ? matched.map(p => <code key={p}>{p}</code>) : field ? "none" : "—"}</td>
+          <td className={best !== spec ? "ap-higher" : ""}>{best}</td></tr>;
       })}</tbody>
     </table></div>
     <div className="ap-row2">
@@ -777,7 +1009,7 @@ function GatesTab({ run }: { run: AutopilotRunDetail }) {
       <div className="ap-panel"><h3>Merge approval</h3><p className="ap-muted">{run.merge_reasons == null ? "Decided after CI passes."
         : run.merge_reasons.length ? `Required: ${run.merge_reasons.join("; ")}.` : "No rule requires it."}</p></div>
     </div>
-    <p className="ap-muted ap-small">A script, not a model, decides these from the columns above and can only add an approval, never remove one. The issue text never reaches the path rules.</p>
+    <p className="ap-muted ap-small">A script, not a model, decides these from the highest value in each field. It can add an approval, never remove one. The issue text never reaches the path rules.</p>
   </div>;
 }
 
