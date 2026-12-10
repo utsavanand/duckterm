@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { apiDelete, apiPatch, apiPost, base } from "./helpers";
+import { apiDelete, apiPatch, apiPost, base, workspaceHeader } from "./helpers";
 
 test("chat shows real stages, elapsed seconds and saved activity after reload", async ({ page }, testInfo) => {
   test.setTimeout(60_000);
@@ -17,7 +17,7 @@ test("chat shows real stages, elapsed seconds and saved activity after reload", 
     await page.emulateMedia({colorScheme:"dark"});
     await page.goto(base());
     const openFolder = async () => {
-      const header = page.locator(".rd-group-head").filter({ has: page.getByRole("button", { name: `View interactions in ${folder}`, exact: true }) });
+      const header = workspaceHeader(page, folder);
       await header.locator(".rd-group-name").click();
     };
     await openFolder();
