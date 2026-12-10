@@ -1,3 +1,18 @@
+## 2026-12-05 — A statement boundary inside a label is text
+
+Widening the diagram check to statements after ";" also caught ";" inside
+quoted labels, so A["go; click here"] showed as source (QA on #590). And the
+backslash rule listed the style statements by name, which missed gantt's
+todayMarker, whose value mermaid also writes as CSS (security on #590). Match
+statement keywords only outside quoted text, and when a rule enumerates
+grammar keywords, check the grammar for every statement that carries CSS.
+
+Follow-up (QA on #621): "outside quoted text" first paired quotes per line,
+but mermaid strings span lines, so A["x⏎y"] shifted the pairing and hid a
+style. Pairing across lines instead lets a lone quote in a %% comment hide
+one the same way. Skip quoted text only when every quote pairs on its line;
+otherwise check the whole source.
+
 ## 2026-12-08 — The Agents panel was fixed at 264px, so nested names vanished
 
 Each nesting level (workspace, fork, fork of a fork) indents a row by 16–18px,

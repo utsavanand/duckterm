@@ -97,7 +97,7 @@ export function modelHtml(md: string): string {
 // into the SVG, at a line start or after ";" or "}"; block-beta also starts a
 // statement after a space, so any url(, @import or image-set in the source is
 // refused too, and a backslash whenever the source styles anything (style
-// anywhere in a word, so C4's UpdateElementStyle counts, C4 $param= values, or
+// anywhere in a word, so C4's UpdateElementStyle counts, gantt todayMarker, C4 $param= values, or
 // any C4 diagram), since a CSS escape such as \75rl( or u\rl( decodes to url(;
 // labels use \n for line breaks), no sequence actor properties or details
 // anywhere, matched up to the colon because an actor name can hold spaces and
@@ -109,10 +109,17 @@ export function modelHtml(md: string): string {
 // A <--> B, <<interface>> and <<choice>> render. <br> alone is kept: agents use
 // it for line breaks, and with HTML labels off mermaid draws it as one. A
 // refused diagram stays as readable source.
-const UNSAFE_SOURCE = /%%\{|^\s*---|(^|[;}])\s*(classDef|style|linkStyle|click)\s|\b(properties|details)\s[^\n:;]*:|url\s*\(|@import|image-set|<[a-z/!?]|@\{|[#&]#?\w+;/im;
-const STYLES = /classDef|style|linkStyle|\$\w+\s*=|^\s*C4\w*/im;
+const UNSAFE_SOURCE = /%%\{|^\s*---|\b(properties|details)\s[^\n:;]*:|url\s*\(|@import|image-set|<[a-z/!?]|@\{|[#&]#?\w+;/im;
+// Quoted label text is skipped here, so A["go; click here"] still renders.
+// Only quotes paired on one line are skipped: mermaid strings span lines, and
+// a %% comment can hold a lone quote, so any unpaired quote shifts the pairing
+// (QA on #621) and the whole source is checked instead.
+const STATEMENT = /(^|[;}])\s*(classDef|style|linkStyle|click)\s/im;
+const STYLES = /classDef|style|linkStyle|todayMarker|\$\w+\s*=|^\s*C4\w*/im;
 export function diagramSourceSafe(source: string): boolean {
   if (source.includes("\\") && STYLES.test(source)) return false;
+  const unquoted = source.replace(/"[^"\n]*"/g, "");
+  if (STATEMENT.test(unquoted.includes('"') ? source : unquoted)) return false;
   return !UNSAFE_SOURCE.test(source.replace(/<br\s*\/?>|<<\w+>>/gi, ""));
 }
 
