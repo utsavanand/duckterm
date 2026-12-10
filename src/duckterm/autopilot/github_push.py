@@ -21,6 +21,7 @@ import re
 import subprocess
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -159,14 +160,36 @@ class MergeRefused(ValueError):
     """GitHub would not merge: a conflict, branch protection or a moved head."""
 
 
-def checks(repo: str, sha: str, token: str) -> tuple[str, str]:
+def checks(
+    repo: str, sha: str, token: str, seen: Callable[[list[dict[str, str]]], None] | None = None
+) -> tuple[str, str]:
     """CI on one commit: ("pass" | "fail" | "pending" | "none", log). The log
     names each failed check with its summary and annotations, for the step
-    that fixes it. "none" means no check runs and no statuses at all."""
+    that fixes it. "none" means no check runs and no statuses at all. `seen`
+    is given each check's name, state and link, for the run's CI step."""
     runs = _api(token, "GET", f"/repos/{repo}/commits/{sha}/check-runs?per_page=100")
     runs = runs.get("check_runs") or []
     status = _api(token, "GET", f"/repos/{repo}/commits/{sha}/status")
     statuses = status.get("statuses") or []
+    if seen:
+        seen(
+            [
+                {
+                    "name": str(r.get("name") or ""),
+                    "state": str(r.get("conclusion") or r.get("status") or ""),
+                    "url": str(r.get("html_url") or ""),
+                }
+                for r in runs
+            ]
+            + [
+                {
+                    "name": str(s.get("context") or ""),
+                    "state": str(s.get("state") or ""),
+                    "url": str(s.get("target_url") or ""),
+                }
+                for s in statuses
+            ]
+        )
     if not runs and not statuses:
         return "none", ""
     failed = [r for r in runs if r.get("conclusion") in FAILED]

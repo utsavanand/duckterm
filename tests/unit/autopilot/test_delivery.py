@@ -80,6 +80,30 @@ def test_a_failed_check_logs_its_summary_and_annotations(monkeypatch: pytest.Mon
     assert "row.py:3: assert 1 == 2" in log
 
 
+def test_each_check_is_listed_with_its_state_and_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    runs = [
+        {"name": "python", "status": "completed", "conclusion": "success", "html_url": "u1"},
+        {"name": "web", "status": "in_progress", "conclusion": None, "html_url": "u2"},
+    ]
+    statuses = [{"context": "vercel", "state": "pending", "target_url": "u3"}]
+    _github(
+        monkeypatch,
+        {
+            "/repos/o/r/commits/abc/check-runs": {"check_runs": runs},
+            "/repos/o/r/commits/abc/status": {"state": "pending", "statuses": statuses},
+        },
+    )
+    listed: list[list[dict[str, str]]] = []
+    assert github_push.checks("o/r", "abc", "t", listed.append)[0] == "pending"
+    assert listed == [
+        [
+            {"name": "python", "state": "success", "url": "u1"},
+            {"name": "web", "state": "in_progress", "url": "u2"},
+            {"name": "vercel", "state": "pending", "url": "u3"},
+        ]
+    ]
+
+
 @pytest.mark.parametrize(
     ("seen", "want"),
     [
@@ -92,7 +116,7 @@ def test_waiting_for_ci_ends_on_a_result_on_no_ci_or_on_the_timeout(
     monkeypatch: pytest.MonkeyPatch, seen: list[str], want: str
 ) -> None:
     results = iter(seen)
-    monkeypatch.setattr(github_push, "checks", lambda repo, sha, token: (next(results), ""))
+    monkeypatch.setattr(github_push, "checks", lambda repo, sha, token, seen: (next(results), ""))
     slept: list[float] = []
     result = delivery.wait_ci("o/r", "abc", "t", sleep=slept.append, now=lambda: sum(slept))
     assert result[0] == want

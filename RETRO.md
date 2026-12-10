@@ -262,6 +262,17 @@ writer, which rightly refuses to overwrite a hand edit. Kaho has no rules
 file, so its runs never hit this. Change rules in .duckterm-rules.json (or the
 Rules page) and let AGENTS.md be rendered from it.
 
+## 2026-12-02 — The model proxy logged every call to a place nothing read
+
+The mock's Model calls tab looked like it only needed a view. The proxy
+writes one line per call, but to a tmpfs inside the gateway container that
+nothing read, and every gateway restart wiped it. The
+x-duckterm-step header it logs was never set by any harness, so even that log
+could not say which step made a call. Calls now stay on the run token and the
+runner saves them when it revokes the token; the page matches a call to a step
+by time. Before building a view on a log, find who reads the log and whether
+it survives a restart.
+
 ## 2026-11-30 — A watcher's "timed out" was read as "merged"
 
 The loop waiting for #609 to merge ran out after eight hours and exited 0 with

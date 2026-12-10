@@ -44,6 +44,11 @@ TOKEN_TTL = 6 * 3600
 LIMITS = runner.Limits(yolo=True)
 # What a gate shows the owner is a step's output; this much of it is plenty.
 SHOWN_CHARS = 20000
+# The CI step lists each check; a repository with more than this has the rest
+# on its pull request.
+CI_CHECKS_KEPT = 100
+# Model calls shown on a run's page: the latest this many.
+CALLS_SHOWN = 500
 
 
 def runs_root() -> Path:
@@ -339,6 +344,7 @@ def _in_sandbox(
             chatgpt=chatgpt_login(),
         )
         box = Sandbox.create(meta["id"], gateway=gateway.name, mounts=dirs.mounts())
+        _sandbox_started(root, box)
         box.trust(str(dirs.project))
         token = gateway.mint(meta["id"], budget=left, ttl=TOKEN_TTL)
         _update(root, state="running", sandbox=box.name)
@@ -355,12 +361,61 @@ def _in_sandbox(
         return run
     finally:
         if token:
-            spent = gateway.usage(token).get("used")
+            info = gateway.usage(token)
+            spent = info.get("used")
             used += spent if isinstance(spent, int | float) else 0
             gateway.revoke(token)
             _update(root, tokens=used)
+            _save_calls(root, info.get("calls"))
         if box:
             box.destroy()
+            _sandbox_ended(root)
+
+
+def _sandbox_started(root: Path, box: Sandbox) -> None:
+    """A run gets a new sandbox each time it starts or resumes after a gate;
+    its Sandbox tab lists them."""
+    with _META_LOCK:
+        meta = json.loads((root / "autopilot.json").read_text())
+        entry = {"name": box.name, "runtime": box.runtime, "started_at": _now()}
+        meta["sandboxes"] = [*(meta.get("sandboxes") or []), entry][-50:]
+        _write_meta(root, meta)
+
+
+def _sandbox_ended(root: Path) -> None:
+    with _META_LOCK:
+        meta = json.loads((root / "autopilot.json").read_text())
+        boxes = meta.get("sandboxes") or []
+        if boxes and not boxes[-1].get("ended_at"):
+            boxes[-1]["ended_at"] = _now()
+            _write_meta(root, meta)
+
+
+def _save_calls(root: Path, calls: object) -> None:
+    """The model calls a sandbox's run token made, from the model proxy."""
+    if not isinstance(calls, list) or not calls:
+        return
+    with (root / "calls.jsonl").open("a") as f:
+        for call in calls:
+            if isinstance(call, dict):
+                f.write(json.dumps(call) + "\n")
+
+
+def _calls(root: Path) -> tuple[list[dict[str, Any]], int]:
+    """The latest CALLS_SHOWN model calls and how many there were."""
+    try:
+        lines = (root / "calls.jsonl").read_text().splitlines()
+    except OSError:
+        return [], 0
+    out = []
+    for line in lines[-CALLS_SHOWN:]:
+        try:
+            call = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(call, dict):
+            out.append(call)
+    return out, len(lines)
 
 
 # What triage chose when it ended the run: an issue's needs_info or decline,
@@ -690,8 +745,14 @@ def _deliver(root: Path) -> None:
     fixes = int(meta.get("ci_fixes") or 0)
     while True:
         head = _git_out(project, "rev-parse", "HEAD")
-        _update(root, state="running", stage="ci", ci_head=head)
-        result, log = delivery.wait_ci(meta["repo"], head, token, stop=lambda: _cancelled(root))
+        _update(root, state="running", stage="ci", ci_head=head, ci_checks=[])
+        result, log = delivery.wait_ci(
+            meta["repo"],
+            head,
+            token,
+            stop=lambda: _cancelled(root),
+            seen=lambda found: _update(root, ci_checks=found[:CI_CHECKS_KEPT]),
+        )
         if result == "stopped":
             return
         _update(root, ci=result)
@@ -1385,6 +1446,15 @@ def detail(run_id: str) -> dict[str, Any]:
     meta["spec_path"] = _output_path(receipt, "spec") if receipt else None
     base = meta.get("base_sha") or _merge_base(project)
     meta["changes"] = changes(project, base) if base else None
+    meta["calls"], meta["calls_total"] = _calls(root)
+    limits = sandbox.Limits()
+    meta["sandbox_spec"] = {
+        "image": sandbox.IMAGE,
+        "cpus": limits.cpus,
+        "memory": limits.memory,
+        "pids": limits.pids,
+    }
+    meta["clone_path"] = str(project) if project.is_dir() else None
     return meta
 
 
