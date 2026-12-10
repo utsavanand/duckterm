@@ -14,6 +14,11 @@ public protocol DuckyTransport: AnyObject {
     func analysisContext(scope: AnalysisScope) async throws -> AnalysisContext
     func askAnalysis(_ submission: AnalysisSubmission, scope: AnalysisScope) async throws -> AnalysisReceipt
     func analysisReceipt(requestID: String, scope: AnalysisScope) async throws -> AnalysisReceipt
+    func registerPushKey(_ key: String) async throws
+    func home() async throws -> HomeDigest
+    func oracleChat() async throws -> OracleChat
+    func sendOracleChat(sessionID: String, text: String, requestID: String) async throws -> OracleChat
+    func clearOracleChat() async throws -> OracleChat
     func close()
 }
 public extension DuckyTransport {
@@ -25,6 +30,11 @@ public extension DuckyTransport {
     func conversation(sessionID: String) async throws -> ConversationSnapshot { throw DuckyError.unavailable(404) }
     func send(_ message: OutgoingMessage) async throws -> MessageReceipt { throw DuckyError.unavailable(404) }
     func receipt(requestID: String, sessionID: String) async throws -> MessageReceipt { throw DuckyError.unavailable(404) }
+    func registerPushKey(_ key: String) async throws { throw DuckyError.unavailable(404) }
+    func home() async throws -> HomeDigest { throw DuckyError.unavailable(404) }
+    func oracleChat() async throws -> OracleChat { throw DuckyError.unavailable(404) }
+    func sendOracleChat(sessionID: String, text: String, requestID: String) async throws -> OracleChat { throw DuckyError.unavailable(404) }
+    func clearOracleChat() async throws -> OracleChat { throw DuckyError.unavailable(404) }
 }
 extension DuckyClient: DuckyTransport {}
 
@@ -57,6 +67,10 @@ public final class SessionModel: ObservableObject {
     @Published public private(set) var deviceID: String?
     @Published public private(set) var snapshot: HostSnapshot?
     @Published public private(set) var snapshotAt: Date?
+    /// Nil until the Mac answers, and on a Mac from before Home (it answers 404).
+    @Published public private(set) var home: HomeDigest?
+    /// Ask DuckTerm's shared history; empty until read, and on a Mac without it.
+    @Published public private(set) var oracleChat: [OracleExchange] = []
     /// Notices not shown before in this run; the UI clears them once shown.
     @Published public private(set) var notices: [Notice] = []
     @Published public private(set) var error: String?
@@ -84,6 +98,10 @@ public final class SessionModel: ObservableObject {
     }
     private var pendingMessages: [String: OutgoingMessage] = [:]
     private var sentTexts: [String: String] = [:]
+    // Transcript user messages already on screen when each request was sent. Only a message
+    // that wasn't there yet can be that request's copy; an old undated one with the same
+    // words once hid a new send.
+    private var shownAtSend: [String: Set<String>] = [:]
     private var conversationPoller: Task<Void, Never>?
     private var conversationReadID: UUID?
     private var conversationInflight: Task<Void, Never>?
@@ -102,6 +120,10 @@ public final class SessionModel: ObservableObject {
     private let pause: () async throws -> Void
     private let retryPause: () async throws -> Void
     private let onLocalNetwork: () -> Bool
+    private let pushKey: () -> String?
+    // The Mac learns this phone's push key once per connection, so a Mac that lost it relearns it.
+    private var pushKeySent = false
+    private var homeTask: Task<Void, Never>?
     private var transport: DuckyTransport?
     private var tracker = NoticeTracker()
     private var cursor: String?
@@ -124,7 +146,8 @@ public final class SessionModel: ObservableObject {
                 conversationPause: @escaping () async throws -> Void = { try await Task.sleep(nanoseconds: 4_000_000_000) },
                 retryPause: @escaping () async throws -> Void = { try await Task.sleep(nanoseconds: 2_000_000_000) },
                 onLocalNetwork: @escaping () -> Bool = { LocalNetworkPath.shared.available },
-                expansionStore: FolderExpansionStore = FolderExpansionStore()) {
+                expansionStore: FolderExpansionStore = FolderExpansionStore(),
+                pushKey: @escaping () -> String? = { nil }) {
         self.credentials = credentials
         self.makeTransport = makeTransport
         self.now = now
@@ -133,6 +156,7 @@ public final class SessionModel: ObservableObject {
         self.retryPause = retryPause
         self.onLocalNetwork = onLocalNetwork
         self.expansionStore = expansionStore
+        self.pushKey = pushKey
     }
 
     public func makeAnalysisModel() -> AnalysisModel { AnalysisModel(session: self, makeTransport: makeTransport) }
@@ -255,7 +279,7 @@ public final class SessionModel: ObservableObject {
                 permissionGeneration += 1
                 invalidateConversationRead()
                 conversation = nil; conversationAt = nil; conversationError = nil
-                drafts = [:]; sends = [:]; pendingMessages = [:]; sentTexts = [:]
+                drafts = [:]; sends = [:]; pendingMessages = [:]; sentTexts = [:]; shownAtSend = [:]
                 deniedConversationDisplays = []
                 receiptConfirmations = [:]; staleReceipts = []; receiptError = nil
             }
@@ -269,11 +293,17 @@ public final class SessionModel: ObservableObject {
             phase = .live
             error = nil
             statusRefreshing = false
+            // Only an account phone gets pushes; a Mac from before sealed pushes answers 404.
+            if !pushKeySent, host?.accountLogin != nil, let key = pushKey() {
+                pushKeySent = true
+                Task { try? await transport.registerPushKey(key) }
+            }
+            refreshHome()
             if recovering || accessChanged { await refreshConversation() }
         } catch DuckyError.unavailable(403) {
             guard current() else { return }
             // A revoked or expired device must not keep showing what it can no longer read.
-            snapshot = nil; snapshotAt = nil
+            snapshot = nil; snapshotAt = nil; home = nil
             clearConversationState()
             phase = .denied
             error = DuckyError.unavailable(403).localizedDescription
@@ -283,6 +313,47 @@ public final class SessionModel: ObservableObject {
             invalidateConversationRead()
             self.error = Self.unreachableError(error, onLocalNetwork: onLocalNetwork())
         }
+    }
+
+    /// Home reads beside the status refresh, never holding it up: the Mac's first read of
+    /// merges can take seconds. One read at a time; a refresh during one skips.
+    private func refreshHome() {
+        guard homeTask == nil, let transport, let hostID = host?.hostID else { return }
+        let mine = generation
+        homeTask = Task {
+            defer { if mine == self.generation { self.homeTask = nil } }
+            do {
+                let next = try await transport.home()
+                guard mine == self.generation, self.host?.hostID == hostID else { return }
+                self.home = next
+            } catch DuckyError.unavailable(let status) where [403, 404].contains(status) {
+                guard mine == self.generation else { return }
+                self.home = nil
+            } catch {}
+        }
+    }
+
+    public func refreshOracleChat() async {
+        guard let transport, let hostID = host?.hostID else { return }
+        let mine = generation
+        guard let chat = try? await transport.oracleChat(), mine == generation, host?.hostID == hostID else { return }
+        oracleChat = chat.messages
+    }
+    /// Ask DuckTerm's "@agent text": into that agent's inbox, like the dashboard's chat,
+    /// so the agent's answer comes back under it.
+    public func askAgent(_ text: String, sessionID: String) async throws {
+        guard let transport, let hostID = host?.hostID, OutgoingMessage.validText(text) else { throw DuckyError.unavailable(409) }
+        let mine = generation
+        let chat = try await transport.sendOracleChat(sessionID: sessionID, text: text, requestID: UUID().uuidString.lowercased())
+        guard mine == generation, host?.hostID == hostID else { return }
+        oracleChat = chat.messages
+    }
+    public func clearOracleChat() async throws {
+        guard let transport, let hostID = host?.hostID else { return }
+        let mine = generation
+        let chat = try await transport.clearOracleChat()
+        guard mine == generation, host?.hostID == hostID else { return }
+        oracleChat = chat.messages
     }
 
     /// Refreshes now and keeps refreshing until the app leaves the foreground.
@@ -371,7 +442,7 @@ public final class SessionModel: ObservableObject {
         return "Couldn’t refresh from your Mac. Try again."
     }
     public var agentActivityLabel: String {
-        let value = selectedSession?.state == "busy" ? "Working" : selectedSession?.stateLabel ?? "Unknown"
+        let value = selectedSession?.stateLabel ?? "Unknown"
         return phase == .live ? value : "Last seen " + value.lowercased()
     }
     public func receiptIsFresh(_ receipt: MessageReceipt) -> Bool {
@@ -399,10 +470,39 @@ public final class SessionModel: ObservableObject {
             receipts.append(receipt)
         }
         var seen: Set<String> = []
+        let unshown = Self.unshownDelivered(receipts, messages: conversation?.messages ?? [], text: messageText(for:),
+                                             shownAtSend: { self.shownAtSend[$0.requestID] })
         return receipts.filter { receipt in
             guard seen.insert(receipt.id).inserted else { return false }
-            return receipt.status != "delivered" || messageText(for: receipt) != nil
+            return receipt.status != "delivered" || unshown.contains(receipt.id)
         }
+    }
+    /// Delivered receipts whose message the agent's transcript doesn't show yet. Once it
+    /// does, the transcript's copy is the one on screen; showing both printed every sent
+    /// message twice. Each transcript message stands for one receipt, so the same words
+    /// sent twice stay two messages. A message claims a receipt only on positive evidence
+    /// that it arrived after the send: it was missing from the transcript the phone had at
+    /// send time, or it is dated at or after the send. A missing date is never evidence.
+    static func unshownDelivered(_ receipts: [MessageReceipt], messages: [ConversationMessage],
+                                 text: (MessageReceipt) -> String?,
+                                 shownAtSend: (MessageReceipt) -> Set<String>?) -> Set<String> {
+        var unclaimed = messages.filter { $0.role == "user" }
+        var unshown: Set<String> = []
+        for receipt in receipts.sorted(by: { $0.createdAt < $1.createdAt }) where receipt.status == "delivered" {
+            guard let body = text(receipt).map(OutgoingMessage.normalize), !body.isEmpty else { continue }
+            let shown = shownAtSend(receipt)
+            if let match = unclaimed.firstIndex(where: { message in
+                guard OutgoingMessage.normalize(message.text) == body else { return false }
+                if let shown, shown.contains(message.id) { return false }
+                if let at = message.at { return at >= receipt.createdAt }
+                return shown != nil
+            }) {
+                unclaimed.remove(at: match)
+            } else {
+                unshown.insert(receipt.id)
+            }
+        }
+        return unshown
     }
     public var canEditDraft: Bool {
         guard phase == .live, foreground, !sendRefreshRequired, snapshot?.allows("session:send") == true,
@@ -542,6 +642,9 @@ public final class SessionModel: ObservableObject {
         let message = OutgoingMessage(sessionID: id, sendContext: context, text: draft)
         let mine = generation, permission = permissionGeneration
         pendingMessages[id] = message; sentTexts[message.requestID] = message.text; sends[id] = .sending
+        if let conversation, conversation.sessionID == id {
+            shownAtSend[message.requestID] = Set(conversation.messages.filter { $0.role == "user" }.map(\.id))
+        }
         do {
             let receipt = try await transport.send(message)
             try receipt.validate(sessionID: id, requestID: message.requestID)
@@ -607,7 +710,7 @@ public final class SessionModel: ObservableObject {
         selectedSessionID = nil; conversation = nil; conversationAt = nil; conversationFresh = false; conversationError = nil
         receiptConfirmations = [:]; staleReceipts = []; receiptError = nil; sendRefreshRequired = false
         deniedConversationDisplays = []
-        drafts = [:]; sends = [:]; pendingMessages = [:]; sentTexts = [:]
+        drafts = [:]; sends = [:]; pendingMessages = [:]; sentTexts = [:]; shownAtSend = [:]
     }
 
     /// Removes this phone's credential and drops everything from that Mac. The
@@ -652,6 +755,8 @@ public final class SessionModel: ObservableObject {
         transport?.close()
         transport = nil
         eventsSupported = true
+        pushKeySent = false
+        homeTask?.cancel(); homeTask = nil; home = nil; oracleChat = []
         host = nil; deviceID = nil
         snapshot = nil; snapshotAt = nil
         notices = []; tracker = NoticeTracker(); cursor = nil

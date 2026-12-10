@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-export const UI_FONTS = { system: { name: "System font", css: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' }, arial: { name: "Arial", css: "Arial, sans-serif" }, georgia: { name: "Georgia", css: "Georgia, serif" } };
+export const UI_FONTS = { system: { name: "System font", css: "var(--ui)" }, arial: { name: "Arial", css: "Arial, sans-serif" }, georgia: { name: "Georgia", css: "Georgia, serif" } };
 export const TERMINAL_FONTS = { system: { name: "System monospace", css: "ui-monospace, Menlo, monospace" }, menlo: { name: "Menlo", css: "Menlo, monospace" }, monaco: { name: "Monaco", css: "Monaco, monospace" }, courier: { name: "Courier New", css: '"Courier New", monospace' } };
 export interface Appearance { uiFont: keyof typeof UI_FONTS; uiSize: number; terminalFont: keyof typeof TERMINAL_FONTS; terminalSize: number }
 export const DEFAULT_APPEARANCE: Appearance = { uiFont: "system", uiSize: 14, terminalFont: "system", terminalSize: 12 };

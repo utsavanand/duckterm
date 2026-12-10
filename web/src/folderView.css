@@ -1,21 +1,21 @@
 .rd-folder-view { grid-column: 2 / -1; color: var(--text); background: var(--bg); }
 .rd-folder-heading { padding: 24px 30px 18px; flex: none; }
 .rd-folder-heading small { color: var(--muted); font-size: 0.75rem; }
-.rd-folder-heading h1 { margin: 8px 0; font-size: 1.4375rem; font-weight: 550; overflow-wrap: anywhere; }
+.rd-folder-heading h1 { margin: 8px 0; font-size: 1.4375rem; font-weight: 500; overflow-wrap: anywhere; }
 .rd-folder-heading p, .rd-folder-intro { color: var(--text-soft); font-size: 0.75rem; margin: 8px 0 18px; }
 .rd-folder-heading p { margin-bottom: 0; }
 .rd-folder-tabs { display: flex; gap: 7px; padding: 0 30px 14px; border-bottom: 1px solid var(--border); flex: none; }
-.rd-folder-tabs button { border: 0; background: transparent; color: var(--text-soft); padding: 7px 13px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 0.8125rem; }
+.rd-folder-tabs button { border: 0; background: transparent; color: var(--text-soft); padding: 7px 13px; border-radius: var(--radius); cursor: pointer; font: inherit; font-size: 0.8125rem; }
 .rd-folder-tabs button[aria-selected=true] { color: var(--brand-green-strong); background: color-mix(in srgb, var(--idle) 16%, transparent); }
 .rd-folder-chat-panel, .rd-folder-artifacts-panel, .rd-folder-prs-panel { flex: 1; min-height: 0; overflow: auto; }
 .rd-folder-view [hidden] { display: none; }
 .rd-folder-chat { box-sizing: border-box; display: flex; flex-direction: column; height: 100%; min-height: 360px; max-width: 940px; padding: 24px 30px; margin: auto; }
 .rd-folder-chat-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
-.rd-folder-chat-heading h2 { font-size: 0.875rem; font-weight: 550; margin: 0; }
+.rd-folder-chat-heading h2 { font-size: 0.875rem; font-weight: 500; margin: 0; }
 .rd-folder-chat-heading span, .rd-folder-helper { font-size: 0.6875rem; color: var(--muted); }
 .rd-folder-conversation { flex: 1; min-height: 100px; overflow: auto; font-size: 0.8125rem; line-height: 1.7; overflow-wrap: anywhere; padding-right: 8px; }
 .rd-folder-exchange small { font-size: 0.6875rem; color: var(--muted); }
-.rd-folder-question { padding: 12px 15px; border-radius: 8px; background: var(--bg-soft); margin-top: 16px; white-space: pre-wrap; }
+.rd-folder-question { padding: 12px 15px; border-radius: var(--radius); background: var(--bg-soft); margin-top: 16px; white-space: pre-wrap; }
 .rd-folder-question p { margin: 4px 0 0; }
 .rd-folder-answer { padding: 15px 0; border-bottom: 1px solid var(--border); }
 .rd-folder-answer p { margin: 8px 0; }
@@ -23,13 +23,13 @@
 .rd-folder-error { color: var(--text); font-size: 0.8125rem; padding: 10px 0; }
 .rd-folder-error button { margin-left: 10px; }
 .rd-folder-suggestions { display: flex; flex-wrap: wrap; gap: 7px; margin: 16px 0 12px; }
-.rd-folder-suggestions button { border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text-soft); padding: 7px 9px; font-size: 0.6875rem; cursor: pointer; }
-.rd-folder-compose { border: 1px solid var(--border); border-radius: 9px; padding: 12px; background: var(--card); }
+.rd-folder-suggestions button { border: 1px solid var(--border); border-radius: var(--radius); background: transparent; color: var(--text-soft); padding: 7px 9px; font-size: 0.6875rem; cursor: pointer; }
+.rd-folder-compose { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; background: var(--card); }
 .rd-folder-compose:focus-within { outline: 2px solid var(--brand-green); outline-offset: 2px; }
 .rd-folder-compose textarea { width: 100%; resize: vertical; min-height: 48px; max-height: 130px; border: 0; color: var(--text); background: transparent; font: inherit; font-size: 0.8125rem; outline: 0; }
 .rd-folder-compose > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 0.6875rem; color: var(--muted); }
 .rd-folder-helper { margin: 10px 0 0; }
-.rd-group-head.selected { background: color-mix(in srgb, var(--idle) 16%, transparent); box-shadow: inset 3px 0 var(--idle); }
+.rd-group-head.selected { background: color-mix(in srgb, var(--idle) 16%, transparent); border-left: 2px solid var(--idle); box-shadow: none; }
 button.rd-group-name, button.rd-group-caret { background: transparent; border: 0; color: inherit; font: inherit; text-align: left; padding: 0; cursor: pointer; }
 button.rd-group-caret { color: var(--muted); min-width: 16px; }
 .rd-folder-tabs button:focus-visible, button.rd-group-name:focus-visible, button.rd-group-caret:focus-visible, .rd-folder-suggestions button:focus-visible { outline: 2px solid var(--brand-green); outline-offset: 3px; }
@@ -46,12 +46,12 @@ button.rd-group-caret { color: var(--muted); min-width: 16px; }
 @media(max-width:1100px) { .rd-workspace .rd-panels-3.rd-folder-selected { grid-template-rows: var(--agents-height, minmax(0, 1fr)) minmax(0, 3fr); } }
 
 .rd-folder-compose { position: relative; }
-.rd-folder-compose .rd-folder-target { display: inline-flex; justify-content: flex-start; margin-bottom: 8px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 5px; color: var(--brand-green-strong); background: color-mix(in srgb, var(--idle) 14%, transparent); }
+.rd-folder-compose .rd-folder-target { display: inline-flex; justify-content: flex-start; margin-bottom: 8px; padding: 3px 8px; border: 1px solid var(--border); border-radius: var(--radius); color: var(--brand-green-strong); background: color-mix(in srgb, var(--idle) 14%, transparent); }
 .rd-folder-target button, .rd-folder-mention { background: transparent; color: inherit; border: 0; cursor: pointer; font: inherit; }
 .rd-folder-mention { padding: 3px 7px; font-size: 1rem; }
-.rd-folder-compose .rd-folder-picker { position: absolute; bottom: calc(100% + 9px); left: 0; display: block; width: min(450px, 100%); max-height: min(310px, 45dvh); overflow: auto; z-index: 5; padding: 6px; box-sizing: border-box; background: var(--card); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 12px 36px #0004; }
+.rd-folder-compose .rd-folder-picker { position: absolute; bottom: calc(100% + 9px); left: 0; display: block; width: min(450px, 100%); max-height: min(310px, 45dvh); overflow: auto; z-index: 5; padding: 6px; box-sizing: border-box; background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: none; }
 .rd-folder-picker-label { padding: 7px 10px; font-size: 0.625rem; text-transform: uppercase; letter-spacing: .06em; overflow-wrap: anywhere; }
-.rd-folder-picker button[role=option] { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; color: var(--text); background: transparent; border: 0; padding: 9px 10px; border-radius: 5px; cursor: pointer; }
+.rd-folder-picker button[role=option] { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; color: var(--text); background: transparent; border: 0; padding: 9px 10px; border-radius: var(--radius); cursor: pointer; }
 .rd-folder-picker button[role=option]:hover, .rd-folder-picker button[role=option]:focus-visible { background: var(--bg-soft); outline: 2px solid var(--brand-green); outline-offset: -2px; }
 .rd-folder-picker button:disabled { opacity: .55; cursor: default; }
 .rd-folder-picker p { padding: 0 10px; }
@@ -61,11 +61,11 @@ button.rd-group-caret { color: var(--muted); min-width: 16px; }
 .rd-folder-picker button > span:last-child { font-size: 0.625rem; color: var(--text-soft); }
 .rd-folder-delivery { padding: 10px 0 16px; }
 .rd-folder-delivery > div > small { color: var(--brand-green-strong); }
-.rd-folder-review-text { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--bg-soft); border-radius: 7px; }
+.rd-folder-review-text { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--bg-soft); border-radius: var(--radius); }
 
 .rd-team-roles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; padding: 0 16px 12px; }
-.rd-team-role { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; background: var(--bg); min-width: 0; }
-.rd-team-role-name { font-weight: 600; font-size: 0.875rem; }
+.rd-team-role { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; background: var(--bg); min-width: 0; }
+.rd-team-role-name { font-weight: 500; font-size: 0.875rem; }
 .rd-team-role-purpose { font-size: 0.75rem; color: var(--text-soft); }
-.rd-team-role-meta { font-size: 0.6875rem; color: var(--text-soft); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.rd-team-role-meta { font-size: 0.6875rem; color: var(--text-soft); font-family: var(--mono); overflow-wrap: anywhere; }
 .rd-team-role .rd-btn { align-self: flex-start; margin-top: 4px; }

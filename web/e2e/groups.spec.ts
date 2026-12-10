@@ -145,7 +145,7 @@ test("nested folder moves to top level via the unnest button", async ({
     await inner.locator(".rd-group-unnest").click();
 
     // The moved folder is top-level, and its session follows the move.
-    const moved = page.getByRole("button", { name: `Terminal colors for ${child}`, exact: true }).locator("..");
+    const moved = page.getByRole("button", { name: `Terminal colors for ${child}`, exact: true }).locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' rd-group-head ')][1]");
     await expect(moved).toBeVisible();
     await expect.poll(() => moved.evaluate((el) => parseInt(getComputedStyle(el).paddingLeft))).toBe(14);
     await expect(inner).toHaveCount(0);
@@ -227,12 +227,12 @@ test("empty folders created and moved elsewhere appear without reloading", async
     await apiPost("/folders", { name: child });
     const childPhone = page.getByRole("button", { name: `View interactions in ${child}`, exact: true });
     await expect(childPhone).toBeVisible({ timeout: 8000 });
-    await expect(childPhone.locator("..").locator(".rd-group-count")).toHaveText("0");
+    await expect(childPhone.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' rd-group-head ')][1]").locator(".rd-group-count")).toHaveText("0");
     expect((await apiPatch(`/folders/${encodeURIComponent(source)}`, { parent: root })).status).toBe(200);
     const moved = page.getByRole("button", { name: `View interactions in ${root}/${source}`, exact: true });
     await expect(moved).toBeVisible({ timeout: 8000 });
     await expect(page.getByRole("button", { name: `View interactions in ${source}`, exact: true })).toHaveCount(0);
-    await expect(moved.locator("..").locator(".rd-group-count")).toHaveText("0");
+    await expect(moved.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' rd-group-head ')][1]").locator(".rd-group-count")).toHaveText("0");
     await page.reload();
     await expandFolder(page, root);
     await expect(childPhone).toBeVisible();
@@ -252,7 +252,7 @@ test("folder remains visible after its last session is ungrouped", async ({ page
     const row = page.locator(".rd-row", { has: page.getByText("Last session", { exact: true }) });
     await row.locator(".rd-row-click").click();
     await (await sessionMenu(page)).getByRole("menuitem", { name: "Remove from workspace", exact: true }).click();
-    const header = page.getByRole("button", { name: `View interactions in ${folder}`, exact: true }).locator("..");
+    const header = page.getByRole("button", { name: `View interactions in ${folder}`, exact: true }).locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' rd-group-head ')][1]");
     await expect(header).toBeVisible();
     await expect(header.locator(".rd-group-count")).toHaveText("0");
     await page.reload();
