@@ -16,6 +16,34 @@ and fix requests that a reload forgot. A listener on window belongs to
 whatever is on screen, not to whatever is mounted. Check it with a test that
 presses the key on another tab. Read the approved mock against the build
 item by item before calling a page done.
+
+## 2026-12-05 — A statement boundary inside a label is text
+
+Widening the diagram check to statements after ";" also caught ";" inside
+quoted labels, so A["go; click here"] showed as source (QA on #590). And the
+backslash rule listed the style statements by name, which missed gantt's
+todayMarker, whose value mermaid also writes as CSS (security on #590). Match
+statement keywords only outside quoted text, and when a rule enumerates
+grammar keywords, check the grammar for every statement that carries CSS.
+
+Follow-up (QA on #621): "outside quoted text" first paired quotes per line,
+but mermaid strings span lines, so A["x⏎y"] shifted the pairing and hid a
+style. Pairing across lines instead lets a lone quote in a %% comment hide
+one the same way. Skip quoted text only when every quote pairs on its line;
+otherwise check the whole source.
+
+## 2026-12-08 — The Agents panel was fixed at 264px, so nested names vanished
+
+Each nesting level (workspace, fork, fork of a fork) indents a row by 16–18px,
+and the panel's width was a constant, so three levels deep the name kept only a
+few letters. The panel now has a drag handle on its right edge (264/286px
+default and minimum, half the window maximum), remembers the width per browser,
+and resets on double-click. Clamp against the current window on every render,
+not on save: shrinking the window narrows the panel and widening restores the
+choice. Drive the width once per animation frame while dragging, because each
+change refits the terminal and sends the agent a resize. Verified by dragging
+at 1440px with a three-level tree and checking the name is no longer clipped.
+
 ## 2026-12-07 — Disabled flags must retain the existing workflow
 
 Hiding Send report still changed the default email reporter's primary action,
@@ -138,6 +166,19 @@ A neutral palette can flatten every region into one surface; adding green everyw
 ## 2026-11-28 — Shared typography and palettes must include defaults and portals
 
 Home, workspace and review styling diverged because each page carried its own palette. Centralize the approved values and font faces, keep old names as aliases, and reject local literals in a guard test. Check the appearance hook as well: its stored default was overriding the bundled font. Preserve explicit font choices, terminal palettes and status colors. Replacing a shadow must preserve meaningful focus and selection indicators as borders or outlines; inspect populated wide and narrow screens in both themes.
+
+## 2026-12-08 — Ducky Light shipped colours I never measured
+
+I built the Light palette by eye from screenshots. QA measured it: faint text, map
+keys, the ended dot and the amber and mint labels were 2.6–4.2:1, under WCAG's 4.5:1
+for text. Swapping Mono's tiers to a shared `ink.opacity` also brightened Dark's faint
+text (0.34 → 0.38), and the map's shadows and glows read embossed on white. Light now
+has its own values, all at least 4.5:1 on the darkest surface they sit on (3:1 for
+the ended dot), Dark is back to its old numbers, and the map is flat in Light.
+
+Lesson: a new palette gets a contrast table against every surface before review, and
+a shared token that serves two themes is checked in both — "Dark unchanged" is a
+diff of values, not a look at screenshots.
 
 ## 2026-12-05 — #606 broke the Ducky UI suite and nothing noticed
 
