@@ -1,3 +1,16 @@
+## 2026-12-10 — Two Ducky message routes, two sets of checks
+
+/v2/messages refuses text that starts with "/", "!" or "#", because a harness would run
+it as a command. /v2/oracle-chat, added in #606, called the same validate_text but not
+local_command, so "/clear" from Ask DuckTerm reached the agent's inbox. It never reached
+a terminal, but the two routes disagreed. QA also caught a #600 description claiming a
+"3+ word" dictation fallback the code didn't have, and a #602 description that left out
+the menu refusal and the 1-second paste-echo check.
+
+Lesson: a new route that takes phone text runs every check the existing route runs;
+diff the new handler against the old one. A PR description
+is updated when a review round changes what the code does.
+
 ## 2026-11-29 — A line number doesn't say which side it's on
 
 A removed line and its replacement can share a number. Review v2 tracked only
