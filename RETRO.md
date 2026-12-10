@@ -39,6 +39,29 @@ target: the session-only form returned an empty shell binary and misclassified
 idle shells as busy. Exercise real tmux processes, changed-job confirmation,
 foreign IDs and surviving drafts, alongside the old single-shell client.
 
+## 2026-12-10 — Two Ducky message routes, two sets of checks
+
+/v2/messages refuses text that starts with "/", "!" or "#", because a harness would run
+it as a command. /v2/oracle-chat, added in #606, called the same validate_text but not
+local_command, so "/clear" from Ask DuckTerm reached the agent's inbox. It never reached
+a terminal, but the two routes disagreed. QA also caught a #600 description claiming a
+"3+ word" dictation fallback the code didn't have, and a #602 description that left out
+the menu refusal and the 1-second paste-echo check.
+
+Lesson: a new route that takes phone text runs every check the existing route runs;
+diff the new handler against the old one. A PR description
+is updated when a review round changes what the code does.
+
+## 2026-12-08 — A permission check read the request, while the save read a fallback
+
+The #610 check that a hand-off agent belongs to the autopilot's workspace ran
+only when the request merged with the saved entry said merge_by == "agent".
+The store's validation treats "", null and 0 as "keep the saved value", so a
+PATCH with merge_by "" and a session in another workspace passed the check and
+saved that session as the agent. Release-dev's security review found it. The
+check now runs on the validated result, the same dict that gets saved, and
+again at hand-off. A guard must read what will be stored, not what was sent.
+
 ## 2026-11-29 — A line number doesn't say which side it's on
 
 A removed line and its replacement can share a number. Review v2 tracked only
@@ -292,6 +315,46 @@ AGENTS.md only. Installing the MetaHarness writes rules through the one
 writer, which rightly refuses to overwrite a hand edit. Kaho has no rules
 file, so its runs never hit this. Change rules in .duckterm-rules.json (or the
 Rules page) and let AGENTS.md be rendered from it.
+
+## 2026-12-02 — The model proxy logged every call to a place nothing read
+
+The mock's Model calls tab looked like it only needed a view. The proxy
+writes one line per call, but to a tmpfs inside the gateway container that
+nothing read, and every gateway restart wiped it. The
+x-duckterm-step header it logs was never set by any harness, so even that log
+could not say which step made a call. Calls now stay on the run token and the
+runner saves them when it revokes the token; the page matches a call to a step
+by time. Before building a view on a log, find who reads the log and whether
+it survives a restart.
+
+## 2026-11-30 — A watcher's "timed out" was read as "merged"
+
+The loop waiting for #609 to merge ran out after eight hours and exited 0 with
+"timed out". I took the completion notice as the merge and started two
+autopilot runs, which failed at once on the AGENTS.md drift #609 fixes and
+posted a start and a failure comment on two duckterm-reports issues. A watcher
+now exits non-zero on anything but its goal, and its output is read before
+acting. An exit code of 0 says the script finished, not that the thing it
+waited for happened.
+
+## 2026-11-30 — A Spec link pointed at a file GitHub never had
+
+The owner asked for the Spec tab to be a link, not the text. The first build
+linked to the spec path on the pushed branch. On a real run that path is
+`.duckterm/runs/<runner>/spec/1/spec.md`, which the clone's
+.git/info/exclude keeps out of every commit, so the link would 404. The spec
+reaches GitHub only in the pull request's body. The tab now links there and
+names the file on this Mac. A path from a receipt is not a path in the repo:
+check `git ls-files` before linking to it.
+
+## 2026-11-30 — Runs that failed before their first step had no progress at all
+
+The new progress bars drew one bar per step attempt. In sample data every run
+had attempts, so the table looked complete. Copies of the owner's real runs
+showed four of six failed while installing the kit or cloning, with no
+attempts, so their Progress cell was empty and only the note said what
+happened. A failed run now always ends in a red bar. Screenshot new list views
+on a copy of real runs, not just the sample that motivated the design.
 
 ## 2026-11-29 — Trigger a timeout at the phase the test exercises
 

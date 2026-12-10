@@ -18,7 +18,7 @@ function detail(id: string): AutopilotRunDetail {
         reason: "Tests failed in test_badge.py.", started_at: 1047, finished_at: 1324 },
     ],
     issue_body: "The badge stays after closing all items.\n\n![](https://tracker.example/p.gif)",
-    spec: "# Spec: inbox badge\n\n## Problem\n\nThe count is read too early.",
+    spec: "# Spec: inbox badge\n\n## Problem\n\nThe count is read too early.", spec_path: `docs/autopilot/${run.item.number}.md`,
     changes: {
       files: [{ path: "web/src/inbox.ts", added: 2, removed: 1, binary: false }],
       patch: "diff --git a/web/src/inbox.ts b/web/src/inbox.ts\nindex 1..2 100644\n--- a/web/src/inbox.ts\n+++ b/web/src/inbox.ts\n@@ -1,2 +1,3 @@\n-const n = list.length;\n+const n = answer.count;\n+badge(n);\n keep();\n",
@@ -44,7 +44,7 @@ beforeEach(() => {
     { id: "r2", autopilot: "ap-1", autopilot_name: "duckterm issues", workspace: "Team", flow: "autopilot/issue-to-merge", repo: "o/duckterm",
       trigger: "github-issue", item: { number: 42, title: "Badge colour" }, branch: "autopilot/r2", state: "succeeded", started_at: Date.now() - 1000,
       pushed: true, pr: { number: 450, url: "https://github.com/o/duckterm/pull/450", base: "main" } }],
-    summary: { available: true, active: 0, waiting_gate: 0, done_today: 0, failed_today: 1 },
+    summary: { available: true, active: 0, waiting_gate: 0, done_today: 0, merged_today: 0, failed_today: 1, tokens_today: 0 },
     problems: [],
   };
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
@@ -74,6 +74,7 @@ async function mount() {
 }
 
 it("sets up a listed flow with only the triggers that exist, and labels as a list", async () => {
+  overview.defaults = { path_rules: ["*auth*", "*.sql"] };
   await mount();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Set up" })); });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
@@ -91,14 +92,14 @@ it("sets up a listed flow with only the triggers that exist, and labels as a lis
   expect(create?.body).toEqual({
     flow: "autopilot/issue-to-merge", name: "uv-suite issue to merge", workspace: "Team", repo: "o/uv-suite", issue_repo: "",
     triggers: { "github-issue": { labels: ["autopilot", "bug"] } },
-    approvals: { spec_on_visible: false, keep_merge_approval: false }, budget_m: 5, max_runs: 2, test_command: "",
-    auto_merge: "shadow", rules: { security: [], data: [], ai: [] },
+    approvals: { spec_on_visible: true }, budget_m: 5, max_runs: 2, test_command: "",
+    auto_merge: "off", paths: ["*auth*", "*.sql"], merge_by: "autopilot",
   });
 });
 
 it("takes issues from another repository and warns when another autopilot would pick up the same issue", async () => {
   overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "duckterm issues", repo: "o/duckterm",
-    workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false, keep_merge_approval: false },
+    workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false },
     budget_m: 5, max_runs: 2, active: 0, watch: {} }];
   await mount();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Set up" })); });
@@ -116,7 +117,7 @@ it("takes issues from another repository and warns when another autopilot would 
 
 it("an edit that changes the labels asks whether open issues that now match should run", async () => {
   overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "kaho reports", repo: "o/duckterm",
-    workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false, keep_merge_approval: false },
+    workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false },
     budget_m: 5, max_runs: 2, active: 0, watch: {} }];
   await mount();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Edit" })); });
@@ -155,8 +156,9 @@ it("a run row opens the run: each step with its time and output, the error and t
   expect(sent.map(r => r.path)).toContain("/api/autopilot/runs/r1");
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("#41 Inbox badge stays");
   expect(screen.getByRole("alert")).toHaveTextContent("Docker is not running");
-  expect(screen.getByRole("link", { name: "Issue #41" })).toHaveAttribute("href", "https://github.com/o/duckterm/issues/41");
-  expect(screen.getByText("6 min 16 s")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "issue #41" })).toHaveAttribute("href", "https://github.com/o/duckterm/issues/41");
+  expect(screen.getByText(/took 6 min 16 s/)).toBeInTheDocument();
+  expect(screen.getByTitle("not pushed to GitHub")).toHaveTextContent("branch autopilot/r1 on this Mac");
   expect(screen.getByText("424k")).toBeInTheDocument();
 
   const [spec, build] = within(screen.getByRole("list")).getAllByRole("button");
@@ -167,7 +169,8 @@ it("a run row opens the run: each step with its time and output, the error and t
   await act(async () => { fireEvent.click(spec); });
   expect(screen.getByText("variables", { selector: "strong" })).toBeInTheDocument();
 
-  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Issue" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Issue activity" })); });
+  expect(screen.getByText(/Nothing posted yet/)).toBeInTheDocument();
   expect(screen.getByText("The badge stays after closing all items.")).toBeInTheDocument();
   // an outside author wrote the issue: opening the run must not fetch their image
   expect(document.body.innerHTML).not.toContain("tracker.example");
@@ -178,10 +181,13 @@ it("a run row opens the run: each step with its time and output, the error and t
 it("a run's spec and changes tabs show the spec it wrote and its diff", async () => {
   await mount();
   await openRow("Badge colour");
-  expect(screen.getByRole("link", { name: "Pull request #450" })).toHaveAttribute("href", "https://github.com/o/duckterm/pull/450");
-  expect(screen.getByText(/on GitHub/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "PR #450" })).toHaveAttribute("href", "https://github.com/o/duckterm/pull/450");
+  expect(screen.getByRole("link", { name: "branch autopilot/r2" })).toHaveAttribute("href", "https://github.com/o/duckterm/tree/autopilot/r2");
   await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Spec" })); });
-  expect(screen.getByRole("heading", { name: "Problem" })).toBeInTheDocument();
+  // the spec is a link to the pull request's body; the copy on this Mac is named, and its text stays folded
+  expect(screen.getByRole("link", { name: "In the body of pull request #450" })).toHaveAttribute("href", "https://github.com/o/duckterm/pull/450");
+  expect(screen.getByText("docs/autopilot/42.md", { selector: "code" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Problem" }).closest("details")).not.toHaveAttribute("open");
   await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /^Changes/ })); });
   expect(screen.getByText("const n = answer.count;", { exact: false })).toHaveClass("ap-da");
   expect(screen.getByText("-const n = list.length;")).toHaveClass("ap-dd");
@@ -199,25 +205,27 @@ it("a workspace's Flows tab asks for that workspace only and lists its runs", as
 
 it("an empty page lists the flows to set up and shows no counts, runs or second call to action", async () => {
   overview.runs = [];
-  overview.summary = { available: true, active: 0, waiting_gate: 0, done_today: 0, failed_today: 0 };
+  overview.summary = { available: true, active: 0, waiting_gate: 0, done_today: 0, merged_today: 0, failed_today: 0, tokens_today: 0 };
   await mount();
   expect(screen.getByRole("heading", { name: "Flows" })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: /Issue to merge/ })).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: "Set up" })).toHaveLength(1);
   expect(screen.queryByRole("heading", { name: /On autopilot/ })).toBeNull();
   expect(screen.queryByRole("heading", { name: "Runs" })).toBeNull();
-  expect(screen.queryByText(/need you/)).toBeNull();
+  expect(screen.queryByRole("region", { name: "Filter runs" })).toBeNull();
   expect(screen.queryByText(/Put a flow on autopilot/)).toBeNull();
 });
 
 it("a page in use leads with counts, the waiting count marked, and lists each autopilot with its actions", async () => {
-  overview.summary = { available: true, active: 1, waiting_gate: 2, done_today: 3, failed_today: 1 };
+  overview.summary = { available: true, active: 1, waiting_gate: 2, done_today: 3, merged_today: 0, failed_today: 1, tokens_today: 0 };
   overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "duckterm issues", repo: "o/duckterm",
-    workspace: "Team", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false, keep_merge_approval: false },
+    workspace: "Team", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false },
     budget_m: 5, max_runs: 2, active: 0, watch: { checked_at: Date.now() - 60_000 } }];
   await mount();
-  expect(screen.getByText("need you").closest(".ap-pill")).toHaveClass("ap-pill-wait");
-  expect(screen.getByText("failed today").closest(".ap-pill")).toHaveClass("ap-pill-bad");
+  const cards = within(screen.getByRole("region", { name: "Filter runs" })).getAllByRole("button");
+  expect(cards.map(c => c.textContent)).toEqual(["2Needs you", "1Running", "0Merged today", "1Failed today", "0Tokens today"]);
+  expect(cards[0]).toHaveClass("ap-stat-wait");
+  expect(cards[3]).toHaveClass("ap-stat-bad");
   const row = screen.getByRole("heading", { name: /duckterm issues/ }).closest(".ap-item") as HTMLElement;
   expect(within(row).getByText("GitHub issues labelled autopilot")).toBeInTheDocument();
   expect(within(row).getAllByRole("button").map(b => b.textContent)).toEqual(["Run once…", "Pause", "Edit"]);
@@ -288,17 +296,17 @@ function mergeWaiting(shadow: boolean) {
     steps: [{ step: "spec-policy", attempt: 1, choice: "skip" }],
     merge_reasons: shadow ? [] : ["user visible"],
     gate: { step: "merge-gate", question: "Merge pull request #37?", choices: ["approve", "reject"], shown: "", asked_at: Date.now(),
-      why: shadow ? "" : "user visible", head: "abcdef1234", shadow, shadow_run: shadow ? 5 : null } });
+      why: shadow ? "auto-approve is off" : "user visible", head: "abcdef1234" } });
 }
 
-it("a merge the policy would make alone still asks in shadow mode, and says which run of 10 it is", async () => {
+it("a merge no rule asks about still waits, and the card says why without counting runs", async () => {
   mergeWaiting(true);
   await mount();
-  const card = screen.getByText(/Merge approval · PR #37 · shadow mode/).closest("article")!;
-  expect(card).toHaveTextContent("The policy would auto-merge this. Shadow mode stops it for you (run 5 of 10). CI green on abcdef1.");
+  const card = screen.getByText("Merge approval · PR #37").closest("article")!;
+  expect(card).toHaveTextContent("No rule needs a person here; it waits because auto-approve is off. CI green on abcdef1.");
   expect(within(card).getByRole("link", { name: "Open PR" })).toHaveAttribute("href", "https://github.com/o/kaho/pull/37");
   const marks = Array.from(screen.getAllByRole("row")[1].querySelectorAll(".ap-g")).map(e => e.className);
-  expect(marks).toEqual(["ap-g ap-g-skip", "ap-g ap-g-wait"]);
+  expect(marks).toEqual(["ap-g ap-g-skip", "ap-g ap-g-wait", "ap-g ap-g-skip"]);
 });
 
 it("in a browser a merge can be rejected but not approved: Touch ID needs the Mac app", async () => {
@@ -368,9 +376,10 @@ it("Read spec opens the run on its Spec tab", async () => {
   expect(screen.getByRole("tab", { name: "Spec" })).toHaveAttribute("aria-selected", "true");
 });
 
-it("shows no Needs you section when nothing waits", async () => {
+it("when nothing waits, Needs you says so instead of disappearing", async () => {
   await mount();
-  expect(screen.queryByRole("heading", { name: /Needs you/ })).toBeNull();
+  const section = screen.getByRole("heading", { name: "Needs you" }).closest("section")!;
+  expect(section).toHaveTextContent("Nothing is waiting for you. Runs that need an approval appear here.");
 });
 
 function ciFlow() {
@@ -404,7 +413,7 @@ it("setting up Fix failing CI asks for the branch and says every merge is yours"
 it("Run once on a CI autopilot fixes its branch without asking for an issue", async () => {
   ciFlow();
   overview.autopilots = [{ id: "ap-2", on: true, created_at: 0, flow: "autopilot/fix-failing-ci", name: "duckterm CI", repo: "o/duckterm",
-    workspace: "", triggers: { "github-ci": { branch: "main" } }, approvals: { spec_on_visible: false, keep_merge_approval: false },
+    workspace: "", triggers: { "github-ci": { branch: "main" } }, approvals: { spec_on_visible: false },
     budget_m: 5, max_runs: 2, active: 0, watch: {} }];
   await mount();
   const row = screen.getByRole("heading", { name: /duckterm CI/ }).closest(".ap-item") as HTMLElement;
@@ -425,10 +434,10 @@ it("a CI fix's run shows the failed commit, the cause and the failing log", asyn
     branch: "autopilot/r4", state: "succeeded", started_at: Date.now() });
   const plain = detail;
   await mount();
-  expect(screen.getAllByRole("columnheader")[0]).toHaveTextContent("Run");
-  // no spec approval on a CI fix: only the merge mark
+  expect(screen.getAllByRole("columnheader").map(h => h.textContent)).toEqual(["Issue", "Progress", "State", "Gates", "Tokens", "Started"]);
+  // no spec approval on a CI fix: only the merge and deploy marks
   const ciRow = screen.getByRole("row", { name: /CI failed on main: Bump kaho/ });
-  expect(Array.from(ciRow.querySelectorAll(".ap-g")).map(e => e.textContent)).toEqual(["M"]);
+  expect(Array.from(ciRow.querySelectorAll(".ap-g")).map(e => e.textContent)).toEqual(["M", "D"]);
   vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     sent.push({ method: init?.method ?? "GET", path, body: undefined });
@@ -438,20 +447,20 @@ it("a CI fix's run shows the failed commit, the cause and the failing log", asyn
     return new Response(JSON.stringify(body), { status: 200 });
   });
   await openRow("CI failed on main: Bump kaho");
-  expect(screen.getByRole("link", { name: "Failed commit bbbbbbb" })).toHaveAttribute("href", "https://github.com/o/duckterm/commit/bbbbbbbbb");
+  expect(screen.getByRole("link", { name: "commit bbbbbbb" })).toHaveAttribute("href", "https://github.com/o/duckterm/commit/bbbbbbbbb");
   await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Cause" })); });
   expect(screen.getByText("The version check reads kaho.py.")).toBeInTheDocument();
   await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Failure" })); });
   expect(screen.getByText(/version mismatch: kaho.py says 2.4.7/, { selector: "pre" })).toBeInTheDocument();
   expect(screen.queryByText(/Posted on the issue/)).toBeNull();
-  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Gates" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Why these gates" })); });
   expect(screen.getByText(/always asks you before it merges/)).toBeInTheDocument();
 });
 
 function earnedAutopilot() {
   overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "duckterm issues", repo: "o/duckterm",
-    workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false, keep_merge_approval: false },
-    budget_m: 5, max_runs: 2, active: 0, watch: {}, auto_merge: "shadow", shadow_done: 10 }];
+    workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false },
+    budget_m: 5, max_runs: 2, active: 0, watch: {}, auto_merge: "off", paths: ["*auth*"] }];
 }
 
 async function openEditConfirm() {
@@ -461,27 +470,340 @@ async function openEditConfirm() {
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Next" })); });
 }
 
-it("in a browser, auto-merge cannot be turned on: it needs Touch ID in the Mac app", async () => {
+it("in a browser, auto-approve cannot be turned on: it needs Touch ID in the Mac app", async () => {
   earnedAutopilot();
   await openEditConfirm();
-  expect(screen.getByRole("checkbox", { name: /Merge low-risk changes/ })).toBeDisabled();
+  expect(screen.queryByText(/first 10/)).toBeNull();
+  expect(screen.getByRole("checkbox", { name: "Auto-approve low-risk merges" })).toBeDisabled();
   expect(screen.getByText(/Turn it on in the DuckTerm app, with Touch ID/)).toBeInTheDocument();
 });
 
-it("in the Mac app, turning auto-merge on saves the edit, then signs the setup with Touch ID", async () => {
+it("in the Mac app, turning auto-approve on saves the edit, then signs the setup with Touch ID", async () => {
   const sign = vi.fn(async () => "sig-2");
   vi.stubGlobal("webkit", { messageHandlers: { approval: { postMessage: async (m: { operation: string }) =>
     m.operation === "sign" ? sign() : "key" } } });
   vi.stubGlobal("__rubbertermDesktop", { canApprove: true, targets: [] });
   earnedAutopilot();
   await openEditConfirm();
-  fireEvent.click(screen.getByRole("checkbox", { name: /Merge low-risk changes/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Auto-approve low-risk merges" }));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   const writes = sent.filter(r => r.method !== "GET");
   expect(writes.map(r => r.path)).toEqual([
     "/api/autopilot/autopilots/ap-1", "/api/autopilot/autopilots/ap-1/auto-merge/challenge", "/api/autopilot/autopilots/ap-1/auto-merge/approve",
   ]);
-  expect(writes[0].body).toMatchObject({ auto_merge: "shadow" });  // the edit itself never sets "on"
+  expect(writes[0].body).toMatchObject({ auto_merge: "off", paths: ["*auth*"] });  // the edit itself never sets "on"
   expect(writes[2].body).toEqual({ payload: "duckterm-approve v1\npr=auto-merge", signature: "sig-2" });
+});
+
+const ISSUE_PLAN = ["triage", "spec", "spec-policy", "spec-gate", "build", "tests", "checks", "verdict", "pr", "ci", "merge-gate", "merging"];
+const bars = (title: string) => Array.from(screen.getByRole("row", { name: new RegExp(title) }).querySelectorAll(".ap-bars i"))
+  .map(i => i.className.replace("ap-bar-", ""));
+
+it("progress bars follow the steps a merged run took, dashed where the flow went past a gate", async () => {
+  // the shape of kaho run 20261129-235830-cb25: no spec gate, QA and security inside checks, merged without a merge approval
+  overview.runs = [{ ...overview.runs[1], id: "r9", state: "merged", item: { number: 39, title: "Mic stuck" }, plan: ISSUE_PLAN, ci: "pass",
+    pr: { number: 39, url: "", base: "main" },
+    steps: ["triage", "spec", "spec-policy", "build", "tests", "security", "qa", "checks", "verdict"].map(step =>
+      ({ step, attempt: 1, exit: 0, choice: step === "tests" ? "skipped" : null })) }];
+  await mount();
+  expect(bars("Mic stuck")).toEqual(["done", "done", "done", "skip", "done", "skip", "done", "done", "done", "done", "skip", "done"]);
+  expect(screen.getByRole("row", { name: /Mic stuck/ })).toHaveTextContent("PR #39 merged");
+});
+
+it("a live run shows what is left in grey, and a loop shows each attempt", async () => {
+  overview.runs = [{ ...overview.runs[1], id: "r9", state: "running", current: "build", item: { number: 7, title: "Loop" }, plan: ISSUE_PLAN, pr: undefined,
+    steps: [{ step: "triage", attempt: 1, exit: 0 }, { step: "spec", attempt: 1, exit: 0 }, { step: "spec-policy", attempt: 1, exit: 0, choice: "skip" },
+      { step: "build", attempt: 1, exit: 0 }, { step: "tests", attempt: 1, exit: 1 }, { step: "build", attempt: 2, exit: null }] }];
+  await mount();
+  expect(bars("Loop")).toEqual(["done", "done", "done", "skip", "done", "fail", "now", "todo", "todo", "todo", "todo", "todo", "todo"]);
+  expect(screen.getByRole("row", { name: /Loop/ })).toHaveTextContent("build · attempt 2");
+});
+
+it("a run waiting at the spec gate shows it amber, and a failed run drops the steps it never reached", async () => {
+  waitingRun();
+  overview.runs[0].plan = ISSUE_PLAN;
+  overview.runs[0].steps = [{ step: "triage", attempt: 1, exit: 0 }, { step: "spec", attempt: 1, exit: 0 }, { step: "spec-policy", attempt: 1, exit: 0, choice: "gate" }];
+  overview.runs[1].plan = ISSUE_PLAN;
+  await mount();
+  expect(bars("Row stuck")).toEqual(["done", "done", "done", "gate", "todo", "todo", "todo", "todo", "todo", "todo", "todo", "todo"]);
+  expect(screen.getByRole("row", { name: /Row stuck/ })).toHaveTextContent("spec approval");
+  expect(bars("Inbox badge stays")).toEqual(["skip", "done", "fail"]);
+  expect(screen.getByRole("row", { name: /Inbox badge stays/ })).toHaveTextContent("Docker is not running");
+});
+
+it("a stat card filters the runs and a second click clears it; search narrows by issue number", async () => {
+  await mount();
+  const failed = screen.getByRole("button", { name: /Failed today/ });
+  await act(async () => { fireEvent.click(failed); });
+  expect(failed).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Failed" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("row", { name: /Badge colour/ })).toBeNull();
+  expect(screen.getByRole("row", { name: /Inbox badge stays/ })).toBeInTheDocument();
+  await act(async () => { fireEvent.click(failed); });
+  expect(screen.getByRole("row", { name: /Badge colour/ })).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search runs" }), { target: { value: "#42" } });
+  expect(screen.queryByRole("row", { name: /Inbox badge stays/ })).toBeNull();
+  expect(screen.getByText("1 of 2")).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search runs" }), { target: { value: "nothing like this" } });
+  expect(screen.getByText("No runs match.")).toBeInTheDocument();
+});
+
+function openDetail(extra: Partial<AutopilotRunDetail>, attempts: AutopilotRunDetail["attempts"]) {
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    sent.push({ method: init?.method ?? "GET", path, body: undefined });
+    const body = path === "/api/autopilot/runs/r2" ? { ...detail("r2"), attempts, ...extra } : overview;
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+}
+const att = (step: string, attempt = 1, exit: number | null = 0, status = "completed") =>
+  ({ step, attempt, kind: "run", status, exit, choice: null, reason: `${step} ${attempt}`, started_at: 1000, finished_at: status === "started" ? null : 1060 });
+
+it("a run handed to an agent lists the delivery stages after its steps, with when each began", async () => {
+  const at = new Date(2026, 10, 30, 9, 41).getTime();
+  Object.assign(overview.runs[1], { plan: ISSUE_PLAN.slice(0, 8).concat(["pr", "ci", "handoff"]), ci: "pass", budget_m: 5,
+    stages: [{ stage: "pr", at }, { stage: "ci", at: at + 60_000 }, { stage: "handoff", at: at + 9 * 60_000 }],
+    handoff: { key: "release-dev", name: "release-dev", asked_at: at + 9 * 60_000, sent_at: at + 9 * 60_000 + 5000 },
+    outcome: "handed to release-dev" });
+  openDetail({ tokens: 1_250_000 }, ["triage", "spec", "spec-policy", "build", "tests", "checks", "verdict"].map(s => att(s)));
+  await mount();
+  await openRow("Badge colour");
+  const names = Array.from(document.querySelectorAll(".ap-attempts .ap-att-name")).map(n => n.childNodes[0].textContent);
+  expect(names).toEqual(["triage", "spec", "spec-policy", "build", "tests", "checks", "verdict", "open pull request", "wait for CI", "hand to an agent"]);
+  const handoff = screen.getByRole("button", { name: /hand to an agent/ });
+  expect(handoff).toHaveTextContent("sent to release-dev");
+  expect(handoff).toHaveTextContent(clockOf(at + 9 * 60_000));
+  await act(async () => { fireEvent.click(handoff); });
+  expect(screen.getByText("in the agent's inbox; it reviews and merges the pull request")).toBeInTheDocument();
+  // tiles: merge handed over, tokens against the 5M budget
+  expect(screen.getByText(/Merge: handed to release-dev/)).toBeInTheDocument();
+  expect(screen.getByText("1.3M").closest(".ap-tile")).toHaveTextContent("1.3M of 5M");
+  expect((document.querySelector(".ap-meter i") as HTMLElement).style.width).toBe("25%");
+});
+
+const clockOf = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+it("a live run greys the steps still to come and notes a loop back to build", async () => {
+  Object.assign(overview.runs[1], { state: "running", current: "build", pr: undefined, pushed: false, plan: ISSUE_PLAN });
+  openDetail({}, [att("triage"), att("spec"), att("spec-policy"), att("build"), att("tests", 1, 1), att("build", 2, null, "started")]);
+  await mount();
+  await openRow("Badge colour");
+  expect(screen.getByText("↺ tests failed → back to build")).toBeInTheDocument();
+  const todo = Array.from(document.querySelectorAll(".ap-attempts li.ap-todo .ap-att-name")).map(n => n.childNodes[0].textContent);
+  expect(todo).toEqual(["checks", "verdict", "open pull request", "wait for CI", "merge approval", "merge"]);
+  expect(screen.getByRole("tab", { name: /Steps/ })).toHaveTextContent("Steps6");
+  // the newest attempt is the one shown
+  expect(screen.getByRole("heading", { name: "build · attempt 2" })).toBeInTheDocument();
+});
+
+it("the gates tab shows the highest reading in each field, and Issue activity lists comments with their times", async () => {
+  const at = new Date(2026, 10, 30, 8, 5).getTime();
+  Object.assign(overview.runs[1], {
+    spec_class: { surfaces: ["web"], user_visible: false, regression: { level: "none" }, security: { level: "none" }, ai: "deterministic", data: "none", size: "small" },
+    diff_class: { surfaces: ["web", "server"], user_visible: true, regression: { level: "contained", features: ["inbox"] }, security: { level: "none" }, ai: "deterministic", data: "none", size: "small" },
+    path_hits: [{ field: "security", path: "src/auth/token.py" }], comments: { started: 11, pr: 12 },
+    item: { number: 42, title: "Badge colour", url: "https://github.com/o/duckterm/issues/42" },
+    activity: [{ kind: "started", at, text: "Started run r2 (issue-to-merge)." }, { kind: "pr", at: at + 30 * 60_000, text: "Opened pull request o/duckterm#450." }] });
+  openDetail({}, [att("spec")]);
+  await mount();
+  await openRow("Badge colour");
+  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Why these gates" })); });
+  const used = (field: string) => { const cells = screen.getByRole("row", { name: new RegExp(`^${field}`) }).querySelectorAll("td"); return cells[cells.length - 1]; };
+  expect(used("surfaces")).toHaveTextContent("web, server");
+  expect(used("surfaces")).toHaveClass("ap-higher");
+  expect(used("regression")).toHaveTextContent("contained: inbox");
+  expect(used("security")).toHaveTextContent("touches: path rule");
+  expect(used("size")).not.toHaveClass("ap-higher");
+  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /Issue activity/ })); });
+  expect(screen.getByRole("tab", { name: /Issue activity/ })).toHaveTextContent("Issue activity2");
+  const items = Array.from(document.querySelectorAll(".ap-events li")).map(li => li.textContent);
+  expect(items).toEqual([`${clockOf(at)}DuckTerm autopilot commented: Started run r2 (issue-to-merge).`,
+    `${clockOf(at + 30 * 60_000)}DuckTerm autopilot commented: Opened pull request o/duckterm#450.`]);
+  expect(screen.getAllByRole("link", { name: "DuckTerm autopilot commented" })[1])
+    .toHaveAttribute("href", "https://github.com/o/duckterm/issues/42#issuecomment-12");
+});
+
+it("who merges: handing to an agent picks one of the workspace's sessions that has an inbox", async () => {
+  earnedAutopilot();
+  overview.autopilots[0].workspace = "Team";
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input), method = init?.method ?? "GET";
+    sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const body = path === "/api/autopilot" ? overview : path === "/folders" ? { folders: ["Team"] }
+      : path === "/folders/Team/broadcast" ? { targets: [{ session_id: "9e0f", name: "release-dev", state: "idle", eligible: true, reason: null },
+        { session_id: "a1b2", name: "loose-dev", state: "idle", eligible: false, reason: "not enrolled in a shared folder" }] }
+      : path === "/api/autopilot/repositories" ? ["o/duckterm"] : {};
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  await openEditConfirm();
+  fireEvent.click(screen.getByRole("radio", { name: /Hand it to an agent/ }));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  // auto-approve belongs to the autopilot merging; an agent merges by its own judgement
+  expect(screen.queryByRole("checkbox", { name: "Auto-approve low-risk merges" })).toBeNull();
+  expect(within(screen.getByLabelText("Agent")).queryByRole("option", { name: "loose-dev" })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Agent"), { target: { value: "9e0f" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
+  expect(sent.find(r => r.method === "PATCH")?.body).toMatchObject({ merge_by: "agent", merge_agent: { key: "9e0f", name: "release-dev" } });
+});
+
+it("who merges: clearing the agent and saving asks for one instead of keeping the old agent", async () => {
+  earnedAutopilot();
+  Object.assign(overview.autopilots[0], { workspace: "Team", merge_by: "agent", merge_agent: { key: "9e0f", name: "release-dev" } });
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input), method = init?.method ?? "GET";
+    sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const body = path === "/api/autopilot" ? overview : path === "/folders" ? { folders: ["Team"] }
+      : path === "/folders/Team/broadcast" ? { targets: [{ session_id: "9e0f", name: "release-dev", state: "idle", eligible: true, reason: null }] }
+      : path === "/api/autopilot/repositories" ? ["o/duckterm"] : {};
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  await openEditConfirm();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(screen.getByLabelText("Agent")).toHaveValue("9e0f");
+  fireEvent.change(screen.getByLabelText("Agent"), { target: { value: "" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
+  expect(screen.getByText("Choose the agent that merges the pull requests.")).toBeInTheDocument();
+  expect(sent.some(r => r.method === "PATCH")).toBe(false);
+});
+
+it("Check repo fills the test command with the first command found and offers the others", async () => {
+  earnedAutopilot();
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input), method = init?.method ?? "GET";
+    sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const body = path === "/api/autopilot" ? overview : path === "/api/autopilot/check-repo"
+      ? { candidates: [{ command: "python -m pytest -q", source: ".github/workflows/ci.yml" }, { command: "npm test", source: "package.json" }], note: "" }
+      : path === "/folders" ? { folders: [] } : path === "/api/autopilot/repositories" ? ["o/duckterm"] : {};
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  await openEditConfirm();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Check repo" })); });
+  expect(sent.find(r => r.path === "/api/autopilot/check-repo")?.body).toEqual({ repo: "o/duckterm" });
+  expect(screen.getByLabelText("Test command")).toHaveValue("python -m pytest -q");
+  fireEvent.click(screen.getByRole("radio", { name: /npm test/ }));
+  expect(screen.getByLabelText("Test command")).toHaveValue("npm test");
+});
+
+it("the triage matrix rates risk, complexity, area and a DB migration, on the run and in the list", async () => {
+  Object.assign(overview.runs[1], { classification: { surfaces: ["web", "server"], user_visible: true, regression: { level: "none" },
+    security: { level: "none" }, ai: "deterministic", data: "schema", size: "medium" } });
+  openDetail({}, [att("spec")]);
+  await mount();
+  const chips = Array.from(screen.getByRole("row", { name: /Badge colour/ }).querySelectorAll(".ap-chip")).map(c => c.textContent);
+  expect(chips).toEqual(["high risk", "medium", "web", "server", "DB migration", "user visible"]);
+  await openRow("Badge colour");
+  const cells = Array.from(document.querySelectorAll(".ap-matrix div")).map(d => d.textContent);
+  expect(cells).toEqual(["Riskhigh", "Complexitymedium", "Areafront and back end", "DB migrationyes"]);
+});
+
+it("an autopilot saved with three path boxes edits as one, and empty ones start from the defaults", async () => {
+  earnedAutopilot();
+  overview.defaults = { path_rules: ["*auth*"] };
+  const legacy = { ...overview.autopilots[0], paths: undefined, rules: { security: ["src/auth/*"], data: ["db/*"], ai: [] } };
+  overview.autopilots = [legacy];
+  await openEditConfirm();
+  expect(screen.getByLabelText("Path rules")).toHaveValue("src/auth/*\ndb/*");
+  cleanup();
+  overview.autopilots = [{ ...legacy, rules: { security: [], data: [], ai: [] } }];
+  await openEditConfirm();
+  expect(screen.getByLabelText("Path rules")).toHaveValue("*auth*");
+});
+
+it("Model calls lists each call with the step running at its time, and what a refused call was refused for", async () => {
+  const timed = (step: string, from: number, to: number, harness: string | null = "claude-code") =>
+    ({ ...att(step), started_at: from, finished_at: to, harness });
+  openDetail({
+    calls_total: 3,
+    calls: [
+      { ts: 1050, model: "claude-opus-5-5", allowed: true, status: 200, input: 1200, cache_read: 30000, output: 300, charged: 4500 },
+      { ts: 1150, model: "gpt-5.5-codex", allowed: true, status: null, input: 10, cache_read: 0, output: 0, charged: 10 },
+      { ts: 1160, allowed: false, why: "budget_exhausted" },
+    ],
+  }, [timed("build", 1000, 1100), timed("tests", 1100, 1100, null), timed("checks", 1100, 1200, null),
+    timed("qa", 1100, 1200, "codex"), timed("security", 1100, 1200, "codex")]);
+  await mount();
+  await openRow("Badge colour");
+  const tab = screen.getByRole("tab", { name: /Model calls/ });
+  expect(tab).toHaveTextContent("Model calls3");
+  await act(async () => { fireEvent.click(tab); });
+  const rows = Array.from(document.querySelectorAll(".ap-table tbody tr")).map(tr =>
+    Array.from(tr.querySelectorAll("td")).slice(1).map(td => td.textContent));
+  expect(rows).toEqual([
+    ["build", "claude-opus-5-5", "1,200", "30,000", "300", "4,500", "200"],
+    ["qa ‖ security", "gpt-5.5-codex", "10", "0", "0", "10", "cut off"],
+    ["qa ‖ security", "—", "", "", "", "", "refused: budget exhausted"],
+  ]);
+});
+
+it("an ended run with no saved calls says older runs did not keep them", async () => {
+  openDetail({}, [att("spec")]);
+  await mount();
+  await openRow("Badge colour");
+  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Model calls" })); });
+  expect(screen.getByText("No model calls were saved for this run. Older runs did not keep them.")).toBeInTheDocument();
+});
+
+it("the Sandbox tab shows its isolation settings and each sandbox the run had", async () => {
+  const at = new Date(2026, 11, 2, 9, 0).getTime();
+  openDetail({
+    sandbox_spec: { image: "duckterm/autopilot-base:dev", cpus: "4", memory: "8g", pids: 4096 },
+    sandboxes: [{ name: "sb-r2", runtime: "runc", started_at: at, ended_at: at + 120_000 },
+      { name: "sb-r2", runtime: "runc", started_at: at + 600_000, ended_at: at + 900_000 }],
+  }, [att("spec")]);
+  await mount();
+  await openRow("Badge colour");
+  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Sandbox" })); });
+  expect(screen.getByText(/^runc: Docker Desktop has no gVisor/)).toBeInTheDocument();
+  expect(screen.getByText("4 CPU · 8 GB memory · 4,096 processes")).toBeInTheDocument();
+  const items = Array.from(document.querySelectorAll(".ap-events li"));
+  expect(items.map(li => li.querySelector("span")!.textContent)).toEqual([clockOf(at), clockOf(at + 600_000)]);
+  expect(items[1]).toHaveTextContent("sb-r2 started, removed after");
+});
+
+it("the CI step lists each check with its result, linked to GitHub", async () => {
+  Object.assign(overview.runs[1], { state: "running", stage: "ci", plan: ISSUE_PLAN, ci_head: "abc1234def",
+    stages: [{ stage: "pr", at: Date.now() - 60_000 }, { stage: "ci", at: Date.now() - 30_000 }],
+    ci_checks: [{ name: "python", state: "success", url: "https://github.com/o/duckterm/runs/1" },
+      { name: "web", state: "failure", url: "https://github.com/o/duckterm/runs/2" }, { name: "browser", state: "in_progress", url: "" },
+      { name: "status", state: "success", url: "javascript:alert(1)" }] });
+  openDetail({}, ["triage", "spec", "spec-policy", "build", "tests", "checks", "verdict"].map(s => att(s)));
+  await mount();
+  await openRow("Badge colour");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /wait for CI/ })); });
+  const table = document.querySelector(".ap-checks table")!;
+  const rows = Array.from(table.querySelectorAll("tbody tr")).map(tr => Array.from(tr.querySelectorAll("td")).map(td => td.textContent));
+  expect(rows).toEqual([["python", "success"], ["web", "failure"], ["browser", "in progress"], ["status", "success"]]);
+  expect(within(table as HTMLElement).getByRole("link", { name: "web" })).toHaveAttribute("href", "https://github.com/o/duckterm/runs/2");
+  // a commit status's target_url is whatever its poster set: only https links
+  expect(within(table as HTMLElement).queryByRole("link", { name: "status" })).toBeNull();
+  expect(table.querySelectorAll("td")[3]).toHaveClass("ap-check-bad");
+});
+
+it("Open in a terminal warns that agents wrote the code, then starts a shell in an ended run's clone; a live run has no button", async () => {
+  const opened = vi.fn();
+  let state: AutopilotRunDetail["state"] = "succeeded";
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input), method = init?.method ?? "GET";
+    sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const body = path === "/api/autopilot/runs/r2" ? { ...detail("r2"), state, clone_path: "/Users/o/.duckterm/autopilot/runs/r2/repo" }
+      : path === "/sessions/launch" ? { session_key: "s-77" } : overview;
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  render(<AutopilotPage onOpenTerminal={opened} />);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  await openRow("Badge colour");
+  fireEvent.click(screen.getByRole("button", { name: "Open in a terminal" }));
+  expect(screen.getByText(/An agent wrote this code, and the shell runs outside the sandbox/)).toBeVisible();
+  expect(sent.some(r => r.path === "/sessions/launch")).toBe(false);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open shell" })); });
+  expect(sent.find(r => r.path === "/sessions/launch")?.body).toEqual({
+    command: "zsh", runtime: "generic", cwd: "/Users/o/.duckterm/autopilot/runs/r2/repo", name: "run r2", in_terminal: false });
+  expect(opened).toHaveBeenCalledWith("s-77");
+  cleanup();
+  state = "running";
+  render(<AutopilotPage onOpenTerminal={opened} />);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  await openRow("Badge colour");
+  expect(screen.queryByRole("button", { name: "Open in a terminal" })).toBeNull();
 });

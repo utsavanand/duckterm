@@ -18,11 +18,28 @@ from duckterm.helpers import instance
 
 _LOCK = threading.Lock()
 MAX_LABELS = 20
-# How merges are approved: "off" asks every time, "shadow" asks every time
-# but counts merges the policy would have made alone, "on" merges those alone.
-AUTO_MERGE = ("off", "shadow", "on")
-SHADOW_RUNS = 10
+# Auto-approve: "off" asks before every merge, "on" merges a low-risk change
+# alone; turning it on takes Touch ID (owner, 2026-11-30).
+AUTO_MERGE = ("off", "on")
+# the three path-rule boxes autopilots saved before the one box (2026-11-30)
 RULE_FIELDS = ("security", "data", "ai")
+# Who merges a pull request once CI passes: the autopilot (with the owner's
+# approval where the policy asks), the owner on GitHub, or an agent session
+# the PR is handed to (owner, 2026-11-30).
+MERGE_BY = ("autopilot", "owner", "agent")
+# Paths a new autopilot asks the owner about before merging, filled into the
+# one path-rules box; the owner edits them from there. Matched with fnmatch,
+# where * also crosses folders.
+DEFAULT_PATH_RULES = (
+    "*auth*",
+    "*secret*",
+    "*credential*",
+    "*migrations/*",
+    "*.sql",
+    ".github/*",
+    "*Dockerfile*",
+    "*.lock",
+)
 
 
 def root() -> Path:
@@ -90,17 +107,14 @@ def delete(autopilot_id: str) -> None:
         _save(kept)
 
 
-def set_shadow(autopilot_id: str, done: int, mode: str | None = None) -> None:
-    """Record how many shadow merges in a row the owner approved unchanged,
-    and the auto-merge mode when given. Both are the server's to set: "on"
-    only after a Touch ID approval (runs.auto_merge_approve)."""
+def turn_off_auto_merge(autopilot_id: str) -> None:
+    """Back to asking before every merge: after a merge the owner rejected
+    or one that failed (owner, 2026-11-28). Turning it on again takes Touch ID."""
     with _LOCK:
         entries = load()
         for entry in entries:
-            if entry["id"] == autopilot_id:
-                entry["shadow_done"] = done
-                if mode is not None:
-                    entry["auto_merge"] = mode
+            if entry["id"] == autopilot_id and entry.get("auto_merge") == "on":
+                entry["auto_merge"] = "off"
                 _save(entries)
                 return
 
@@ -122,6 +136,15 @@ def turn_on_auto_merge(
         entry["auto_merge"] = "on"
         _save(entries)
         return entry
+
+
+def paths(entry: dict[str, Any]) -> list[str]:
+    """The autopilot's path rules: its one box, or for one saved before
+    that, its three boxes together."""
+    if "paths" in entry:
+        return list(entry["paths"])
+    old = entry.get("rules") or {}
+    return list(dict.fromkeys(p for field in RULE_FIELDS for p in old.get(field) or []))
 
 
 def issue_repo(entry: dict[str, Any]) -> str:
@@ -174,29 +197,39 @@ def validated(body: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("The test command has an unclosed quote") from None
     if len(test_command) > 300:
         raise ValueError("The test command is too long")
-    mode = str(body.get("auto_merge") or base.get("auto_merge") or "shadow")
+    # "shadow" was asking every time while merges were counted (until 2026-11-30)
+    was = "on" if base.get("auto_merge") == "on" else "off"
+    mode = str(body.get("auto_merge") or was).replace("shadow", "off")
     if mode not in AUTO_MERGE:
-        raise ValueError("Choose how merges are approved")
-    if mode == "on" and base.get("auto_merge") != "on":
-        raise ValueError("Turning on auto-merge needs Touch ID in the DuckTerm app")
-    shadow_done = int(base.get("shadow_done") or 0)
-    raw_rules = body.get("rules")
-    raw_rules = raw_rules if isinstance(raw_rules, dict) else {}
-    rules = {
-        field: [str(p).strip() for p in raw_rules.get(field) or [] if str(p).strip()][:50]
-        for field in RULE_FIELDS
-    }
-    # What earned auto-merge was this repository under these rules: another
-    # one, or looser rules, start the count over (owner, 2026-11-28).
+        raise ValueError("Choose whether merges are approved automatically")
+    if mode == "on" and was != "on":
+        raise ValueError("Turning on auto-approve needs Touch ID in the DuckTerm app")
+    raw_paths = body.get("paths")
+    if isinstance(raw_paths, list):
+        rules = list(dict.fromkeys(str(p).strip() for p in raw_paths if str(p).strip()))[:50]
+    else:
+        rules = paths(base) if "repo" in base else list(DEFAULT_PATH_RULES)
+    # What auto-approve was turned on for was this repository under these
+    # rules: another one, or other rules, turn it off (owner, 2026-11-28).
     if "repo" in base and (repo, issue_repo, rules) != (
         base["repo"],
         str(base.get("issue_repo") or base["repo"]),
-        base.get("rules") or {f: [] for f in RULE_FIELDS},
+        paths(base),
     ):
-        shadow_done = 0
-        mode = "shadow" if mode == "on" else mode
+        mode = "off"
     raw_approvals = body.get("approvals")
     approvals = raw_approvals if isinstance(raw_approvals, dict) else {}
+    merge_by = str(body.get("merge_by") or base.get("merge_by") or "autopilot")
+    if merge_by not in MERGE_BY:
+        raise ValueError("Choose who merges the pull requests")
+    agent = body.get("merge_agent") if merge_by == "agent" else None
+    agent = agent if isinstance(agent, dict) else {}
+    merge_agent = {
+        "key": str(agent.get("key") or "").strip()[:128],
+        "name": str(agent.get("name") or "").strip()[:80],
+    }
+    if merge_by == "agent" and not merge_agent["key"]:
+        raise ValueError("Choose the agent that merges the pull requests")
     return {
         "id": base["id"],
         "on": bool(base.get("on", True)),
@@ -208,14 +241,14 @@ def validated(body: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
         "issue_repo": issue_repo,
         "triggers": triggers,
         "approvals": {
-            "spec_on_visible": bool(approvals.get("spec_on_visible")),
-            "keep_merge_approval": bool(approvals.get("keep_merge_approval")),
+            # on unless the owner turns it off (owner, 2026-11-30)
+            "spec_on_visible": bool(approvals.get("spec_on_visible", True)),
         },
         "test_command": test_command,
+        "merge_by": merge_by,
+        **({"merge_agent": merge_agent} if merge_by == "agent" else {}),
         "auto_merge": mode,
-        # counted by the server as shadow merges are approved, never from a request
-        "shadow_done": shadow_done,
-        "rules": rules,
+        "paths": rules,
         "budget_m": max(1, min(50, int(body.get("budget_m") or 5))),
         "max_runs": max(1, min(4, int(body.get("max_runs") or 2))),
     }

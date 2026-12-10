@@ -374,7 +374,7 @@ export interface InboxMessage {
   sender_name: string;
   question: string;
   kind?: "question" | "broadcast";
-  sender_kind?: "session" | "owner";
+  sender_kind?: "session" | "owner" | "autopilot";
   requires_reply?: boolean;
   delivery?: { outcome?: string; last_read_at?: number };
   status: "read" | "queued" | "accepted" | "answered" | "declined" | "expired" | "cancelled" | "blocked";
