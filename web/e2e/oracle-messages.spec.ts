@@ -37,3 +37,23 @@ test("Ask Oracle sends to one agent after the owner confirms, and asks when unsu
   expect(await inbox("main-dev-2")).toContain("rebase on main");
   expect(await inbox("main-dev")).toEqual([]);
 });
+
+
+test("Oracle inbox replies render literally without fetching embedded images", async ({ page }) => {
+  const imageURL = "https://example.invalid/oracle-inbox-image-probe";
+  const answer = `<img src="${imageURL}">\n**literal reply**`;
+  const imageRequests: string[] = [];
+  page.on("request", request => { if (request.url() === imageURL) imageRequests.push(request.url()); });
+  await page.route(imageURL, route => route.abort());
+  await page.route("**/oracle/chat", route => route.fulfill({ json: { messages: [{
+    q: "Ask QA", a: "Sent", at: 1, key: "q-safe-reply", to: "main-qa",
+    reply: { status: "answered", answer, answered_at: 2 },
+  }] } }));
+  await page.goto(base());
+  await page.locator(".rd-topbar").getByRole("button", { name: /^Oracle/ }).click();
+  const reply = page.locator(".rd-oracle-a").filter({ hasText: "literal reply" });
+  await expect(reply).toHaveText(answer);
+  await expect(reply.locator("img, strong")).toHaveCount(0);
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect(imageRequests).toEqual([]);
+});

@@ -18,9 +18,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
+from duckterm.core.session_api import APIError
 from duckterm.helpers import instance
 from duckterm.helpers.private_files import private_read
-from duckterm.mobile import account
+from duckterm.mobile import account, home
 from duckterm.mobile.analysis import Analysis, AnalysisError
 from duckterm.mobile.conversation import (
     ConversationNotFound,
@@ -30,7 +31,8 @@ from duckterm.mobile.conversation import (
 )
 from duckterm.mobile.grants import ClaimGone, Denied, Grants
 from duckterm.mobile.message_store import MessageError
-from duckterm.mobile.messages import Messages
+from duckterm.mobile.messages import Messages, validate_text
+from duckterm.mobile.sealed import decode_key
 from duckterm.mobile.snapshot import snapshot
 from duckterm.transport.httpio import parse_request_line, read_body, read_headers, write_response
 
@@ -75,6 +77,10 @@ LOGGED_ROUTES = frozenset(
         "/v2/messages",
         "/v2/analysis/context",
         "/v2/analysis/questions",
+        "/v2/push-key",
+        "/v2/home",
+        "/v2/oracle-chat",
+        "/v2/oracle-chat/clear",
     }
 )
 
@@ -124,6 +130,28 @@ def record(directory: Path, line: str) -> None:
         finally:
             if fd is not None:
                 os.close(fd)
+
+
+def _chat_entry(entry: dict[str, Any], index: int, *, readable: bool) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "id": str(entry.get("key") or f"at-{entry.get('at')}-{index}"),
+        "q": str(entry.get("q") or ""),
+        "a": str(entry.get("a") or ""),
+        "at": int(entry.get("at") or 0),
+    }
+    if entry.get("to"):
+        result["to"] = str(entry["to"])
+        if not readable:
+            # A message to an agent is conversation content: who it went to, not what it said.
+            result["q"] = "@" + result["to"]
+            result["a"] = None
+    reply = entry.get("reply")
+    if isinstance(reply, dict):
+        result["reply"] = {
+            "status": str(reply.get("status") or ""),
+            "answer": str(reply["answer"]) if readable and reply.get("answer") else None,
+        }
+    return result
 
 
 def _spent(window: deque[float], limit: int) -> bool:
@@ -257,12 +285,22 @@ class Bridge:
                 "/v2/events",
                 "/v2/messages",
                 "/v2/analysis/questions",
+                "/v2/home",
+                "/v2/oracle-chat",
             }
             if not (
                 (method == "GET" and parsed.path in reads)
                 or (
                     method == "POST"
-                    and target in {"/v2/messages", "/v2/analysis/context", "/v2/analysis/questions"}
+                    and target
+                    in {
+                        "/v2/messages",
+                        "/v2/analysis/context",
+                        "/v2/analysis/questions",
+                        "/v2/push-key",
+                        "/v2/oracle-chat",
+                        "/v2/oracle-chat/clear",
+                    }
                 )
             ):
                 return 404, {"error": "Endpoint unavailable"}
@@ -319,6 +357,43 @@ class Bridge:
                 if set(query) != {"request_id"} or len(query["request_id"][0]) > 64:
                     raise ValueError("Invalid analysis receipt query")
                 return 200, await self.analysis.lookup(device, query["request_id"][0])
+            if parsed.path == "/v2/home":
+                # The same feature as the dashboard's Home (editions: /home/pulse).
+                if not self.server.edition.includes("home"):
+                    return 404, {"error": "Endpoint unavailable"}
+                if "status:read" not in device["capabilities"]:
+                    raise Denied("Mac status permission required")
+                if query:
+                    raise ValueError("Unexpected query")
+                pulse = await self.server.pulse_events()
+                # Questions and commands are conversation content; status alone
+                # shows only who is waiting and for what kind of answer.
+                readable = "conversation:read" in device["capabilities"]
+                result = {
+                    "version": 1,
+                    "host_id": device["host_id"],
+                    "needs": home.needs(self.server, readable=readable),
+                    "merged": home.merged(self.server, pulse, int(time.time() * 1000)),
+                }
+                await self.recheck(device, "status:read")
+                if readable:
+                    await self.recheck(device, "conversation:read")
+                return 200, result
+            if parsed.path in {"/v2/oracle-chat", "/v2/oracle-chat/clear"}:
+                return 200, await self.oracle_chat(device, method, parsed.path, query, body)
+            if parsed.path == "/v2/push-key":
+                # Any allowed account phone may receive pushes; what each push says
+                # still depends on its capabilities (push.py).
+                if "status:read" not in device["capabilities"]:
+                    raise Denied("Mac status permission required")
+                if len(body) > 256:
+                    raise ValueError("Push key too large")
+                request = json.loads(body)
+                if not isinstance(request, dict) or set(request) != {"key"}:
+                    raise ValueError("Expected a push key")
+                decode_key(request["key"])
+                await asyncio.to_thread(self.grants.set_push_key, device["id"], request["key"])
+                return 200, {"version": 1, "host_id": device["host_id"], "push": True}
             if parsed.path == "/v2/messages":
                 if "session:send" not in device["capabilities"]:
                     raise Denied("Mac conversation permission required")
@@ -438,12 +513,92 @@ class Bridge:
         await asyncio.sleep(EVENTS_COALESCE_SECONDS)
         return True
 
-    async def recheck(self, device: dict[str, Any], required: str) -> None:
-        await asyncio.to_thread(
+    async def oracle_chat(
+        self,
+        device: dict[str, Any],
+        method: str,
+        path: str,
+        query: dict[str, list[str]],
+        body: bytes,
+    ) -> dict[str, Any]:
+        """Ask DuckTerm's shared history, the same one the dashboard's Ask Oracle shows:
+        read it, clear it, or send "@agent text" into that agent's inbox, where the
+        agent's answer is filled in later. Oracle access covers the history; an agent's
+        answer is conversation content, and sending needs session:send."""
+        if not self.analysis.effective_access(device)["oracle_questions"]:
+            raise Denied("Oracle questions are off for this iPhone")
+        if query:
+            raise ValueError("Unexpected query")
+        if path == "/v2/oracle-chat/clear":
+            if body.strip() not in (b"", b"{}"):
+                raise ValueError("Unexpected body")
+            await self.recheck(device, "analysis:oracle")
+            messages = self.server.oracle_chat(clear=True)
+        elif method == "POST":
+            if "session:send" not in device["capabilities"]:
+                raise Denied("Mac conversation permission required")
+            if not self.server.edition.includes("oracle_messages"):
+                raise MessageError(404, "unavailable")
+            if len(body) > 32768:
+                raise MessageError(413, "message_too_large")
+            request = json.loads(body)
+            if (
+                not isinstance(request, dict)
+                or set(request) != {"session_id", "text", "request_id"}
+                or not all(isinstance(value, str) for value in request.values())
+                or not HEX32.fullmatch(request["request_id"].replace("-", ""))
+            ):
+                raise ValueError("Expected session, text and request id")
+            text = validate_text(request["text"])
+            # Its own namespace: a phone's key can't match a dashboard send's.
+            request_key = f"ducky:{device['id']}:{request['request_id'].replace('-', '')}"
+            row = self.server.history.session(request["session_id"])
+            if row is None or row.get("test") or row["state"] in {"archived", "merged"}:
+                raise ConversationNotFound()
+            name = str(row.get("name") or row["session_key"])
+            # The send happens while this phone's grant is held, as messages.accept
+            # does, so a revoke can't land between the check and the write. The
+            # grant file lock is only tried: the loop never waits on it.
+            try:
+                with self.grants.authorized_device(
+                    device["id"], "session:send", host_id=device["host_id"], lock_timeout=0
+                ) as live:
+                    if "analysis:oracle" not in live["capabilities"]:
+                        raise Denied("Oracle questions are off for this iPhone")
+                    self.server.inbox_message(
+                        request["session_id"],
+                        text,
+                        request_key=request_key,
+                        asked=f"@{name} {text}",
+                    )
+            except TimeoutError as exc:
+                raise MessageError(503, "busy") from exc
+            except APIError as exc:
+                raise MessageError(exc.status, str(exc)) from exc
+            messages = self.server.oracle_chat()
+        else:
+            # On the loop thread, like the dashboard's read: it reads the server's SQLite.
+            messages = self.server.oracle_chat()
+        # Decided by the grant after the read, so access dropped meanwhile (a re-pair
+        # without conversation:read) can't let the read return the owner's messages.
+        live = await self.recheck(device, "analysis:oracle")
+        readable = "conversation:read" in live["capabilities"]
+        return {
+            "version": 1,
+            "host_id": device["host_id"],
+            "messages": [
+                _chat_entry(entry, i, readable=readable) for i, entry in enumerate(messages)
+            ],
+        }
+
+    async def recheck(self, device: dict[str, Any], required: str) -> dict[str, Any]:
+        """The device's grant as it stands now; Denied if `required` is gone."""
+        live = await asyncio.to_thread(
             self.grants.authenticated_by_id, device["id"], required, host_id=device["host_id"]
         )
         if not (self.directory / "ducky-bridge.json").is_file():
             raise MessageError(503, "disabled")
+        return live
 
     async def watch_revocations(self) -> None:
         stamp = None
