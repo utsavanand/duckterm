@@ -76,7 +76,9 @@ def run_notifier(server, directory, published, now):
             raise account.AccountError("Can't reach the sign-in service")
 
     server.sealed_messages = []
-    notifier = Notifier(server, directory, send=send, clock=lambda: now[0], wall=lambda: WALL)
+    notifier = Notifier(
+        server, directory, send=send, clock=lambda: now[0], wall=lambda: WALL, window=0.01
+    )
 
     async def run():
         task = asyncio.create_task(notifier.run())
@@ -158,13 +160,22 @@ def test_the_push_names_the_agent_and_why_sealed_for_the_phone_alone(app):
         "kind": "attention",
         "session": "agent",
         "name": "main-qa-2",
-        "reason": "Asked: Start the Kaho run now?",
+        "title": "Question · main-qa-2",
+        "reason": "Start the Kaho run now?",
         "reply": True,
+        "level": "active",
         "at": int(WALL),
     }
-    assert approval[0]["reason"] == "Wants to run: git push origin main\nApprove on your Mac"
-    assert approval[0]["reply"] is False
-    assert finished[0]["reason"] == "Finished its turn"
+    assert (approval[0]["title"], approval[0]["reason"]) == (
+        "Approve · main-qa-2",
+        "Run git push origin main",
+    )
+    assert approval[0]["reply"] is False and approval[0]["level"] == "time-sensitive"
+    assert (finished[0]["title"], finished[0]["reason"], finished[0]["level"]) == (
+        "Finished · main-qa-2",
+        "Ended its turn",
+        "passive",
+    )
     # One opaque tag per agent groups and replaces its pushes; it isn't the session key.
     assert (
         asked[1]["thread"]
@@ -202,7 +213,7 @@ def test_a_long_question_and_name_fit_the_sealed_limit_in_bytes(app):
     )
     content = json.loads(plaintext)
     assert len(plaintext) <= PLAINTEXT_BYTES and b"\\u" not in plaintext
-    assert content["reason"].startswith("Asked: 確認") and content["reason"].endswith("…")
+    assert content["reason"].startswith("確認") and content["reason"].endswith("…")
     assert len(content["name"]) == 80
 
 
@@ -324,7 +335,9 @@ def test_a_lone_surrogate_is_replaced_and_a_failed_push_stops_nothing(app):
             raise RuntimeError("relay answered nonsense")
 
     ticks = iter(range(1000, 2000, QUIET_SECONDS))
-    notifier = Notifier(server, directory, send=send, clock=lambda: next(ticks), wall=lambda: WALL)
+    notifier = Notifier(
+        server, directory, send=send, clock=lambda: next(ticks), wall=lambda: WALL, window=0.01
+    )
 
     async def run():
         task = asyncio.create_task(notifier.run())
@@ -339,5 +352,118 @@ def test_a_lone_surrogate_is_replaced_and_a_failed_push_stops_nothing(app):
 
     asyncio.run(run())
     asked, finished = (opened(m)[0] for m in calls)
-    assert asked["reason"] == "Asked: rm ?"
-    assert finished["reason"] == "Finished its turn"
+    assert asked["reason"] == "rm ?"
+    assert finished["reason"] == "Ended its turn"
+
+
+def add_agent(server, key, name):
+    server.history.record(
+        {"_id": key, "_ts": 2, "event_type": "SessionStart", "session_key": key, "test": True}
+    )
+    session = server.history.session
+    server.history.session = lambda k: {**session(k), "test": False} if k == key else session(k)
+    server.history.set_meta(key, name=name)
+
+
+def test_agents_finishing_together_make_one_quiet_push_and_one_that_needs_you_is_left_out(app):
+    server, directory = app
+    give_key(server, directory)
+    add_agent(server, "rd", "release-dev")
+    add_agent(server, "ap", "autopilot")
+    sent = []
+    server.sealed_messages = []
+
+    def send(_directory, phones, kind, messages):
+        sent.append(kind)
+        server.sealed_messages.append(messages)
+
+    notifier = Notifier(server, directory, send=send, wall=lambda: WALL, window=0.1)
+
+    async def run():
+        task = asyncio.create_task(notifier.run())
+        await asyncio.sleep(0)
+        for event in (
+            {"event_type": events.STOP, "session_key": "rd"},
+            {"event_type": events.STOP, "session_key": "agent"},
+            {"event_type": events.STOP, "session_key": "ap"},
+            # main-qa-2 asks something before the window closes: it is not "finished".
+            {"event_type": events.NOTIFICATION, "session_key": "agent"},
+        ):
+            server.bus.publish(event)
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.2)
+        task.cancel()
+
+    asyncio.run(run())
+    assert sent == ["attention", "finished"]
+    finished = opened(server.sealed_messages[1])[0]
+    assert finished["title"] == "2 agents finished"
+    assert finished["reason"] == "release-dev, autopilot"
+    assert finished["level"] == "passive" and finished["reply"] is False
+
+
+@pytest.mark.parametrize(
+    ("options", "choices"),
+    [
+        (["Full journey", "Chat only"], ["Full journey", "Chat only"]),
+        # More than a notification shows, or one too long for a button: answered in Ducky.
+        (["a", "b", "c", "d"], None),
+        (["Yes", "x" * 41], None),
+        ([], None),
+    ],
+)
+def test_a_question_with_a_few_short_choices_offers_them_as_answers(app, options, choices):
+    server, directory = app
+    give_key(server, directory)
+    server.relay.add(
+        {
+            "session_key": "agent",
+            "kind": "choice",
+            "questions": [{"question": "Run the full journey on build 13?", "options": options}],
+        }
+    )
+    run_notifier(
+        server, directory, [({"event_type": events.NOTIFICATION, "session_key": "agent"}, 0)], [1.0]
+    )
+    content = opened(server.sealed_messages[0])[0]
+    assert content["title"] == "Question · main-qa-2"
+    assert content.get("choices") == choices
+
+
+@pytest.mark.parametrize(
+    ("tool", "tool_input", "reason"),
+    [
+        (
+            "Bash",
+            {"command": "python3 - <<'PY'\nfrom pathlib import Path\np=Path('RETRO.md')\nPY"},
+            "Run a 4-line Python script on RETRO.md",
+        ),
+        ("Bash", {"command": "git push origin main"}, "Run git push origin main"),
+        ("Edit", {"file_path": "/repo/ios/App/HomeView.swift"}, "Edit HomeView.swift"),
+        ("Write", {"file_path": "/repo/NOTES.md", "content": "x" * 900}, "Write NOTES.md"),
+        ("WebFetch", {"url": "https://example.com/a"}, "Use WebFetch: https://example.com/a"),
+    ],
+)
+def test_an_approval_says_what_it_allows_in_one_short_line(app, tool, tool_input, reason):
+    server, directory = app
+    give_key(server, directory)
+    event = {
+        "event_type": events.PERMISSION_REQUEST,
+        "session_key": "agent",
+        "tool_name": tool,
+        "tool_input": tool_input,
+    }
+    run_notifier(server, directory, [(event, 0)], [1.0])
+    content = opened(server.sealed_messages[0])[0]
+    assert content["reason"] == reason and len(content["reason"]) <= push.REASON_CHARS
+
+
+def test_a_long_question_keeps_its_first_sentence_without_examples():
+    asked = (
+        "Give the merge word for PR #631 in release-dev's terminal "
+        '(e.g. "merge 631 on pass") so it can be merged. Then I will tidy up.'
+    )
+    assert push._sentence(asked) == (
+        "Give the merge word for PR #631 in release-dev's terminal so it can be merged."
+    )
+    assert push._title("Approve", "a-very-long-agent-name") == "Approve · a-very-long-agent-n…"
