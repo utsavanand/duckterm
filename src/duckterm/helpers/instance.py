@@ -114,6 +114,17 @@ def configured_profile() -> DesktopProfile | None:
     raise ValueError(f"Unknown Duckterm desktop profile: {raw!r}")
 
 
+def profile_accepts_edition(profile: DesktopProfile, edition: object) -> bool:
+    """Capability selection may vary only within the canonical Full install."""
+    if not isinstance(edition, str):
+        return False
+    return (
+        edition in {"code", "full"}
+        if profile["profile_id"] == "full"
+        else edition == profile["edition"]
+    )
+
+
 def validate_desktop_context(edition: str) -> None:
     """Reject partial/mixed native profiles before touching state or processes."""
     profile = configured_profile()
@@ -121,7 +132,7 @@ def validate_desktop_context(edition: str) -> None:
         return
     expected_home = Path.home() / profile["home_name"]
     if (
-        edition != profile["edition"]
+        not profile_accepts_edition(profile, edition)
         or instance_id() != profile["instance_id"]
         or home().resolve() != expected_home.resolve()
         or tmux_socket() != profile["tmux_socket"]

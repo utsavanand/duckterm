@@ -22,6 +22,13 @@ export function authHeaders(extra?: Record<string, string>): HeadersInit {
 }
 
 // The backend owns the feature lists. This describes the local server, not a license.
+export interface UpdateSubscription {
+  state: "none" | "pending" | "subscribed" | "failed";
+  email?: string;
+  subscribe?: boolean;
+  reason?: "invalid" | "not_confirmed";
+}
+
 export interface EditionDescription {
   display_name?: string; // Older servers omit this additive display-only field.
   id: "lite" | "code" | "full";
@@ -265,10 +272,11 @@ export interface TowerInsights {
   remote: { available: boolean; count: number };
 }
 
-async function post<T>(path: string, body?: unknown, context?: string, progressId?: string): Promise<T> {
+async function post<T>(path: string, body?: unknown, context?: string, progressId?: string, signal?: AbortSignal): Promise<T> {
   const request = context === undefined ? fetch : (path: string, init?: RequestInit) => sessionFetch(context, path, init);
   const res = await request(path, {
     method: "POST",
+    ...(signal ? { signal } : {}),
     headers: authHeaders({ "Content-Type": "application/json", ...(progressId ? { "X-Duckterm-Chat-Progress": progressId } : {}) }),
     body: JSON.stringify(body ?? {}),
   });
@@ -586,6 +594,8 @@ const ASK_WAIT_MS = 240_000;
 const ASK_POLL_MS = 5_000;
 
 export const api = {
+  updateSubscription: () => get<UpdateSubscription>("/edition/subscription", undefined, { authed: true, signal: AbortSignal.timeout(10000) }),
+  setUpdateSubscription: (email: string, subscribe: boolean) => post<UpdateSubscription>("/edition/subscription", { email, subscribe }, undefined, undefined, AbortSignal.timeout(10000)),
   featureFlags: () => get<{ restart_required: boolean; flags: { id: string; name: string; default: boolean; enabled: boolean; reason: string }[] }>("/feature-flags", undefined, { authed: true }),
   edition: () => get<EditionDescription>("/edition", undefined, { authed: true }),
   folderStats: (folder: string) => artifactRequest<FolderStats>(`/folders/${encodeURIComponent(folder)}/stats`),

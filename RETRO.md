@@ -7,6 +7,40 @@ gate; a selected native subset cannot establish that the whole app is green.
 Keep internal design artifacts outside public source branches and inspect the
 complete publication diff, including documents, before pushing.
 
+## 2026-12-07 — Check new Settings CSS against the shared tokens
+
+A local input radius passed the component checks but failed the repository's
+visual-vocabulary guard in the full gate. Use `var(--radius)` for new controls
+and include the theme-token test with focused UI checks. A narrow screenshot
+alone does not establish consistency with the app's design system.
+
+## 2026-12-07 — Keep an optional signup out of the edition action
+
+A separate signup request can still block an upgrade if both buttons share a
+busy state. Keep the edition action enabled while email submission is pending;
+the saved subscription status handles a lost response after restart. A UI test
+now holds the email response open and verifies Turn on remains available.
+
+## 2026-12-07 — A saved preference is not a completed action
+
+An edition switch must confirm the restarted server's identity and selected
+edition. Reusing a detached CLI restart would lose the Mac app's server
+ownership and break subsequent update checks. Keep the app in charge of its
+child process, reject external ownership before writing, and report save,
+restart and confirmation failures distinctly. Likewise, retain an unconfirmed
+unsubscribe through bounded retries; deleting its local record early loses the
+only evidence that delivery is still owed. Tests cover these failures without
+restarting the owner's app or contacting the subscription service.
+
+## 2026-12-07 — Follow an edition selection through every launcher
+
+Reading edition.json alone cannot make an in-app switch stick. The native
+launcher, its environment and the bundled CLI previously forced the install
+profile's edition, while restart checks rejected a valid lower-capability
+selection. Keep install identity fixed, let only the canonical Full profile
+select Code or Full, and test all launch paths with stale environment values.
+Changing capabilities must never relax home, socket, port or process ownership.
+
 ## 2026-12-07 — Separate product labels from installation identity
 
 Edition labels were derived from internal IDs in several clients and release

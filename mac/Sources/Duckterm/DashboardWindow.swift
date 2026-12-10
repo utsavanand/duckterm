@@ -39,6 +39,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     var onLaunchRequest: ((String, String, [String: Any]) async throws -> Any)?
     var onRuntimeSetupRequest: ((String, [String: Any], @escaping () -> Bool) async throws -> Any)?
     var onAppUpdateRequest: ((String) async throws -> [String: Any])?
+    var onEditionSwitch: ((String) async throws -> Any)?
     var canSetUpAgents = false
     var agentSetupState: [String: Any]?
     private var pageGeneration = 0
@@ -49,6 +50,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             "testBuild": AppIdentity.isTest,
             "canSetWindowAppearance": true,
             "canCollaborate": true, "canReportBug": true, "canUpdateApp": true,
+            "canSwitchEdition": AppIdentity.profile?.isCanonicalFull == true,
             "canApprove": ApprovalSigner.available,
             "targets": [["id": "local", "name": "This Mac"]] + desktopHosts.map {
                 ["id": $0.target, "name": "Remote — \($0.name)"]
@@ -74,6 +76,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "approval")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "runtimeSetup")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "appUpdate")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "editionSwitch")
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -123,6 +126,23 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             applyWindowAppearance()
             replyHandler(["enabled": material?.glassEnabled == true,
                           "reduceTransparency": NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency], nil)
+            return
+        }
+        if message.name == "editionSwitch" {
+            guard RuntimeSetupAccess.allows(expected: url, localPort: AppIdentity.localPort,
+                  target: desktopTarget, enabled: AppIdentity.profile?.isCanonicalFull == true,
+                  currentWebView: message.webView === web, mainFrame: message.frameInfo.isMainFrame,
+                  scheme: origin.protocol, host: origin.host, port: origin.port),
+                  NSApp.isActive, window?.isKeyWindow == true,
+                  let body = message.body as? [String: Any], Set(body.keys) == ["id"],
+                  let id = body["id"] as? String, ["code", "full"].contains(id),
+                  let handler = onEditionSwitch else {
+                replyHandler(nil, "Edition switching is available in the local Mac app."); return
+            }
+            Task { @MainActor in
+                do { replyHandler(try await handler(id), nil) }
+                catch { replyHandler(nil, error.localizedDescription) }
+            }
             return
         }
         if message.name == "appUpdate" {

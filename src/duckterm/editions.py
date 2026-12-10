@@ -86,6 +86,7 @@ DEVELOPMENT = frozenset(
         "idle_stopping",
         "review_v2",
         "ducky_remote",
+        "edition_switch",
     }
 )
 
@@ -131,6 +132,19 @@ def _preset(*, prefer_saved: bool) -> EditionConfig:
     """
     name = os.environ.get("DUCKTERM_EDITION")
     profile = instance.configured_profile()
+    if profile is not None and profile["profile_id"] == "full":
+        # Validate the install identity before reading its selected capabilities.
+        instance.validate_desktop_context(profile["edition"])
+        if name is not None and not prefer_saved:
+            if not instance.profile_accepts_edition(profile, name):
+                raise ValueError("Canonical Full profile edition must be code or full")
+            return PRESETS[name]
+        try:
+            data = json.loads((instance.home() / "edition.json").read_text())
+        except (OSError, ValueError):
+            return CODE
+        # Missing, malformed and legacy Lite selections cannot enable Full.
+        return FULL if isinstance(data, dict) and data.get("id") == "full" else CODE
     if profile is not None:
         if name is not None and name != profile["edition"]:
             raise ValueError(f"Conflicting edition for Duckterm profile {profile['profile_id']}")

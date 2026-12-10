@@ -50,7 +50,7 @@ struct DesktopEdition: Equatable {
         let port = profile?.port ?? instance?.port ?? 4300
         let conflict = LaunchDestination.Failure.message(
             "Port \(port) is in use by \(running). Quit that app or stop its server, then reopen this app. Your sessions and settings are retained.")
-        guard id == expected else { throw conflict }
+        guard profile.map({ expected == $0.edition && $0.acceptsEdition(id) }) ?? (id == expected) else { throw conflict }
         guard let profile else { return }
         guard let instance else {
             // A server predating profiles is only ever the legacy Full workspace.

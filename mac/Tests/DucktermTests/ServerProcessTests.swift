@@ -42,6 +42,18 @@ final class ServerProcessTests: XCTestCase {
         XCTAssertEqual(env["DUCKTERM_PORT"], "4300")
     }
 
+    func testCanonicalFullDoesNotForceAnEditionFromOldShellEnvironment() {
+        let full = AppProfile(id: "full", edition: "full", instance: nil,
+                              home: URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".duckterm"),
+                              tmuxSocket: "duckterm", port: 4300)
+        let env = ServerProcess.profileEnvironment(inheriting: inherited, profile: full)
+        XCTAssertNil(env["DUCKTERM_EDITION"])
+        XCTAssertEqual(env["DUCKTERM_DESKTOP_PROFILE"], "full")
+        XCTAssertEqual(env["DUCKTERM_HOME"], full.home.path)
+        XCTAssertEqual(env["DUCKTERM_TMUX_SOCKET"], "duckterm")
+        XCTAssertEqual(env["DUCKTERM_PORT"], "4300")
+    }
+
     func testUnlabelledBundleOnlyClearsInheritedContext() {
         let env = ServerProcess.profileEnvironment(inheriting: inherited, profile: nil)
         XCTAssertTrue(env.keys.filter { $0.hasPrefix("DUCKTERM_") } == ["DUCKTERM_NO_BROWSER"])
