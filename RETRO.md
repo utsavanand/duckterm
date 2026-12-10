@@ -262,6 +262,16 @@ writer, which rightly refuses to overwrite a hand edit. Kaho has no rules
 file, so its runs never hit this. Change rules in .duckterm-rules.json (or the
 Rules page) and let AGENTS.md be rendered from it.
 
+## 2026-11-30 — A watcher's "timed out" was read as "merged"
+
+The loop waiting for #609 to merge ran out after eight hours and exited 0 with
+"timed out". I took the completion notice as the merge and started two
+autopilot runs, which failed at once on the AGENTS.md drift #609 fixes and
+posted a start and a failure comment on two duckterm-reports issues. A watcher
+now exits non-zero on anything but its goal, and its output is read before
+acting. An exit code of 0 says the script finished, not that the thing it
+waited for happened.
+
 ## 2026-11-30 — A Spec link pointed at a file GitHub never had
 
 The owner asked for the Spec tab to be a link, not the text. The first build

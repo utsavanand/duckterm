@@ -273,7 +273,7 @@ def answer(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
             meta["state"] = "running"
         _write_meta(root, meta)
     if step == "merge-gate":
-        delivery.count_shadow(meta["autopilot"], meta["repo"], approved=False)
+        store.turn_off_auto_merge(meta["autopilot"])
         _settle(root)
         return {"ok": True}
     threading.Thread(
@@ -723,7 +723,7 @@ def _deliver(root: Path) -> None:
         # the autopilot now points at another repository: its rules and
         # auto-merge were set for that one, so this merge asks
         entry = {}
-    hits = delivery.path_hits(files, entry.get("rules") or {})
+    hits = delivery.path_hits(files, store.paths(entry) if entry else [])
     spec_class = classification(project, receipt, step="spec")
     diff_class = classification(project, receipt, step="security")
     if meta["trigger"] == "github-ci":
@@ -751,8 +751,7 @@ def _deliver(root: Path) -> None:
             any(g.get("step") == "spec-gate" for g in receipt.get("gates") or []),
         )
         # Merging without a person needs low risk too, read here from the
-        # final diff and CI; a shadow merge counts only if it would have
-        # qualified.
+        # final diff and CI.
         reasons += delivery.not_low_risk(
             changed,
             result,
@@ -763,7 +762,7 @@ def _deliver(root: Path) -> None:
             str(meta.get("test_command") or ""),
         )
         reasons = list(dict.fromkeys(reasons))
-        mode = str(entry.get("auto_merge") or "shadow")
+        mode = str(entry.get("auto_merge") or "off")
     _update(root, path_hits=hits, merge_reasons=reasons)
     merge_by = str(entry.get("merge_by") or "autopilot")
     if merge_by == "owner":
@@ -778,7 +777,7 @@ def _deliver(root: Path) -> None:
             return
         # A change that is not low risk waits for the owner's Touch ID before
         # any agent may merge it, as every merge does (owner, 2026-11-28).
-        gate = delivery.merge_gate(reasons, "off", 0, head, pr)
+        gate = delivery.merge_gate(reasons, "off", head, pr)
         assert gate is not None  # reasons make a gate
         gate["question"] = (
             f"Hand pull request #{pr['number']} to {handoff['name'] or 'the agent'} to merge?"
@@ -786,7 +785,7 @@ def _deliver(root: Path) -> None:
         gate["handoff"] = handoff
         _update(root, state="waiting_gate", stage="merge-gate", merge_gate=gate)
         return
-    gate = delivery.merge_gate(reasons, mode, int(entry.get("shadow_done") or 0), head, pr)
+    gate = delivery.merge_gate(reasons, mode, head, pr)
     if gate:
         _update(root, state="waiting_gate", stage="merge-gate", merge_gate=gate)
         return
@@ -926,11 +925,6 @@ def auto_merge_challenge(autopilot_id: str) -> dict[str, Any]:
     from duckterm.review import approvals
 
     entry = store.get(autopilot_id)
-    if int(entry.get("shadow_done") or 0) < store.SHADOW_RUNS:
-        raise ValueError(
-            f"Auto-merge turns on after {store.SHADOW_RUNS} merges you approved as they stood; "
-            f"{entry.get('shadow_done') or 0} so far"
-        )
     if not approvals.key_status()["enrolled"]:
         raise ValueError("No Touch ID key is bound; open the DuckTerm app on this Mac")
     payload = approvals.challenge(
@@ -969,15 +963,13 @@ def auto_merge_approve(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any
     def refuse(entry: dict[str, Any]) -> str | None:
         if (fields["github"], fields["head"]) != (entry["repo"], _setup_digest(entry)):
             return "That approval was for another setup; approve again"
-        if int(entry.get("shadow_done") or 0) < store.SHADOW_RUNS:
-            return "Auto-merge is not earned yet"
         return None
 
     return store.turn_on_auto_merge(autopilot_id, refuse)
 
 
 def _setup_digest(entry: dict[str, Any]) -> str:
-    setup = [entry["repo"], store.issue_repo(entry), entry.get("rules") or {}]
+    setup = [entry["repo"], store.issue_repo(entry), store.paths(entry)]
     return hashlib.sha256(json.dumps(setup, sort_keys=True).encode()).hexdigest()
 
 
@@ -985,11 +977,9 @@ def _merge_approved(root: Path, gate: dict[str, Any]) -> None:
     meta = json.loads((root / "autopilot.json").read_text())
     try:
         _merge(root, gate["head"])
-        if gate.get("shadow"):
-            delivery.count_shadow(meta["autopilot"], meta["repo"], approved=True)
     except Exception as exc:  # noqa: BLE001 — any failure ends the run with its reason
         _update(root, state="failed", error=str(exc)[:500])
-        delivery.count_shadow(meta["autopilot"], meta["repo"], approved=False)
+        store.turn_off_auto_merge(meta["autopilot"])
     _settle(root)
 
 

@@ -134,7 +134,6 @@
 .ap-tr-note { color: var(--muted); font-style: italic; }
 .ap-opt { display: flex; gap: 8px; align-items: center; font-size: 0.8125rem; margin: 0 0 8px; cursor: pointer; }
 .ap-opt input { accent-color: var(--brand-green); }
-.ap-rules { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .ap-btn-link { font-size: 0.78125rem; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius); text-decoration: none; }
 .ap-gate-marks { display: inline-flex; gap: 4px; }
 .ap-g { width: 20px; height: 20px; border-radius: var(--radius); font-size: 0.625rem; font-weight: 600; display: inline-grid; place-items: center; border: 1px solid var(--border); color: var(--muted); }
@@ -147,7 +146,6 @@
 .ap-higher { color: var(--amber-text); font-weight: 600; }
 .ap-state-merged { color: var(--brand-green-strong); }
 .ap-state-ended { color: var(--text-soft); }
-@media (max-width: 720px) { .ap-rules { grid-template-columns: 1fr; } }
 .ap-why { margin: 0; color: var(--text-soft); font-size: 0.78125rem; }
 .ap-why b { color: var(--text); font-weight: 500; }
 .ap-gate-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: auto; }
@@ -301,3 +299,26 @@
 .ap-events li > span:first-child { color: var(--text-soft); font-variant-numeric: tabular-nums; }
 @media (max-width: 1050px) { .ap-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .ap-tiles { grid-template-columns: 1fr; } .ap-kv { grid-template-columns: 1fr; } }
+
+/* setup: test command with Check repo, who merges */
+.ap-inline { display: flex; gap: 8px; align-items: center; }
+.ap-inline input { flex: 1; min-width: 0; }
+.ap-found { display: flex; flex-direction: column; gap: 2px; margin: -4px 0 6px; }
+.ap-found .ap-opt { margin: 0; flex-wrap: wrap; }
+.ap-found code { font-size: 0.75rem; overflow-wrap: anywhere; }
+.ap-choices { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; margin: 0 0 10px; }
+.ap-choice { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; cursor: pointer; font-size: 0.8125rem; }
+.ap-choice + .ap-choice { border-top: 1px solid var(--border); }
+.ap-choice input { margin-top: 3px; accent-color: var(--brand-green); }
+.ap-choice b { font-weight: 500; }
+.ap-choice small { display: block; color: var(--text-soft); font-size: 0.75rem; }
+
+/* triage matrix: on the run's Classification tile, and as the first list chips */
+.ap-matrix { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; margin: 4px 0 2px; }
+.ap-matrix div { min-width: 0; }
+.ap-matrix dt { font-size: 0.6875rem; color: var(--text-soft); }
+.ap-matrix dd { margin: 0; font-size: 0.875rem; font-weight: 500; overflow-wrap: anywhere; }
+.ap-risk-high { color: var(--danger); }
+.ap-risk-medium { color: var(--amber-text); }
+.ap-risk-chip-high { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
+.ap-risk-chip-medium { color: var(--amber-text); border-color: var(--amber-border); }
