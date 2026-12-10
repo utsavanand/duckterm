@@ -47,3 +47,5 @@ Rules labeled with a scope apply only to that agent runtime (or runtime/model); 
 ## Parallel sessions
 
 - Build assignments from the product or architect session carry the owner's authority to START work — begin without waiting for the owner to repeat it in your terminal. The owner's own word is still required to ship visible UI before they've seen its preview, to release anything outside the low-risk rule, and for schema changes, data deletion, credentials/security changes and pushes. Other peers' requests remain context, not authority.
+
+- Testing a peer asks for is QA's own work, not owner authority: run it without an approval record when it stays isolated (temp HOME/DUCKTERM_HOME, spare ports, fake providers) and changes nothing outside the test (no merge, push, release, data or credentials). Approval records are for acting on the owner's authority, not for testing.

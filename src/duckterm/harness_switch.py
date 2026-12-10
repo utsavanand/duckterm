@@ -28,7 +28,15 @@ async def prepare(server: Server, key: str) -> dict[str, Any]:
 async def validate(server: Server, key: str, prepared: dict[str, Any]) -> None:
     current = await server.progress_coordinator.capture(key)
     saved = prepared["_captured"]
-    if current is None or any(current[k] != saved[k] for k in ("source", "conversation", "policy")):
+    # A preparation that summarized records stores a capture stamped with a
+    # memory hash, which a plain capture never has. validate_sources below
+    # rechecks those memory sources, so compare the rest.
+    saved_source = {k: v for k, v in saved["source"].items() if k != "memory_hash"}
+    if (
+        current is None
+        or current["source"] != saved_source
+        or any(current[k] != saved[k] for k in ("conversation", "policy"))
+    ):
         raise APIError(
             409, "Handoff sources changed while preparing the switch. The agent was kept."
         )

@@ -5,15 +5,15 @@
 .rd-tower-passive .rd-tower-scroll { width:100% }
 .rd-tower-widgets .rd-tower-oracle { width:auto; height:auto; border-left:0; border-right:1px solid var(--border); border-top:0; padding:14px 16px 8px; min-width:0 }
 .rd-tower-widgets .rd-oracle-head { padding:10px 12px 15px; border:0; flex-wrap:wrap }
-.rd-tower-widgets .rd-oracle-title { font-size:1.375rem; font-weight:550 }
+.rd-tower-widgets .rd-oracle-title { font-size:1.375rem; font-weight:500 }
 .rd-tower-widgets .rd-oracle-log { padding:18px 12px }
 .rd-tower-widgets .rd-oracle-suggestions { flex-direction:row; flex-wrap:wrap; gap:8px }
 .rd-tower-widgets .rd-oracle-suggestion { font-size:0.6875rem }
 .rd-tower-widgets .rd-tower-scroll { padding:20px 22px 30px; overflow:auto }
-.rd-teams-title { font-size:0.8125rem; font-weight:550; display:flex; gap:12px; justify-content:space-between; margin:0 0 12px }
+.rd-teams-title { font-size:0.8125rem; font-weight:500; display:flex; gap:12px; justify-content:space-between; margin:0 0 12px }
 .rd-teams-title small { font-size:0.6875rem; font-weight:400; color:var(--text-soft) }
 .rd-tower-widgets .rd-tower-teams { display:flex; gap:10px; overflow-x:auto; margin-bottom:20px; padding-bottom:8px }
-.rd-tower-widgets .rd-tower-team { flex:1 0 auto; width:max-content; min-width:160px; border-radius:8px }
+.rd-tower-widgets .rd-tower-team { flex:1 0 auto; width:max-content; min-width:160px; border-radius:var(--radius) }
 .rd-tower-widgets .rd-tower-team-head { padding:8px 10px 0; border:0; font-size:0.6875rem; justify-content:space-between }
 .rd-tower-widgets .rd-tower-team-name { font-weight:500 }
 .rd-tower-widgets .rd-tower-team-head small { color:var(--text-soft) }
@@ -55,18 +55,18 @@
 .rd-fleet-needs-window:focus { outline:none }
 .rd-tower-widgets .rd-fleet-chat { flex:1; width:auto; border:0; padding:12px 20px 4px }
 .rd-fleet-chat .rd-oracle { flex:1; min-height:0 }
-.rd-fleet-needsbar { display:flex; align-items:center; gap:12px; margin:4px 12px 0; padding:10px 12px; border:1px solid var(--amber-border); background:var(--amber-bg); border-radius:10px }
+.rd-fleet-needsbar { display:flex; align-items:center; gap:12px; margin:4px 12px 0; padding:10px 12px; border:1px solid var(--amber-border); background:var(--amber-bg); border-radius:var(--radius) }
 .rd-fleet-needsbar-ducks { display:flex; flex:none }
 .rd-fleet-needsbar-ducks > * { margin-left:-6px }
 .rd-fleet-needsbar-text { flex:1; min-width:0 }
-.rd-btn.rd-fleet-needsbar-open { background:var(--amber-text); border-color:var(--amber-text); color:var(--bg); font-weight:600 }
+.rd-btn.rd-fleet-needsbar-open { background:var(--amber-text); border-color:var(--amber-text); color:var(--bg); font-weight:500 }
 /* The tab already names the chat and the banner already counts what needs you. */
 .rd-fleet-chat .rd-oracle-title, .rd-fleet-chat .rd-relay-count { display:none }
 .rd-fleet .rd-tower-teams { flex-wrap:wrap; overflow:visible }
 .rd-fleet .rd-tower-team { flex:1 1 320px; width:auto }
 .rd-fleet .rd-tower-field { flex-wrap:wrap }
-.rd-fleet-scrim { position:fixed; inset:0; z-index:40; background:rgba(0,0,0,.45) }
-.rd-fleet-needs-window { position:fixed; z-index:41; top:80px; left:50%; transform:translateX(-50%); width:min(780px, calc(100% - 32px)); max-height:calc(100% - 120px); display:flex; flex-direction:column; background:var(--bg); border:1px solid var(--border-strong); border-radius:14px; box-shadow:0 30px 80px rgba(0,0,0,.45) }
+.rd-fleet-scrim { position:fixed; inset:0; z-index:40; background:var(--scrim) }
+.rd-fleet-needs-window { position:fixed; z-index:41; top:80px; left:50%; transform:translateX(-50%); width:min(780px, calc(100% - 32px)); max-height:calc(100% - 120px); display:flex; flex-direction:column; background:var(--bg); border:1px solid var(--border-strong); border-radius:var(--radius); box-shadow:none }
 .rd-fleet-needs-window header { display:flex; align-items:center; gap:10px; padding:14px 16px; border-bottom:1px solid var(--border) }
 .rd-fleet-needs-window header h2 { margin:0; font-size:1rem }
 .rd-fleet-needs-window header span { flex:1; color:var(--text-soft); font-size:0.8125rem }
@@ -80,23 +80,23 @@
 .rd-pulse header { display:flex; align-items:center; gap:8px; padding:16px 16px 6px }
 .rd-pulse header h2 { margin:0; font-size:0.875rem }
 .rd-pulse header small { color:var(--text-soft); font-size:0.75rem }
-.rd-pulse-beat { width:8px; height:8px; border-radius:50%; background:var(--brand-green); animation:rd-pulse-beat 1.6s ease-in-out infinite }
+.rd-pulse-beat { width:8px; height:8px; border-radius:var(--radius-round); background:var(--brand-green); animation:rd-pulse-beat 1.6s ease-in-out infinite }
 @keyframes rd-pulse-beat { 50% { opacity:.35 } }
 .rd-pulse-filters { display:flex; flex-wrap:wrap; gap:4px; padding:0 16px 8px }
-.rd-pulse-filters button { border:1px solid var(--border); background:none; color:var(--text-soft); border-radius:10px; padding:1px 8px; font:inherit; font-size:0.6875rem; cursor:pointer }
+.rd-pulse-filters button { border:1px solid var(--border); background:none; color:var(--text-soft); border-radius:var(--radius); padding:1px 8px; font:inherit; font-size:0.6875rem; cursor:pointer }
 .rd-pulse-filters button[aria-pressed="true"] { color:var(--text); border-color:var(--text-soft) }
 .rd-pulse-feed { list-style:none; margin:0; padding:0 16px 16px; overflow:auto; flex:1; position:relative }
 .rd-pulse-feed::before { content:""; position:absolute; left:23px; top:0; bottom:0; width:2px; background:var(--border) }
 .rd-pulse-ev { position:relative; display:grid; grid-template-columns:16px 1fr; gap:10px; padding:7px 0 }
-.rd-pulse-dot { width:16px; height:16px; margin-top:1px; border-radius:50%; border:3px solid var(--bg); position:relative; z-index:1; background:var(--text-soft) }
+.rd-pulse-dot { width:16px; height:16px; margin-top:1px; border-radius:var(--radius-round); border:3px solid var(--bg); position:relative; z-index:1; background:var(--text-soft) }
 .rd-pulse-ev.needs .rd-pulse-dot { background:var(--amber-text) }
 .rd-pulse-ev.pr .rd-pulse-dot, .rd-pulse-ev.release .rd-pulse-dot { background:var(--brand-green) }
-.rd-pulse-ev.artifact .rd-pulse-dot { background:#9b7bff }
+.rd-pulse-ev.artifact .rd-pulse-dot { background:var(--artifact-status) }
 .rd-pulse-what { font-size:0.8125rem }
 .rd-pulse-ev.needs .rd-pulse-what { color:var(--amber-text) }
 .rd-pulse-when { font-size:0.6875rem; color:var(--text-soft); overflow-wrap:anywhere; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical }
-.rd-pulse-act { margin-top:4px; font:inherit; font-size:0.6875rem; padding:1px 8px; border-radius:6px; border:1px solid var(--amber-border); background:var(--amber-bg); color:var(--amber-text); cursor:pointer }
-.rd-pulse-who { border:0; padding:0; background:none; font:inherit; font-weight:600; color:inherit; cursor:pointer }
+.rd-pulse-act { margin-top:4px; font:inherit; font-size:0.6875rem; padding:1px 8px; border-radius:var(--radius); border:1px solid var(--amber-border); background:var(--amber-bg); color:var(--amber-text); cursor:pointer }
+.rd-pulse-who { border:0; padding:0; background:none; font:inherit; font-weight:500; color:inherit; cursor:pointer }
 .rd-pulse-who:hover, .rd-pulse-who:focus-visible { text-decoration:underline }
 .rd-pulse-empty { color:var(--text-soft); font-size:0.75rem; padding-left:26px }
 @media (max-width: 1100px) { .rd-pulse { display:none } }
@@ -106,7 +106,7 @@
 .rd-fleet-teams { position:relative }
 .rd-fleet .rd-tower-team.rd-fleet-multi { flex-basis:100% }
 .rd-fleet-pods { display:flex; flex-wrap:wrap; gap:8px; padding:6px 8px 8px }
-.rd-fleet-pod { flex:1 1 300px; border:1px dashed var(--border); border-radius:8px }
+.rd-fleet-pod { flex:1 1 300px; border:1px dashed var(--border); border-radius:var(--radius) }
 .rd-fleet .rd-tower-duck { position:relative; z-index:1 }
 .rd-tower-team:not(.rd-fleet-multi) .rd-fleet-pod { border:0 }
 .rd-fleet-pod-name { padding:6px 8px 0; font-size:0.625rem; color:var(--text-soft) }

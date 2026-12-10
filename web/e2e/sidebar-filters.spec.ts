@@ -26,7 +26,10 @@ test("filters across folders, persists choices, and restores expansion and selec
     await toggle.click();
     await expect(filters.getByRole("button", { name: /^Remote 0$/ })).toBeVisible();
     const statusRows = await filters.locator('.rd-filter-chips').first().evaluate(el => [...el.children].slice(0, 4).map(child => child.getBoundingClientRect().top));
-    expect(new Set(statusRows).size).toBe(1);
+    // Compact Home-style sidebar wraps status chips without truncating labels.
+    expect(new Set(statusRows).size).toBe(2);
+    const chipFit = await filters.locator('.rd-filter-chip').evaluateAll(chips => chips.every(chip => chip.scrollWidth <= chip.clientWidth));
+    expect(chipFit).toBe(true);
     const spacing = await filters.locator('.rd-filter-group').evaluateAll(groups => groups.map(group => getComputedStyle(group).gap));
     expect(spacing).toEqual(["7px", "7px", "7px"]);
     const waiting = filters.getByRole("button", { name: /^Waiting / });
