@@ -17,11 +17,11 @@ test("Messages Send starts a terminal turn, rather than leaving a pasted draft",
     await page.goto(base());
     await page.locator(".rd-row-name",{hasText:"submit-proof"}).click();
     await expect(page.locator(".rd-terminal-slot:visible .xterm-rows")).toContainText("READY");
-    await page.locator(".rd-view-toggle button",{hasText:"Messages"}).click();
+    await page.locator(".rd-view-toggle").getByRole("button", { name: "Messages", exact: true }).click();
     await page.getByRole("textbox",{name:"Follow-up message"}).fill("start this next turn");
     await page.getByRole("button",{name:"Send",exact:true}).click();
     await expect(page.getByRole("textbox",{name:"Follow-up message"})).toHaveValue("");
-    await page.locator(".rd-view-toggle button",{hasText:"Terminal"}).click();
+    await page.locator(".rd-view-toggle").getByRole("button", { name: "Terminal", exact: true }).click();
     await expect(page.locator(".rd-terminal-slot:visible .xterm-rows")).toContainText("TURN_STARTED: start this next turn");
   } finally {
     if(key) await apiDelete(`/sessions/${key}`);

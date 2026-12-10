@@ -1,6 +1,9 @@
 import XCTest
 import UIKit
 
+/// The fixtures' folder lists live on Teams; Ducky opens on Home.
+private let teams = "--ducky-home-screen=teams"
+
 /// DEBUG-only synthetic states; never connects to a Mac or accesses real credentials.
 @available(iOS 16.4, *)
 final class ConnectionStatusUITests: XCTestCase {
@@ -13,12 +16,12 @@ final class ConnectionStatusUITests: XCTestCase {
         item.name = name; item.lifetime = .keepAlways; add(item)
     }
     @MainActor private func open(_ mode: String, expectsReceipt: Bool = true) {
-        app.launchArguments = ["--ducky-status-ui-fixture", "--ducky-status-mode=" + mode]
+        app.launchArguments = ["--ducky-status-ui-fixture", "--ducky-status-mode=" + mode, teams]
         app.launch()
         let folder = app.buttons["folder:Status fixture"]
         XCTAssertTrue(folder.waitForExistence(timeout: 10))
         if mode.hasPrefix("no-cache-offline") {
-            XCTAssertTrue(app.staticTexts["Showing last known status"].waitForExistence(timeout: 5))
+            XCTAssertTrue(element("stale-notice").waitForExistence(timeout: 5))
         }
         let session = app.buttons["session:status-ui-agent"]
         if !session.exists { folder.tap() }
@@ -211,7 +214,7 @@ final class ViewerTests: XCTestCase {
             app.buttons["Forget this Mac"].tap()
             app.buttons["Forget now"].tap()
         }
-        app.buttons["Agents"].tap()
+        app.buttons["Teams"].tap()
         XCTAssertTrue(app.staticTexts["Your agents, at a glance"].exists)
         capture("invite")
         let invitation = try await command("invitation")
@@ -235,7 +238,7 @@ final class ViewerTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["This pilot cannot alert you in the background yet."].exists ||
             app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "cannot alert you in the background")).firstMatch.exists)
         capture("settings")
-        app.buttons["Agents"].tap()
+        app.buttons["Teams"].tap()
 
         _ = try await command("notice")
         XCTAssertTrue(app.buttons["Dismiss notification"].waitForExistence(timeout: 25))
@@ -279,7 +282,7 @@ final class ChatPolishTests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        app.launchArguments = ["--ducky-chat-ui-fixture"]
+        app.launchArguments = ["--ducky-chat-ui-fixture", teams]
     }
 
     override func tearDownWithError() throws {
@@ -301,7 +304,7 @@ final class ChatPolishTests: XCTestCase {
         app.launch()
         let folder = app.buttons["folder:UI Test"]
         XCTAssertTrue(folder.waitForExistence(timeout: 10))
-        XCTAssertTrue(element("global-header").exists, "The list retains its global header")
+        XCTAssertTrue(element("back-home").exists, "The list keeps its way back to Home")
         XCTAssertTrue(element("global-tabs").exists, "The list retains its navigation")
         let session = app.buttons["session:chat-ui-test"]
         if !session.exists { folder.tap() }
@@ -331,7 +334,7 @@ final class ChatPolishTests: XCTestCase {
     @MainActor
     func testConversationUsesCompactNavigationAndReturnsToTheList() {
         launchConversation()
-        XCTAssertFalse(element("global-header").exists)
+        XCTAssertFalse(element("back-home").exists)
         XCTAssertFalse(element("global-tabs").exists)
         XCTAssertFalse(app.buttons["Settings"].exists)
         XCTAssertTrue(app.buttons["conversation-back"].isHittable)
@@ -339,7 +342,7 @@ final class ChatPolishTests: XCTestCase {
 
         app.buttons["conversation-back"].tap()
         XCTAssertTrue(app.buttons["session:chat-ui-test"].waitForExistence(timeout: 5))
-        XCTAssertTrue(element("global-header").exists)
+        XCTAssertTrue(element("back-home").exists)
         XCTAssertTrue(element("global-tabs").exists)
     }
 
@@ -526,7 +529,7 @@ final class ConstellationUITests: XCTestCase {
     private let app = XCUIApplication()
     override func setUpWithError() throws {
         continueAfterFailure = false
-        app.launchArguments = ["--ducky-map-ui-fixture"]
+        app.launchArguments = ["--ducky-map-ui-fixture", teams]
         XCUIDevice.shared.orientation = .portrait
     }
     override func tearDownWithError() throws {
@@ -699,7 +702,7 @@ final class ConstellationUITests: XCTestCase {
         XCTAssertFalse(element("global-tabs").exists)
         rotate(.portrait)
         app.buttons["Show list"].tap()
-        XCTAssertTrue(element("global-header").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("back-home").waitForExistence(timeout: 5))
         XCTAssertTrue(element("global-tabs").exists)
     }
 
@@ -763,7 +766,7 @@ final class AnalysisUITests: XCTestCase {
     @MainActor override func setUp() {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["--ducky-analysis-ui-fixture"]
+        app.launchArguments = ["--ducky-analysis-ui-fixture", teams]
         XCUIDevice.shared.orientation = .portrait
     }
     @MainActor override func tearDown() { app.terminate(); XCUIDevice.shared.orientation = .portrait }
@@ -884,7 +887,7 @@ final class AccountUITests: XCTestCase {
         capture("account-delete-confirm")
         element("account-delete-confirm").tap()
         // The fixture service deletes it: the iPhone is signed out and offers sign-in again.
-        app.buttons["Agents"].firstMatch.tap()
+        app.buttons["Teams"].firstMatch.tap()
         XCTAssertTrue(element("account-sign-in-apple").waitForExistence(timeout: 5))
         capture("account-deleted")
     }
@@ -967,7 +970,7 @@ final class AccountJourneyTests: XCTestCase {
         XCTAssertTrue(delete.waitForExistence(timeout: 10))
         delete.tap()
         element("account-delete-confirm").tap()
-        app.buttons["Agents"].firstMatch.tap()
+        app.buttons["Teams"].firstMatch.tap()
         XCTAssertTrue(element("account-sign-in").waitForExistence(timeout: 15), "\(provider): still signed in after deleting")
         capture(provider + "-deleted")
         let state = try await fixture("state")

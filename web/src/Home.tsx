@@ -23,8 +23,8 @@ import "./home.css";
 type Relay = ReturnType<typeof useRelay>;
 // Autopilot is null where the edition or the `autopilot` flag has no view to open.
 type Autopilot = { summary: AutopilotSummary | null; open: () => void } | null;
-type Actions = { agents: TowerAgent[]; relay: Relay | null; now: number; autopilot: Autopilot; onTeams: () => void; onOpenTerminal: (key: string) => void; onAnalytics: (tab: AnalyticsTab) => void; onReview: (row: PrRow) => void };
-const HomeActions = createContext<Actions>({ agents: [], relay: null, now: 0, autopilot: null, onTeams: () => undefined, onOpenTerminal: () => undefined, onAnalytics: () => undefined, onReview: () => undefined });
+type Actions = { active: boolean; agents: TowerAgent[]; relay: Relay | null; now: number; autopilot: Autopilot; onTeams: () => void; onOpenTerminal: (key: string) => void; onAnalytics: (tab: AnalyticsTab) => void; onReview: (row: PrRow) => void };
+const HomeActions = createContext<Actions>({ active: true, agents: [], relay: null, now: 0, autopilot: null, onTeams: () => undefined, onOpenTerminal: () => undefined, onAnalytics: () => undefined, onReview: () => undefined });
 const CATALOG_GROUPS = ["Navigate", "Core", "Pulse", "Teams", "Create"];
 const CATALOG: Record<string, { group: string; description: string }> = {
   teams: { group: "Navigate", description: "Your sessions and folders. Opens the current dashboard." },
@@ -55,8 +55,8 @@ const PR_POLL_MS = 5 * 60_000;
 // The page DuckTerm opens on (docs/feature-flags.md, `home`): one chat over
 // everything, the ways into Teams and Autopilot, and fleet widgets on a
 // 12-column grid. Oracle's chat and Needs you fold in here.
-export function Home({ agents, now, autopilot = null, onTeams, onOpenTerminal, onAnalytics }: {
-  agents: TowerAgent[]; now: number; autopilot?: Autopilot; onTeams: () => void; onOpenTerminal: (key: string) => void; onAnalytics: (tab: AnalyticsTab) => void;
+export function Home({ active = true, agents, now, autopilot = null, onTeams, onOpenTerminal, onAnalytics }: {
+  active?: boolean; agents: TowerAgent[]; now: number; autopilot?: Autopilot; onTeams: () => void; onOpenTerminal: (key: string) => void; onAnalytics: (tab: AnalyticsTab) => void;
 }) {
   const { has } = useEdition();
   const oracle = has("oracle"), remote = oracle && has("remote_workspaces"), prs = has("pr_review");
@@ -70,7 +70,7 @@ export function Home({ agents, now, autopilot = null, onTeams, onOpenTerminal, o
   }, [source, relay.notes, relay.loaded, now]);
   const [review, setReview] = useState<{ repo: string; ref: string; from?: string } | null>(null);
   const onReview = useCallback((row: PrRow) => setReview({ repo: row.repo, ref: row.pr ? String(row.pr.number) : row.branch, from: row.session?.name }), []);
-  const actions = useMemo(() => ({ agents, relay: oracle ? relay : null, now, autopilot, onTeams, onOpenTerminal, onAnalytics: (tab: AnalyticsTab) => analytics.current(tab), onReview }), [agents, oracle, relay, now, autopilot, onTeams, onOpenTerminal, onReview]);
+  const actions = useMemo(() => ({ active: active && !review, agents, relay: oracle ? relay : null, now, autopilot, onTeams, onOpenTerminal, onAnalytics: (tab: AnalyticsTab) => analytics.current(tab), onReview }), [active, review, agents, oracle, relay, now, autopilot, onTeams, onOpenTerminal, onReview]);
   // The grid stays mounted under a review so its data is there on the way back.
   return <HomeActions.Provider value={actions}>
     {review && <div className="rd-home-review"><ReviewWorkspace key={`${review.repo}:${review.ref}`} repo={review.repo} target={review.ref} from={review.from} onBack={() => setReview(null)} /></div>}
@@ -151,12 +151,12 @@ function AutopilotTile() {
 const LIVE = new Set<SessionState>(["idle", "busy", "waiting", "unknown"]);
 
 function ChatWidget() {
-  const { agents, onOpenTerminal } = useContext(HomeActions);
+  const { active, agents, onOpenTerminal } = useContext(HomeActions);
   // Only sessions that can still answer: a message to an ended session would
   // wait under the question forever.
   const sessions = useMemo(() => agents.filter(a => LIVE.has(a.shownState))
     .map(a => ({ key: a.key, name: a.label, folder: a.group, state: a.shownState })), [agents]);
-  return <HomeChat sessions={sessions} onOpenTerminal={onOpenTerminal} />;
+  return <HomeChat active={active} sessions={sessions} onOpenTerminal={onOpenTerminal} />;
 }
 
 // One-click Approve only for a short, printable ASCII command with no
