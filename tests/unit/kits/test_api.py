@@ -451,7 +451,7 @@ def test_register_refuses_a_legacy_manifest_instead_of_adding_an_empty_kit(tmp_p
     assert "duckterm-harness.json" in str(e.value) and "metaharness.toml" in str(e.value)
 
 
-def test_repositories_collapse_worktrees_and_drop_plain_or_deleted_folders(tmp_path):
+def test_repositories_collapse_worktrees_and_drop_plain_or_deleted_folders(tmp_path, launch):
     import subprocess
 
     def git(*args, cwd):
@@ -464,6 +464,8 @@ def test_repositories_collapse_worktrees_and_drop_plain_or_deleted_folders(tmp_p
     git(*ident, "commit", "-q", "--allow-empty", "-m", "i", cwd=main)
     worktree = tmp_path / "wt"
     git("worktree", "add", "-q", str(worktree), cwd=main)
+    launch(main)
+    launch(worktree)
     nested = main / "src"
     nested.mkdir()
     plain = tmp_path / "plain"
@@ -479,7 +481,7 @@ def test_repositories_collapse_worktrees_and_drop_plain_or_deleted_folders(tmp_p
 
 
 @pytest.mark.parametrize("change", ["initialize", "remove-metadata", "separate-git-dir"])
-def test_repository_discovery_tracks_git_changes_without_restart(tmp_path, change):
+def test_repository_discovery_tracks_git_changes_without_restart(tmp_path, change, launch):
     import shutil
     import subprocess
 
@@ -489,6 +491,8 @@ def test_repository_discovery_tracks_git_changes_without_restart(tmp_path, chang
     def git(*args):
         subprocess.run(["git", "-C", str(project), *args], check=True, capture_output=True)
 
+    if change != "separate-git-dir":
+        launch(project)  # DuckTerm launched a session here before git init
     if change == "initialize":
         assert api.repositories([str(project)]) == []
         git("init", "-q")
@@ -500,7 +504,19 @@ def test_repository_discovery_tracks_git_changes_without_restart(tmp_path, chang
         assert api.repositories([str(project)]) == []
     else:
         git("init", "-q", "--separate-git-dir", str(tmp_path / "metadata"))
+        launch(project)  # the launcher records the separate git dir
         assert api.repositories([str(project)]) == [str(project)]
+
+
+def test_repositories_leave_out_folders_duckterm_did_not_launch(tmp_path):
+    """Security on #591: workspace folders come from hook-reported session
+    rows, so a hook-only session's repository isn't read for the
+    MetaHarness page (the intended trade-off)."""
+    import subprocess
+
+    project = tmp_path / "hook-only"
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    assert api.repositories([str(project)]) == []
 
 
 def test_register_reads_the_manifest_from_a_folder_or_a_toml_file(tmp_path):

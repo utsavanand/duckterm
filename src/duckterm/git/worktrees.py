@@ -45,7 +45,7 @@ def _git(repo: Path, *args: str) -> str:
     """git in a repository sessions work in and can configure, through
     review/git, which runs none of the repository's programs."""
     try:
-        return review_git.run(repo, *args, timeout=30)
+        return review_git.run(repo, *args, timeout=30, launched_only=False)
     except review_git.ReviewGitError as e:
         raise GitError(f"git {' '.join(args)} failed: {e}") from e
 
@@ -124,7 +124,7 @@ class WorktreeManager:
             # the list — we still have the local branches. Sessions work in
             # this repository and can write its config, so the fetch goes
             # through review/git, which runs none of the repository's programs.
-            review_git.fetch(repo, ["*"], tags=False)
+            review_git.fetch(repo, ["*"], tags=False, launched_only=False)
         out = _git(
             repo,
             "for-each-ref",

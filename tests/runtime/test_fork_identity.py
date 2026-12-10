@@ -38,6 +38,15 @@ def test_fork_identity_and_test_scope(
             "test": True,
         }
     )
+    import subprocess
+
+    from duckterm.kits import api as kits_api
+    from duckterm.review import git as review_git
+
+    # DuckTerm launched the parent in this repository; a fork takes its
+    # repository from that record and checks git still uses its common dir.
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    kits_api.remember_launch("parent", str(tmp_path), *review_git.launch_facts(tmp_path))
     # All persisted fixtures are test:true; simulate an ordinary parent only
     # in the route's read to exercise an explicit test request independently.
     parent = store.session("parent")
