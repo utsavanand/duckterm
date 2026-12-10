@@ -18,3 +18,5 @@
 - Header cleanup: voice installation help now lives in Settings → Voice; an empty pin strip stays hidden and pinning remains available in Messages.
 
 - Workspace sidebar: secondary actions now live in the workspace More menu; keep future infrequent actions there rather than restoring an always-visible toolbar.
+
+- Compact workspace sidebar: preview a quiet persistent terminal-theme indicator separately; Appearance remains available in the actions menu. Preserve the approved one-row layout.

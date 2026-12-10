@@ -1,3 +1,7 @@
+## 2026-12-10 — Check selector consumers before removing old action CSS
+
+Compact workspace actions left obsolete selectors behind, but the old delete-button class is still used by the harness dialog. Remove only selectors with no remaining consumers; keep shared rules and verify keyboard, touch and resized-panel behavior after cleanup.
+
 ## 2026-12-08 — Check terminal geometry, not just text in the DOM
 
 ## 2026-12-08 — Workspace actions should not consume a second row
