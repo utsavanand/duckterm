@@ -647,6 +647,26 @@ it("who merges: handing to an agent picks one of the workspace's sessions that h
   expect(sent.find(r => r.method === "PATCH")?.body).toMatchObject({ merge_by: "agent", merge_agent: { key: "9e0f", name: "release-dev" } });
 });
 
+it("who merges: clearing the agent and saving asks for one instead of keeping the old agent", async () => {
+  earnedAutopilot();
+  Object.assign(overview.autopilots[0], { workspace: "Team", merge_by: "agent", merge_agent: { key: "9e0f", name: "release-dev" } });
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input), method = init?.method ?? "GET";
+    sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const body = path === "/api/autopilot" ? overview : path === "/folders" ? { folders: ["Team"] }
+      : path === "/folders/Team/broadcast" ? { targets: [{ session_id: "9e0f", name: "release-dev", state: "idle", eligible: true, reason: null }] }
+      : path === "/api/autopilot/repositories" ? ["o/duckterm"] : {};
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  await openEditConfirm();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(screen.getByLabelText("Agent")).toHaveValue("9e0f");
+  fireEvent.change(screen.getByLabelText("Agent"), { target: { value: "" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
+  expect(screen.getByText("Choose the agent that merges the pull requests.")).toBeInTheDocument();
+  expect(sent.some(r => r.method === "PATCH")).toBe(false);
+});
+
 it("Check repo fills the test command with the first command found and offers the others", async () => {
   earnedAutopilot();
   vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {

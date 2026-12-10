@@ -80,6 +80,7 @@ from duckterm.autopilot import api as ap_api
 from duckterm.autopilot import store as ap_store
 from duckterm.core import (
     ask_intents,
+    chat_progress,
     events,
     fleet_pulse,
     fleet_questions,
@@ -325,6 +326,9 @@ _LOCKED_PAGE = """<!doctype html><meta charset="utf-8"><title>DuckTerm</title>
 # fmt: off
 _ROUTES: list[Route] = [
     Route("GET", "/edition", lambda s, r, w, h, b, seg: s._edition(w)),
+    Route("GET", "/harness-preferences", lambda s, r, w, h, b, seg: s._harness_preferences(w)),
+    Route("POST", "/harness-preferences",
+          lambda s, r, w, h, b, seg: s._harness_preferences(w, b)),
     Route("GET", "/checkpoint-settings", lambda s, r, w, h, b, seg: s._checkpoint_settings(w)),
     Route("GET", "/checkpoint-health", lambda s, r, w, h, b, seg: s._checkpoint_health(w)),
     Route("POST", "/checkpoint-settings", lambda s, r, w, h, b, seg: s._checkpoint_settings(w, b)),
@@ -654,6 +658,7 @@ class Server:
 
         self.checkpoint_requests = CheckpointRequests(self)
         self.progress_coordinator = ProgressCoordinator(self)
+        self.chat_progress = chat_progress.Store()
         from duckterm.core.auto_checkpoints import AutoCheckpoints
 
         self.auto_checkpoints = AutoCheckpoints(self)
@@ -895,6 +900,27 @@ class Server:
                     },
                 )
                 return
+
+        progress_match = re.fullmatch(r"/chat-progress/([a-f0-9]{32})", path)
+        if method == "GET" and progress_match:
+            receipt = self.chat_progress.read(progress_match[1])
+            await _write_json(
+                writer, 200 if receipt else 404, receipt or {"error": "Progress unavailable"}
+            )
+            return
+        progress_id = headers.get("x-duckterm-chat-progress")
+        if method == "POST" and progress_id and chat_progress.supported(route_path):
+            forwarded = {k: v for k, v in headers.items() if k != "x-duckterm-chat-progress"}
+            try:
+                with self.chat_progress.track(progress_id):
+                    if route_path.endswith(("/message", "/dispatch")):
+                        chat_progress.mark("sending")
+                    elif route_path == "/relay/rules/propose":
+                        chat_progress.mark("rule")
+                    await self._dispatch(method, path, reader, writer, forwarded, body)
+            except chat_progress.InvalidProgress as exc:
+                await _write_json(writer, 400, {"error": str(exc)})
+            return
 
         if method == "GET" and urllib.parse.urlsplit(path).path == "/feature-flags":
             await _write_json(writer, 200, self.feature_flags)
@@ -1824,6 +1850,7 @@ class Server:
                 # HistoryStore belongs to this event-loop thread. File export and
                 # bundle reads below remain worker operations.
                 result = bug_reports.context(self.history, keys[0] if keys else None)
+                result["send_report_enabled"] = self.edition.includes("send_report")
                 from duckterm import resume_diagnostics
 
                 readiness = resume_diagnostics.snapshot(self.history, keys[0] if keys else None)
@@ -1833,6 +1860,10 @@ class Server:
                     await _write_json(writer, 413, {"error": "report request too large"})
                     return
                 result = await asyncio.to_thread(bug_reports.prepare, json.loads(body))
+            elif parsed.path == "/bugreport/file" and method == "POST":
+                from duckterm.bug_report_delivery import file_report
+
+                result = await asyncio.to_thread(file_report, json.loads(body))
             elif parsed.path.startswith("/bugreport/bundles/") and method == "GET":
                 report_id = parsed.path.removeprefix("/bugreport/bundles/")
                 data = await asyncio.to_thread(bug_reports.bundle, report_id)
@@ -2038,6 +2069,7 @@ class Server:
         if part == "chat":
             return {"messages": chat.transcript(target), "suggestions": chat.SUGGESTIONS}
         if part == "ask":
+            chat_progress.mark("diff")
             question = payload.get("question")
             if not isinstance(question, str) or not question.strip() or len(question) > 8000:
                 raise workspace.ReviewError(400, "question must be 1 to 8000 characters")
@@ -3116,10 +3148,14 @@ class Server:
         runs in a thread; a workspace that fails to register takes its record
         back out, so the next attempt is not a 409."""
         kit = str(payload.get("kit") or "")
-        kit_path = payload.get("kit_path") or next(
+        # The registered kit's path wins over the body's: the template a
+        # role's session opens with comes from the kit the owner added.
+        kit_path = next(
             (r["path"] for r in self.history.harnesses() if str(r.get("name")) == kit), None
+        ) or payload.get("kit_path")
+        result: dict[str, Any] = await asyncio.to_thread(
+            kits_api.create_team, {**payload, "kit_path": kit_path}
         )
-        result: dict[str, Any] = await asyncio.to_thread(kits_api.create_team, payload)
         folder = str(result["team"]["folder"])
         try:
             self.history.create_folder(folder, now=int(time.time() * 1000))
@@ -3128,12 +3164,90 @@ class Server:
             raise kits_api.KitApiError(
                 500, f"the workspace could not be registered: {exc}"
             ) from exc
-        # The team's first session installs the kit if it is not there yet; the
-        # policy pins the kit tree the owner has just read on the kit page.
+        # The kit is enabled for the new workspace, pinned to the tree the owner
+        # has just read on the kit page, and installed into the team's folder
+        # now, before any session starts there (SessionStart repairs later).
         await asyncio.to_thread(
             kits_api.add_policy_workspace, kit, folder, str(kit_path) if kit_path else None
         )
+        project = result["team"].get("project")
+        if project:
+            # No session starts without the kit (main-qa on #518): a role that
+            # opens without its skills and rules is not the team the owner made.
+            registry = [dict(r) for r in self.history.harnesses()]
+            try:
+                await asyncio.to_thread(kits_api.apply_policies, registry, folder, project)
+                problem = await asyncio.to_thread(kits_api.install_problem, kit, project)
+            except (OSError, kits_api.KitApiError) as exc:
+                problem = str(exc)
+            if problem:
+                # Enable reports a folder with a record as already done and
+                # installs nothing (main-qa on #623), so the way back is
+                # uninstall there, then enable again.
+                return {
+                    **result,
+                    "sessions": [],
+                    "failed": [],
+                    "harness": None,
+                    "problem": f"{kit} is not installed in {project} at the enabled version "
+                    f"({problem}), so no session was started. On the MetaHarnesses page, "
+                    "uninstall it from that folder if it is listed there, then enable it "
+                    "again; the roles start from their cards.",
+                }
+        if project and payload.get("sessions", True):
+            # Owner, 2026-11-27: a team starts with one session per role, on the
+            # default coding harness; the role cards add a second one later.
+            result.update(await self._start_team_sessions(kits_api, result["team"], payload))
         return result
+
+    async def _start_team_sessions(
+        self, kits_api: Any, team: dict[str, Any], payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        from duckterm import harness_preferences
+
+        folder, project = str(team["folder"]), str(team["project"])
+        harness = harness_preferences.pick(
+            harness_preferences.present(),
+            harness_preferences.load()["default_harness"],
+            payload.get("harness"),
+        )
+        sessions: list[dict[str, str]] = []
+        failed: list[dict[str, str]] = []
+        problem = None
+        if harness is None:
+            problem = "no coding harness is installed on this Mac, so no session was started"
+        for role in team.get("roles", {}):
+            if harness is None:
+                break
+            command = harness_preferences.command_for(harness)
+            key = uuid.uuid4().hex
+            try:
+                key = await self.orchestrator.launch(
+                    runtime=_build_runtime(harness, command),
+                    cwd=project,
+                    session_key=key,
+                    prompt=kits_api.role_prompt(team, role),
+                    name=role,
+                    test=payload.get("test") is True,
+                )
+            except (GitError, ValueError, OSError) as exc:
+                # The supervisor's SessionEnd leaves an archived row for a spawn
+                # that failed; a role that never started is not one of the
+                # team's sessions, so the row goes (main-qa on #518).
+                self.history.delete_session(key, now=int(time.time() * 1000))
+                failed.append({"role": role, "error": str(exc)})
+                continue
+            self.history.set_meta(key, name=role, group=folder)
+            self._remember_launch(key, project)
+            sessions.append({"role": role, "session_key": key})
+        updated = await asyncio.to_thread(kits_api.note_team_sessions, folder, harness, sessions)
+        return {
+            "team": updated,
+            "sessions": sessions,
+            "failed": failed,
+            "harness": harness,
+            "problem": problem,
+        }
 
     def _suites_for(self, directory: object) -> list[str]:
         """Which installed skill kits (e.g. uv-suite) a
@@ -4425,6 +4539,7 @@ class Server:
         owner confirms the exact text and recipients through the reviewed
         folder dispatch route, which re-validates scope at send time.
         """
+        chat_progress.mark("routing")
         service = FolderMessages(self.history)
         snapshot = service.recipients(folder)
         identity, messages = self.history.folder_chats.snapshot(folder)
@@ -5065,6 +5180,7 @@ class Server:
                 await _write_json(writer, 400, {"error": "Invalid request_key"})
                 return
             try:
+                chat_progress.mark("routing")
                 routed = await self._oracle_message(question)
             except APIError as exc:
                 await _write_json(writer, exc.status, {"error": str(exc)})
@@ -5102,6 +5218,7 @@ class Server:
                     },
                 )
                 return
+        chat_progress.mark("agents")
         running = [
             r
             for r in self.history.sessions()
@@ -5135,6 +5252,7 @@ class Server:
             )
             await _write_json(writer, 200, {"answer": answer, "exchange": exchange, "sessions": []})
             return
+        chat_progress.mark("memories")
         texts = await fleet_questions.collect_digests(
             running, lambda row: self._fleet_digest(row, question)
         )
@@ -5154,6 +5272,7 @@ class Server:
         prepared = fleet_questions.Prepared(
             prompt, tuple(str(row.get("session_key")) for row in running)
         )
+        chat_progress.mark("answer")
         result = await asyncio.to_thread(fleet_questions.generate, prepared, summarize)
         if not result.text:
             await _write_json(
@@ -5921,6 +6040,9 @@ class Server:
     _PULSE_TTL_MS = 30_000
 
     async def _fleet_pulse(self, writer: asyncio.StreamWriter) -> None:
+        await _write_json(writer, 200, {"events": await self.pulse_events()})
+
+    async def pulse_events(self) -> list[dict[str, Any]]:
         """Artifacts, PR merges and releases for the Fleet monitor's Pulse.
         Git reads are cached briefly: every open dashboard polls this. One
         refresh runs at a time; polls that arrive during it wait for it."""
@@ -5944,7 +6066,7 @@ class Server:
         # is cached. They never trigger more Git work or invalidate its refresh.
         pulse = [*cached[1], *self.idle_stops.pulse(now)]
         pulse.sort(key=lambda event: event["at"], reverse=True)
-        await _write_json(writer, 200, {"events": pulse[: fleet_pulse.LIMIT]})
+        return pulse[: fleet_pulse.LIMIT]
 
     _FLEET_MAIL_MS = 10 * 60_000
 
@@ -5990,6 +6112,49 @@ class Server:
             },
         )
 
+    def inbox_message(
+        self,
+        session_key: str,
+        text: object,
+        *,
+        request_key: Any = None,
+        merged_from: object = None,
+        priority: bool = False,
+        asked: str = "",
+    ) -> dict[str, Any]:
+        """Owner message into one session's inbox. `asked` is the Ask Oracle line
+        it came from: then the send is kept in the chat history, where the
+        session's answer is filled in later (oracle_chat)."""
+        chat = asked != "" and self.edition.includes("oracle_messages")
+        row = self.history.session(session_key) or {}
+        name = str(row.get("name") or session_key)
+        if chat and row.get("state") in _ENDED_STATES:
+            # Home's chat waits under the question for the answer, and an
+            # ended session never gives one.
+            raise APIError(409, f"{name} has ended. Nothing was sent.")
+        message_id = self.history.session_api.owner_message(
+            session_key,
+            text,
+            request_key=request_key,
+            merged_from=merged_from,
+            priority=priority,
+        )
+        if priority:
+            self._oracle_soon()  # an idle agent shouldn't wait for the next pass
+        reply: dict[str, Any] = {"delivered": "inbox", "message_id": message_id}
+        if chat:
+            # Sent from Ask Oracle: keep it in the chat history like a
+            # plain-language send, so it survives a reload.
+            reply["exchange"] = oracle.append_chat(
+                paths.home() / "oracle-chat.json",
+                asked[:8000],
+                _sent_line(name, str(text)),
+                int(time.time() * 1000),
+                key=message_id,
+                to=name,
+            )
+        return reply
+
     async def _session_message(
         self, writer: asyncio.StreamWriter, session_key: str, body: bytes
     ) -> None:
@@ -6010,39 +6175,18 @@ class Server:
                 return
             raw_asked = req.get("oracle_chat")
             asked = raw_asked.strip() if isinstance(raw_asked, str) else ""
-            chat = asked != "" and self.edition.includes("oracle_messages")
-            row = self.history.session(session_key) or {}
-            name = str(row.get("name") or session_key)
-            if chat and row.get("state") in _ENDED_STATES:
-                # Home's chat waits under the question for the answer, and an
-                # ended session never gives one.
-                await _write_json(writer, 409, {"error": f"{name} has ended. Nothing was sent."})
-                return
             try:
-                message_id = self.history.session_api.owner_message(
+                reply = self.inbox_message(
                     session_key,
                     req.get("text"),
                     request_key=req.get("request_key"),
                     merged_from=req.get("merged_from"),
                     priority=priority,
+                    asked=asked,
                 )
             except APIError as exc:
                 await _write_json(writer, exc.status, {"error": str(exc)})
                 return
-            if priority:
-                self._oracle_soon()  # an idle agent shouldn't wait for the next pass
-            reply: dict[str, Any] = {"delivered": "inbox", "message_id": message_id}
-            if chat:
-                # Sent from Ask Oracle: keep it in the chat history like a
-                # plain-language send, so it survives a reload.
-                reply["exchange"] = oracle.append_chat(
-                    paths.home() / "oracle-chat.json",
-                    asked[:8000],
-                    _sent_line(name, str(req.get("text"))),
-                    int(time.time() * 1000),
-                    key=message_id,
-                    to=name,
-                )
             await _write_json(writer, 200, reply)
             return
         text = req.get("text")
@@ -6151,11 +6295,15 @@ class Server:
         return None
 
     async def _oracle_chat(self, writer: asyncio.StreamWriter, *, clear: bool = False) -> None:
+        await _write_json(writer, 200, {"messages": self.oracle_chat(clear=clear)})
+
+    def oracle_chat(self, *, clear: bool = False) -> list[dict[str, Any]]:
+        """Ask Oracle's history, shared by the dashboard and Ducky, with each sent
+        message's reply copied in."""
         path = paths.home() / "oracle-chat.json"
         if clear:
             oracle.clear_chat(path)
-            await _write_json(writer, 200, {"messages": oracle.load_chat(path)})
-            return
+            return oracle.load_chat(path)
         self.history.session_api._sweep()
 
         def lookup(message_id: str) -> dict[str, Any] | None:
@@ -6165,7 +6313,7 @@ class Server:
             ).fetchone()
             return dict(row) if row else None
 
-        await _write_json(writer, 200, {"messages": oracle.refresh_replies(path, lookup)})
+        return oracle.refresh_replies(path, lookup)
 
     async def _support_ask(self, writer: asyncio.StreamWriter, body: bytes) -> None:
         try:
@@ -6182,7 +6330,9 @@ class Server:
             return
         chat_path = paths.home() / "support-chat.json"
         # This process is the server, so doctor's reachability probe is skipped.
+        chat_progress.mark("installation")
         checks = await asyncio.to_thread(doctor.check_install, installable_agents())
+        chat_progress.mark("guide")
         prompt = support.prompt(
             question,
             version=__version__,
@@ -6191,6 +6341,7 @@ class Server:
             checks=checks,
             prior=oracle.load_chat(chat_path),
         )
+        chat_progress.mark("answer")
         result = await asyncio.to_thread(summarize, prompt, tier="deep")
         if not result.text:
             await _write_json(
@@ -7213,6 +7364,25 @@ class Server:
         try:
             result = await checkpoint_plan.preview(self, session_key)
             await _write_json(writer, 200, result)
+        except APIError as exc:
+            await _write_json(writer, exc.status, {"error": str(exc)})
+
+    async def _harness_preferences(
+        self, writer: asyncio.StreamWriter, body: bytes | None = None
+    ) -> None:
+        """The default coding harness (Settings): GET describes the setting,
+        the harnesses present and the one a new session would get; POST sets
+        {default_harness: <harness> | null}."""
+        from duckterm import harness_preferences
+
+        try:
+            if body is not None:
+                try:
+                    payload = json.loads(body)
+                except ValueError as exc:
+                    raise APIError(400, "Invalid harness preferences JSON") from exc
+                await asyncio.to_thread(harness_preferences.save, payload)
+            await _write_json(writer, 200, await asyncio.to_thread(harness_preferences.describe))
         except APIError as exc:
             await _write_json(writer, exc.status, {"error": str(exc)})
 

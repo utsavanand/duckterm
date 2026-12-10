@@ -1415,6 +1415,11 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
   }
 
   async function save() {
+    // without a key the request leaves merge_agent out, and the saved agent would stay
+    if (draft.merge_by === "agent" && !draft.merge_agent) {
+      setError("Choose the agent that merges the pull requests.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {

@@ -1,0 +1,34 @@
+import { fireEvent, render, screen, act, cleanup } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { SessionTab } from "./SessionTab";
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+it("keeps names and inbox counts accessible without activating on focus", () => {
+  const click = vi.fn();
+  render(<SessionTab icon="Inbox" count={3} selected={false} onClick={click} />);
+  const button = screen.getByRole("button", { name: "Inbox (3)" });
+  fireEvent.focus(button);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("Inbox (3)");
+  expect(button).toHaveAttribute("aria-pressed", "false");
+  expect(click).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.click(button);
+  expect(click).toHaveBeenCalledOnce();
+});
+it("allows moving onto the tooltip and removes labels on scroll or unmount", () => {
+  vi.useFakeTimers();
+  const { unmount } = render(<SessionTab icon="Code explorer" selected onClick={() => undefined} />);
+  const button = screen.getByRole("button", { name: "Code explorer" });
+  fireEvent.pointerEnter(button);
+  const tooltip = screen.getByRole("tooltip");
+  fireEvent.pointerLeave(button);
+  fireEvent.pointerEnter(tooltip);
+  act(() => vi.advanceTimersByTime(200));
+  expect(screen.getByRole("tooltip")).toBeVisible();
+  fireEvent.scroll(window);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.pointerEnter(button);
+  unmount();
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  act(() => vi.runAllTimers());
+});
