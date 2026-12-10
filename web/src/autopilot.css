@@ -306,7 +306,7 @@
 .ap-found { display: flex; flex-direction: column; gap: 2px; margin: -4px 0 6px; }
 .ap-found .ap-opt { margin: 0; flex-wrap: wrap; }
 .ap-found code { font-size: 0.75rem; overflow-wrap: anywhere; }
-.ap-choices { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin: 0 0 10px; }
+.ap-choices { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; margin: 0 0 10px; }
 .ap-choice { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; cursor: pointer; font-size: 0.8125rem; }
 .ap-choice + .ap-choice { border-top: 1px solid var(--border); }
 .ap-choice input { margin-top: 3px; accent-color: var(--brand-green); }
