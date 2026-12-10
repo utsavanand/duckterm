@@ -277,12 +277,12 @@
 .ap-run-meta a:hover { text-decoration: underline; }
 .ap-run-meta b { color: var(--text); font-weight: 500; }
 .ap-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.ap-tile { border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ap-tile { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ap-tile-lbl { font-size: 0.6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--text-soft); }
 .ap-tile-val { font-size: 0.9375rem; font-weight: 500; overflow-wrap: anywhere; }
 .ap-gaterow { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; font-size: 0.78125rem; }
 .ap-gaterow div { display: flex; gap: 8px; align-items: center; }
-.ap-meter { height: 6px; border-radius: 3px; background: var(--border); margin: 6px 0 2px; overflow: hidden; }
+.ap-meter { height: 6px; border-radius: var(--radius); background: var(--border); margin: 6px 0 2px; overflow: hidden; }
 .ap-meter i { display: block; height: 100%; background: var(--brand-green); }
 .ap-ic-gate { background: var(--wait); }
 .ap-ic-todo { background: transparent; border: 1px solid var(--border-strong); }
