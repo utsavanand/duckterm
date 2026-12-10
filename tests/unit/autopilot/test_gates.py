@@ -934,3 +934,103 @@ def test_a_merge_approval_is_bound_to_its_pull_request_and_used_once(
     assert run["state"] == "merged" and "merge_gate" not in run
     with pytest.raises(ValueError, match="not waiting"):
         runs.merge_approve(run_id, {"payload": payload, "signature": "touch-id"})
+
+
+def test_when_the_owner_merges_the_run_ends_at_green_ci_and_says_so_on_the_issue(
+    merging: _GitHub,
+) -> None:
+    entry = _autopilot(merge_by="owner")
+    run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
+    assert (run["state"], run["outcome"]) == ("succeeded", "open for you to merge on GitHub")
+    assert merging.merged == [] and "merge_gate" not in run
+    assert "ready for the owner to merge" in _comments[-1][2]
+    assert run["plan"][-2:] == ["pr", "ci"]
+
+
+def test_a_pull_request_handed_to_an_agent_waits_in_the_outbox_until_delivered(
+    merging: _GitHub,
+) -> None:
+    agent = {"key": "9e0f", "name": "release-dev"}
+    entry = _autopilot(merge_by="agent", merge_agent=agent)
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    run = runs.get(run_id)
+    assert (run["state"], run["stage"]) == ("running", "handoff") and "ended_at" not in run
+    assert run["plan"][-1] == "handoff"
+    [waiting] = runs.handoffs()
+    assert (waiting["run_id"], waiting["key"], waiting["workspace"]) == (
+        run_id,
+        "9e0f",
+        entry["workspace"],
+    )
+    assert "o/r#5" in waiting["text"] and "CI passed" in waiting["text"]
+    runs.recover()  # a restart keeps it in the outbox
+    assert runs.get(run_id)["stage"] == "handoff"
+    runs.handed(run_id, "q-1")
+    run = runs.get(run_id)
+    assert (run["state"], run["outcome"], run["handoff"]["message_id"]) == (
+        "succeeded",
+        "handed to release-dev",
+        "q-1",
+    )
+    assert runs.handoffs() == [] and merging.merged == []
+    assert "handed over for merging" in _comments[-1][2]
+
+
+def test_a_risky_pull_request_reaches_its_agent_only_after_touch_id(merging: _GitHub) -> None:
+    agent = {"key": "9e0f", "name": "release-dev"}
+    entry = _autopilot(merge_by="agent", merge_agent=agent, rules={"security": ["fix.txt"]})
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    run = runs.get(run_id)
+    assert (run["state"], run["gate"]["step"]) == ("waiting_gate", "merge-gate")
+    assert run["gate"]["question"] == "Hand pull request #5 to release-dev to merge?"
+    assert runs.handoffs() == []
+    _approve(run_id)
+    [waiting] = runs.handoffs()
+    assert waiting["key"] == "9e0f"
+    assert "owner approved handing it to you with Touch ID" in waiting["text"]
+    assert "path rule (security): fix.txt" in waiting["text"]
+    assert merging.merged == []
+
+
+def test_a_hand_off_the_agent_cannot_receive_fails_the_run_with_why(merging: _GitHub) -> None:
+    entry = _autopilot(merge_by="agent", merge_agent={"key": "gone", "name": "old-dev"})
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    runs.handed(run_id, None, "session not found")
+    run = runs.get(run_id)
+    assert run["state"] == "failed"
+    assert run["error"] == "could not hand it to old-dev: session not found"
+
+
+def test_a_run_keeps_when_each_stage_began_and_what_it_said_on_the_issue(
+    merging: _GitHub,
+) -> None:
+    entry = _autopilot()
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    _approve(run_id)
+    run = runs.get(run_id)
+    assert [s["stage"] for s in run["stages"]] == ["pr", "ci", "merge-gate", "merging", "merged"]
+    assert all(isinstance(s["at"], int) for s in run["stages"])
+    said = [(a["kind"], a["text"].split("\n")[0]) for a in run["activity"]]
+    assert said[0][0] == "started" and said[1] == ("pr", "Opened pull request o/r#5.")
+    assert said[-1] == ("merged", "Merged pull request o/r#5.")
+    flow = ["triage", "spec", "spec-policy", "spec-gate", "build", "tests", "checks", "verdict"]
+    assert run["plan"] == [*flow, "pr", "ci", "merge-gate", "merging"]
+
+
+def test_today_counts_merges_by_when_they_merged_and_tokens_by_run_start(
+    published: list[str],
+) -> None:
+    now = int(__import__("time").time() * 1000)
+    for i, (state, started, ended, tokens) in enumerate(
+        [
+            ("merged", now, now, 1000),
+            ("merged", now - 3 * 86_400_000, now, 5),  # started days ago, merged today
+            ("merged", now - 3 * 86_400_000, now - 2 * 86_400_000, 7),
+            ("failed", now, now, 250.5),
+        ]
+    ):
+        meta = {"id": f"r{i}", "autopilot": "a1", "flow": "x", "state": state}
+        meta.update(started_at=started, ended_at=ended, tokens=tokens)
+        runs._write_meta(runs.runs_root() / f"r{i}", meta)
+    summary = runs.summary()
+    assert (summary["merged_today"], summary["tokens_today"]) == (2, 1250)

@@ -391,6 +391,8 @@ def _settle(root: Path) -> None:
     """A run waiting at a gate has not ended; anything else has. Either way
     the issue hears where the run stands."""
     meta = json.loads((root / "autopilot.json").read_text())
+    if meta.get("stage") == "handoff":  # ends when the server delivers it
+        return
     if meta["state"] == "waiting_gate":
         gate = meta.get("merge_gate") or pending_gate(root) or {}
         _announce(root, str(gate.get("step") or "spec-gate"), str(gate.get("why") or ""))
@@ -428,7 +430,8 @@ def _announce(root: Path, kind: str, detail: str = "") -> None:
     except Exception as exc:  # noqa: BLE001 — a status comment must not end the run
         _update(root, comment_error=str(exc)[:200])
         return
-    _update(root, comments={**posted, kind: cid})
+    activity = [*(meta.get("activity") or []), {"kind": kind, "at": _now(), "text": body}]
+    _update(root, comments={**posted, kind: cid}, activity=activity)
 
 
 def _publish(
@@ -761,8 +764,29 @@ def _deliver(root: Path) -> None:
         )
         reasons = list(dict.fromkeys(reasons))
         mode = str(entry.get("auto_merge") or "shadow")
-    gate = delivery.merge_gate(reasons, mode, int(entry.get("shadow_done") or 0), head, pr)
     _update(root, path_hits=hits, merge_reasons=reasons)
+    merge_by = str(entry.get("merge_by") or "autopilot")
+    if merge_by == "owner":
+        _update(root, state="succeeded", stage=None, outcome="open for you to merge on GitHub")
+        _announce(root, "ready")
+        return
+    if merge_by == "agent":
+        agent = entry.get("merge_agent") or {}
+        handoff = {"key": agent.get("key"), "name": agent.get("name")}
+        if not reasons:
+            _update(root, stage="handoff", handoff={**handoff, "asked_at": _now()})
+            return
+        # A change that is not low risk waits for the owner's Touch ID before
+        # any agent may merge it, as every merge does (owner, 2026-11-28).
+        gate = delivery.merge_gate(reasons, "off", 0, head, pr)
+        assert gate is not None  # reasons make a gate
+        gate["question"] = (
+            f"Hand pull request #{pr['number']} to {handoff['name'] or 'the agent'} to merge?"
+        )
+        gate["handoff"] = handoff
+        _update(root, state="waiting_gate", stage="merge-gate", merge_gate=gate)
+        return
+    gate = delivery.merge_gate(reasons, mode, int(entry.get("shadow_done") or 0), head, pr)
     if gate:
         _update(root, state="waiting_gate", stage="merge-gate", merge_gate=gate)
         return
@@ -876,7 +900,19 @@ def merge_approve(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
                 "at": int(time.time() * 1000),
             }
         )
-        meta.update(state="running", stage="merging")
+        if gate.get("handoff"):
+            # approved for the merging agent: the server delivers it next
+            _apply(
+                meta,
+                {
+                    "state": "running",
+                    "stage": "handoff",
+                    "handoff": {**gate["handoff"], "asked_at": _now()},
+                },
+            )
+            _write_meta(root, meta)
+            return {"ok": True}
+        _apply(meta, {"state": "running", "stage": "merging"})
         _write_meta(root, meta)
     threading.Thread(
         target=_merge_approved, args=(root, gate), name=f"autopilot-{run_id}", daemon=True
@@ -1031,6 +1067,19 @@ def classification(
     return {k: found[k] for k in CLASS_FIELDS if k in found}
 
 
+def _output_path(state: dict[str, Any], name: str) -> str | None:
+    """Where in the clone the newest output `name` was written, as the
+    receipt says; only a relative path inside the clone."""
+    found = None
+    for attempt in state.get("attempts") or []:
+        out = (attempt.get("outputs") or {}).get(name)
+        if isinstance(out, dict) and out.get("path"):
+            found = str(out["path"])
+    if not found or Path(found).is_absolute() or ".." in Path(found).parts:
+        return None
+    return found
+
+
 def _newest_output(
     project: Path, state: dict[str, Any], name: str, cap: int, step: str | None = None
 ) -> bytes | None:
@@ -1160,6 +1209,8 @@ def recover() -> None:
             threading.Thread(
                 target=_resume_ci, args=(runs_root() / meta["id"],), daemon=True
             ).start()
+        elif meta["state"] in ACTIVE and meta.get("stage") == "handoff":
+            continue  # still in the outbox; the next tick delivers it
         elif meta["state"] in ACTIVE:
             _update(runs_root() / meta["id"], state="interrupted", error="DuckTerm restarted")
             Sandbox(meta["id"], "runc").destroy()
@@ -1176,6 +1227,7 @@ def _resume_ci(root: Path) -> None:
 def list_runs() -> list[dict[str, Any]]:
     out = []
     base = runs_root()
+    merge_by = {e["id"]: str(e.get("merge_by") or "autopilot") for e in store.load()}
     for meta_path in base.glob("*/autopilot.json") if base.is_dir() else []:
         meta = json.loads(meta_path.read_text())
         receipt = _receipt(meta_path.parent)
@@ -1199,8 +1251,101 @@ def list_runs() -> list[dict[str, Any]]:
             meta["classification"] = classification(meta_path.parent / "repo", receipt)
             meta["spec_class"] = classification(meta_path.parent / "repo", receipt, step="spec")
             meta["diff_class"] = classification(meta_path.parent / "repo", receipt, step="security")
+        meta["plan"] = planned_steps(meta, merge_by.get(meta["autopilot"], "autopilot"))
         out.append(meta)
     return sorted(out, key=lambda m: m["started_at"], reverse=True)
+
+
+# What the server does after a flow: open the pull request, wait for CI, then
+# whatever the autopilot's merge_by says.
+DELIVERY = {
+    "autopilot": ("pr", "ci", "merge-gate", "merging"),
+    "owner": ("pr", "ci"),
+    "agent": ("pr", "ci", "handoff"),
+}
+_FLOW_STEPS: dict[str, list[str]] = {}
+
+
+def planned_steps(meta: dict[str, Any], merge_by: str) -> list[str]:
+    """Every step a run is set to take, in order: the flow's own steps, then
+    the server's delivery stages for `merge_by` (its autopilot's setting as
+    it is now), for progress bars that show what is left."""
+    flow_id = str(meta.get("flow") or "")
+    if flow_id not in _FLOW_STEPS:
+        try:
+            flow = catalog.find(flow_id)
+            kit = kit_manifest.load(flow.kit_path)
+            for component in kit.by_kind("flow"):
+                data = json.loads((kit.root / str(component.path)).read_text())
+                if str(data.get("name") or component.name) == flow.name:
+                    steps = data.get("steps") or []
+                    _FLOW_STEPS[flow_id] = [str(s["id"]) for s in steps if "id" in s]
+            _FLOW_STEPS[flow_id]  # noqa: B018 — KeyError when no component matched
+        except (KeyError, OSError, ValueError):
+            return []
+    return [*_FLOW_STEPS[flow_id], *DELIVERY.get(merge_by, DELIVERY["autopilot"])]
+
+
+def handoffs() -> list[dict[str, Any]]:
+    """Pull requests waiting to be handed to their merging agent, for the
+    server to deliver on its own thread (session inboxes live in its
+    database)."""
+    return [
+        {
+            "run_id": m["id"],
+            "key": str((m.get("handoff") or {}).get("key") or ""),
+            "workspace": str(m.get("workspace") or ""),
+            "text": handoff_text(m),
+        }
+        for m in list_runs()
+        if m["state"] in ACTIVE and m.get("stage") == "handoff"
+    ]
+
+
+def handoff_text(meta: dict[str, Any]) -> str:
+    pr = meta.get("pr") or {}
+    item = meta.get("item") or {}
+    reasons = meta.get("merge_reasons") or []
+    lines = [
+        f"Autopilot run {meta['id']} opened pull request {meta['repo']}#{pr.get('number')} "
+        f"({pr.get('url')}) for {item.get('url') or 'its trigger'}, and CI passed on "
+        f"{str(meta.get('ci_head') or '')[:12]}.",
+        "Please review and merge it as you would any pull request handed to you.",
+    ]
+    if reasons:
+        lines.append(
+            "The owner approved handing it to you with Touch ID. It is not low risk: "
+            + "; ".join(str(r) for r in reasons)
+            + "."
+        )
+    return "\n\n".join(lines)
+
+
+def handed(run_id: str, message_id: str | None, error: str = "") -> None:
+    """The server delivered the hand-off (or could not): the run ends."""
+    root = runs_root() / run_id
+    meta = json.loads((root / "autopilot.json").read_text())
+    if meta.get("stage") != "handoff":
+        return
+    name = (meta.get("handoff") or {}).get("name") or "the agent"
+    if message_id:
+        _update(
+            root,
+            state="succeeded",
+            stage=None,
+            outcome=f"handed to {name}",
+            handoff={**meta["handoff"], "message_id": message_id, "sent_at": _now()},
+        )
+        _announce(root, "handed")
+    else:
+        _update(
+            root, state="failed", stage=None, error=f"could not hand it to {name}: {error}"[:500]
+        )
+    _settle(root)
+
+
+def _now() -> int:
+    return int(time.time() * 1000)
 
 
 def get(run_id: str) -> dict[str, Any]:
@@ -1247,6 +1392,7 @@ def detail(run_id: str) -> dict[str, Any]:
     meta["issue_body"] = str(issue.get("body") or "")
     meta["ci_log"] = str(issue.get("log") or "")
     meta["spec"] = spec_text(project, receipt) if receipt else None
+    meta["spec_path"] = _output_path(receipt, "spec") if receipt else None
     base = meta.get("base_sha") or _merge_base(project)
     meta["changes"] = changes(project, base) if base else None
     return meta
@@ -1275,7 +1421,11 @@ def summary() -> dict[str, Any]:
         "active": sum(1 for m in runs if m["state"] in ACTIVE),
         "waiting_gate": sum(1 for m in runs if m["state"] == "waiting_gate"),
         "done_today": sum(1 for m in today if m["state"] in ("succeeded", "merged")),
+        "merged_today": sum(
+            1 for m in runs if m["state"] == "merged" and (m.get("ended_at") or 0) >= midnight
+        ),
         "failed_today": sum(1 for m in today if m["state"] == "failed"),
+        "tokens_today": int(sum(float(m.get("tokens") or 0) for m in today)),
     }
 
 
@@ -1364,5 +1514,21 @@ def _update(root: Path, **fields: Any) -> None:
             # a thread still finishing a cancelled run must not revive it
             fields.pop("state", None)
             fields.pop("stage", None)
-        meta.update(fields)
+        _apply(meta, fields)
         _write_meta(root, meta)
+
+
+def _apply(meta: dict[str, Any], fields: dict[str, Any]) -> None:
+    """Update meta, keeping when each delivery stage began and when the pull
+    request opened and merged, for the run's step list."""
+    now = _now()
+    events = list(meta.get("stages") or [])
+    if fields.get("stage") and fields["stage"] != meta.get("stage"):
+        events.append({"stage": fields["stage"], "at": now})
+    if fields.get("pr") and not meta.get("pr"):
+        events.append({"stage": "pr", "at": now})
+    if fields.get("state") == "merged" and meta.get("state") != "merged":
+        events.append({"stage": "merged", "at": now})
+    meta.update(fields)
+    if events:
+        meta["stages"] = events
