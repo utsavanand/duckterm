@@ -262,6 +262,15 @@ writer, which rightly refuses to overwrite a hand edit. Kaho has no rules
 file, so its runs never hit this. Change rules in .duckterm-rules.json (or the
 Rules page) and let AGENTS.md be rendered from it.
 
+## 2026-11-30 — Runs that failed before their first step had no progress at all
+
+The new progress bars drew one bar per step attempt. In sample data every run
+had attempts, so the table looked complete. Copies of the owner's real runs
+showed four of six failed while installing the kit or cloning, with no
+attempts, so their Progress cell was empty and only the note said what
+happened. A failed run now always ends in a red bar. Screenshot new list views
+on a copy of real runs, not just the sample that motivated the design.
+
 ## 2026-11-29 — Trigger a timeout at the phase the test exercises
 
 The OpenCode recovery test gave creation, selection, submission, and observation

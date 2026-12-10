@@ -44,7 +44,7 @@ beforeEach(() => {
     { id: "r2", autopilot: "ap-1", autopilot_name: "duckterm issues", workspace: "Team", flow: "autopilot/issue-to-merge", repo: "o/duckterm",
       trigger: "github-issue", item: { number: 42, title: "Badge colour" }, branch: "autopilot/r2", state: "succeeded", started_at: Date.now() - 1000,
       pushed: true, pr: { number: 450, url: "https://github.com/o/duckterm/pull/450", base: "main" } }],
-    summary: { available: true, active: 0, waiting_gate: 0, done_today: 0, failed_today: 1 },
+    summary: { available: true, active: 0, waiting_gate: 0, done_today: 0, merged_today: 0, failed_today: 1, tokens_today: 0 },
     problems: [],
   };
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
@@ -199,25 +199,27 @@ it("a workspace's Flows tab asks for that workspace only and lists its runs", as
 
 it("an empty page lists the flows to set up and shows no counts, runs or second call to action", async () => {
   overview.runs = [];
-  overview.summary = { available: true, active: 0, waiting_gate: 0, done_today: 0, failed_today: 0 };
+  overview.summary = { available: true, active: 0, waiting_gate: 0, done_today: 0, merged_today: 0, failed_today: 0, tokens_today: 0 };
   await mount();
   expect(screen.getByRole("heading", { name: "Flows" })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: /Issue to merge/ })).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: "Set up" })).toHaveLength(1);
   expect(screen.queryByRole("heading", { name: /On autopilot/ })).toBeNull();
   expect(screen.queryByRole("heading", { name: "Runs" })).toBeNull();
-  expect(screen.queryByText(/need you/)).toBeNull();
+  expect(screen.queryByRole("region", { name: "Filter runs" })).toBeNull();
   expect(screen.queryByText(/Put a flow on autopilot/)).toBeNull();
 });
 
 it("a page in use leads with counts, the waiting count marked, and lists each autopilot with its actions", async () => {
-  overview.summary = { available: true, active: 1, waiting_gate: 2, done_today: 3, failed_today: 1 };
+  overview.summary = { available: true, active: 1, waiting_gate: 2, done_today: 3, merged_today: 0, failed_today: 1, tokens_today: 0 };
   overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "duckterm issues", repo: "o/duckterm",
     workspace: "Team", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false, keep_merge_approval: false },
     budget_m: 5, max_runs: 2, active: 0, watch: { checked_at: Date.now() - 60_000 } }];
   await mount();
-  expect(screen.getByText("need you").closest(".ap-pill")).toHaveClass("ap-pill-wait");
-  expect(screen.getByText("failed today").closest(".ap-pill")).toHaveClass("ap-pill-bad");
+  const cards = within(screen.getByRole("region", { name: "Filter runs" })).getAllByRole("button");
+  expect(cards.map(c => c.textContent)).toEqual(["2Needs you", "1Running", "0Merged today", "1Failed today", "0Tokens today"]);
+  expect(cards[0]).toHaveClass("ap-stat-wait");
+  expect(cards[3]).toHaveClass("ap-stat-bad");
   const row = screen.getByRole("heading", { name: /duckterm issues/ }).closest(".ap-item") as HTMLElement;
   expect(within(row).getByText("GitHub issues labelled autopilot")).toBeInTheDocument();
   expect(within(row).getAllByRole("button").map(b => b.textContent)).toEqual(["Run once…", "Pause", "Edit"]);
@@ -291,14 +293,14 @@ function mergeWaiting(shadow: boolean) {
       why: shadow ? "" : "user visible", head: "abcdef1234", shadow, shadow_run: shadow ? 5 : null } });
 }
 
-it("a merge the policy would make alone still asks in shadow mode, and says which run of 10 it is", async () => {
+it("a merge no rule asks about still waits, and the card says why without counting runs", async () => {
   mergeWaiting(true);
   await mount();
-  const card = screen.getByText(/Merge approval · PR #37 · shadow mode/).closest("article")!;
-  expect(card).toHaveTextContent("The policy would auto-merge this. Shadow mode stops it for you (run 5 of 10). CI green on abcdef1.");
+  const card = screen.getByText("Merge approval · PR #37").closest("article")!;
+  expect(card).toHaveTextContent("No rule needs a person here; it waits because merges are not approved automatically. CI green on abcdef1.");
   expect(within(card).getByRole("link", { name: "Open PR" })).toHaveAttribute("href", "https://github.com/o/kaho/pull/37");
   const marks = Array.from(screen.getAllByRole("row")[1].querySelectorAll(".ap-g")).map(e => e.className);
-  expect(marks).toEqual(["ap-g ap-g-skip", "ap-g ap-g-wait"]);
+  expect(marks).toEqual(["ap-g ap-g-skip", "ap-g ap-g-wait", "ap-g ap-g-skip"]);
 });
 
 it("in a browser a merge can be rejected but not approved: Touch ID needs the Mac app", async () => {
@@ -368,9 +370,10 @@ it("Read spec opens the run on its Spec tab", async () => {
   expect(screen.getByRole("tab", { name: "Spec" })).toHaveAttribute("aria-selected", "true");
 });
 
-it("shows no Needs you section when nothing waits", async () => {
+it("when nothing waits, Needs you says so instead of disappearing", async () => {
   await mount();
-  expect(screen.queryByRole("heading", { name: /Needs you/ })).toBeNull();
+  const section = screen.getByRole("heading", { name: "Needs you" }).closest("section")!;
+  expect(section).toHaveTextContent("Nothing is waiting for you. Runs that need an approval appear here.");
 });
 
 function ciFlow() {
@@ -425,10 +428,10 @@ it("a CI fix's run shows the failed commit, the cause and the failing log", asyn
     branch: "autopilot/r4", state: "succeeded", started_at: Date.now() });
   const plain = detail;
   await mount();
-  expect(screen.getAllByRole("columnheader")[0]).toHaveTextContent("Run");
-  // no spec approval on a CI fix: only the merge mark
+  expect(screen.getAllByRole("columnheader").map(h => h.textContent)).toEqual(["Issue", "Progress", "State", "Gates", "Tokens", "Started"]);
+  // no spec approval on a CI fix: only the merge and deploy marks
   const ciRow = screen.getByRole("row", { name: /CI failed on main: Bump kaho/ });
-  expect(Array.from(ciRow.querySelectorAll(".ap-g")).map(e => e.textContent)).toEqual(["M"]);
+  expect(Array.from(ciRow.querySelectorAll(".ap-g")).map(e => e.textContent)).toEqual(["M", "D"]);
   vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     sent.push({ method: init?.method ?? "GET", path, body: undefined });
@@ -484,4 +487,57 @@ it("in the Mac app, turning auto-merge on saves the edit, then signs the setup w
   ]);
   expect(writes[0].body).toMatchObject({ auto_merge: "shadow" });  // the edit itself never sets "on"
   expect(writes[2].body).toEqual({ payload: "duckterm-approve v1\npr=auto-merge", signature: "sig-2" });
+});
+
+const ISSUE_PLAN = ["triage", "spec", "spec-policy", "spec-gate", "build", "tests", "checks", "verdict", "pr", "ci", "merge-gate", "merging"];
+const bars = (title: string) => Array.from(screen.getByRole("row", { name: new RegExp(title) }).querySelectorAll(".ap-bars i"))
+  .map(i => i.className.replace("ap-bar-", ""));
+
+it("progress bars follow the steps a merged run took, dashed where the flow went past a gate", async () => {
+  // the shape of kaho run 20261129-235830-cb25: no spec gate, QA and security inside checks, merged without a merge approval
+  overview.runs = [{ ...overview.runs[1], id: "r9", state: "merged", item: { number: 39, title: "Mic stuck" }, plan: ISSUE_PLAN, ci: "pass",
+    pr: { number: 39, url: "", base: "main" },
+    steps: ["triage", "spec", "spec-policy", "build", "tests", "security", "qa", "checks", "verdict"].map(step =>
+      ({ step, attempt: 1, exit: 0, choice: step === "tests" ? "skipped" : null })) }];
+  await mount();
+  expect(bars("Mic stuck")).toEqual(["done", "done", "done", "skip", "done", "skip", "done", "done", "done", "done", "skip", "done"]);
+  expect(screen.getByRole("row", { name: /Mic stuck/ })).toHaveTextContent("PR #39 merged");
+});
+
+it("a live run shows what is left in grey, and a loop shows each attempt", async () => {
+  overview.runs = [{ ...overview.runs[1], id: "r9", state: "running", current: "build", item: { number: 7, title: "Loop" }, plan: ISSUE_PLAN, pr: undefined,
+    steps: [{ step: "triage", attempt: 1, exit: 0 }, { step: "spec", attempt: 1, exit: 0 }, { step: "spec-policy", attempt: 1, exit: 0, choice: "skip" },
+      { step: "build", attempt: 1, exit: 0 }, { step: "tests", attempt: 1, exit: 1 }, { step: "build", attempt: 2, exit: null }] }];
+  await mount();
+  expect(bars("Loop")).toEqual(["done", "done", "done", "skip", "done", "fail", "now", "todo", "todo", "todo", "todo", "todo", "todo"]);
+  expect(screen.getByRole("row", { name: /Loop/ })).toHaveTextContent("build · attempt 2");
+});
+
+it("a run waiting at the spec gate shows it amber, and a failed run drops the steps it never reached", async () => {
+  waitingRun();
+  overview.runs[0].plan = ISSUE_PLAN;
+  overview.runs[0].steps = [{ step: "triage", attempt: 1, exit: 0 }, { step: "spec", attempt: 1, exit: 0 }, { step: "spec-policy", attempt: 1, exit: 0, choice: "gate" }];
+  overview.runs[1].plan = ISSUE_PLAN;
+  await mount();
+  expect(bars("Row stuck")).toEqual(["done", "done", "done", "gate", "todo", "todo", "todo", "todo", "todo", "todo", "todo", "todo"]);
+  expect(screen.getByRole("row", { name: /Row stuck/ })).toHaveTextContent("spec approval");
+  expect(bars("Inbox badge stays")).toEqual(["skip", "done", "fail"]);
+  expect(screen.getByRole("row", { name: /Inbox badge stays/ })).toHaveTextContent("Docker is not running");
+});
+
+it("a stat card filters the runs and a second click clears it; search narrows by issue number", async () => {
+  await mount();
+  const failed = screen.getByRole("button", { name: /Failed today/ });
+  await act(async () => { fireEvent.click(failed); });
+  expect(failed).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Failed" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("row", { name: /Badge colour/ })).toBeNull();
+  expect(screen.getByRole("row", { name: /Inbox badge stays/ })).toBeInTheDocument();
+  await act(async () => { fireEvent.click(failed); });
+  expect(screen.getByRole("row", { name: /Badge colour/ })).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search runs" }), { target: { value: "#42" } });
+  expect(screen.queryByRole("row", { name: /Inbox badge stays/ })).toBeNull();
+  expect(screen.getByText("1 of 2")).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search runs" }), { target: { value: "nothing like this" } });
+  expect(screen.getByText("No runs match.")).toBeInTheDocument();
 });
