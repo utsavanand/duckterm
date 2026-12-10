@@ -2067,7 +2067,11 @@ class Server:
             await self._start_cards(target, only)
             return {"started": True, **cards.load(target), "running": True}
         if part == "chat":
-            return {"messages": chat.transcript(target), "suggestions": chat.SUGGESTIONS}
+            return {
+                "messages": chat.transcript(target),
+                "suggestions": chat.SUGGESTIONS,
+                "sent": chat.sent(target),
+            }
         if part == "ask":
             chat_progress.mark("diff")
             question = payload.get("question")
@@ -2092,10 +2096,13 @@ class Server:
             session = payload.get("session")
             card = payload.get("card")
             items = payload.get("items")
+            row_id = payload.get("row")
             if not isinstance(session, str) or self.history.session(session) is None:
                 raise workspace.ReviewError(404, "no such session")
             if not isinstance(card, str) or not isinstance(items, list) or not items:
                 raise workspace.ReviewError(400, "card and a non-empty items list are required")
+            if row_id is not None and not isinstance(row_id, str):
+                raise workspace.ReviewError(400, "row must be a string")
             title = next((t for c, _, t in cards.CARDS if c == card), card)
             text = (
                 f"Review of {target.branch} ({target.head_sha[:7]}), card {title}:\n"
@@ -2104,8 +2111,22 @@ class Server:
             message_id = self.history.session_api.owner_message(
                 session, text, request_key=f"review:{target.head_sha}:{card}:{int(time.time())}"
             )
-            await asyncio.to_thread(chat.record_sent, target, card, session, message_id)
-            return {"delivered": "inbox", "message_id": message_id, "session": session}
+            record = await asyncio.to_thread(
+                chat.record_sent,
+                target,
+                card,
+                to="inbox",
+                text="\n".join(str(item) for item in items[:40]),
+                row=row_id,
+                session=session,
+                message_id=message_id,
+            )
+            return {
+                "delivered": "inbox",
+                "message_id": message_id,
+                "session": session,
+                "record": record,
+            }
         if part == "github-review":
             event = payload.get("event")
             review_body = payload.get("body")
@@ -2117,17 +2138,41 @@ class Server:
                 )
             if not isinstance(review_body, str) or not review_body.strip():
                 raise workspace.ReviewError(400, "a review body is required")
+            try:
+                notes = github.review_notes(payload.get("notes"))
+            except ValueError as exc:
+                raise workspace.ReviewError(400, str(exc)) from exc
+            row_id, card = payload.get("row"), payload.get("card")
+            if row_id is not None and not (isinstance(row_id, str) and isinstance(card, str)):
+                raise workspace.ReviewError(400, "row and card must be strings")
             if not target.pr or not target.slug:
                 raise workspace.ReviewError(409, "This branch has no pull request on GitHub")
             token, reason = await asyncio.to_thread(github.token)
             if not token:
                 raise workspace.ReviewError(409, reason or "GitHub is not connected")
             try:
-                return await asyncio.to_thread(
-                    github.post_review, target.slug, target.pr["number"], event, review_body, token
+                posted = await asyncio.to_thread(
+                    github.post_review,
+                    target.slug,
+                    target.pr["number"],
+                    event,
+                    review_body,
+                    token,
+                    notes,
                 )
             except github.GitHubError as exc:
                 raise workspace.ReviewError(502, str(exc)) from exc
+            if isinstance(row_id, str) and isinstance(card, str):
+                posted["record"] = await asyncio.to_thread(
+                    chat.record_sent,
+                    target,
+                    card,
+                    to="github",
+                    text=review_body,
+                    row=row_id,
+                    url=posted.get("url"),
+                )
+            return posted
         raise workspace.ReviewError(404, "unknown review route")
 
     async def _approval_key(self, writer: asyncio.StreamWriter, headers: dict[str, str]) -> None:

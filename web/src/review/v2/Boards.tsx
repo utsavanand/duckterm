@@ -117,17 +117,19 @@ export function ReadinessTab({ header, cards, onGenerate, generating, onDraft, s
   const total = overall(rows);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const author = header.session?.name ?? null;
+  const destinations = [author && `${author}'s inbox, the session that opened this PR`, header.pr && header.github && "the PR on GitHub as a comment"].filter(Boolean).join(", or ");
   return <div className="rv2-board">
     <div className="rv2-readyhead">
       <span className={`rv2-big is-${total.status}`}>{total.label}</span>
       <span className="rv2-dim">{total.counts.block} blocking · {total.counts.part} partial · {total.counts.ok} ready{total.counts.wait ? ` · ${total.counts.wait} not read yet` : ""}</span>
       {total.counts.wait > 0 && !generating && <button className="primary" onClick={onGenerate}>Read this PR</button>}
     </div>
+    <p className="rv2-dim rv2-provenance">Every line comes from git, CI, the repository's rules or the diff unless it is marked AI.{destinations ? ` Each open item can go to ${destinations}.` : ""}</p>
     <div className="rv2-rr">{rows.map(row => <div key={row.id} className="rv2-rrow">
       <span className="nm">{row.name}<small>{row.sub}</small></span>
       <span className={`rv2-st is-${row.status}`}>{STATUS_LABELS[row.status]}</span>
       <div className="bd">
-        {(open.has(row.id) ? row.lines : row.lines.slice(0, SHOWN)).map((line, i) => <div key={i} className="ln"><span>{line.text}</span>{line.where && <span className="w">{line.where}</span>}</div>)}
+        {(open.has(row.id) ? row.lines : row.lines.slice(0, SHOWN)).map((line, i) => <div key={i} className="ln"><span>{line.text}{line.ai && <span className="rv2-ai">AI</span>}</span>{line.where && <span className="w">{line.where}</span>}</div>)}
         {row.lines.length > SHOWN && <button className="rv2-more" onClick={() => setOpen(previous => { const next = new Set(previous); if (next.has(row.id)) next.delete(row.id); else next.add(row.id); return next; })}>
           {open.has(row.id) ? "Show fewer" : `Show ${row.lines.length - SHOWN} more`}</button>}
         {row.ask && (sent[row.id] ? <span className="rv2-sent">{sent[row.id]}</span>
