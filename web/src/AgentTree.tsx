@@ -429,7 +429,12 @@ function GroupHeader({
           className="rd-group-name"
           aria-pressed={selected}
           onClick={onOpen}
-          title={`${name} · Double-click to rename`}
+          title="Double-click to rename"
+          // Name the workspace in the tooltip only when the ellipsis hides part of it.
+          onMouseEnter={(e) => {
+            const button = e.currentTarget;
+            button.title = button.scrollWidth > button.clientWidth ? `${leaf} · Double-click to rename` : "Double-click to rename";
+          }}
           onDoubleClick={(e) => {
             e.stopPropagation();
             onRename();

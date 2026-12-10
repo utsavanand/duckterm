@@ -42,6 +42,94 @@ target: the session-only form returned an empty shell binary and misclassified
 idle shells as busy. Exercise real tmux processes, changed-job confirmation,
 foreign IDs and surviving drafts, alongside the old single-shell client.
 
+## 2026-11-29 — A line number doesn't say which side it's on
+
+A removed line and its replacement can share a number. Review v2 tracked only
+the number, so selecting removed line 113 also selected new line 113 and the
+note posted on RIGHT; in split view the removed half couldn't be selected at
+all (QA on #588). Carry the clicked side through selection, quoting and the
+note, keep shift-ranges to one side, and test a replacement in both layouts.
+
+## 2026-11-29 — A hidden tab still hears the keyboard
+
+Review v2 keeps every tab mounted and hides the inactive ones, so the Files
+tab's window key listener kept running: pressing v on Map or Release readiness
+marked a file viewed that nobody was looking at (mock audit before 0.4.227).
+The same audit found notes posted as review text instead of on their lines,
+and fix requests that a reload forgot. A listener on window belongs to
+whatever is on screen, not to whatever is mounted. Check it with a test that
+presses the key on another tab. Read the approved mock against the build
+item by item before calling a page done.
+
+## 2026-12-05 — A statement boundary inside a label is text
+
+Widening the diagram check to statements after ";" also caught ";" inside
+quoted labels, so A["go; click here"] showed as source (QA on #590). And the
+backslash rule listed the style statements by name, which missed gantt's
+todayMarker, whose value mermaid also writes as CSS (security on #590). Match
+statement keywords only outside quoted text, and when a rule enumerates
+grammar keywords, check the grammar for every statement that carries CSS.
+
+Follow-up (QA on #621): "outside quoted text" first paired quotes per line,
+but mermaid strings span lines, so A["x⏎y"] shifted the pairing and hid a
+style. Pairing across lines instead lets a lone quote in a %% comment hide
+one the same way. Skip quoted text only when every quote pairs on its line;
+otherwise check the whole source.
+
+## 2026-12-08 — The Agents panel was fixed at 264px, so nested names vanished
+
+Each nesting level (workspace, fork, fork of a fork) indents a row by 16–18px,
+and the panel's width was a constant, so three levels deep the name kept only a
+few letters. The panel now has a drag handle on its right edge (264/286px
+default and minimum, half the window maximum), remembers the width per browser,
+and resets on double-click. Clamp against the current window on every render,
+not on save: shrinking the window narrows the panel and widening restores the
+choice. Drive the width once per animation frame while dragging, because each
+change refits the terminal and sends the agent a resize. Verified by dragging
+at 1440px with a three-level tree and checking the name is no longer clipped.
+
+## 2026-12-07 — Disabled flags must retain the existing workflow
+
+Hiding Send report still changed the default email reporter's primary action,
+recipient information and result instructions. Restore the existing mail JSX
+when submission is disabled or unknown. Verify the default workflow's labels
+and primary button styling as well as checking that the new controls are absent.
+
+## 2026-12-07 — Gate every report upload path, keep local export available
+
+A release flag on the dashboard alone misses the native Mac reporter, which
+uploads directly. Default Send report off, advertise availability from the
+selected server, gate the HTTP route, and recheck native availability before
+every upload and retry. Unknown availability must leave ZIP/email usable
+without granting submission. Test disabled and enabled paths separately.
+
+## 2026-12-07 — Keep response recovery and progress tracking together
+
+Refreshing chat progress collided with newer slow-answer recovery and model
+rendering. Preserve the existing cancellation argument and append the progress
+ID separately; otherwise a progress string can replace the AbortSignal. Test
+both tracked and legacy requests through a dropped response, retain literal
+inbox replies, and keep the newer model renderer for generated answers. Remove
+obsolete fallback colors when integrating the shared theme; its page-CSS check
+covers new components as well as files changed by the original theme work.
+
+## 2026-11-28 — Agent replies are text, not embedded page content
+
+Oracle reused the Markdown renderer for inbox replies, allowing image URLs in
+peer text to become browser requests. Render these replies as text nodes, as
+Home does, preserving line breaks. Verify both the literal text and absence of
+image requests in a real browser; HTML sanitization alone does not prevent loads.
+
+## 2026-11-27 — Chat progress must describe work, not guessed delays
+
+A single static “checking agents” line concealed both elapsed time and the step
+holding up an answer. Record stages where the work actually starts, carry a
+bounded receipt in the existing saved answer, and keep progress reads separate
+from submission so a missed poll cannot resend a question. Inbox delivery is
+not an answer: keep its clock running until a recorded reply or terminal status.
+Test concurrent requests, failed polling, stopped clocks and reloads, not just
+the spinner appearance.
+
 ## 2026-11-29 — Shared task visibility is not mutation authority
 
 The sibling-folder handoff checked shared-root membership but not task ownership.
@@ -122,6 +210,19 @@ A neutral palette can flatten every region into one surface; adding green everyw
 ## 2026-11-28 — Shared typography and palettes must include defaults and portals
 
 Home, workspace and review styling diverged because each page carried its own palette. Centralize the approved values and font faces, keep old names as aliases, and reject local literals in a guard test. Check the appearance hook as well: its stored default was overriding the bundled font. Preserve explicit font choices, terminal palettes and status colors. Replacing a shadow must preserve meaningful focus and selection indicators as borders or outlines; inspect populated wide and narrow screens in both themes.
+
+## 2026-12-08 — Ducky Light shipped colours I never measured
+
+I built the Light palette by eye from screenshots. QA measured it: faint text, map
+keys, the ended dot and the amber and mint labels were 2.6–4.2:1, under WCAG's 4.5:1
+for text. Swapping Mono's tiers to a shared `ink.opacity` also brightened Dark's faint
+text (0.34 → 0.38), and the map's shadows and glows read embossed on white. Light now
+has its own values, all at least 4.5:1 on the darkest surface they sit on (3:1 for
+the ended dot), Dark is back to its old numbers, and the map is flat in Light.
+
+Lesson: a new palette gets a contrast table against every surface before review, and
+a shared token that serves two themes is checked in both — "Dark unchanged" is a
+diff of values, not a look at screenshots.
 
 ## 2026-12-05 — #606 broke the Ducky UI suite and nothing noticed
 
@@ -702,6 +803,14 @@ regex that knew only href and src, so srcset, poster and background got
 through (security MEDIUM on #509). Decide on the input before anything renders
 it: diagrams with HTML, entity codes, node images or click links stay as
 source, and the rendered SVG passes an element allowlist parsed as XML.
+
+## 2026-11-28 — A spinner hides which wait is slow
+
+The review page showed "Loading 3…" and "Loading…" until every request had
+answered, so the owner saw a blank page for up to 10 s with no way to tell
+GitHub from git from the model. The page now lists its real requests as steps
+with their times, opens Files once the diff is in, and keeps every pull request
+it has shown, so going back to one is instant and refreshes behind the page.
 
 ## 2026-11-28 — A schema check on keys isn't a type check
 
@@ -1510,6 +1619,18 @@ in use, in both themes, at a wide and a narrow width, before calling it done;
 an empty state is the first thing a new feature shows.
 
 ## 2026-11-25 — Fixture completion and retry deadlines need explicit evidence
+
+## 2026-11-25 — Report delivery must preserve explicit consent and retry identity
+
+Changing a local “prepare email” route into an upload would make older clients
+send private reports without a matching user action. Keep preparation local and
+add a separate owner-authenticated filing operation. Freeze the reviewed ZIP and
+report ID before sending and reuse them on retries: a connection loss can follow
+a successful write. Show an unconfirmed outcome until a receipt is recovered;
+never silently send mail, discard attachments, or claim a failed send means the
+server stored nothing. Test the native form as well as transport mocks, including
+ZIP export, removed diagnostics, double clicks, and changed versus retried input.
+
 
 A tmux fixture exposed its JSON path before write_text finished, so a reader
 could parse an empty file. Publish that fixture by atomic rename. A separate

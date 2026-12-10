@@ -79,6 +79,7 @@ from duckterm.agents.terminal import available_terminals, open_in_terminal
 from duckterm.autopilot import api as ap_api
 from duckterm.core import (
     ask_intents,
+    chat_progress,
     events,
     fleet_pulse,
     fleet_questions,
@@ -654,6 +655,7 @@ class Server:
 
         self.checkpoint_requests = CheckpointRequests(self)
         self.progress_coordinator = ProgressCoordinator(self)
+        self.chat_progress = chat_progress.Store()
         from duckterm.core.auto_checkpoints import AutoCheckpoints
 
         self.auto_checkpoints = AutoCheckpoints(self)
@@ -903,6 +905,27 @@ class Server:
                     },
                 )
                 return
+
+        progress_match = re.fullmatch(r"/chat-progress/([a-f0-9]{32})", path)
+        if method == "GET" and progress_match:
+            receipt = self.chat_progress.read(progress_match[1])
+            await _write_json(
+                writer, 200 if receipt else 404, receipt or {"error": "Progress unavailable"}
+            )
+            return
+        progress_id = headers.get("x-duckterm-chat-progress")
+        if method == "POST" and progress_id and chat_progress.supported(route_path):
+            forwarded = {k: v for k, v in headers.items() if k != "x-duckterm-chat-progress"}
+            try:
+                with self.chat_progress.track(progress_id):
+                    if route_path.endswith(("/message", "/dispatch")):
+                        chat_progress.mark("sending")
+                    elif route_path == "/relay/rules/propose":
+                        chat_progress.mark("rule")
+                    await self._dispatch(method, path, reader, writer, forwarded, body)
+            except chat_progress.InvalidProgress as exc:
+                await _write_json(writer, 400, {"error": str(exc)})
+            return
 
         if method == "GET" and urllib.parse.urlsplit(path).path == "/feature-flags":
             await _write_json(writer, 200, self.feature_flags)
@@ -1841,6 +1864,7 @@ class Server:
                 # HistoryStore belongs to this event-loop thread. File export and
                 # bundle reads below remain worker operations.
                 result = bug_reports.context(self.history, keys[0] if keys else None)
+                result["send_report_enabled"] = self.edition.includes("send_report")
                 from duckterm import resume_diagnostics
 
                 readiness = resume_diagnostics.snapshot(self.history, keys[0] if keys else None)
@@ -1850,6 +1874,10 @@ class Server:
                     await _write_json(writer, 413, {"error": "report request too large"})
                     return
                 result = await asyncio.to_thread(bug_reports.prepare, json.loads(body))
+            elif parsed.path == "/bugreport/file" and method == "POST":
+                from duckterm.bug_report_delivery import file_report
+
+                result = await asyncio.to_thread(file_report, json.loads(body))
             elif parsed.path.startswith("/bugreport/bundles/") and method == "GET":
                 report_id = parsed.path.removeprefix("/bugreport/bundles/")
                 data = await asyncio.to_thread(bug_reports.bundle, report_id)
@@ -2053,8 +2081,13 @@ class Server:
             await self._start_cards(target, only)
             return {"started": True, **cards.load(target), "running": True}
         if part == "chat":
-            return {"messages": chat.transcript(target), "suggestions": chat.SUGGESTIONS}
+            return {
+                "messages": chat.transcript(target),
+                "suggestions": chat.SUGGESTIONS,
+                "sent": chat.sent(target),
+            }
         if part == "ask":
+            chat_progress.mark("diff")
             question = payload.get("question")
             if not isinstance(question, str) or not question.strip() or len(question) > 8000:
                 raise workspace.ReviewError(400, "question must be 1 to 8000 characters")
@@ -2077,10 +2110,13 @@ class Server:
             session = payload.get("session")
             card = payload.get("card")
             items = payload.get("items")
+            row_id = payload.get("row")
             if not isinstance(session, str) or self.history.session(session) is None:
                 raise workspace.ReviewError(404, "no such session")
             if not isinstance(card, str) or not isinstance(items, list) or not items:
                 raise workspace.ReviewError(400, "card and a non-empty items list are required")
+            if row_id is not None and not isinstance(row_id, str):
+                raise workspace.ReviewError(400, "row must be a string")
             title = next((t for c, _, t in cards.CARDS if c == card), card)
             text = (
                 f"Review of {target.branch} ({target.head_sha[:7]}), card {title}:\n"
@@ -2089,8 +2125,22 @@ class Server:
             message_id = self.history.session_api.owner_message(
                 session, text, request_key=f"review:{target.head_sha}:{card}:{int(time.time())}"
             )
-            await asyncio.to_thread(chat.record_sent, target, card, session, message_id)
-            return {"delivered": "inbox", "message_id": message_id, "session": session}
+            record = await asyncio.to_thread(
+                chat.record_sent,
+                target,
+                card,
+                to="inbox",
+                text="\n".join(str(item) for item in items[:40]),
+                row=row_id,
+                session=session,
+                message_id=message_id,
+            )
+            return {
+                "delivered": "inbox",
+                "message_id": message_id,
+                "session": session,
+                "record": record,
+            }
         if part == "github-review":
             event = payload.get("event")
             review_body = payload.get("body")
@@ -2102,17 +2152,41 @@ class Server:
                 )
             if not isinstance(review_body, str) or not review_body.strip():
                 raise workspace.ReviewError(400, "a review body is required")
+            try:
+                notes = github.review_notes(payload.get("notes"))
+            except ValueError as exc:
+                raise workspace.ReviewError(400, str(exc)) from exc
+            row_id, card = payload.get("row"), payload.get("card")
+            if row_id is not None and not (isinstance(row_id, str) and isinstance(card, str)):
+                raise workspace.ReviewError(400, "row and card must be strings")
             if not target.pr or not target.slug:
                 raise workspace.ReviewError(409, "This branch has no pull request on GitHub")
             token, reason = await asyncio.to_thread(github.token)
             if not token:
                 raise workspace.ReviewError(409, reason or "GitHub is not connected")
             try:
-                return await asyncio.to_thread(
-                    github.post_review, target.slug, target.pr["number"], event, review_body, token
+                posted = await asyncio.to_thread(
+                    github.post_review,
+                    target.slug,
+                    target.pr["number"],
+                    event,
+                    review_body,
+                    token,
+                    notes,
                 )
             except github.GitHubError as exc:
                 raise workspace.ReviewError(502, str(exc)) from exc
+            if isinstance(row_id, str) and isinstance(card, str):
+                posted["record"] = await asyncio.to_thread(
+                    chat.record_sent,
+                    target,
+                    card,
+                    to="github",
+                    text=review_body,
+                    row=row_id,
+                    url=posted.get("url"),
+                )
+            return posted
         raise workspace.ReviewError(404, "unknown review route")
 
     async def _approval_key(self, writer: asyncio.StreamWriter, headers: dict[str, str]) -> None:
@@ -4524,6 +4598,7 @@ class Server:
         owner confirms the exact text and recipients through the reviewed
         folder dispatch route, which re-validates scope at send time.
         """
+        chat_progress.mark("routing")
         service = FolderMessages(self.history)
         snapshot = service.recipients(folder)
         identity, messages = self.history.folder_chats.snapshot(folder)
@@ -5164,6 +5239,7 @@ class Server:
                 await _write_json(writer, 400, {"error": "Invalid request_key"})
                 return
             try:
+                chat_progress.mark("routing")
                 routed = await self._oracle_message(question)
             except APIError as exc:
                 await _write_json(writer, exc.status, {"error": str(exc)})
@@ -5201,6 +5277,7 @@ class Server:
                     },
                 )
                 return
+        chat_progress.mark("agents")
         running = [
             r
             for r in self.history.sessions()
@@ -5234,6 +5311,7 @@ class Server:
             )
             await _write_json(writer, 200, {"answer": answer, "exchange": exchange, "sessions": []})
             return
+        chat_progress.mark("memories")
         texts = await fleet_questions.collect_digests(
             running, lambda row: self._fleet_digest(row, question)
         )
@@ -5253,6 +5331,7 @@ class Server:
         prepared = fleet_questions.Prepared(
             prompt, tuple(str(row.get("session_key")) for row in running)
         )
+        chat_progress.mark("answer")
         result = await asyncio.to_thread(fleet_questions.generate, prepared, summarize)
         if not result.text:
             await _write_json(
@@ -6310,7 +6389,9 @@ class Server:
             return
         chat_path = paths.home() / "support-chat.json"
         # This process is the server, so doctor's reachability probe is skipped.
+        chat_progress.mark("installation")
         checks = await asyncio.to_thread(doctor.check_install, installable_agents())
+        chat_progress.mark("guide")
         prompt = support.prompt(
             question,
             version=__version__,
@@ -6319,6 +6400,7 @@ class Server:
             checks=checks,
             prior=oracle.load_chat(chat_path),
         )
+        chat_progress.mark("answer")
         result = await asyncio.to_thread(summarize, prompt, tier="deep")
         if not result.text:
             await _write_json(
