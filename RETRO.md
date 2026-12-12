@@ -1,3 +1,18 @@
+## 2026-12-13 — Focus forgot the owner's arrangement every time they left it
+
+The owner arranged sessions in Focus, went back to the Teams page, and came back to the
+default order. In October, Focus stopped saving its layout, because an old saved grid with
+eight panes reopened eight live terminals. That fix threw away every arrangement along
+with the bad one.
+
+Now Focus saves its arrangement under a new key (`rd.grid.focus.v2`), so pre-October
+layouts are ignored. Sessions new to a saved layout open as panes only while fewer than
+three are visible; the rest go to the dock. The arrangement survives leaving Focus and
+reloading, and a long pin list still can't reopen every terminal.
+
+When a fix removes persistence to stop a bad saved state, bound the state instead, or
+version the key. Dropping it discards what the owner did on purpose.
+
 ## 2026-12-10 — Ducky notifications said everything and helped decide nothing
 
 The owner sent a screenshot of Notification Center: ui-dev's approval was a raw heredoc,

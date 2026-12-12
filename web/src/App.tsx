@@ -496,7 +496,7 @@ function Dashboard() {
       {!sidebarOracle && towerLayer}
       <div className="rd-workspace-panes" {...((towerVisible && !sidebarOracle) || homeOpen ? { inert: "" } : {})}>
       {focusOpen ? (
-        <GridView key="focus" title="Focus" focus
+        <GridView key="focus" title="Focus" focus storageKey="rd.grid.focus.v2"
           agents={pinnedSessions} folders={[]} themeFor={themeFor}
           searchSessions={sessions} focusTarget={focusTarget} onFocusSession={focusSession}
           navigationButtons={<SessionNavigationButtons previous={navigation.previous} next={navigation.next} onBack={() => visitSession("back")} onForward={() => visitSession("forward")} />}
