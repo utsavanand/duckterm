@@ -1358,7 +1358,7 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
   const [workspaces, setWorkspaces] = useState<string[]>([]);
   const [labelsText, setLabelsText] = useState((editing?.triggers["github-issue"]?.labels ?? ["autopilot"]).join(", "));
   const [error, setError] = useState("");
-  // A save refused because the code repository is empty; shown under that field while it is still the one chosen.
+  // A save refused because the code repository is empty; shown under that field until the repository changes.
   const [repoError, setRepoError] = useState("");
   const [busy, setBusy] = useState(false);
   // Open issues that the edited labels or issue repository newly match.
@@ -1498,13 +1498,13 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
       </label>
       <label className="ap-field"><span>Code repository</span>
         {repos && repos.length > 0
-          ? <select style={inputStyle} value={draft.repo} onChange={e => setDraft({ ...draft, repo: e.target.value })}>
+          ? <select style={inputStyle} value={draft.repo} onChange={e => { setDraft({ ...draft, repo: e.target.value }); setRepoError(""); }}>
             {!repos.includes(draft.repo) && <option value={draft.repo}>{draft.repo || "Choose a repository"}</option>}
             {repos.map(r => <option key={r} value={r}>{r}</option>)}
           </select>
           : <input style={inputStyle} value={draft.repo} placeholder={repos ? "owner/name" : "Loading repositories…"}
-            onChange={e => setDraft({ ...draft, repo: e.target.value.trim() })} />}
-        {repoError.startsWith(`${draft.repo} has no commits`) && <p className="ap-error-text" role="alert">{repoError}</p>}
+            onChange={e => { setDraft({ ...draft, repo: e.target.value.trim() }); setRepoError(""); }} />}
+        {repoError && <p className="ap-error-text" role="alert">{repoError}</p>}
       </label>
       </div>
       <div className="ap-label">Start a run on</div>

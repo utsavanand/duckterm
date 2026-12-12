@@ -119,7 +119,9 @@ class FakeGitHub:
         self.issues: dict[int, dict[str, Any]] = {}
         self.labeled_by: dict[int, str] = {}
         self.writers = {"maintainer"}
-        self.repos: dict[str, Any] = {"/repos/o/r": {"permissions": {"push": True}}}
+        self.repos: dict[str, Any] = {
+            "/repos/o/r": {"permissions": {"push": True}, "default_branch": "main"}
+        }
         self.issues_hidden: set[str] = set()  # repositories whose issues the token can't read
         self.empty: set[str] = set()  # repositories with no commits
 
@@ -156,8 +158,8 @@ class FakeGitHub:
                 {"event": "labeled", "label": lb, "actor": {"login": self.labeled_by[n]}}
                 for lb in self.issues[n]["labels"]
             ]
-        if "/branches/" in path:
-            repo = path.split("/branches/")[0].removeprefix("/repos/")
+        if path.endswith("/branches/main"):
+            repo = path.removesuffix("/branches/main").removeprefix("/repos/")
             return None if repo in self.empty else {"name": "main"}
         if "/contents/.github/workflows" in path:  # no workflows in these repositories
             return []
@@ -254,10 +256,13 @@ def test_watching_another_issue_repository_starts_over_from_what_is_there(
     ("repos", "error"),
     [
         ({"/repos/o/r": {"permissions": {"push": False}}}, "can't push to o/r"),
-        ({"/repos/o/r": {"permissions": {"push": True}}}, "can't reach o/reports"),
+        (
+            {"/repos/o/r": {"permissions": {"push": True}, "default_branch": "main"}},
+            "can't reach o/reports",
+        ),
         (
             {
-                "/repos/o/r": {"permissions": {"push": True}},
+                "/repos/o/r": {"permissions": {"push": True}, "default_branch": "main"},
                 "/repos/o/reports": {"permissions": {}},
             },
             "can't push to o/reports",
@@ -277,7 +282,7 @@ def test_a_setup_the_token_cannot_carry_out_is_refused(
         api.create(_body(issue_repo="o/reports"))
     assert store.load() == []
     gh.repos = {
-        "/repos/o/r": {"permissions": {"push": True}},
+        "/repos/o/r": {"permissions": {"push": True}, "default_branch": "main"},
         "/repos/o/reports": {"permissions": {"push": True}},
     }
     entry = api.create(_body(issue_repo="o/reports"))
@@ -316,7 +321,7 @@ def test_an_empty_code_repository_is_refused(
     from duckterm.autopilot import api
 
     gh = FakeGitHub()
-    gh.repos["/repos/o/reports"] = {"permissions": {"push": True}}
+    gh.repos["/repos/o/reports"] = {"permissions": {"push": True}, "default_branch": "main"}
     gh.empty = {"o/r"}
     monkeypatch.setattr(api, "_github", lambda: gh)
     with pytest.raises(ValueError, match="o/r has no commits") as refused:

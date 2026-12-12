@@ -134,6 +134,8 @@ it("a save refused for an empty code repository goes back and shows why under th
   expect(screen.getAllByRole("alert")).toHaveLength(1);
   fireEvent.change(within(field).getByRole("combobox"), { target: { value: "o/duckterm" } });
   expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.change(within(field).getByRole("combobox"), { target: { value: "o/uv-suite" } });
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("an edit that changes the labels asks whether open issues that now match should run", async () => {
