@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type ReviewHeader } from "../../api";
+import { api, type ReviewHeader, type SentRecord } from "../../api";
 import { ChatPanel } from "../ChatPanel";
 import type { LineNote } from "./FilesTab";
 import type { ReadyRow } from "./readiness";
@@ -7,24 +7,26 @@ import type { ReadyRow } from "./readiness";
 // The chat panel's two views: questions about the whole PR, and the line
 // notes collected for a request-changes review. A readiness fix request opens
 // here as a draft addressed to the authoring session or the GitHub PR.
-export function ChatRail({ header, notes, draft, onOpenFile, onRequest, onRemoveNote, onDraftDone, onClose }: {
-  header: ReviewHeader; notes: LineNote[]; draft: ReadyRow | null;
-  onOpenFile: (path: string, line?: number) => void; onRequest: (body: string) => void; onRemoveNote: (index: number) => void;
-  onDraftDone: (row: ReadyRow, label: string | null) => void; onClose: () => void;
+export function ChatRail({ header, notes, draft, sent, sentLabel, onOpenFile, onRequest, onRequestNotes, onRemoveNote, onDraftDone, onClose }: {
+  header: ReviewHeader; notes: LineNote[]; draft: ReadyRow | null; sent: SentRecord[]; sentLabel: (record: SentRecord) => string;
+  onOpenFile: (path: string, line?: number) => void; onRequest: (body: string) => void; onRequestNotes: (() => void) | null; onRemoveNote: (index: number) => void;
+  onDraftDone: (record: SentRecord | null) => void; onClose: () => void;
 }) {
   const [view, setView] = useState<"chat" | "notes">("chat");
   useEffect(() => { if (draft) setView("chat"); }, [draft]);
   return <aside className="rv2-chat" aria-label="Review chat">
+    <header className="rv2-chathead"><b>{header.pr ? `#${header.pr.number}` : header.branch}</b>
+      <span>{header.session ? `chat uses ${header.session.name}'s session digest` : "no authoring session, so chat reads the diff only"}</span></header>
     <div className="rv2-chattabs" role="group" aria-label="Chat view">
       <button aria-pressed={view === "chat"} onClick={() => setView("chat")}>Chat</button>
       <button aria-pressed={view === "notes"} onClick={() => setView("notes")}>My notes{notes.length ? ` · ${notes.length}` : ""}</button>
       <span className="rv2-sp" />
       <button className="x" aria-label="Close chat" onClick={onClose}>✕</button>
     </div>
-    {view === "chat" && draft && <FixDraft key={draft.id} header={header} row={draft} onDone={label => onDraftDone(draft, label)} />}
     {view === "chat" && <div className="rv2-chatbody">
       <ChatPanel header={header} quote="" onClearQuote={() => undefined} onOpenFile={onOpenFile} onDraft={onRequest}
-        onCollapse={onClose} pendingQuestion="" onQuestionTaken={() => undefined} />
+        onCollapse={onClose} pendingQuestion="" onQuestionTaken={() => undefined} sent={sent} sentLabel={sentLabel}
+        composer={draft ? <FixDraft key={draft.id} header={header} row={draft} onDone={onDraftDone} /> : undefined} />
     </div>}
     {view === "notes" && <div className="rv2-notes">
       {notes.length === 0 ? <p className="rv2-dim">Notes you leave on lines collect here. Request changes sends them as review comments.</p>
@@ -33,11 +35,12 @@ export function ChatRail({ header, notes, draft, onOpenFile, onRequest, onRemove
           <p>{note.text}</p>
           <button className="rv2-more" onClick={() => onRemoveNote(i)}>Remove</button>
         </li>)}</ul>}
+      {notes.length > 0 && onRequestNotes && <button className="primary rv2-notesend" onClick={onRequestNotes}>Request changes with {notes.length} {notes.length === 1 ? "note" : "notes"}</button>}
     </div>}
   </aside>;
 }
 
-function FixDraft({ header, row, onDone }: { header: ReviewHeader; row: ReadyRow; onDone: (label: string | null) => void }) {
+function FixDraft({ header, row, onDone }: { header: ReviewHeader; row: ReadyRow; onDone: (record: SentRecord | null) => void }) {
   const canInbox = !!header.session;
   const canGithub = !!(header.pr && header.github);
   const [dest, setDest] = useState<"inbox" | "github">(canInbox ? "inbox" : "github");
@@ -49,13 +52,10 @@ function FixDraft({ header, row, onDone }: { header: ReviewHeader; row: ReadyRow
   async function send() {
     setBusy(true); setError("");
     try {
-      if (dest === "inbox") {
-        await api.reviewSend(header.repo, header.ref, { card: row.card, items: [text.trim()], session: header.session!.key });
-        onDone(`Sent to ${header.session!.name} · waiting`);
-      } else {
-        await api.reviewGithub(header.repo, header.ref, { event: "COMMENT", body: text.trim() });
-        onDone(`Commented on #${header.pr!.number}`);
-      }
+      const result = dest === "inbox"
+        ? await api.reviewSend(header.repo, header.ref, { card: row.card, row: row.id, items: [text.trim()], session: header.session!.key })
+        : await api.reviewGithub(header.repo, header.ref, { event: "COMMENT", body: text.trim(), row: row.id, card: row.card });
+      onDone(result.record ?? null);
     } catch (cause) { setError((cause as Error).message); }
     finally { setBusy(false); }
   }

@@ -9,7 +9,7 @@ export type Feature =
   | "summaries" | "context" | "handoff" | "connectors" | "oracle" | "remote_workspaces"
   | "artifacts" | "pr_review" | "overview" | "rule_suggestions"
   | "cross_computer_collaboration" | "skill_kits" | "harness_management" | "byok" | "byoc" | "backup"
-  | "home" | "background_rule_suggestions" | "autopilot" | "oracle_messages" | "fleet_monitor" | "support" | "ask_intents" | "idle_stopping" | "review_v2" | "ducky_remote" | "running_memory";
+  | "home" | "background_rule_suggestions" | "autopilot" | "oracle_messages" | "fleet_monitor" | "support" | "ask_intents" | "idle_stopping" | "review_v2" | "ducky_remote" | "multiple_shells" | "floating_agents" | "running_memory";
 
 export type EditionState =
   | { status: "loading" }

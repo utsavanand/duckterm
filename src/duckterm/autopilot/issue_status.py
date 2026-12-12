@@ -45,6 +45,8 @@ def message(meta: dict[str, Any], kind: str, detail: str = "") -> str | None:
         ),
         "pr": f"Opened {ref}.",
         "merged": f"Merged {ref}.",
+        "ready": f"{ref[0].upper()}{ref[1:]} passed CI and is ready for the owner to merge.",
+        "handed": f"{ref[0].upper()}{ref[1:]} passed CI and was handed over for merging.",
         "needs_info": (
             "This issue needs more information before a fix can be written"
             + (":\n\n" + _quoted(detail, QUESTIONS_CHARS) if own and detail.strip() else ".")

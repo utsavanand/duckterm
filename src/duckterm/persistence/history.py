@@ -20,7 +20,7 @@ from typing import Any, cast
 
 from duckterm import editions
 from duckterm.core import events
-from duckterm.core.session_api import SessionAPI
+from duckterm.core.session_api import SYSTEM_SENDERS, SessionAPI
 from duckterm.helpers import paths
 from duckterm.helpers.metrics import classify
 from duckterm.persistence import mail_analytics, native_identity
@@ -440,8 +440,9 @@ class HistoryStore:
         """Persist an event and fold it into its session row. Called for every
         published event (the EventBus sink)."""
         key = session_key_of(event)
-        # "owner" identifies the human sender in mail, never an agent session.
-        if key == "owner":
+        # "owner" and "autopilot" name system senders in mail, never an agent
+        # session: a session under either key would send as that system.
+        if key in SYSTEM_SENDERS:
             return
         # A deleted session whose terminal is still alive keeps firing events.
         # Drop ALL of them — deleted stays deleted (no resurrection, even by a

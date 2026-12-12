@@ -1,3 +1,5 @@
+import { FloatButton, useFloatingRestore } from "./floatingAgents";
+import { FloatingAgentApp } from "./FloatingAgentApp";
 import { SessionTab } from "./SessionTab";
 import { CollaborationPanel } from "./CollaborationPanel";
 import { TerminalAppearance } from "./TerminalAppearance";
@@ -14,7 +16,7 @@ import liteDuckMark from "./assets/duckmark-lite.svg?no-inline";
 import codeDuckMark from "./assets/duckmark-code.svg?no-inline";
 import { ArchiveUndo, useArchiveRequests } from "./ArchiveUndo";
 import { sessionFetch, sessionRef } from "./hostTransport";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AgentsMdModal } from "./AgentsMdModal";
 import { FolderView } from "./FolderView";
 import { api, HarnessPreferences } from "./api";
@@ -59,7 +61,7 @@ import { NewTeamModal } from "./NewTeamModal";
 import { Terminal } from "./Terminal";
 import { SessionShell } from "./SessionShell";
 import { useTerminalCache } from "./terminalCache";
-import { PanelToggle, useSidePanels } from "./SidePanels";
+import { AgentsResizeHandle, PanelToggle, useAgentsWidth, useSidePanels } from "./SidePanels";
 import { SessionView } from "./types";
 import {
   TermMode,
@@ -89,6 +91,7 @@ function Dashboard() {
   const { sessions: sourceSessions, connected, loadedHosts, removeSessions, patchSession } =
     useEventStream();
   const { id: editionId, has, refresh: refreshEdition } = useEdition();
+  useFloatingRestore(sourceSessions, loadedHosts);
   const duckMark = editionId === "lite" ? liteDuckMark : editionId === "code" ? codeDuckMark : fullDuckMark;
   useEffect(() => {
     const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
@@ -108,6 +111,7 @@ function Dashboard() {
   const { pending: inboxCounts, unanswered: unansweredCounts } = useInboxCounts(has("inbox"));
   const archives = useArchiveRequests();
   const sidePanels = useSidePanels();
+  const agentsWidth = useAgentsWidth();
   const sidebarFilters = useSidebarFilters();
   // Transient view state survives Focus/grid remounts; a new app launch still starts collapsed.
   const folderExpansion = useState<Set<string>>(() => new Set());
@@ -404,7 +408,7 @@ function Dashboard() {
     ? { summary: autopilotSummary, open: () => { setHomeOpen(false); setTowerMode("autopilot"); setTowerOpen(true); setAnalyticsTab(null); } }
     : null, [sidebarAutopilot, autopilotSummary]);
   const towerLayer = towerVisible && <div className="rd-tower-layer">
-    {towerMode === "autopilot" && sidebarAutopilot ? <AutopilotPage /> : towerMode === "support" && sidebarSupport ? <SupportChat /> : analyticsTab ? <Analytics initialTab={analyticsTab} sessions={agents} onBack={() => setAnalyticsTab(null)} /> : <LiveControlTower
+    {towerMode === "autopilot" && sidebarAutopilot ? <AutopilotPage onOpenTerminal={key => { setTowerOpen(false); setSelectedKey(key); setView("terminal"); }} /> : towerMode === "support" && sidebarSupport ? <SupportChat /> : analyticsTab ? <Analytics initialTab={analyticsTab} sessions={agents} onBack={() => setAnalyticsTab(null)} /> : <LiveControlTower
       onAnalytics={setAnalyticsTab}
       agents={agents}
       onBack={() => setTowerOpen(false)}
@@ -513,7 +517,8 @@ function Dashboard() {
           onClose={() => setGridFolder(null)}
         />
       ) : (
-        <div className={`rd-panels-3${sidebarOracle ? " rd-oracle-navigation" : ""}${selectedFolder !== null ? " rd-folder-selected" : ""}${sidePanels.collapsed.left ? " rd-agents-collapsed" : ""}${sidePanels.collapsed.right ? " rd-context-collapsed" : ""}`}>
+        <div className={`rd-panels-3${sidebarOracle ? " rd-oracle-navigation" : ""}${selectedFolder !== null ? " rd-folder-selected" : ""}${sidePanels.collapsed.left ? " rd-agents-collapsed" : ""}${sidePanels.collapsed.right ? " rd-context-collapsed" : ""}`}
+          style={agentsWidth.width !== null && !sidePanels.collapsed.left ? { "--agents-width": `${agentsWidth.width}px` } as CSSProperties : undefined}>
           {sidebarOracle && towerLayer}
           <section className={`rd-agents${sidePanels.collapsed.left ? " rd-side-collapsed" : ""}`}>
             <div className="rd-panel-head">
@@ -574,6 +579,7 @@ function Dashboard() {
                 onOpenFolderAppearance={folder => { setTowerOpen(false); setAppearanceFolder(folder); setSelectedFolder(null); sidePanels.show("right"); }}
               />
             )}
+            <AgentsResizeHandle agentsWidth={agentsWidth} />
           </section>
 
           <div className="rd-workspace-content" {...(towerVisible && sidebarOracle ? { inert: "" } : {})}>
@@ -589,6 +595,7 @@ function Dashboard() {
               {viewFeature.artifacts && <SessionTab icon="Artifacts" selected={view === "artifacts"} onClick={() => { setArtifactTarget(null); setView("artifacts"); }} />}
               {viewFeature.prs && <SessionTab icon="PRs" selected={view === "prs"} onClick={() => setView("prs")} />}
               {viewFeature.flows && <SessionTab icon="Flows" selected={view === "flows"} onClick={() => setView("flows")} />}
+              {selected && <FloatButton session={selected} />}
               <span id="rd-shell-toggle" />
             </div>
             {selected && (view === "terminal" || view === "messages") && (
@@ -601,7 +608,7 @@ function Dashboard() {
               select-to-annotate. */}
             {view === "messages" && selected && (
               <div className="rd-messages-wrap">
-                <Messages key={selected.key} sessionKey={selected.key} sessionName={selected.label} active={!towerOpen && selectedFolder === null}
+                <Messages key={selected.key} sessionKey={selected.key} sessionName={selected.label} session={selected} connected={selected.host && selected.host !== "local" ? !selected.hostOffline : connected} onOpenTerminal={() => setView("terminal")} active={!towerOpen && selectedFolder === null}
                   pins={messagePins.pins} pinPending={messagePins.pending || !!messagePins.error}
                   onTogglePin={messagePins.toggle}
                   target={pinTarget?.sessionKey === selected.key ? pinTarget : null}
@@ -794,7 +801,7 @@ function EditionDashboard() {
   const toast = useToast();
   const unavailable = useCallback((message: string) =>
     toast(`Feature list unavailable (${message}). Showing core features until it loads.`, "err"), [toast]);
-  return <EditionProvider onError={unavailable}><Dashboard /></EditionProvider>;
+  return <EditionProvider onError={unavailable}>{desktop()?.floatingSession ? <FloatingAgentApp sessionKey={desktop()!.floatingSession!} /> : <Dashboard />}</EditionProvider>;
 }
 
 export function App() {

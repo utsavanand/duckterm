@@ -126,6 +126,8 @@ def test_inventory_and_local_override_survive_restart(isolated):
                 "support",
                 "idle_stopping",
                 "ducky_remote",
+                "multiple_shells",
+                "floating_agents",
             } <= {f["id"] for f in inventory["flags"]}
             assert all(
                 f["enabled"] == (f["id"] in release_features.FLAGS) and not f["default"]
