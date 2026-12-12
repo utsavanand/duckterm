@@ -68,6 +68,18 @@ CREATE TABLE IF NOT EXISTS sign_ins (
     account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE,
     expires_at INTEGER NOT NULL
 );
+-- An account's paid subscription, as Stripe last reported it. No row is free.
+CREATE TABLE IF NOT EXISTS plans (
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    plan_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    period_end INTEGER,
+    cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+    stripe_customer TEXT NOT NULL,
+    stripe_subscription TEXT NOT NULL UNIQUE,
+    last_event_id TEXT,
+    updated_at INTEGER NOT NULL
+);
 -- One live sign-in per challenge, so nobody else's browser can finish a Mac's poll.
 -- Older databases had no such rule; keep the first of any repeats.
 DELETE FROM sign_ins WHERE rowid NOT IN (SELECT MIN(rowid) FROM sign_ins GROUP BY challenge);
@@ -224,6 +236,36 @@ class Store:
             "DELETE FROM devices WHERE id = ? AND account_id = ?", (identifier, account_id)
         )
         return cursor.rowcount == 1
+
+    def plan(self, account_id: str) -> dict[str, Any] | None:
+        row = self.db.execute("SELECT * FROM plans WHERE account_id = ?", (account_id,)).fetchone()
+        return dict(row) if row else None
+
+    def set_plan(self, account_id: str, fields: dict[str, Any], *, now: int | None = None) -> None:
+        """Store the subscription Stripe reports for an account, replacing the last one."""
+        now = int(time.time()) if now is None else now
+        self.db.execute(
+            "INSERT INTO plans (account_id, plan_id, status, period_end, cancel_at_period_end,"
+            " stripe_customer, stripe_subscription, last_event_id, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT (account_id) DO UPDATE SET plan_id = excluded.plan_id,"
+            " status = excluded.status, period_end = excluded.period_end,"
+            " cancel_at_period_end = excluded.cancel_at_period_end,"
+            " stripe_customer = excluded.stripe_customer,"
+            " stripe_subscription = excluded.stripe_subscription,"
+            " last_event_id = excluded.last_event_id, updated_at = excluded.updated_at",
+            (
+                account_id,
+                fields["plan_id"],
+                fields["status"],
+                fields.get("period_end"),
+                int(bool(fields.get("cancel_at_period_end"))),
+                fields["stripe_customer"],
+                fields["stripe_subscription"],
+                fields.get("last_event_id"),
+                now,
+            ),
+        )
 
     def remove_account(self, account_id: str) -> None:
         self.db.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
