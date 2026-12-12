@@ -14,12 +14,15 @@ import json
 import re
 import sys
 import time
+import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from duckterm.core import events
 from duckterm.core.approvals import request_detail
+from duckterm.core.relay import choices_from
+from duckterm.memory_summary_input import redact
 from duckterm.mobile import account, sealed
 from duckterm.mobile.grants import Grants
 
@@ -91,7 +94,8 @@ def _command(command: str) -> str:
     """A shell command as one short line: as typed when it fits, else what runs and on what."""
     lines = [line for line in command.strip().splitlines() if line.strip()]
     if len(lines) <= 1:
-        return _short("Run " + " ".join(command.split()))
+        # A lock screen is no place for a token the command carries.
+        return _short("Run " + " ".join(redact(command).split()))
     program = command.split()[0].rsplit("/", 1)[-1]
     kind = f"{_LANGUAGES[program]} script" if program in _LANGUAGES else f"{program} command"
     files = list(dict.fromkeys(m.rsplit("/", 1)[-1] for m in _FILE.findall(command)))[:2]
@@ -108,7 +112,7 @@ def _approval(tool_name: str, tool_input: dict[str, Any]) -> str:
         return _short(f"Write {str(path).rsplit('/', 1)[-1]}")
     if isinstance(tool_input.get("command"), str):
         return _command(tool_input["command"])
-    detail = request_detail(tool_input, tool_name)
+    detail = redact(request_detail(tool_input, tool_name))
     return _short(f"Use {tool_name or 'a tool'}" + (f": {detail}" if detail else ""))
 
 
@@ -117,6 +121,16 @@ def _sentence(text: str) -> str:
     text = re.sub(r"\s*\((?:e\.g\.|eg\.|for example)[^)]*\)", "", " ".join(text.split()))
     first = re.match(r"(.+?[.?!])(?:\s|$)", text)
     return _short(first.group(1) if first else text)
+
+
+def _button(choice: str) -> bool:
+    """Whether an agent's choice is safe as a one-tap reply: short, one line, no hidden
+    or reordering characters, and not a harness command the send would refuse."""
+    return (
+        0 < len(choice) <= CHOICE_CHARS
+        and choice[0] not in "/!#"
+        and not any(unicodedata.category(c) in {"Cc", "Cf"} for c in choice)
+    )
 
 
 def _plaintext(content: dict[str, Any]) -> bytes:
@@ -173,35 +187,41 @@ class Notifier:
         sentence, how loudly it arrives, and the answers a tap can give."""
         key = str(event["session_key"])
         about = {"kind": KINDS[event["event_type"]], "session": key, "name": self.name(key)}
+        if event.get("tool_name") == "AskUserQuestion":
+            # Claude asking, not a permission. Its menu is answered in the terminal
+            # (a pasted reply is refused while a menu shows), so a tap opens the agent.
+            asked = choices_from(event.get("tool_input"))
+            reason = _sentence(asked[0][0]) if asked else "Asked you a question"
+            return self.labelled(about, "Question", reason, reply=False)
         if event["event_type"] == events.PERMISSION_REQUEST:
             reason = _approval(str(event.get("tool_name") or ""), event.get("tool_input") or {})
             return self.labelled(about, "Approve", reason, reply=False)
         if event.get("notification_type") == "permission_prompt":
             reason = _sentence(str(event.get("message") or "Wants your approval"))
             return self.labelled(about, "Approve", reason, reply=False)
-        question, choices = self.question(key)
+        question, choices, reply = self.question(key)
         if question:
-            return self.labelled(about, "Question", _sentence(question), choices=choices)
+            reason = _sentence(question)
+            return self.labelled(about, "Question", reason, reply=reply, choices=choices)
         reason = _sentence(str(event.get("message") or "Waiting for you"))
         return self.labelled(about, "Needs you", reason)
 
-    def question(self, key: str) -> tuple[str | None, list[str]]:
-        """The agent's newest open question and its short choices, if it gave any."""
+    def question(self, key: str) -> tuple[str | None, list[str], bool]:
+        """The agent's newest open question, its one-tap answers if it gave a few,
+        and whether a typed reply can answer it."""
         for note in reversed(self.server.relay.open_notes()):
             if note["session_key"] != key:
                 continue
             if note["kind"] == "question" and note.get("question"):
-                asked, options = str(note["question"]), note.get("options") or []
-            elif note["kind"] == "choice" and note.get("questions"):
-                first = note["questions"][0]
-                asked, options = str(first["question"]), first.get("options") or []
-            else:
-                continue
-            # More choices than a notification shows, or long ones, are answered in Ducky.
-            short = [str(o) for o in options if len(str(o)) <= CHOICE_CHARS]
-            fits = 0 < len(options) == len(short) <= CHOICES
-            return asked, short if fits else []
-        return None, []
+                options = [str(o) for o in note.get("options") or []]
+                # More choices than a notification shows, or any that can't be a
+                # one-tap reply, are answered with Reply or in Ducky.
+                fits = 0 < len(options) <= CHOICES and all(map(_button, options))
+                return str(note["question"]), options if fits else [], True
+            if note["kind"] == "choice" and note.get("questions"):
+                # A menu: answered in the agent's terminal, never by a typed reply.
+                return str(note["questions"][0]["question"]), [], False
+        return None, [], True
 
     @staticmethod
     def labelled(
@@ -275,6 +295,9 @@ class Notifier:
     async def flush(self) -> None:
         await asyncio.sleep(self.window)
         keys, self.finishing, self.flushing = list(self.finishing), {}, None
+        # Every agent in the batch went on to need the owner and was told so already.
+        if not keys:
+            return
         try:
             await self.deliver("finished", self.finished(keys))
         except Exception as exc:

@@ -11,8 +11,16 @@ sentence of at most 90 characters (commands are summarised: "Run a 14-line Pytho
 script on RETRO.md"), approvals are Time Sensitive, finished turns are passive and
 batched, and short choices become buttons.
 
+Release-dev's review then found that Claude's own questions (AskUserQuestion) arrive as
+permission requests, so they showed as Time Sensitive "Approve"; and that buttons were
+offered for menus, which can only be answered in the terminal (a pasted reply is
+refused while a menu shows). A question now says Question; only free-text questions get
+Reply and buttons, and choices that a send would refuse never become buttons.
+
 Lesson: a notification is read in one glance on a lock screen. Design it from that
-screen at real size, not from the data available. A length limit that only stops the
+screen at real size, not from the data available. Before offering an action, follow it
+to the code that carries it out: a button the send path always refuses is worse than
+no button. A length limit that only stops the
 payload being too big still lets the text be too long to read.
 
 ## 2026-12-08 — A permission check read the request, while the save read a fallback

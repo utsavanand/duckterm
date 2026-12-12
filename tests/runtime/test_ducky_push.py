@@ -410,6 +410,13 @@ def test_agents_finishing_together_make_one_quiet_push_and_one_that_needs_you_is
         (["a", "b", "c", "d"], None),
         (["Yes", "x" * 41], None),
         ([], None),
+        # Anything a one-tap reply shouldn't send: a harness command the send refuses,
+        # a second line, a bidi override that reorders the label.
+        (["Yes", "/clear"], None),
+        (["!rm -rf ~", "No"], None),
+        (["#tag", "No"], None),
+        (["Yes\nno", "No"], None),
+        (["Yes", "\u202eon"], None),
     ],
 )
 def test_a_question_with_a_few_short_choices_offers_them_as_answers(app, options, choices):
@@ -418,8 +425,9 @@ def test_a_question_with_a_few_short_choices_offers_them_as_answers(app, options
     server.relay.add(
         {
             "session_key": "agent",
-            "kind": "choice",
-            "questions": [{"question": "Run the full journey on build 13?", "options": options}],
+            "kind": "question",
+            "question": "Run the full journey on build 13?",
+            "options": options,
         }
     )
     run_notifier(
@@ -428,6 +436,77 @@ def test_a_question_with_a_few_short_choices_offers_them_as_answers(app, options
     content = opened(server.sealed_messages[0])[0]
     assert content["title"] == "Question · main-qa-2"
     assert content.get("choices") == choices
+    assert content["reply"] is True
+
+
+def test_a_menu_question_opens_the_agent_without_buttons_or_reply(app):
+    """A menu is answered in the agent's terminal; a pasted reply is refused there."""
+    server, directory = app
+    give_key(server, directory)
+    server.relay.add(
+        {
+            "session_key": "agent",
+            "kind": "choice",
+            "questions": [{"question": "Which tests?", "options": ["Full journey", "Chat only"]}],
+        }
+    )
+    run_notifier(
+        server, directory, [({"event_type": events.NOTIFICATION, "session_key": "agent"}, 0)], [1.0]
+    )
+    content = opened(server.sealed_messages[0])[0]
+    assert content["title"] == "Question · main-qa-2"
+    assert "choices" not in content and content["reply"] is False
+
+
+def test_claudes_ask_user_question_is_a_question_not_an_approval(app):
+    server, directory = app
+    give_key(server, directory)
+    event = {
+        "event_type": events.PERMISSION_REQUEST,
+        "session_key": "agent",
+        "tool_name": "AskUserQuestion",
+        "tool_input": {
+            "questions": [
+                {
+                    "question": "Run the full journey on build 13? It takes an hour.",
+                    "options": [{"label": "Full journey"}, {"label": "Chat only"}],
+                }
+            ]
+        },
+    }
+    run_notifier(server, directory, [(event, 0)], [1.0])
+    content = opened(server.sealed_messages[0])[0]
+    assert content["title"] == "Question · main-qa-2"
+    assert content["reason"] == "Run the full journey on build 13?"
+    assert content["level"] == "active" and content["reply"] is False
+    assert "choices" not in content
+
+
+def test_a_batch_emptied_by_attention_sends_nothing_more(app, capsys):
+    server, directory = app
+    give_key(server, directory)
+    sent = []
+
+    def send(_directory, phones, kind, messages):
+        sent.append(kind)
+
+    notifier = Notifier(server, directory, send=send, wall=lambda: WALL, window=0.05)
+
+    async def run():
+        task = asyncio.create_task(notifier.run())
+        await asyncio.sleep(0)
+        for event in (
+            {"event_type": events.STOP, "session_key": "agent"},
+            {"event_type": events.NOTIFICATION, "session_key": "agent"},
+        ):
+            server.bus.publish(event)
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        task.cancel()
+
+    asyncio.run(run())
+    assert sent == ["attention"]
+    assert "Ducky push failed" not in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -442,6 +521,17 @@ def test_a_question_with_a_few_short_choices_offers_them_as_answers(app, options
         ("Edit", {"file_path": "/repo/ios/App/HomeView.swift"}, "Edit HomeView.swift"),
         ("Write", {"file_path": "/repo/NOTES.md", "content": "x" * 900}, "Write NOTES.md"),
         ("WebFetch", {"url": "https://example.com/a"}, "Use WebFetch: https://example.com/a"),
+        # A token on the command line never reaches the lock screen.
+        (
+            "Bash",
+            {"command": "curl -H 'Authorization: Bearer sk-live-abcdef1234567890' https://x.io"},
+            "Run curl -H 'Authorization: Bearer <redacted>' https://x.io",
+        ),
+        (
+            "Bash",
+            {"command": "API_TOKEN=s3cr3tvalue make deploy"},
+            "Run API_TOKEN=<redacted> make deploy",
+        ),
     ],
 )
 def test_an_approval_says_what_it_allows_in_one_short_line(app, tool, tool_input, reason):
