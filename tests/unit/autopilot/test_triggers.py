@@ -424,11 +424,66 @@ def test_an_unreadable_issue_list_cancels_nothing(
     entry = store.create(_body(triggers={"github-issue": {"labels": ["autopilot"]}}))
     cancelled: list[Any] = []
     monkeypatch.setattr(github_projects, "local_token", lambda: ("t", {}))
-    monkeypatch.setattr(github_watch, "api", lambda token: lambda path: None)
+    gh = FakeGitHub()  # the repository is still there; only its issue list is not
+
+    def get(path: str) -> Any:
+        return gh(path) if path == "/repos/o/r" or "/branches/" in path else None
+
+    monkeypatch.setattr(github_watch, "api", lambda token: get)
     monkeypatch.setattr(runs, "cancel_unlabelled", lambda *a: cancelled.append(a))
     api.tick()
     assert cancelled == []
     assert "Could not read the open issues in o/r" in api._watch[entry["id"]]["error"]
+
+
+def test_an_autopilot_already_on_an_empty_repository_uses_up_no_issues(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # on before the empty-repository check existed: each pass started an issue
+    # that failed at clone, and marked it started so it never ran again
+    from duckterm import github_projects
+    from duckterm.autopilot import api, runs
+
+    entry = store.create(_body(triggers={"github-issue": {"labels": ["autopilot"]}}))
+    gh = FakeGitHub()
+    started: list[Any] = []
+    monkeypatch.setattr(github_projects, "local_token", lambda: ("t", {}))
+    monkeypatch.setattr(github_watch, "api", lambda token: gh)
+    monkeypatch.setattr(runs, "start", lambda e, trigger, item: started.append(item["number"]))
+    api.tick()  # the first pass only notes what is already labelled
+    gh.add(1, ["autopilot"])
+    gh.empty = {"o/r"}
+    api.tick()
+    assert started == []
+    assert "o/r has no commits" in api._watch[entry["id"]]["error"]
+    gh.empty = set()
+    api.tick()
+    assert started == [1]
+
+
+def test_a_github_read_that_times_out_is_a_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    from duckterm import github_projects
+    from duckterm.autopilot import api
+
+    def get(path: str) -> Any:
+        raise TimeoutError("The read operation timed out")
+
+    monkeypatch.setattr(github_projects, "local_token", lambda: ("t", {}))
+    monkeypatch.setattr(github_watch, "api", lambda token: get)
+    with pytest.raises(ValueError, match="Couldn't reach GitHub: The read operation timed out"):
+        api._github()("/repos/o/r")
+
+
+def test_saving_reads_the_code_repository_once() -> None:
+    gh = FakeGitHub()
+    asked: list[str] = []
+
+    def get(path: str) -> Any:
+        asked.append(path)
+        return gh(path)
+
+    github_watch.check_access(get, "o/r", "o/r")
+    assert asked.count("/repos/o/r") == 1
 
 
 def test_too_many_labelled_issues_to_read_cancels_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
