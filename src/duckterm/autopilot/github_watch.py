@@ -141,6 +141,13 @@ def check_access(get: Get, repo: str, issue_repo: str) -> None:
         raise ValueError(f"The GitHub token can't reach {repo}")
     if not (code.get("permissions") or {}).get("push"):
         raise ValueError(f"The GitHub token can't push to {repo}")
+    # an empty repository passes every other check and only fails at clone
+    if not get(f"/repos/{repo}/branches/{code.get('default_branch')}"):
+        swapped = " — are the code repository and the issue repository swapped?"
+        raise ValueError(
+            f"{repo} has no commits on its default branch, so a run has nothing to clone. "
+            f"It looks like an issues-only repository{swapped if issue_repo != repo else '.'}"
+        )
     if issue_repo != repo:
         issues = get(f"/repos/{issue_repo}")
         if not issues:

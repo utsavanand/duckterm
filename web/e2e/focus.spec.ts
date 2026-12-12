@@ -55,9 +55,14 @@ test("Focus pins: cap, live input, top-three entry, stopped sessions and unpin",
     await expect(page.locator(".rd-grid-dock-chip",{hasText:"focus-c"})).toBeVisible();
     await page.reload();
     await page.getByRole("button", {name:"Focus · 3",exact:true}).click();
-    // Each Focus entry starts with the top three pins, not the previous collapsed layout.
+    // The owner's Focus arrangement survives leaving Focus and reloading.
+    await expect(page.locator(".rd-grid-tile")).toHaveCount(2);
+    await expect(page.locator(".rd-grid-dock-chip",{hasText:"focus-c"})).toBeVisible();
+    await page.getByRole("button", {name:"← Sessions (esc)",exact:true}).click();
+    await page.getByRole("button", {name:"Focus · 3",exact:true}).click();
+    await expect(page.locator(".rd-grid-dock-chip",{hasText:"focus-c"})).toBeVisible();
+    await page.locator(".rd-grid-dock-chip",{hasText:"focus-c"}).click();
     await expect(page.locator(".rd-grid-tile")).toHaveCount(3);
-    await expect(page.locator(".rd-grid-dock-chip",{hasText:"focus-c"})).toHaveCount(0);
     await postEvent({session_key:keys[1], event_type:"SessionEnd", lifecycle:"stopped"});
     await expect(tile("focus-b")).toContainText("is stopped. Its pin is saved.");
     await postEvent({session_key:keys[2], event_type:"SessionEnd", lifecycle:"archived"});
@@ -95,7 +100,7 @@ test("eight pins open the ordered top three and leaving Focus restores the sideb
     await grip.focus(); for (let i = 0; i < 7; i++) await page.keyboard.press("Alt+ArrowUp");
     const expected = (await rail.locator(".rd-shortcut-session").allTextContents()).slice(0, 3);
     expect(expected[0]).toBe("order-7");
-    // An old eight-pane Focus layout must not override the new entry rule.
+    // A pre-v2 eight-pane Focus layout is ignored, so it can't reopen every terminal.
     await page.evaluate(ids => localStorage.setItem("rd.grid.focus", JSON.stringify({ tree: { type: "split", dir: "row", children: ids.map(key => ({ type: "leaf", key })), weights: ids.map(() => 1) }, docked: [] })), keys);
     await page.getByRole("button", { name: "Messages", exact: true }).click();
     const sidebar = page.locator(".rd-tree");
@@ -114,8 +119,9 @@ test("eight pins open the ordered top three and leaving Focus restores the sideb
     await expect(page.getByRole("button", { name: "Messages", exact: true })).toHaveClass(/active/);
     await expect.poll(() => sidebar.evaluate(el => el.scrollTop)).toBe(scrollBefore);
     await page.getByRole("button", { name: "Focus · 8", exact: true }).click();
-    await expect(page.locator(".rd-grid-tile-name")).toHaveText(expected);
-    await expect(page.locator(".rd-grid-dock-chip")).toHaveCount(5);
+    // The fourth pane the owner brought back from the dock is kept.
+    await expect(page.locator(".rd-grid-tile")).toHaveCount(4);
+    await expect(page.locator(".rd-grid-dock-chip")).toHaveCount(4);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Collapse Focus project/Nested", exact: true })).toBeVisible();
     // A fresh dashboard load still honors the existing collapsed-by-default rule.
