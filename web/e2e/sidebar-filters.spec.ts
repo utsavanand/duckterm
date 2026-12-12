@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readOwnedState } from "./run-state";
-import { apiDelete, apiPost, base, expandFolder, postEvent, seedSession } from "./helpers";
+import { workspaceHeader, apiDelete, apiPost, base, expandFolder, postEvent, seedSession } from "./helpers";
 
 test("filters across folders, persists choices, and restores expansion and selected session", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -52,9 +52,9 @@ test("filters across folders, persists choices, and restores expansion and selec
     await expect(page.getByRole("button", { name: `Collapse ${folders[0]}`, exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: `Expand ${folders[1]}`, exact: true })).toBeVisible();
     await expect(page.locator(".rd-row.selected")).toContainText("filter-active");
-    const phone = page.getByRole("button", { name: `View interactions in ${folders[0]}`, exact: true });
+    const phone = workspaceHeader(page, `${folders[0]}`).locator(".rd-group-name");
     await phone.focus();
-    await expect(phone).toHaveCSS("opacity", "1");
+    await expect(workspaceHeader(page, folders[0]).locator(".rd-workspace-actions")).toBeVisible();
     await waiting.click();
     await toggle.click();
     await expect(toggle).toHaveAccessibleName("Filters, 1 active");

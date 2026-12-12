@@ -77,6 +77,7 @@ from duckterm import (
 from duckterm.agents import tmux
 from duckterm.agents.terminal import available_terminals, open_in_terminal
 from duckterm.autopilot import api as ap_api
+from duckterm.autopilot import store as ap_store
 from duckterm.core import (
     ask_intents,
     chat_progress,
@@ -476,13 +477,15 @@ _ROUTES: list[Route] = [
           lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.summary)),
     Route("GET", "/api/autopilot/repositories",
           lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.repositories)),
+    Route("POST", "/api/autopilot/check-repo",
+          lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.check_repo, body=b)),
     Route("POST", "/api/autopilot/autopilots",
-          lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.create, body=b)),
+          lambda s, r, w, h, b, seg: s._autopilot_save(w, ap_api.create, body=b)),
     Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.run_once, seg, body=b),
           **_mid("/api/autopilot/autopilots/", "/run")),
     Route("POST", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.backlog, seg, body=b),
           **_mid("/api/autopilot/autopilots/", "/backlog")),
-    Route("PATCH", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.update, seg, body=b),
+    Route("PATCH", "", lambda s, r, w, h, b, seg: s._autopilot_save(w, ap_api.update, seg, body=b),
           prefix="/api/autopilot/autopilots/"),
     Route("DELETE", "", lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.delete, seg),
           prefix="/api/autopilot/autopilots/"),
@@ -834,6 +837,14 @@ class Server:
                 if urllib.parse.urlsplit(path).path.startswith("/api/v1/session/memory/"):
                     result = await self.memory.session_request(method, path, headers, body)
                     status = 200
+                elif urllib.parse.urlsplit(path).path in {
+                    "/api/v1/session/shells",
+                    "/api/v1/session/shell/read",
+                }:
+                    from duckterm.agent_shells import request as shell_request
+
+                    result = await shell_request(self, method, path, headers, body)
+                    status = 200
                 elif urllib.parse.urlsplit(path).path.startswith("/api/v1/session/kits/"):
                     status, result = await self._session_kits(method, path, headers, body)
                 else:
@@ -1107,10 +1118,19 @@ class Server:
         if pin_match and method in {"GET", "POST", "DELETE"}:
             await self._message_pins(writer, headers, pin_match[1], pin_match[2], method, body)
             return
-        shell_match = re.fullmatch(r"/sessions/([A-Za-z0-9._-]{1,128})/shell(/terminal)?", path)
+        shell_match = re.fullmatch(
+            r"/sessions/([A-Za-z0-9._-]{1,128})/shell(?:/([0-9]{1,10}))?(/terminal)?", path
+        )
         if shell_match:
             await self._session_shell(
-                reader, writer, headers, shell_match[1], bool(shell_match[2]), method, body
+                reader,
+                writer,
+                headers,
+                shell_match[1],
+                bool(shell_match[3]),
+                method,
+                body,
+                shell_match[2],
             )
             return
         inbox_path = urllib.parse.urlsplit(path)
@@ -6438,15 +6458,72 @@ class Server:
             return
         await _write_json(writer, 200, result if result is not None else {"ok": True})
 
+    async def _autopilot_save(
+        self, writer: asyncio.StreamWriter, fn: Callable[..., Any], *args: str, body: bytes
+    ) -> None:
+        """Create or edit an autopilot. The agent it hands pull requests to
+        must be a session in its workspace that an inbox message reaches;
+        checked here, where the session database is, on the saved result so
+        an empty merge_by that falls back to "agent" is checked too."""
+        try:
+            req = json.loads(body or b"{}")
+            if args:
+                entry = await asyncio.to_thread(ap_store.get, args[0])
+                result = ap_store.validated({**entry, **req}, entry)
+            else:
+                result = ap_store.validated(req, {"id": "", "created_at": 0})
+        except (json.JSONDecodeError, AttributeError, TypeError, ValueError, KeyError):
+            # the save itself answers with its own error
+            await self._autopilot(writer, fn, *args, body=body)
+            return
+        if result["merge_by"] == "agent":
+            target = self._merge_target(result["workspace"], result["merge_agent"]["key"])
+            if target is None:
+                await _write_json(
+                    writer, 400, {"error": "Choose an agent in this workspace that has an inbox"}
+                )
+                return
+            # the Touch ID question names the agent, so the name is the session's own
+            req["merge_agent"] = {"key": target["session_id"], "name": target["name"]}
+            body = json.dumps(req).encode()
+        await self._autopilot(writer, fn, *args, body=body)
+
+    def _merge_target(self, workspace: str, key: str) -> dict[str, Any] | None:
+        targets = self.history.session_api.broadcast_targets(workspace) if workspace else []
+        return next((t for t in targets if t["session_id"] == key and t["eligible"]), None)
+
     async def _autopilot_loop(self) -> None:
         """The GitHub issues trigger: poll every autopilot that is on."""
         await asyncio.to_thread(ap_api.recover)
         while True:
             try:
                 await asyncio.to_thread(ap_api.tick)
+                await self._autopilot_handoffs()
             except Exception:
                 traceback.print_exc()
             await asyncio.sleep(ap_api.POLL_SECONDS)
+
+    async def _autopilot_handoffs(self) -> None:
+        """Hand each pull request waiting for its merging agent to that
+        agent's inbox, on this thread: the inbox is in the server's
+        database. Once per run, by request key."""
+        for h in await asyncio.to_thread(ap_api.handoffs):
+            message_id, error = None, ""
+            # checked again: the session may have left the workspace since the save
+            if self._merge_target(h["workspace"], h["key"]) is None:
+                where = h["workspace"] or "the workspace"
+                error = f"it is no longer a session in {where} with an inbox"
+            else:
+                try:
+                    message_id = self.history.session_api.owner_message(
+                        h["key"],
+                        h["text"],
+                        request_key=f"autopilot-{h['run_id']}",
+                        sender="autopilot",
+                    )
+                except APIError as exc:
+                    error = str(exc)
+            await asyncio.to_thread(ap_api.handed, h["run_id"], message_id, error)
 
     async def _list_harnesses(self, writer: asyncio.StreamWriter) -> None:
         """Registered skill kits, with manifest details re-read from disk (a kit
@@ -7830,13 +7907,16 @@ class Server:
         terminal: bool,
         method: str,
         body: bytes,
+        shell_id: str | None = None,
     ) -> None:
         if not security.owner_authenticated(headers, self.token):
             await _write_json(writer, 401, {"error": "owner credential required"})
             return
         try:
+            if shell_id is not None and not self.edition.includes("multiple_shells"):
+                raise APIError(403, "Multiple companion shells are not enabled on this host")
             if terminal and method == "GET":
-                shell = await self.shells.terminal(key)
+                shell = await self.shells.terminal(key, shell_id)
                 await self._stream_terminal(
                     reader,
                     writer,
@@ -7856,12 +7936,29 @@ class Server:
                 raise APIError(405, "Method not allowed")
             if method == "GET":
                 result = await self.shells.status(key)
+                if shell_id is not None:
+                    row = next((s for s in result["shells"] if s["id"] == shell_id), None)
+                    if row is None:
+                        raise APIError(404, "Shell is closed")
+                    result = row
             elif method == "POST":
-                if json.loads(body or b"{}") != {}:
+                data = json.loads(body or b"{}")
+                if (
+                    shell_id is not None
+                    or data not in ({}, {"create": True})
+                    or (data and type(data.get("create")) is not bool)
+                ):
                     raise APIError(
                         400, "Shell open accepts no command, host or environment overrides"
                     )
-                result = await self.shells.open(key)
+                if data.get("create") and not self.edition.includes("multiple_shells"):
+                    raise APIError(403, "Multiple companion shells are not enabled on this host")
+                result = await self.shells.open(key, create=data.get("create", False))
+            elif method == "PATCH" and shell_id is not None:
+                data = json.loads(body or b"{}")
+                if not isinstance(data, dict) or set(data) != {"name"}:
+                    raise APIError(400, "Invalid shell rename request")
+                result = await self.shells.rename(key, shell_id, data["name"])
             elif method == "DELETE":
                 data = json.loads(body or b"{}")
                 if (
@@ -7871,10 +7968,17 @@ class Server:
                 ):
                     raise APIError(400, "Invalid shell close request")
                 result = await self.shells.close(
-                    key, force=data.get("force", False), expected=data.get("confirmation_token")
+                    key,
+                    shell_id=shell_id,
+                    force=data.get("force", False),
+                    expected=data.get("confirmation_token"),
                 )
             else:
                 raise APIError(405, "Method not allowed")
+            result["multiple"] = self.edition.includes("multiple_shells")
+            result["agent_read"] = all(
+                self.edition.includes(feature) for feature in ("multiple_shells", "shell", "inbox")
+            )
             await _write_json(writer, 409 if result.get("closed") is False else 200, result)
         except (APIError, ValueError, OSError) as exc:
             await _write_json(

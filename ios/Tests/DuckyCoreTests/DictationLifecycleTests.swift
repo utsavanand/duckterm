@@ -163,6 +163,22 @@ final class DictationLifecycleTests: XCTestCase {
         XCTAssertFalse(dictation.listening)
     }
 
+    func testAPhraseReportedWithTheEarlierWordsInFrontIsNotDoubled() async {
+        let audio = FakeAudio()
+        var draft = ""
+        let dictation = DictationLifecycle(audio: audio, available: true)
+        dictation.toggle(draft: draft, update: { draft = $0 }); await settle()
+        audio.grant(); await settle()
+        audio.result?("Fix the build", true, false)
+        audio.result?("Fix the build then", false, false)
+        XCTAssertEqual(draft, "Fix the build then")
+        audio.result?("Fix the build then ship", true, false)
+        XCTAssertEqual(draft, "Fix the build then ship", "QA's case: the earlier phrase must not appear twice")
+        audio.result?("Fix the build then ship", false, true)
+        XCTAssertEqual(draft, "Fix the build then ship Fix the build then ship",
+                       "Saying the same words again is kept: only a longer result can carry a repeat")
+    }
+
     func testQAOpeningWordCorrectionReplacesPartialResult() async {
         let audio = FakeAudio()
         var draft = "Note:"

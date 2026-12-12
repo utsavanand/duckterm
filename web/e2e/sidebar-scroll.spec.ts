@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { apiDelete, base, expandFolder, seedSession } from "./helpers";
+import { workspaceHeader, apiDelete, base, expandFolder, seedSession } from "./helpers";
 
 test.use({ viewport: { width: 1280, height: 652 } });
 
@@ -18,8 +18,8 @@ test("opening a scrolled workspace preserves the second click for renaming", asy
     const dialog = page.waitForEvent("dialog", { timeout: 5000 }).then(d => d.accept(to));
     await header.dblclick();
     await dialog;
-    await expect(page.getByRole("button", { name: `View interactions in ${to}`, exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: `View interactions in ${from}`, exact: true })).toHaveCount(0);
+    await expect(workspaceHeader(page, `${to}`).locator(".rd-group-name")).toBeVisible();
+    await expect(workspaceHeader(page, `${from}`).locator(".rd-group-name")).toHaveCount(0);
     await expandFolder(page, to);
     await expect(page.locator(`[data-session-drop-group="${to}"]`).locator("..").locator(`[data-session-key="${key}"]`)).toBeVisible();
   } finally {

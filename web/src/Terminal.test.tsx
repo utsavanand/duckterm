@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   socket: { readyState: 1, binaryType: "arraybuffer", send: vi.fn(), close: vi.fn(),
     onopen: null, onclose: null, onmessage: null } as TerminalSocket,
 }));
-vi.mock("./hostTransport", () => ({ terminalSocket: () => mocks.socket, sessionFetch: vi.fn() }));
+vi.mock("./hostTransport", () => ({ terminalSocket: () => mocks.socket, sessionFetch: vi.fn(), waitForTerminalRelease: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("./clipboardBridge", () => ({ bindTerminalClipboard: (_term: unknown, live: () => boolean) => { mocks.clipboardLive = live; return { dispose: mocks.clipboardDispose }; }, bindClipboardBridge: vi.fn(), releaseClipboardBridge: vi.fn(), imagePathText: vi.fn() }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit = mocks.fit; } }));
 vi.mock("@xterm/xterm", () => ({ Terminal: class {

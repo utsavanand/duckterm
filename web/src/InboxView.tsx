@@ -182,7 +182,7 @@ export function InboxView({ session, folder, onMessageFolder }: ({ session: Sess
               <summary>
                 <div className="rd-inbox-message-head">
                   <strong title={message.sender}>{message.sender_kind === "owner" ? "You" : message.sender_name}</strong>
-                  <small className={message.sender_kind === "owner" ? "rd-inbox-owner" : ""}>{message.sender_kind === "owner" ? "Owner" : "Session"}</small>
+                  <small className={message.sender_kind === "owner" ? "rd-inbox-owner" : ""}>{message.sender_kind === "owner" ? "Owner" : message.sender_kind === "autopilot" ? "Autopilot" : "Session"}</small>
                   {folder !== undefined && <small className="rd-inbox-recipient">→ {message.recipient_name ?? message.recipient}</small>}
                 </div>
                 <p className="rd-inbox-preview">{message.question}</p>
@@ -195,7 +195,7 @@ export function InboxView({ session, folder, onMessageFolder }: ({ session: Sess
                 </time>
               </summary>
               <div className="rd-inbox-body">
-                <div className="rd-inbox-sender">{message.sender_kind === "owner" ? "From you" : `From session: ${message.sender}`}</div>
+                <div className="rd-inbox-sender">{message.sender_kind === "owner" ? "From you" : message.sender_kind === "autopilot" ? "From Autopilot" : `From session: ${message.sender}`}</div>
                 <h3>{message.kind === "broadcast" ? "Message" : "Question"}</h3>
                 <p>{message.question}</p>
                 {message.answer !== null && (
