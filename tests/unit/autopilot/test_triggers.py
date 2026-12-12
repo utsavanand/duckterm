@@ -3,6 +3,7 @@ the GitHub issues trigger decides which issues start a run."""
 
 import base64
 import json
+import urllib.parse
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -158,9 +159,12 @@ class FakeGitHub:
                 {"event": "labeled", "label": lb, "actor": {"login": self.labeled_by[n]}}
                 for lb in self.issues[n]["labels"]
             ]
-        if path.endswith("/branches/main"):
-            repo = path.removesuffix("/branches/main").removeprefix("/repos/")
-            return None if repo in self.empty else {"name": "main"}
+        if "/branches/" in path:
+            repo, branch = path.removeprefix("/repos/").split("/branches/")
+            # GitHub cuts a raw "#" and rejects raw non-ASCII
+            if repo in self.empty or "#" in branch or not branch.isascii():
+                return None
+            return {"name": urllib.parse.unquote(branch)}
         if "/contents/.github/workflows" in path:  # no workflows in these repositories
             return []
         if "/collaborators/" in path:
@@ -334,6 +338,38 @@ def test_an_empty_code_repository_is_refused(
     with pytest.raises(ValueError, match="o/r has no commits"):
         api.update(entry["id"], {"repo": "o/r"})
     assert store.load() == [entry]
+
+
+def test_a_saved_autopilot_on_an_empty_repository_is_refused_on_turning_on_and_running(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # saved before the check existed, it failed only at clone
+    from duckterm.autopilot import api
+
+    gh = FakeGitHub()
+    monkeypatch.setattr(api, "_github", lambda: gh)
+    entry = api.create(_body())
+    api.update(entry["id"], {"on": False})
+    gh.empty = {"o/r"}
+    with pytest.raises(ValueError, match="o/r has no commits"):
+        api.update(entry["id"], {"on": True})
+    assert store.get(entry["id"])["on"] is False
+    with pytest.raises(ValueError, match="o/r has no commits"):
+        api.run_once(entry["id"], {"issue": 1})
+
+
+@pytest.mark.parametrize("branch", ["a#b", "café", "release/1.x"])
+def test_a_default_branch_name_is_encoded_before_it_is_looked_up(branch: str) -> None:
+    gh = FakeGitHub()
+    gh.repos["/repos/o/r"]["default_branch"] = branch
+    github_watch.check_access(gh, "o/r", "o/r")
+
+
+def test_no_default_branch_is_named_as_such() -> None:
+    gh = FakeGitHub()
+    del gh.repos["/repos/o/r"]["default_branch"]
+    with pytest.raises(ValueError, match="GitHub names no default branch for o/r"):
+        github_watch.check_access(gh, "o/r", "o/r")
 
 
 def test_a_repository_name_in_other_letter_case_is_the_same_record(tmp_path: Path) -> None:
