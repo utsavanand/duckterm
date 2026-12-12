@@ -8,14 +8,20 @@ The run hides changed tracked files with skip-worktree in the clone's index, whi
 them out of every commit. The reviewed diff is built through a temporary index, which
 has no such mark. Kaho never showed this because it tracks neither file.
 
-The reviewed diff now leaves out every path the clone's own index marks skip-worktree,
-so the review sees exactly what the run commits. Recomputed on the failed run's clone,
-it lists the same four files as the commit.
+The reviewed diff now leaves out a kit file only while it holds exactly what the
+install wrote, as checked against the executor's record outside the sandbox. A first
+line names what was left out. Recomputed on the failed run's clone, it lists the same
+four files as the commit. The first version trusted every skip-worktree path instead.
+Release-dev's security review replaced AGENTS.md with a directory holding evil.py: the
+exclude pathspec matched the directory, so the diff came out empty while the next
+commit shipped evil.py.
 
 Lesson: when two views of the same change are built two ways (the commit through the
 real index, the review through a temporary one), every rule that shapes one has to
 shape the other, or the review judges something that never ships. Test a flow on a
 repository that already has the files the kit writes, not only on one that doesn't.
+When a fix makes the review show less, decide what is hidden from a record the agent
+cannot write, and compare contents, not names: a path names a file, a directory or a link.
 
 ## 2026-12-10 — Ducky notifications said everything and helped decide nothing
 

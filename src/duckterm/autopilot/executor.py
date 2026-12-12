@@ -144,9 +144,11 @@ def _digest(path: Path) -> str | None:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return None
+    # fdopen refuses a directory, so check the type on the bare descriptor
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        return None
     with os.fdopen(fd, "rb") as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            return None
         return hashlib.sha256(f.read(INSTALLED_CAP)).hexdigest()
 
 
@@ -210,6 +212,13 @@ class AutopilotExecutor(runner.Executor):
             if record.get("hasTrustDialogAccepted") is not True:
                 return f"the sandbox has no Claude Code trust record for {project}"
         return None
+
+    def unchanged_install(self) -> frozenset[str]:
+        try:
+            digests = json.loads((self.dirs.root / INSTALLED).read_text())
+        except FileNotFoundError:
+            return frozenset()
+        return frozenset(p for p, d in digests.items() if _digest(self.dirs.project / p) == d)
 
     def after_step(self, run: runner.Run, attempt: dict[str, Any]) -> None:
         """Commit the attempt's changes to the run branch before the runner

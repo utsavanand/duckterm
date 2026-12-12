@@ -27,7 +27,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -110,6 +110,11 @@ class Executor:
     def after_step(self, run: Run, attempt: dict[str, Any]) -> None:
         return None
 
+    def unchanged_install(self) -> frozenset[str]:
+        """Files the executor installed into the project that still hold
+        exactly what it wrote. The reviewed diff leaves them out."""
+        return frozenset()
+
     def check(self, kind: str, name: str | None, head: str, cwd: Path) -> str:
         """`pass` / `fail` / `pending` for a `wait` step, read with the
         developer's own `gh`; autopilot reads through its git proxy."""
@@ -188,6 +193,8 @@ class Run:
     state: dict[str, Any]
     flow: dict[str, Any]
     skills: dict[str, Any]
+    # set by whoever drives the run, never read from run.json
+    executor: Executor = field(default_factory=Executor, repr=False)
 
     @property
     def id(self) -> str:
@@ -428,7 +435,7 @@ def start(
         "gates": [],
         "failure": None,
     }
-    run = Run(project, state, flow, skills)
+    run = Run(project, state, flow, skills, ex)
     run.save()
     if on_start is not None:
         on_start(run)
@@ -474,6 +481,7 @@ def rerun(
     abandoned; a run another process is still driving holds the lock, so
     this refuses it."""
     run = load_run(project, run_id)
+    run.executor = executor or Executor()
     run.step(step_id)
     if not any(a["step"] == step_id for a in run.state["attempts"]) and not any(
         g["step"] == step_id for g in run.state["gates"]
@@ -490,7 +498,7 @@ def rerun(
         state="running", failure=None, finished_at=None, steps_taken=0, loops={}, current=None
     )
     run.save()
-    return _drive(run, step_id, executor or Executor(), limits or Limits())
+    return _drive(run, step_id, run.executor, limits or Limits())
 
 
 def resume(
@@ -506,7 +514,7 @@ def resume(
     person wrote with the answer, which later steps read as that gate's
     `note` output (a rejected spec's reason, say)."""
     run = load_run(project, run_id)
-    ex = executor or Executor()
+    ex = run.executor = executor or Executor()
     lim = limits or Limits()
     if run.state["state"] in ("succeeded", "failed", "cancelled"):
         raise RunRefused(f"run {run_id} already {run.state['state']}")
@@ -924,45 +932,48 @@ def _workspace(run: Run, folder: Path) -> tuple[str, str]:
     which the sandbox can write, so only a full object id is used, and never
     where git could read it as an option such as --index-output.
 
-    Paths marked skip-worktree in the project's own index stay out: autopilot
-    hides the kit files it installed that way, and the temporary index does
-    not carry the mark. On duckterm-reports#2 the security review saw the
-    kit's AGENTS.md and rules as part of the fix and sent it back three times
-    (2026-12-11)."""
+    Files the executor installed stay out while they hold exactly what it
+    wrote, and a first line names them. On duckterm-reports#2 the security
+    review saw the kit's AGENTS.md and rules as part of the fix and sent it
+    back three times (2026-12-11). The executor answers from its own record,
+    not the project's index, and a file a step edited or replaced with a
+    directory shows in full."""
     base = run.state.get("base")
     if not (isinstance(base, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base)):
         base = "HEAD"
     index = folder / ".index"
     env = {**os.environ, "GIT_INDEX_FILE": str(index)}
 
-    def git(*args: str, temporary: bool = True) -> subprocess.CompletedProcess[str]:
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
         # the repository's own config is a file an agent can write: no
         # external diff driver, no textconv, no fsmonitor, no hooks path
         return subprocess.run(
             ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args],
             cwd=run.project,
-            env=env if temporary else os.environ,
+            env=env,
             capture_output=True,
             text=True,
             timeout=120,
         )
 
+    installed = sorted(run.executor.unchanged_install())
     try:
-        listed = git("ls-files", "-v", "-z", temporary=False).stdout
-        hidden = [f":(exclude,literal){e[2:]}" for e in listed.split("\0") if e.startswith("S ")]
         if git("read-tree", "--end-of-options", base).returncode != 0:
             return "", ""
-        git("add", "-A", "--", ".", f":(exclude){RUNS}", *hidden)
+        left_out = [f":(exclude,literal){p}" for p in installed]
+        git("add", "-A", "--", ".", f":(exclude){RUNS}", *left_out)
         diff = git("diff", "--no-ext-diff", "--no-textconv", "--cached", "--end-of-options", base)
         tree = git("write-tree")
     except (OSError, subprocess.TimeoutExpired):
         return "", ""
     finally:
         index.unlink(missing_ok=True)
-    return (
-        diff.stdout if diff.returncode == 0 else "",
-        tree.stdout.strip() if tree.returncode == 0 else "",
-    )
+    text = diff.stdout if diff.returncode == 0 else ""
+    if text and installed:
+        text = (
+            f"# Left out, unchanged since the kit installed them: {', '.join(installed)}\n" + text
+        )
+    return text, tree.stdout.strip() if tree.returncode == 0 else ""
 
 
 def _start_commit(project: Path) -> str | None:
