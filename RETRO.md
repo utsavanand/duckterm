@@ -1,3 +1,16 @@
+## 2026-12-12 — A lock screen needs stricter redaction than memory
+
+Release-dev's re-review of #633 found one-line commands still showing AWS keys,
+mysql -p passwords, curl -u user:pass, X-Api-Key and Cookie headers, glpat and npm
+tokens, and answer buttons that the send path refuses (" /clear" with leading
+whitespace, blank or invisible labels) or that crash the push (a lone surrogate).
+Notifications now add their own credential patterns on top of the shared memory
+redaction, and a button must be visible text with no unsafe characters after
+stripping. A permission_prompt notice about AskUserQuestion is a Question.
+
+Lesson: a filter that tests the first character must test the first character the
+receiver sees, after the receiver's own stripping.
+
 ## 2026-12-13 — Focus forgot the owner's arrangement every time they left it
 
 The owner arranged sessions in Focus, went back to the Teams page, and came back to the
