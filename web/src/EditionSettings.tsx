@@ -87,7 +87,7 @@ export function EditionSettings({ onClose }: { onClose: () => void }) {
           </>}
         </>}
         {emailError && <div role="alert"><p>{subscription && emailError}</p><button className="rd-btn" disabled={busy || sending} onClick={() => setReload(n => n + 1)}>Check status</button></div>}
-        <p className="rd-edition-muted">Used only for DuckTerm update emails. No email is required to turn on DuckWorks. <a href="https://duckterm.dev/download-privacy" target="_blank" rel="noreferrer">Privacy</a></p>
+        <p className="rd-edition-muted">Used only for DuckTerm update emails. No email is required to turn on DuckWorks. <a href="https://duckteams.utsava.dev/download-privacy" target="_blank" rel="noreferrer">Privacy</a></p>
       </section>
     </div>
   </Modal>;

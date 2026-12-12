@@ -24,8 +24,7 @@ from typing import Any
 from duckterm import __version__, editions
 from duckterm.core.session_api import APIError
 from duckterm.helpers import instance
-
-SUBSCRIPTION_URL = "https://duckterm.dev/api/updates-subscription"
+from duckterm.website import SUBSCRIPTION_URL
 
 
 def require_available(edition: editions.EditionConfig) -> None:

@@ -1,3 +1,11 @@
+## 2026-12-12 — A website redirect cannot migrate a no-redirect sender
+
+The subscription sender deliberately refuses redirects. Changing the website
+while keeping its old POST destination would leave email preferences unconfirmed.
+Share the website base across release links and the subscription endpoint, update
+the privacy destination, and test the actual request URL. Keep relay and signed
+update-feed identities separate. Hold the domain change until the site is ready.
+
 ## 2026-12-12 — Keep additive flags when reconciling the edition stack
 
 A newer main added companion shells, floating agents and paid plans while the

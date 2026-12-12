@@ -21,6 +21,7 @@ it("enables without an email and sends nothing without explicit Subscribe", asyn
   mount();
   const checkbox = await screen.findByRole("checkbox", { name: "Email me DuckTerm updates" });
   expect(checkbox).not.toBeChecked();
+  expect(screen.getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "https://duckteams.utsava.dev/download-privacy");
   fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
   expect(await screen.findByText("DuckWorks is turned on for this workspace.")).toBeInTheDocument();
   expect(bridge).toHaveBeenCalledWith({ id: "full" });

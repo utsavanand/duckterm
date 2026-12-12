@@ -244,7 +244,7 @@ def test_http_sender_uses_fixed_destination_no_origin_and_bounded_reply(monkeypa
     }
     assert settings.send(payload) == (200, True, 0)
     request = opener.open.call_args.args[0]
-    assert request.full_url == settings.SUBSCRIPTION_URL
+    assert request.full_url == "https://duckteams.utsava.dev/api/updates-subscription"
     assert request.get_header("Origin") is None
     assert "fixture" not in str(request.headers)
     assert json.loads(request.data) == payload
