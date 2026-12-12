@@ -185,7 +185,7 @@ it("opens the checkpoint's exact summary reference with its host-qualified sessi
   vi.mocked(api.timeline).mockResolvedValue(checkpointPage("saved"));
   vi.mocked(api.checkpoints).mockResolvedValue({ checkpoints: [{ ...failedCheckpoint(), id: "saved", summary: "Earlier saved work", record: { ...failedCheckpoint().record, summary_ref: "older-exact" } }] });
   render(<TimelineView session={{ ...session, key }} checkpointTarget={1} onMemory={onMemory} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Read saved summary and evidence ↗" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Read saved summary and evidence" }));
   expect(onMemory).toHaveBeenCalledExactlyOnceWith(key, "older-exact");
   expect(api.checkpoint).not.toHaveBeenCalled();
 });
@@ -195,14 +195,14 @@ it("does not offer current memory as a substitute when a checkpoint has no refer
   vi.mocked(api.checkpoints).mockResolvedValue({ checkpoints: [failedCheckpoint()] });
   render(<TimelineView session={session} checkpointTarget={1} onMemory={vi.fn()} />);
   await screen.findByRole("button", { name: "Retry summary update" });
-  expect(screen.queryByRole("button", { name: "Read saved summary and evidence ↗" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Read saved summary and evidence" })).toBeNull();
 });
 
 it("opens a general merge source revision from the destination Timeline", async () => {
   vi.mocked(agentMergeService).mockReturnValue({ history: vi.fn().mockResolvedValue({ merges: [{ id: "merge-1", sourceName: "Child", targetName: "Test", createdAt: 1, delivery: "delivered", closeSource: true, sourceClosed: true, memorySource: "child", summaryRevision: "old-exact" }] }) } as unknown as ReturnType<typeof agentMergeService>);
   render(<TimelineView session={session} />);
   fireEvent.click(await screen.findByText(/Child → Test/));
-  fireEvent.click(screen.getByRole("button", { name: "Open source memory ↗" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open source memory" }));
   expect(screen.getByText("Memory child/old-exact")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(screen.getByRole("heading", { name: "Agent merges" })).toBeVisible();
@@ -212,7 +212,7 @@ it("does not reuse a source link when the selected destination changes hosts", a
   vi.mocked(agentMergeService).mockReturnValue({ history: vi.fn().mockResolvedValue({ merges: [{ id: "merge-1", sourceName: "Child", targetName: "Test", createdAt: 1, delivery: "delivered", memorySource: "child", summaryRevision: "old-exact" }] }) } as unknown as ReturnType<typeof agentMergeService>);
   const view = render(<TimelineView session={session} />);
   fireEvent.click(await screen.findByText(/Child → Test/));
-  fireEvent.click(screen.getByRole("button", { name: "Open source memory ↗" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open source memory" }));
   expect(screen.getByText("Memory child/old-exact")).toBeVisible();
   view.rerender(<TimelineView session={{ ...session, key: sessionRef("other-host", "one") }} />);
   expect(screen.queryByRole("dialog", { name: "Source memory" })).not.toBeInTheDocument();

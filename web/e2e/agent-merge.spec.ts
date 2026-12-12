@@ -53,7 +53,7 @@ test("configure a root-to-agent merge, recover a lost response and preserve sour
     await page.locator(".rd-row-name", { hasText: "Main development" }).click();
     await page.getByRole("button", { name: "Timeline", exact: true }).click();
     await page.getByText(/Feature implementation → Main development/).click();
-    await page.getByRole("button", { name: "Open source memory ↗" }).click();
+    await page.getByRole("button", { name: "Open source memory" }).click();
     const memory = page.getByRole("dialog", { name: "Source memory", exact: true });
     await expect(memory.getByText(/No saved summary yet/)).toBeVisible();
     await expect(memory.getByRole("button", { name: "Checkpoint", exact: true })).toHaveCount(0);
@@ -246,7 +246,7 @@ test("a destination opens the handed-off source revision and evidence, with expl
     await page.locator(".rd-row", { hasText: "Linked memory destination" }).locator(".rd-row-click").click();
     await page.getByRole("button", { name: "Timeline", exact: true }).click();
     await page.getByText(/Closed child → Linked memory destination/).click();
-    await page.getByRole("button", { name: "Open source memory ↗" }).click();
+    await page.getByRole("button", { name: "Open source memory" }).click();
     const memory = page.getByRole("dialog", { name: "Source memory", exact: true });
     await expect(memory.getByText("The exact summary handed over.")).toBeVisible();
     await memory.getByText("Evidence: 1 message", { exact: true }).click();

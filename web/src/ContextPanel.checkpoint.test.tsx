@@ -20,7 +20,7 @@ it("opens the exact dated revision without checkpointing or generating memory", 
   vi.mocked(memoryGet).mockResolvedValue({ revisions: [{ id: "new", created_at: 2000 }, { id: "old", created_at: 1000 }], next_cursor: null });
   const open = vi.fn();
   render(<ContextPanel session={session} onMemory={open} />, { wrapper: edition(FULL) });
-  const buttons = await screen.findAllByRole("button", { name: "View memory ↗" });
+  const buttons = await screen.findAllByRole("button", { name: "View memory" });
   fireEvent.click(buttons[1]); expect(open).toHaveBeenCalledWith("old");
   expect(memoryGet).toHaveBeenCalledWith("one", "revisions", { limit: "20" });
   expect(api.checkpoint).not.toHaveBeenCalled(); expect(api.sendInput).not.toHaveBeenCalled();
@@ -38,13 +38,13 @@ it("loads older entries and refreshes the first page when a checkpoint completes
   vi.mocked(memoryGet).mockResolvedValueOnce({ revisions: [{ id: "first", created_at: 2000 }], next_cursor: "first" }).mockResolvedValueOnce({ revisions: [{ id: "older", created_at: 1000 }], next_cursor: null }).mockResolvedValue({ revisions: [{ id: "latest", created_at: 3000 }], next_cursor: null });
   const open = vi.fn(); render(<ContextPanel session={session} onMemory={open} />, { wrapper: edition(FULL) });
   fireEvent.click(await screen.findByRole("button", { name: "Older memories" }));
-  await screen.findAllByRole("button", { name: "View memory ↗" });
+  await screen.findAllByRole("button", { name: "View memory" });
   await act(async () => {});
-  const buttons = screen.getAllByRole("button", { name: "View memory ↗" }); expect(buttons).toHaveLength(2);
+  const buttons = screen.getAllByRole("button", { name: "View memory" }); expect(buttons).toHaveLength(2);
   fireEvent.click(buttons[1]); expect(open).toHaveBeenLastCalledWith("older");
   act(() => { window.dispatchEvent(new CustomEvent("duckterm-checkpoint", { detail: session.key })); });
   await act(async () => {});
-  fireEvent.click(screen.getByRole("button", { name: "View memory ↗" })); expect(open).toHaveBeenLastCalledWith("latest");
+  fireEvent.click(screen.getByRole("button", { name: "View memory" })); expect(open).toHaveBeenLastCalledWith("latest");
 });
 it("does not invent capacity or compaction from model name or lifetime events", async () => {
   render(<ContextPanel session={{ ...session, eventCount: 40000, contextTokens: 334881, model: "claude-opus-5" }} />, { wrapper: edition(FULL) });
@@ -75,7 +75,7 @@ it("ignores late memory and context from a previously selected host/session", as
   const view = render(<ContextPanel session={session} />, { wrapper: edition(FULL) });
   view.rerender(<ContextPanel session={{ ...session, key: "remote:two" }} />);
   await act(async () => { finish({ checkpoints: [cp], context_evidence: evidence }); finishMemory({ revisions: [{ id: "wrong-host", created_at: 1 }], next_cursor: null }); });
-  expect(screen.queryByRole("button", { name: "View memory ↗" })).toBeNull(); expect(screen.queryByText("68,400 left")).toBeNull();
+  expect(screen.queryByRole("button", { name: "View memory" })).toBeNull(); expect(screen.queryByText("68,400 left")).toBeNull();
 });
 it("retains a compact failure link and sends compact only on request", async () => {
   const open = vi.fn(); render(<ContextPanel session={session} onCheckpointMemory={open} />, { wrapper: edition(FULL) });

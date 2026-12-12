@@ -40,7 +40,7 @@ h.close()
     const context = panel.locator(".rd-session-section").filter({ has: page.locator("summary > span", { hasText: /^Active context$/ }) });
     await expect(saved).toHaveAttribute("open", "");
     await expect(saved.getByRole("columnheader", { name: "Date" })).toBeVisible();
-    await expect(saved.getByRole("button", { name: "View memory ↗" })).toHaveCount(8);
+    await expect(saved.getByRole("button", { name: "View memory" })).toHaveCount(8);
     await expect(context.locator("time")).toHaveAttribute("datetime", "2026-10-19T10:00:00Z");
     await expect(context.getByLabel("Context tokens")).toHaveText(/used · — left/);
     await expect(context.getByRole("button", { name: "Compact", exact: true })).toBeDisabled();
