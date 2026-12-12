@@ -151,4 +151,43 @@ final class PushSealTests: XCTestCase {
             XCTAssertEqual(transports.map(\.pushKeys), [expected])
         }
     }
+
+    func testNotificationSettingsKeepGatingFromBeingTurnedOff() {
+        var settings = NotificationSettings()
+        XCTAssertEqual(settings.payload, ["gating": "on", "actionable": "on", "informational": "quiet"])
+        settings.set(.off, for: .gating)
+        settings.set(.off, for: .actionable)
+        settings.set(.on, for: .informational)
+        XCTAssertEqual(settings.payload, ["gating": "on", "actionable": "off", "informational": "on"])
+        let defaults = UserDefaults(suiteName: "ducky-notify-\(UUID().uuidString)")!
+        let store = NotificationSettingsStore(defaults: defaults)
+        store.save(settings)
+        XCTAssertEqual(store.load(), settings)
+        // A saved file that says gating is off isn't trusted.
+        defaults.set(Data(#"{"gating":"off","actionable":"on","informational":"on"}"#.utf8), forKey: "ducky.notification-settings")
+        XCTAssertEqual(store.load(), NotificationSettings())
+    }
+
+    func testTheMacGetsTheSettingsWithTheKeyAndAnOlderMacStillGetsTheKey() async {
+        let mac = AccountMac(id: "d1", name: "Studio Mac", lastSeenAt: 1, hostID: String(repeating: "a", count: 32),
+                             certificateSHA256: String(repeating: "c", count: 64), tlsName: nil, url: URL(string: "https://192.168.1.24:4430")!)
+        let host = PairedHost(mac: mac, token: String(repeating: "t", count: 43), login: "octo", phoneNonce: String(repeating: "1", count: 32))
+        var quiet = NotificationSettings()
+        quiet.set(.quiet, for: .actionable)
+        for refuses in [false, true] {
+            var transports: [FakeTransport] = []
+            let model = SessionModel(credentials: FakeStore(host), makeTransport: { host in
+                let next = FakeTransport(host: host); next.refusesNotify = refuses; transports.append(next); return next
+            }, onLocalNetwork: { true }, pushKey: { "the-key" }, notifications: { quiet })
+            await model.restore()
+            await model.refresh()
+            for _ in 0..<20 { await Task.yield() }
+            XCTAssertEqual(transports.first?.pushKeys, ["the-key"])
+            XCTAssertEqual(transports.first?.notifySent, refuses ? [quiet, nil] : [quiet])
+            // Changing a setting sends it again on the same connection.
+            XCTAssertTrue(model.sendPushSettings())
+            for _ in 0..<20 { await Task.yield() }
+            XCTAssertEqual(transports.first?.pushKeys.count, 2)
+        }
+    }
 }

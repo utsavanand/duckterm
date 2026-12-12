@@ -1,3 +1,18 @@
+## 2026-12-12 — Every notification arrived the same way, wanted or not
+
+The owner sorts notifications into three kinds: gating (an agent is stopped until
+they act), actionable (something to do, nothing stuck) and informational (for their
+information), and wanted to choose how each arrives. Ducky had no settings, so a
+finished turn got the same treatment as a stopped agent unless the code said otherwise.
+
+Ducky's Settings now has On, Quiet or Off for each kind, saved on the iPhone and sent
+to the Mac with the push key. The Mac skips a kind that's Off and sends a Quiet one
+passive; gating can't be Off. A Mac from before this refuses the settings, so the
+phone resends the key alone.
+
+Lesson: a setting that filters notifications has to live where they're sent. iOS can't
+drop a notification once it arrives, so a phone-only switch would only hide sound.
+
 ## 2026-12-12 — A lock screen needs stricter redaction than memory
 
 Release-dev's re-review of #633 found one-line commands still showing AWS keys,

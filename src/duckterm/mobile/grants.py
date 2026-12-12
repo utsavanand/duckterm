@@ -549,15 +549,18 @@ class Grants:
                 if device and device["status"] == "pending":
                     state["devices"].pop(identifier)
 
-    def set_push_key(self, identifier: str, key: str) -> None:
-        """Keep an account phone's push key; revoking the phone drops it with the record."""
+    def set_push_key(self, identifier: str, key: str, notify: dict[str, str] | None = None) -> None:
+        """Keep an account phone's push key and, when it sends them, its notification
+        settings; revoking the phone drops both with the record."""
         with self.locked() as state:
             device = state["devices"].get(identifier)
             if not device or device["status"] != "active" or not device.get("account"):
                 raise Denied("Only an allowed account phone receives pushes")
             # The phone sends its key on every connection; write only when it changes.
-            if device.get("push_key") != key:
-                device["push_key"] = key
+            # A phone from before notification settings sends only its key: keep what's saved.
+            changed = {"push_key": key, **({"notify": notify} if notify is not None else {})}
+            if any(device.get(name) != value for name, value in changed.items()):
+                device.update(changed)
                 private_write(self.path, json.dumps(state))
 
     def push_targets(self) -> list[dict[str, Any]]:
@@ -568,6 +571,7 @@ class Grants:
                     "phone_id": device["account"]["phone_id"],
                     "push_key": device.get("push_key"),
                     "capabilities": capabilities(device.get("capabilities")),
+                    "notify": device.get("notify") or {},
                 }
                 for device in state["devices"].values()
                 if device["status"] == "active" and device.get("account")

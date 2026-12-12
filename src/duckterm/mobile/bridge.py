@@ -32,6 +32,7 @@ from duckterm.mobile.conversation import (
 from duckterm.mobile.grants import ClaimGone, Denied, Grants
 from duckterm.mobile.message_store import MessageError
 from duckterm.mobile.messages import Messages, local_command, validate_text
+from duckterm.mobile.push import valid_notify
 from duckterm.mobile.sealed import decode_key
 from duckterm.mobile.snapshot import snapshot
 from duckterm.transport.httpio import parse_request_line, read_body, read_headers, write_response
@@ -386,13 +387,18 @@ class Bridge:
                 # still depends on its capabilities (push.py).
                 if "status:read" not in device["capabilities"]:
                     raise Denied("Mac status permission required")
-                if len(body) > 256:
+                if len(body) > 512:
                     raise ValueError("Push key too large")
                 request = json.loads(body)
-                if not isinstance(request, dict) or set(request) != {"key"}:
+                if not isinstance(request, dict) or set(request) - {"notify"} != {"key"}:
                     raise ValueError("Expected a push key")
                 decode_key(request["key"])
-                await asyncio.to_thread(self.grants.set_push_key, device["id"], request["key"])
+                notify = request.get("notify")
+                if notify is not None and not valid_notify(notify):
+                    raise ValueError("Expected On, Quiet or Off for each kind of notification")
+                await asyncio.to_thread(
+                    self.grants.set_push_key, device["id"], request["key"], notify
+                )
                 return 200, {"version": 1, "host_id": device["host_id"], "push": True}
             if parsed.path == "/v2/messages":
                 if "session:send" not in device["capabilities"]:
