@@ -1,3 +1,16 @@
+## 2026-12-12 — The empty-repository check ran only where the repository was typed
+
+#636 refused an empty code repository at save time. Release-dev's review found three
+gaps. A saved autopilot that already pointed at an empty repository still failed at
+clone when it was turned on or run. The default branch went into the URL unencoded,
+so a branch named "a#b" read as empty and a non-ASCII name crashed the request. A
+missing default branch asked GitHub for /branches/None. The check now runs on save,
+on turning an autopilot on and on starting a run. The branch is encoded, and a
+missing default branch gets its own message.
+
+Lesson: a check added at save time protects only new records. Run it everywhere the
+saved value is used, and encode any name from an API before putting it in a URL.
+
 ## 2026-12-12 — A lock screen needs stricter redaction than memory
 
 Release-dev's re-review of #633 found one-line commands still showing AWS keys,

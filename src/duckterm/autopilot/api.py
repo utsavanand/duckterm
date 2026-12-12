@@ -69,6 +69,9 @@ def update(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
     proposed = store.validated({**entry, **body}, entry)
     if "repo" in body or "issue_repo" in body:
         github_watch.check_access(_github(), proposed["repo"], store.issue_repo(proposed))
+    elif body.get("on") and not entry.get("on"):
+        # saved before the check existed, an empty repository failed at clone
+        github_watch.check_cloneable(_github(), proposed["repo"], store.issue_repo(proposed))
     if "repo" in body or "triggers" in body:
         _check_workflows(_github(), proposed)
     answer = str(body.get("backlog")) if body.get("backlog") in BACKLOG_ANSWERS else "new"
@@ -128,6 +131,7 @@ def run_once(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
     """Start a run for one issue now, whatever its labels; or, for a CI
     autopilot, for the failure on its branch's newest commit."""
     entry = store.get(autopilot_id)
+    github_watch.check_cloneable(_github(), entry["repo"], store.issue_repo(entry))
     if "github-ci" in entry["triggers"]:
         with _CI_START:
             if _fixing(entry["id"]):
