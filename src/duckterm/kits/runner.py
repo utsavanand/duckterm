@@ -922,29 +922,37 @@ def _workspace(run: Run, folder: Path) -> tuple[str, str]:
     executor that commits after each step (autopilot) moves HEAD past the
     work, and a review then saw an empty diff. The base comes from run.json,
     which the sandbox can write, so only a full object id is used, and never
-    where git could read it as an option such as --index-output."""
+    where git could read it as an option such as --index-output.
+
+    Paths marked skip-worktree in the project's own index stay out: autopilot
+    hides the kit files it installed that way, and the temporary index does
+    not carry the mark. On duckterm-reports#2 the security review saw the
+    kit's AGENTS.md and rules as part of the fix and sent it back three times
+    (2026-12-11)."""
     base = run.state.get("base")
     if not (isinstance(base, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base)):
         base = "HEAD"
     index = folder / ".index"
     env = {**os.environ, "GIT_INDEX_FILE": str(index)}
 
-    def git(*args: str) -> subprocess.CompletedProcess[str]:
+    def git(*args: str, temporary: bool = True) -> subprocess.CompletedProcess[str]:
         # the repository's own config is a file an agent can write: no
         # external diff driver, no textconv, no fsmonitor, no hooks path
         return subprocess.run(
             ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args],
             cwd=run.project,
-            env=env,
+            env=env if temporary else os.environ,
             capture_output=True,
             text=True,
             timeout=120,
         )
 
     try:
+        listed = git("ls-files", "-v", "-z", temporary=False).stdout
+        hidden = [f":(exclude,literal){e[2:]}" for e in listed.split("\0") if e.startswith("S ")]
         if git("read-tree", "--end-of-options", base).returncode != 0:
             return "", ""
-        git("add", "-A", "--", ".", f":(exclude){RUNS}")
+        git("add", "-A", "--", ".", f":(exclude){RUNS}", *hidden)
         diff = git("diff", "--no-ext-diff", "--no-textconv", "--cached", "--end-of-options", base)
         tree = git("write-tree")
     except (OSError, subprocess.TimeoutExpired):

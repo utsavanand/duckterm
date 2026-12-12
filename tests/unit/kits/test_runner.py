@@ -751,6 +751,28 @@ def test_a_forged_base_is_never_handed_to_git(tmp_path, forged):
     assert "+changed" in diff and tree
 
 
+def test_the_diff_leaves_out_files_the_kit_install_hid(tmp_path):
+    # autopilot marks tracked files the kit install changed skip-worktree;
+    # the review saw the kit's AGENTS.md as part of the fix (duckterm-reports#2)
+    project = _git_project(tmp_path, FEATURE, "feature")
+    git = ["git", "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"]
+    (project / "AGENTS [kit].md").write_text("repo rules\n")
+    subprocess.run([*git, "add", "-A", "--", ".", ":(exclude).duckterm"], cwd=project, check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "rules"], cwd=project, check=True)
+    fake = Fake({"spec": [(0, {"status": "done", "_files": {"spec.md": "# s"}})]})
+    run = runner.start(
+        project, "flowkit/feature", harness="claude-code", inputs={"topic": "x"}, executor=fake
+    )
+    (project / "AGENTS [kit].md").write_text("repo rules\nkit rules\n")
+    subprocess.run(
+        ["git", "update-index", "--skip-worktree", "--", "AGENTS [kit].md"], cwd=project, check=True
+    )
+    (project / "README.md").write_text("hello\nchanged\n")
+    diff, tree = runner._workspace(run, run.dir)
+    assert "+changed" in diff and tree
+    assert "kit rules" not in diff and "AGENTS" not in diff
+
+
 def test_a_run_outside_git_records_no_base(tmp_path):
     project = _project(tmp_path, FEATURE, "feature")
     fake = Fake({"spec": [(0, {"status": "done", "_files": {"spec.md": "# s"}})]})
