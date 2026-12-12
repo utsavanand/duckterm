@@ -1,3 +1,22 @@
+## 2026-12-11 — The security review read the kit's own rules as part of the fix
+
+The first autopilot run on duckterm-reports#2 built a correct four-file fix, but the
+security review asked for a revision three times and the run ended at its loop limit.
+The diff it reviewed also held AGENTS.md and .duckterm-rules.json: the autopilot kit
+installs its rules into those files, and the DuckTerm repository already tracks both.
+The run hides changed tracked files with skip-worktree in the clone's index, which kept
+them out of every commit. The reviewed diff is built through a temporary index, which
+has no such mark. Kaho never showed this because it tracks neither file.
+
+The reviewed diff now leaves out every path the clone's own index marks skip-worktree,
+so the review sees exactly what the run commits. Recomputed on the failed run's clone,
+it lists the same four files as the commit.
+
+Lesson: when two views of the same change are built two ways (the commit through the
+real index, the review through a temporary one), every rule that shapes one has to
+shape the other, or the review judges something that never ships. Test a flow on a
+repository that already has the files the kit writes, not only on one that doesn't.
+
 ## 2026-12-10 — Ducky notifications said everything and helped decide nothing
 
 The owner sent a screenshot of Notification Center: ui-dev's approval was a raw heredoc,
