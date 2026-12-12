@@ -146,8 +146,8 @@ export async function expandFolder(page: Page, path: string) {
   const parts = path.split("/");
   for (let i = 0; i < parts.length; i++) {
     const name = parts.slice(0, i + 1).join("/");
-    // Folder colors remain available even when collaboration is disabled.
-    const head = page.locator(".rd-group-head").filter({ has: page.getByRole("button", { name: `Terminal colors for ${name}`, exact: true }) });
+    // The header exists even when workspace collaboration is disabled.
+    const head = workspaceHeader(page, `${name}`);
     const caret = head.locator(".rd-group-caret");
     await expect(caret).toBeVisible();
     if (await caret.textContent() === "▸") await caret.click();
@@ -180,4 +180,15 @@ export async function forEdition(page: Page, id: Edition, features: string[]) {
   if (process.env.RD_TEST_EDITION) { test.skip(SERVER_EDITION !== id, `needs a ${id} server`); return; }
   await page.route("**/edition", route => route.request().method() === "GET"
     ? route.fulfill({ json: { id, features } }) : route.fallback());
+}
+
+export function workspaceHeader(page: Page, path: string) {
+  return page.locator(`[data-session-drop-group=${JSON.stringify(path)}]`);
+}
+
+export async function workspaceAction(page: Page, path: string, action: string) {
+  const header = workspaceHeader(page, path);
+  await header.locator(".rd-group-name").focus();
+  await header.getByRole("button", { name: `Actions for ${path}`, exact: true }).click();
+  await page.getByRole("menu", { name: `Actions for ${path}`, exact: true }).getByRole("menuitem", { name: action, exact: true }).click();
 }

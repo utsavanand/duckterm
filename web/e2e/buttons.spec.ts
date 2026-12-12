@@ -1,4 +1,4 @@
-import { sessionMenu } from "./helpers";
+import { workspaceAction, sessionMenu } from "./helpers";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -105,7 +105,7 @@ test("folder ✕ deletes the folder after confirm", async ({ page }) => {
   await expect(head).toBeVisible();
 
   page.on("dialog", (d) => d.accept());
-  await head.locator(".rd-group-del").click();
+  await workspaceAction(page, name, "Delete workspace…");
   await expect(head).toHaveCount(0);
 
   const res = await api(`/folders`);

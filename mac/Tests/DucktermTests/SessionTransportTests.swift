@@ -46,6 +46,11 @@ extension SessionTransportTests {
         for (path, method) in [("/bugreport/context", "POST"), ("/bugreport/submit", "GET"), ("/bugreport/submit?extra=true", "POST"), ("/bugreport/bundles/../../secret", "GET"), ("/bugreport/bundles/" + String(repeating: "a", count: 32), "DELETE")] {
             XCTAssertThrowsError(try SessionTransport.request(base: base, params: ["path": path, "method": method]))
         }
+        let filing = try SessionTransport.request(base: base, params: ["path": "/bugreport/file", "method": "POST", "body": "{}"])
+        XCTAssertEqual(filing.timeoutInterval, 90)
+        for (path, method) in [("/bugreport/file", "GET"), ("/bugreport/file?extra=true", "POST"), ("/bugreport/file/extra", "POST")] {
+            XCTAssertThrowsError(try SessionTransport.request(base: base, params: ["path": path, "method": method]))
+        }
         let context = try SessionTransport.request(base: base, params: ["path": "/bugreport/context?session_key=remote-session", "method": "GET"])
         XCTAssertEqual(context.url?.query, "session_key=remote-session")
     }
@@ -75,6 +80,18 @@ extension SessionTransportTests {
             XCTAssertThrowsError(try SessionTransport.request(base: base, params: ["path": path, "method": method]))
         }
         XCTAssertEqual(try SessionTransport.terminalPath(key: "same", kind: "shell"), "/sessions/same/shell/terminal")
+        for method in ["GET", "PATCH", "DELETE"] {
+            let request = try SessionTransport.request(base: base, params: ["path": "/sessions/same/shell/27", "method": method])
+            XCTAssertEqual(request.url?.path, "/sessions/same/shell/27")
+        }
+        for path in ["/sessions/same/shell/@27", "/sessions/same/shell/../27", "/sessions/same/shell/27?host=other"] {
+            XCTAssertThrowsError(try SessionTransport.request(base: base, params: ["path": path, "method": "PATCH"]))
+        }
+        XCTAssertEqual(try SessionTransport.terminalPath(key: "same", kind: "shell", shellID: "27"), "/sessions/same/shell/27/terminal")
+        for id: Any in ["../27", "@27", "", 27] {
+            XCTAssertThrowsError(try SessionTransport.terminalPath(key: "same", kind: "shell", shellID: id))
+        }
+        XCTAssertThrowsError(try SessionTransport.terminalPath(key: "same", kind: "agent", shellID: "27"))
         XCTAssertEqual(try SessionTransport.terminalPath(key: "same", kind: nil), "/sessions/same/terminal")
         for kind: Any in ["other", "", 42] { XCTAssertThrowsError(try SessionTransport.terminalPath(key: "same", kind: kind)) }
         for key in ["..", ".", "a/b", "a?token=x"] { XCTAssertThrowsError(try SessionTransport.terminalPath(key: key, kind: "shell")) }

@@ -30,7 +30,7 @@ const transcripts: Record<string, unknown> = {
 
 let scope = 0;
 function Messages(props: React.ComponentProps<typeof ActualMessages>) {
-  return <ActualMessages {...props} sessionKey={`${scope}-${props.sessionKey}`} />;
+  return <ActualMessages {...props} session={props.session ? { ...props.session, key: `${scope}-${props.sessionKey}` } : undefined} sessionKey={`${scope}-${props.sessionKey}`} />;
 }
 let resolvers: (() => void)[] = [];
 
@@ -171,4 +171,47 @@ it("renders transcript text without anything that loads remotely", () => {
   root.innerHTML = messageMarkup(LEAKY);
   expect(root.querySelector("strong")?.textContent).toBe("Leak check");
   expect(remoteRefs(root)).toEqual([]);
+});
+
+
+it("keeps progress after reply text and follows working, waiting and idle session states", async () => {
+  const session = { key: "a", label: "Alpha", state: "busy", lastEventType: "PreToolUse", lastTool: "Bash", updatedAt: Date.now() } as import("./types").SessionView;
+  const open = vi.fn();
+  const view = render(<Messages sessionKey="a" session={session} onOpenTerminal={open} />); flush();
+  await screen.findByText(/ALPHA REPLY/);
+  expect(screen.getByRole("status", { name: "Working" }).textContent).toContain("Bash");
+  view.rerender(<Messages sessionKey="a" session={{ ...session, lastEventType: "PostToolUse" }} />);
+  expect(screen.getByRole("status", { name: "Working" }).textContent).not.toContain("Bash");
+  view.rerender(<Messages sessionKey="a" session={{ ...session, state: "waiting", waitingCause: "approval" }} onOpenTerminal={open} />);
+  expect(screen.queryByRole("status", { name: "Working" })).toBeNull();
+  expect(screen.getByRole("status", { name: "Needs you" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Open terminal" }));
+  expect(open).toHaveBeenCalledOnce();
+  view.rerender(<Messages sessionKey="a" session={{ ...session, state: "idle" }} />);
+  expect(screen.queryByRole("status", { name: "Working" })).toBeNull();
+  expect(screen.queryByRole("status", { name: "Needs you" })).toBeNull();
+  expect(screen.getByText(/ALPHA REPLY/)).toBeTruthy();
+});
+
+it("shows active progress before any transcript and distinguishes offline and stopped", async () => {
+  const session = { key: "empty", label: "Empty", state: "busy", lastEventType: "UserPromptSubmit", updatedAt: Date.now() } as import("./types").SessionView;
+  const view = render(<Messages sessionKey="empty" session={session} />); flush();
+  await screen.findByText("No agent reply yet.");
+  expect(screen.getByRole("status", { name: "Working" })).toBeTruthy();
+  view.rerender(<Messages sessionKey="empty" session={session} connected={false} />);
+  expect(screen.queryByRole("status", { name: "Working" })).toBeNull();
+  expect(screen.getByRole("status", { name: "Connection lost" })).toBeTruthy();
+  view.rerender(<Messages sessionKey="empty" session={{ ...session, state: "terminated" }} />);
+  expect(screen.getByRole("status", { name: "Stopped" })).toBeTruthy();
+});
+
+it("does not imply current work belongs to an older exchange", async () => {
+  transcripts.history = { messages: [...transcript("first prompt", "first reply").messages, ...transcript("last prompt", "last reply").messages.map(m => ({ ...m, id: m.id + 2 }))] };
+  const session = { key: "history", state: "busy", updatedAt: Date.now() } as import("./types").SessionView;
+  render(<Messages sessionKey="history" session={session} />); flush();
+  await screen.findByText("last reply");
+  expect(screen.getByRole("status", { name: "Working" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Previous turn" }));
+  expect(screen.getByText("first reply")).toBeTruthy();
+  expect(screen.queryByRole("status", { name: "Working" })).toBeNull();
 });

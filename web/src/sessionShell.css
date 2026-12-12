@@ -30,3 +30,20 @@
 .rd-shell-confirm footer { display: flex; gap: 9px; justify-content: flex-end; margin-top: 23px; }
 .rd-shell-confirm .rd-shell-danger { color: var(--danger); border-color: var(--danger); }
 @media(max-width:700px) { .rd-shell-state, .rd-shell-collapsed small { display: none; } .rd-shell-path { max-width: 32%; } .rd-shell-actions { gap: 2px; } }
+
+.rd-shell-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.rd-session-shell > header.rd-shell-tab-header { padding: 0 5px 0 0; gap: 0; min-height: 43px; }
+.rd-shell-tabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.rd-shell-tab { display: flex; flex: 0 0 auto; min-width: 138px; max-width: 220px; border-right: 1px solid var(--border); border-bottom: 2px solid transparent; }
+.rd-shell-tab.selected { background: var(--bg-soft); border-bottom-color: var(--info-muted); }
+.rd-shell-tab button[role=tab] { display: flex; flex-direction: column; text-align: left; gap: 2px; padding: 5px 8px 5px 11px; border: 0; background: none; flex: 1; min-width: 0; }
+.rd-shell-tab button[role=tab] > span { display: flex; align-items: center; gap: 5px; font-size: 11px; }
+.rd-shell-tab small { color: var(--muted); font-family: var(--font-mono); font-size: 9px; white-space: nowrap; max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+.rd-shell-tab .rd-shell-tab-close { border: 0; align-self: center; padding: 3px 5px; background: none; color: var(--muted); }
+.rd-shell-running { display: inline-block; flex-shrink: 0; width: 6px; height: 6px; border-radius: var(--radius-round); background: var(--wait); }
+.rd-shell-tab-header .rd-shell-actions { flex-shrink: 0; padding-left: 4px; }
+.rd-shell-tab-header .rd-shell-actions button { border: 0; font-size: 17px; padding: 3px 7px; }
+.rd-shell-rename { min-width: 0; width: 112px; margin: 5px; padding: 3px 5px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg); color: var(--text); font: inherit; font-size: 11px; }
+.rd-shell-footer { display: flex; gap: 12px; justify-content: space-between; flex: 0 0 auto; padding: 4px 12px; border-top: 1px solid var(--border); color: var(--muted); font: 9px var(--font-mono); }
+.rd-shell-footer > span { white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rd-shell-footer > span:last-child { flex-shrink: 0; }

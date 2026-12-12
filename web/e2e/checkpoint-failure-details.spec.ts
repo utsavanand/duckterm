@@ -38,11 +38,11 @@ test("failed checkpoint shows attempt-only evidence and opens exact revisions wi
     const memory = page.getByRole("region", { name: "Session memory" });
     await expect(memory.getByText("12 of 20", { exact: true })).toBeVisible();
     await expect(memory.getByText("Still need summaries").locator("+ dd")).toHaveText("8");
-    await memory.getByRole("button", { name: "Open summary attempt- ↗" }).nth(1).click();
+    await memory.getByRole("button", { name: "Open summary attempt-" }).nth(1).click();
     await expect(memory.getByText("Exact attempt batch evidence.")).toBeVisible();
     await expect(memory.getByRole("combobox")).toHaveValue("attempt-second-revision");
     expect(reads).toEqual(["attempt-second-revision"]);
-    await page.getByRole("button", { name: "View memory ↗", exact: true }).click();
+    await page.getByRole("button", { name: "View memory", exact: true }).click();
     await expect(memory.getByRole("combobox")).toHaveValue("previous-revision");
     expect(reads).toEqual(["attempt-second-revision", "previous-revision"]);
     await page.getByRole("button", { name: "Terminal", exact: true }).click();

@@ -1,3 +1,4 @@
+import { FloatButton } from "./floatingAgents";
 import { IdleStopToggle } from "./IdleStopControls";
 import { MoveSessionFolderDialog } from "./MoveSessionFolderDialog";
 import { useMemo, useState } from "react";
@@ -75,6 +76,7 @@ export function SessionActions({ session: s, anchor, onClose, onFork, onDelete, 
       {live && (s.branch || s.runtime === "claude-code") && item("Fork", () => { onFork(s.key); onClose(); })}
       {has("handoff") && s.parentKey && !archived && item("Merge back", () => setDialog("merge"))}
       {has("handoff") && !archived && item("Merge with agent", () => setDialog("agent-merge"))}
+      {!archived && <FloatButton session={s} menu onDone={onClose} />}
       <hr role="separator" />
       {!archived && !ended && item("Rename", () => setDialog("rename"))}
       {item("Notes", () => { onNotes(s.key); onClose(); })}

@@ -24,6 +24,215 @@ against unchanged identity fields and update URLs, and keep fallbacks for
 older servers. Existing authorization checks on internal edition IDs remain
 independent of display labels; a naming refactor must preserve them.
 
+## 2026-12-12 — The empty-repository check ran only where the repository was typed
+
+#636 refused an empty code repository at save time. Release-dev's review found three
+gaps. A saved autopilot that already pointed at an empty repository still failed at
+clone when it was turned on or run. The default branch went into the URL unencoded,
+so a branch named "a#b" read as empty and a non-ASCII name crashed the request. A
+missing default branch asked GitHub for /branches/None. The check now runs on save,
+on turning an autopilot on and on starting a run. The branch is encoded, and a
+missing default branch gets its own message.
+
+Lesson: a check added at save time protects only new records. Run it everywhere the
+saved value is used, and encode any name from an API before putting it in a URL.
+
+## 2026-12-12 — A lock screen needs stricter redaction than memory
+
+Release-dev's re-review of #633 found one-line commands still showing AWS keys,
+mysql -p passwords, curl -u user:pass, X-Api-Key and Cookie headers, glpat and npm
+tokens, and answer buttons that the send path refuses (" /clear" with leading
+whitespace, blank or invisible labels) or that crash the push (a lone surrogate).
+Notifications now add their own credential patterns on top of the shared memory
+redaction, and a button must be visible text with no unsafe characters after
+stripping. A permission_prompt notice about AskUserQuestion is a Question.
+
+Lesson: a filter that tests the first character must test the first character the
+receiver sees, after the receiver's own stripping.
+
+## 2026-12-13 — Focus forgot the owner's arrangement every time they left it
+
+The owner arranged sessions in Focus, went back to the Teams page, and came back to the
+default order. In October, Focus stopped saving its layout, because an old saved grid with
+eight panes reopened eight live terminals. That fix threw away every arrangement along
+with the bad one.
+
+Now Focus saves its arrangement under a new key (`rd.grid.focus.v2`), so pre-October
+layouts are ignored. Sessions new to a saved layout open as panes only while fewer than
+three are visible; the rest go to the dock. The arrangement survives leaving Focus and
+reloading, and a long pin list still can't reopen every terminal.
+
+When a fix removes persistence to stop a bad saved state, bound the state instead, or
+version the key. Dropping it discards what the owner did on purpose.
+
+## 2026-12-10 — Ducky notifications said everything and helped decide nothing
+
+The owner sent a screenshot of Notification Center: ui-dev's approval was a raw heredoc,
+cut off after four lines, so "Approve on your Mac" never showed; a question carried its
+"(e.g. …)" example; two "Finished its turn" cards sat beside them, all arriving the
+same way. Nothing said which one was urgent. The push copied agent text up to 180
+characters and gave every moment the same title, sound and level.
+
+Now the title says the kind of moment first ("Approve · ui-dev"), the body is one
+sentence of at most 90 characters (commands are summarised: "Run a 14-line Python
+script on RETRO.md"), approvals are Time Sensitive, finished turns are passive and
+batched, and short choices become buttons.
+
+Release-dev's review then found that Claude's own questions (AskUserQuestion) arrive as
+permission requests, so they showed as Time Sensitive "Approve"; and that buttons were
+offered for menus, which can only be answered in the terminal (a pasted reply is
+refused while a menu shows). A question now says Question; only free-text questions get
+Reply and buttons, and choices that a send would refuse never become buttons.
+
+Lesson: a notification is read in one glance on a lock screen. Design it from that
+screen at real size, not from the data available. Before offering an action, follow it
+to the code that carries it out: a button the send path always refuses is worse than
+no button. A length limit that only stops the
+payload being too big still lets the text be too long to read.
+
+## 2026-12-10 — Fuzz a regex with the input that repeats its own prefix
+
+The diagram check's `\b(properties|details)\s[^\n:;]*:` rescanned to the line
+end from every keyword, 6.3 s on 400 KB (release-dev on #621). Timing every
+pattern on repeated prefixes found worse: three line-start `^\s*` patterns ran
+across every following blank line, 150 s on 400 KB of newlines, enough to
+freeze the page on a model reply. Keep line-start whitespace to one line, and
+move "keyword, then a colon later in the statement" into code that scans each
+statement once. Time each new pattern on its own prefix repeated before
+shipping it.
+
+## 2026-12-10 — Check selector consumers before removing old action CSS
+
+Compact workspace actions left obsolete selectors behind, but the old delete-button class is still used by the harness dialog. Remove only selectors with no remaining consumers; keep shared rules and verify keyboard, touch and resized-panel behavior after cleanup.
+
+## 2026-12-08 — Check terminal geometry, not just text in the DOM
+
+## 2026-12-08 — Workspace actions should not consume a second row
+Making every action always visible fixed overlap but doubled each workspace header and obscured the session list. Keep a stable one-line name/count layout, reserve only Add and More, reveal on hover/focus, and place secondary actions in the existing keyboard-accessible portaled menu. Verify names do not shift and menus remain reachable at narrow sizes.
+
+A shared shell wrapper used row flex layout while its terminal child needed a
+column to grow from height zero. Text assertions passed even though the prompt
+was outside the panel. Check the fitted screen and latest output bounds with
+release flags off as well as on. Shell names must remain unique under the same
+session lock; plain-text snapshots must strip Unicode format controls as well
+as ANSI and ASCII controls.
+
+## 2026-12-07 — Reply text is not a turn-end signal
+
+Messages stopped showing progress once any reply text existed, although the agent was still running tools. Drive the indicator from the sidebar's effective session state, not transcript length. Keep waiting/offline/stopped distinct, suppress progress on historical turns, and show elapsed time only from an observed or submitted prompt.
+
+## Agent shell snapshots: derive ownership from credentials
+
+A read-only shell API must not inherit the owner's arbitrary session targeting. Resolve the caller from its active credential, enumerate only that session's verified shells, and capture a verified pane with bounded plain-text output. Regression checks cover foreign IDs, revoked credentials, disabled flags, mutation methods, invalid counts and tmux ownership tags.
+## Floating means an independent macOS window
+
+Do not leave floating-agent windows subject to macOS automatic tab grouping. Explicitly disallow tabbing and allow the window alongside a full-screen dashboard. Recheck ownership after asynchronous terminal release before showing the window. Native review must verify independent movement outside the main dashboard.
+
+## Floating windows: exercise the shared theme and terminal mocks
+
+The full gate caught a missing transport export in the terminal test mock and shell styles that bypassed shared tokens. Keep transport mocks aligned when adding lifecycle hooks, and use theme tokens even for small status dots. Focused terminal/theme checks pass after correction.
+
+## 2026-12-07 — Moving a terminal needs a completed disconnect
+
+Two terminal viewers can fight over the same tmux dimensions. Floating an agent
+must synchronously remove the main/grid viewer, await its WebSocket/native close,
+and only then create the new window. Docking reverses that order. Include the
+companion shells, focus caches, remote sockets, pending opens and native Edit-menu
+clipboard routing; hiding a DOM node alone leaves an active viewer attached.
+
+## 2026-12-07 — A shell tab needs an exact, verified tmux window
+
+Extra companion shells share an owned tmux session, but a tmux window ID may
+resolve outside the named session. Verify both returned session and owner tag
+before attaching, renaming or closing. Query session options with an exact window
+target: the session-only form returned an empty shell binary and misclassified
+idle shells as busy. Exercise real tmux processes, changed-job confirmation,
+foreign IDs and surviving drafts, alongside the old single-shell client.
+
+## 2026-12-10 — Two Ducky message routes, two sets of checks
+
+/v2/messages refuses text that starts with "/", "!" or "#", because a harness would run
+it as a command. /v2/oracle-chat, added in #606, called the same validate_text but not
+local_command, so "/clear" from Ask DuckTerm reached the agent's inbox. It never reached
+a terminal, but the two routes disagreed. QA also caught a #600 description claiming a
+"3+ word" dictation fallback the code didn't have, and a #602 description that left out
+the menu refusal and the 1-second paste-echo check.
+
+Lesson: a new route that takes phone text runs every check the existing route runs;
+diff the new handler against the old one. A PR description
+is updated when a review round changes what the code does.
+
+## 2026-12-08 — A permission check read the request, while the save read a fallback
+
+The #610 check that a hand-off agent belongs to the autopilot's workspace ran
+only when the request merged with the saved entry said merge_by == "agent".
+The store's validation treats "", null and 0 as "keep the saved value", so a
+PATCH with merge_by "" and a session in another workspace passed the check and
+saved that session as the agent. Release-dev's security review found it. The
+check now runs on the validated result, the same dict that gets saved, and
+again at hand-off. A guard must read what will be stored, not what was sent.
+
+## 2026-11-29 — A line number doesn't say which side it's on
+
+A removed line and its replacement can share a number. Review v2 tracked only
+the number, so selecting removed line 113 also selected new line 113 and the
+note posted on RIGHT; in split view the removed half couldn't be selected at
+all (QA on #588). Carry the clicked side through selection, quoting and the
+note, keep shift-ranges to one side, and test a replacement in both layouts.
+
+## 2026-11-29 — A hidden tab still hears the keyboard
+
+Review v2 keeps every tab mounted and hides the inactive ones, so the Files
+tab's window key listener kept running: pressing v on Map or Release readiness
+marked a file viewed that nobody was looking at (mock audit before 0.4.227).
+The same audit found notes posted as review text instead of on their lines,
+and fix requests that a reload forgot. A listener on window belongs to
+whatever is on screen, not to whatever is mounted. Check it with a test that
+presses the key on another tab. Read the approved mock against the build
+item by item before calling a page done.
+
+## 2026-12-05 — A statement boundary inside a label is text
+
+Widening the diagram check to statements after ";" also caught ";" inside
+quoted labels, so A["go; click here"] showed as source (QA on #590). And the
+backslash rule listed the style statements by name, which missed gantt's
+todayMarker, whose value mermaid also writes as CSS (security on #590). Match
+statement keywords only outside quoted text, and when a rule enumerates
+grammar keywords, check the grammar for every statement that carries CSS.
+
+Follow-up (QA on #621): "outside quoted text" first paired quotes per line,
+but mermaid strings span lines, so A["x⏎y"] shifted the pairing and hid a
+style. Pairing across lines instead lets a lone quote in a %% comment hide
+one the same way. Skip quoted text only when every quote pairs on its line;
+otherwise check the whole source.
+
+## 2026-12-08 — The Agents panel was fixed at 264px, so nested names vanished
+
+Each nesting level (workspace, fork, fork of a fork) indents a row by 16–18px,
+and the panel's width was a constant, so three levels deep the name kept only a
+few letters. The panel now has a drag handle on its right edge (264/286px
+default and minimum, half the window maximum), remembers the width per browser,
+and resets on double-click. Clamp against the current window on every render,
+not on save: shrinking the window narrows the panel and widening restores the
+choice. Drive the width once per animation frame while dragging, because each
+change refits the terminal and sends the agent a resize. Verified by dragging
+at 1440px with a three-level tree and checking the name is no longer clipped.
+
+## 2026-12-07 — Disabled flags must retain the existing workflow
+
+Hiding Send report still changed the default email reporter's primary action,
+recipient information and result instructions. Restore the existing mail JSX
+when submission is disabled or unknown. Verify the default workflow's labels
+and primary button styling as well as checking that the new controls are absent.
+
+## 2026-12-07 — Gate every report upload path, keep local export available
+
+A release flag on the dashboard alone misses the native Mac reporter, which
+uploads directly. Default Send report off, advertise availability from the
+selected server, gate the HTTP route, and recheck native availability before
+every upload and retry. Unknown availability must leave ZIP/email usable
+without granting submission. Test disabled and enabled paths separately.
+
 ## 2026-12-07 — Keep response recovery and progress tracking together
 
 Refreshing chat progress collided with newer slow-answer recovery and model
@@ -132,6 +341,19 @@ A neutral palette can flatten every region into one surface; adding green everyw
 
 Home, workspace and review styling diverged because each page carried its own palette. Centralize the approved values and font faces, keep old names as aliases, and reject local literals in a guard test. Check the appearance hook as well: its stored default was overriding the bundled font. Preserve explicit font choices, terminal palettes and status colors. Replacing a shadow must preserve meaningful focus and selection indicators as borders or outlines; inspect populated wide and narrow screens in both themes.
 
+## 2026-12-08 — Ducky Light shipped colours I never measured
+
+I built the Light palette by eye from screenshots. QA measured it: faint text, map
+keys, the ended dot and the amber and mint labels were 2.6–4.2:1, under WCAG's 4.5:1
+for text. Swapping Mono's tiers to a shared `ink.opacity` also brightened Dark's faint
+text (0.34 → 0.38), and the map's shadows and glows read embossed on white. Light now
+has its own values, all at least 4.5:1 on the darkest surface they sit on (3:1 for
+the ended dot), Dark is back to its old numbers, and the map is flat in Light.
+
+Lesson: a new palette gets a contrast table against every surface before review, and
+a shared token that serves two themes is checked in both — "Dark unchanged" is a
+diff of values, not a look at screenshots.
+
 ## 2026-12-05 — #606 broke the Ducky UI suite and nothing noticed
 
 The Mono lab Home made Ducky open on Home instead of the folder list, and renamed the
@@ -203,6 +425,46 @@ AGENTS.md only. Installing the MetaHarness writes rules through the one
 writer, which rightly refuses to overwrite a hand edit. Kaho has no rules
 file, so its runs never hit this. Change rules in .duckterm-rules.json (or the
 Rules page) and let AGENTS.md be rendered from it.
+
+## 2026-12-02 — The model proxy logged every call to a place nothing read
+
+The mock's Model calls tab looked like it only needed a view. The proxy
+writes one line per call, but to a tmpfs inside the gateway container that
+nothing read, and every gateway restart wiped it. The
+x-duckterm-step header it logs was never set by any harness, so even that log
+could not say which step made a call. Calls now stay on the run token and the
+runner saves them when it revokes the token; the page matches a call to a step
+by time. Before building a view on a log, find who reads the log and whether
+it survives a restart.
+
+## 2026-11-30 — A watcher's "timed out" was read as "merged"
+
+The loop waiting for #609 to merge ran out after eight hours and exited 0 with
+"timed out". I took the completion notice as the merge and started two
+autopilot runs, which failed at once on the AGENTS.md drift #609 fixes and
+posted a start and a failure comment on two duckterm-reports issues. A watcher
+now exits non-zero on anything but its goal, and its output is read before
+acting. An exit code of 0 says the script finished, not that the thing it
+waited for happened.
+
+## 2026-11-30 — A Spec link pointed at a file GitHub never had
+
+The owner asked for the Spec tab to be a link, not the text. The first build
+linked to the spec path on the pushed branch. On a real run that path is
+`.duckterm/runs/<runner>/spec/1/spec.md`, which the clone's
+.git/info/exclude keeps out of every commit, so the link would 404. The spec
+reaches GitHub only in the pull request's body. The tab now links there and
+names the file on this Mac. A path from a receipt is not a path in the repo:
+check `git ls-files` before linking to it.
+
+## 2026-11-30 — Runs that failed before their first step had no progress at all
+
+The new progress bars drew one bar per step attempt. In sample data every run
+had attempts, so the table looked complete. Copies of the owner's real runs
+showed four of six failed while installing the kit or cloning, with no
+attempts, so their Progress cell was empty and only the note said what
+happened. A failed run now always ends in a red bar. Screenshot new list views
+on a copy of real runs, not just the sample that motivated the design.
 
 ## 2026-11-29 — Trigger a timeout at the phase the test exercises
 
@@ -711,6 +973,14 @@ regex that knew only href and src, so srcset, poster and background got
 through (security MEDIUM on #509). Decide on the input before anything renders
 it: diagrams with HTML, entity codes, node images or click links stay as
 source, and the rendered SVG passes an element allowlist parsed as XML.
+
+## 2026-11-28 — A spinner hides which wait is slow
+
+The review page showed "Loading 3…" and "Loading…" until every request had
+answered, so the owner saw a blank page for up to 10 s with no way to tell
+GitHub from git from the model. The page now lists its real requests as steps
+with their times, opens Files once the diff is in, and keeps every pull request
+it has shown, so going back to one is instant and refreshes behind the page.
 
 ## 2026-11-28 — A schema check on keys isn't a type check
 
@@ -1519,6 +1789,18 @@ in use, in both themes, at a wide and a narrow width, before calling it done;
 an empty state is the first thing a new feature shows.
 
 ## 2026-11-25 — Fixture completion and retry deadlines need explicit evidence
+
+## 2026-11-25 — Report delivery must preserve explicit consent and retry identity
+
+Changing a local “prepare email” route into an upload would make older clients
+send private reports without a matching user action. Keep preparation local and
+add a separate owner-authenticated filing operation. Freeze the reviewed ZIP and
+report ID before sending and reuse them on retries: a connection loss can follow
+a successful write. Show an unconfirmed outcome until a receipt is recovered;
+never silently send mail, discard attachments, or claim a failed send means the
+server stored nothing. Test the native form as well as transport mocks, including
+ZIP export, removed diagnostics, double clicks, and changed versus retried input.
+
 
 A tmux fixture exposed its JSON path before write_text finished, so a reader
 could parse an empty file. Publish that fixture by atomic rename. A separate

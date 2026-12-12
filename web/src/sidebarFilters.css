@@ -21,11 +21,6 @@
 .rd-filter-empty button { display:block; margin-top:8px; }
 .rd-row-folder { margin:4px 0 0 32px; font-size:0.6875rem; color:var(--text-soft); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
 [data-density="relaxed"] .rd-row-folder { font-size:0.75rem; }
-/* Keep folder actions keyboard-accessible; reveal them as soon as a row has focus. */
-.rd-group-phone,.rd-group-add { opacity:0; }
-.rd-group-head:hover .rd-group-phone,.rd-group-head:hover .rd-group-add,
-.rd-group-head:focus-within .rd-group-phone,.rd-group-head:focus-within .rd-group-add { opacity:1; }
-@media(hover:none) { .rd-group-phone,.rd-group-add { opacity:1; } }
 /* The narrow dashboard stacks its panes. Let filters and rows share its
    scrollbar instead of shrinking the row list to zero below fixed controls. */
 @media(max-width:1100px) {

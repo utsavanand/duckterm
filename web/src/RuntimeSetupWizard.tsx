@@ -230,7 +230,7 @@ export function RuntimeSetupWizard({ onClose }: { onClose: () => void }) {
   const checkAgain = () => { if (runtime && native) void check(runtime); else setStage("choose"); };
   const minor = <div className="rd-setup-minor"><button onClick={() => setStage("manual")} disabled={busy}>Manual instructions</button>
     {native && runtime && <button onClick={() => setStage("find")} disabled={busy}>Already installed?</button>}</div>;
-  const source = runtime && <p className="rd-setup-caption"><a href={docs} target="_blank" rel="noopener noreferrer">{runtime === "codex" ? "OpenAI" : "Anthropic"} installation guide ↗</a></p>;
+  const source = runtime && <p className="rd-setup-caption"><a href={docs} target="_blank" rel="noopener noreferrer">{runtime === "codex" ? "OpenAI" : "Anthropic"} installation guide</a></p>;
   const footer = (text: string, action: () => void, back = true, disabled = false) => <div className="rd-setup-actions">
     <button className="rd-setup-link rd-setup-skip" onClick={() => void close(true)} disabled={closing}>Set up later</button>
     {back && <button className="rd-setup-secondary" onClick={() => { setStage("choose"); setError(""); }} disabled={busy || closing}>Back</button>}

@@ -1,0 +1,29 @@
+.rd-floating-marker { display:inline-flex; color:var(--muted); margin-inline:4px; }
+.rd-floating-placeholder { display:flex; flex:1; align-items:center; justify-content:center; flex-direction:column; gap:14px; min-width:0; padding:20px; color:var(--muted); }
+.rd-floating-placeholder > div { display:flex; gap:8px; }
+.rd-floating-agent { height:100dvh; display:flex; flex-direction:column; min-width:0; background:var(--bg); color:var(--text); }
+.rd-floating-agent > header { display:flex; align-items:center; gap:10px; padding:10px 12px; border-bottom:1px solid var(--border); }
+.rd-floating-identity { flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; }
+.rd-floating-identity strong,.rd-floating-identity small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rd-floating-identity strong { font-size:13px; font-weight:500; }
+.rd-floating-identity small { color:var(--muted); font-size:11px; }
+.rd-floating-agent button { border-radius:0; }
+.rd-floating-agent button[aria-pressed=true] { color:var(--accent); background:var(--panel); }
+.rd-floating-toolbar { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:32px; padding:4px 12px; border-bottom:1px solid var(--border); }
+.rd-floating-toolbar > span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:var(--muted); }
+.rd-floating-body { display:flex; flex-direction:column; flex:1; min-height:0; }
+.rd-floating-terminal { display:flex; flex:1; min-height:100px; overflow:hidden; }
+.rd-floating-composer { display:flex; align-items:flex-end; gap:8px; padding:10px 12px; border-top:1px solid var(--border); }
+.rd-floating-composer textarea { flex:1; min-width:0; resize:none; height:44px; max-height:120px; border:0; background:transparent; color:var(--text); font:inherit; }
+.rd-floating-composer button { width:32px; height:32px; }
+.rd-floating-offline { margin:0; padding:6px 12px; color:var(--amber); font-size:12px; }
+/* Xterm needs a definite clipped viewport in this independent window. */
+.rd-floating-terminal, .rd-floating-agent .rd-shell-content { flex-direction:column; min-width:0; overflow:hidden; }
+.rd-floating-agent .xterm { height:100% !important; padding:8px 12px; box-sizing:border-box; }
+.rd-floating-agent .xterm-viewport { overflow-y:auto !important; }
+.rd-floating-agent .rd-shell-root { min-width:0; }
+.rd-floating-agent > header, .rd-floating-toolbar, .rd-floating-composer, .rd-floating-offline { flex-shrink:0; }
+.rd-floating-agent button, .rd-floating-placeholder button { padding:5px 9px; background:var(--card); color:var(--text); border:1px solid var(--border-strong); border-radius:0; font:inherit; font-size:12px; cursor:pointer; }
+.rd-floating-agent button:hover, .rd-floating-placeholder button:hover { background:var(--bg-soft); }
+.rd-floating-agent button:disabled { opacity:.45; cursor:default; }
+:root[data-glass=true] .rd-floating-agent, :root[data-glass=true] .rd-floating-body { background:transparent; }

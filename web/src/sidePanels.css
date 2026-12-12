@@ -22,3 +22,13 @@
 @media (max-width: 1100px) {
   .rd-side-collapsed { max-height: 40px; }
 }
+/* The Agents panel's right edge is a drag handle. Its line is the section's own
+   1px border, which darkens on hover and drag. */
+.rd-agents { position: relative; }
+.rd-agents-resize { position: absolute; top: 0; right: 0; bottom: 0; z-index: 2; width: 7px; cursor: col-resize; touch-action: none; }
+.rd-agents-resize:focus-visible { outline: none; }
+.rd-agents:has(> .rd-agents-resize:is(:hover, [data-dragging])) { border-right-color: var(--border-strong); }
+.rd-agents:has(> .rd-agents-resize:focus-visible) { border-right-color: var(--brand-green); }
+@media (max-width: 1100px) {
+  .rd-agents-resize { display: none; }
+}

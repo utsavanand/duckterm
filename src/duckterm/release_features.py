@@ -22,6 +22,7 @@ FLAGS = {
     "byok": "Bring your own API key",
     "byoc": "Bring your own cloud",
     "backup": "Backup",
+    "send_report": "Send report",
 }
 
 

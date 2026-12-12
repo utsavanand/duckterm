@@ -153,11 +153,11 @@ export function TimelineView({ session, active = true, checkpointTarget, onArtif
       <summary>{new Date(row.createdAt).toLocaleString()} · {row.sourceName} → {row.targetName} · {row.delivery}</summary>
       <p>{row.closeSource ? mergeClosure(row.sourceClosed, row.closeState) : "This earlier merge kept both agents open."}</p>
       {row.context && <p className="rd-timeline-full-text">{row.context}</p>}
-      {row.memorySource && <button className="rd-timeline-link" onClick={() => setSourceMemory({ origin: session.key, source: row.memorySource!, name: row.sourceName, revision: row.summaryRevision })}>Open source memory ↗</button>}
+      {row.memorySource && <button className="rd-timeline-link" onClick={() => setSourceMemory({ origin: session.key, source: row.memorySource!, name: row.sourceName, revision: row.summaryRevision })}>Open source memory</button>}
     </details>)}</section>}
     {(filter === "all" || filter === "checkpoint") && merges.length > 0 && <section className="rd-timeline-merges"><h2>Fork merges</h2>{merges.map(row => <details key={row.id}>
       <summary>{new Date(row.createdAt).toLocaleString()} · {row.delivery}{row.statusAvailable === false ? " (last recorded)" : ""} · {row.parentDeleted ? "Parent deleted" : row.keepOpen ? "Child kept open" : row.childClosed ? "Child closed" : "Child closure pending"}</summary>
-      {row.memorySource && <button className="rd-timeline-link" onClick={() => setSourceMemory({ origin: session.key, source: row.memorySource!, name: "Source session", revision: row.summaryRevision })}>Open source memory ↗</button>}
+      {row.memorySource && <button className="rd-timeline-link" onClick={() => setSourceMemory({ origin: session.key, source: row.memorySource!, name: "Source session", revision: row.summaryRevision })}>Open source memory</button>}
       <p>Parent checkpoint: {row.checkpoint}</p><p className="rd-timeline-full-text">{row.summary}</p>
       {!row.keepOpen && !row.childClosed && splitSessionRef(session.key).key === row.child && <button className="rd-btn rd-btn-sm rd-btn-ghost" onClick={async () => {
         const key = session.key;

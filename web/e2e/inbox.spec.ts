@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { apiPost, base, seedSession, expandFolder, apiDelete } from "./helpers";
+import { workspaceAction, apiPost, base, seedSession, expandFolder, apiDelete } from "./helpers";
 
 const createdSessions = new Set<string>();
 test.afterEach(async () => {
@@ -120,7 +120,7 @@ test("Inbox scrolls independently, preserves open replies on refresh, and adapts
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
   await page.screenshot({ path: "/tmp/duckterm-inbox-layout-light.png" });
   await page.route("**/folder-interactions*", (route) => route.fulfill({ json: { messages, next_cursor: null } }));
-  await page.getByRole("button", { name: "View interactions in inbox-layout-test", exact: true }).click();
+  await workspaceAction(page, 'inbox-layout-test', "Interactions");
   const folderInbox = page.locator(".rd-folder-inbox");
   await expect(folderInbox.locator(".rd-inbox-message")).toHaveCount(50);
   await expect(folderInbox.getByRole("button", { name: "Message workspace", exact: true })).toBeVisible();

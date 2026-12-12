@@ -150,7 +150,21 @@ def test_claude_call_swaps_token_for_key_and_charges_usage(setup: Any) -> None:
         "output": 300,
         "cache_read": 20000,
         "cache_write": 500,
+        "charged": 3800,
     }
+    # the run keeps the same record, without its own id, for its Model calls tab
+    assert proxy.run(token).calls == [{k: v for k, v in entry.items() if k != "run"}]
+
+
+def test_a_run_keeps_call_records_up_to_a_byte_cap_and_the_log_file_keeps_all(
+    setup: Any,
+) -> None:
+    proxy, _, _ = setup
+    run = proxy.run(proxy.issue("run-1", budget=100_000, ttl=60))
+    for _ in range(3):
+        proxy.log(run, path="/v1/messages", allowed=False, why="x" * 400_000)
+    assert len(run.calls) == 2  # a third would pass CALLS_BYTES (1 MB)
+    assert len(proxy._log_path.read_text().splitlines()) == 3
 
 
 def test_codex_call_uses_bearer_key_and_charges_usage(setup: Any) -> None:
@@ -294,6 +308,8 @@ def test_control_api_mints_reports_and_revokes_run_tokens(setup: Any) -> None:
             3800,
             None,
         )
+        (only,) = state["calls"]
+        assert (only["model"], only["status"], only["charged"]) == ("claude-x", 200, 3800)
         assert ctl("DELETE", f"/runs/{token}")[0] == 204
         assert call(port, "/v1/messages", {"x-api-key": token})[0] == 403
         assert ctl("GET", f"/runs/{token}")[0] == 404
@@ -354,6 +370,7 @@ def test_only_model_calls_reach_the_upstream_with_the_owners_credential(
     assert seen == []
     logged = [json.loads(line) for line in proxy._log_path.read_text().splitlines()]
     assert logged[-1]["path"] == path and logged[-1]["allowed"] is False
+    assert proxy.run(token).calls[-1]["why"] == "path_not_allowed"
 
 
 def test_the_paths_harnesses_use_are_allowed() -> None:

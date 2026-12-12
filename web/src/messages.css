@@ -57,3 +57,14 @@
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
+
+.rd-message-turn-status { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; min-height: 26px; margin-top: 20px; color: var(--text-soft); font: 0.6875rem var(--mono); }
+.rd-message-turn-status strong { font: inherit; color: var(--text); }
+.rd-turn-progress-block { flex-shrink: 0; width: 6px; height: 6px; background: var(--muted); }
+.rd-message-turn-status.working .rd-turn-progress-block { width: 5px; height: 10px; background: var(--info-muted); animation: rd-turn-progress-blink 1.2s steps(1, end) infinite; }
+.rd-message-turn-status.waiting .rd-turn-progress-block { background: var(--wait); }
+.rd-message-turn-status.waiting strong { color: var(--amber-text); }
+.rd-turn-progress-detail { min-width: 0; overflow-wrap: anywhere; }
+.rd-message-turn-status button { margin-left: auto; }
+@keyframes rd-turn-progress-blink { 0%, 60% { opacity: 1; } 61%, 100% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .rd-message-turn-status.working .rd-turn-progress-block { animation: none; } }

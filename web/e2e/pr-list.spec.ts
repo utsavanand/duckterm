@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { apiDelete, apiPatch, apiPost, base, expandFolder, SERVER_EDITION } from "./helpers";
+import { workspaceHeader, apiDelete, apiPatch, apiPost, base, expandFolder, SERVER_EDITION } from "./helpers";
 
 // The test server never calls a model. Where a Claude or Codex CLI is installed the
 // summarizer switch refuses; where none is installed (CI) the provider lookup does.
@@ -59,7 +59,7 @@ test("session PRs tab lists a pushed branch without a PR; the folder tab leaves 
     await expect(list.getByRole("status")).toContainText("GitHub is not connected");
     await page.screenshot({ path: "/tmp/duckterm-pr-list-session.png" });
 
-    const header = page.locator(".rd-group-head").filter({ has: page.getByRole("button", { name: `View interactions in ${folder}`, exact: true }) });
+    const header = workspaceHeader(page, `${folder}`);
     await header.locator(".rd-group-name").click();
     await page.getByRole("tab", { name: "Pull requests", exact: true }).click();
     // A folder list leaves out test sessions (main-qa on #367), and every probe
