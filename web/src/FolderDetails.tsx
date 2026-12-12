@@ -51,7 +51,7 @@ function Activity({ stats, onOpen }: { stats: FolderStats | null; onOpen: (key: 
   const period = stats.periods[days];
   const total = Object.values(stats.sessions).reduce((sum, count) => sum + count, 0);
   return <div className="rd-folder-activity"><strong>{total} {total === 1 ? "session" : "sessions"}</strong><p>{stats.sessions.busy} busy · {stats.sessions.idle} idle · {stats.sessions.waiting} waiting</p>
-    {!!stats.waiting.length && <section><h4>Waiting on you</h4>{stats.waiting.map(session => <button key={session.key} onClick={() => onOpen(session.key)}>{session.name} ↗</button>)}</section>}
+    {!!stats.waiting.length && <section><h4>Waiting on you</h4>{stats.waiting.map(session => <button key={session.key} onClick={() => onOpen(session.key)}>{session.name}</button>)}</section>}
     <div className="rd-folder-period" role="group" aria-label="Activity period"><button aria-pressed={days === "1"} onClick={() => setDays("1")}>Today</button><button aria-pressed={days === "7"} onClick={() => setDays("7")}>7 days</button><small>UTC</small></div>
     <dl><dt>Tokens</dt><dd>{compact(period.tokens)}</dd><dt>Messages sent</dt><dd>{period.sent}</dd><dt>Replies</dt><dd>{period.answered}</dd></dl><p>Messages sent to or from this workspace. Token usage excludes test sessions and transcripts that cannot be matched.</p>
   </div>;

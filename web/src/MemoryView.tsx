@@ -128,7 +128,7 @@ export function MemoryView({ sessionKey, name, active = true, initialRevision = 
       {mode === "history" && !revision ? <section aria-label="Revision history">
         <p className="hint">Browse saved summaries individually. An individual revision is not the whole checkpoint.</p>
         {saved.revisions_pagination && <MemoryPages page={saved.revisions_pagination} noun="revisions" previous={pages.length > 1} onPrevious={() => setPages(p => p.slice(0, -1))} onNext={next => setPages(p => [...p, next])} />}
-        {choices.map(row => <section key={row.id}><p>{new Date(row.created_at).toLocaleString()} · {row.id.slice(0, 8)}</p><button className="rd-timeline-link" onClick={() => openRevision(row.id)}>Open summary {row.id.slice(0, 8)} ↗</button></section>)}
+        {choices.map(row => <section key={row.id}><p>{new Date(row.created_at).toLocaleString()} · {row.id.slice(0, 8)}</p><button className="rd-timeline-link" onClick={() => openRevision(row.id)}>Open summary {row.id.slice(0, 8)}</button></section>)}
       </section> : current && <>
         {revision && <button className="rd-timeline-link" onClick={() => navigate("history")}>← Revision history</button>}
         <p className="hint">{revision ? "Individual historical summary · claim states at save" : "Latest published summary"} · {new Date(current.created_at).toLocaleString()} · {current.id.slice(0, 8)}</p>

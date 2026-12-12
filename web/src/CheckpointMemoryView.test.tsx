@@ -22,7 +22,7 @@ it("reads exact attempt batches with host routing and preserves failure even whe
   expect(screen.getByText("Checkpoint failed")).toBeVisible();
   expect(screen.getByText(/not ready for switching/)).toBeVisible();
   expect(memoryGet).toHaveBeenCalledExactlyOnceWith(remoteKey, "", { checkpoint: "attempt" });
-  fireEvent.click(screen.getByRole("button", { name: "Open summary first ↗" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open summary first" }));
   expect(open).toHaveBeenCalledWith("first");
   const second = fixture(); second.session_key = remoteKey; second.checkpoint.pagination = { snapshot: "snapshot", total: 2, offset: 1, returned: 1, next_cursor: null };
   second.checkpoint.batches = [{ revision_id: "second", state: "unavailable", revision: null }];
@@ -37,7 +37,7 @@ it("keeps legacy unknown membership distinct and offers only its linked revision
   vi.mocked(memoryGet).mockResolvedValue(value);
   const open = vi.fn(); render(<CheckpointMemoryView sessionKey="session" checkpointId="attempt" active onRevision={open} />);
   await screen.findByText("Full batch list unavailable");
-  fireEvent.click(screen.getByRole("button", { name: "Read linked summary ↗" })); expect(open).toHaveBeenCalledWith("older");
+  fireEvent.click(screen.getByRole("button", { name: "Read linked summary" })); expect(open).toHaveBeenCalledWith("older");
   expect(screen.queryByText("First independent batch")).toBeNull();
 });
 it("discards a stale continuation and requires an explicit reload of the first page", async () => {

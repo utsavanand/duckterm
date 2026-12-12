@@ -46,7 +46,7 @@ function ManualAppUpdate() {
     {checking ? <p role="status">Checking GitHub…</p> : status && <p className="rd-update-version">Installed {status.installed_version}{status.check_status === "checked" && <span>{status.update_available === true ? `${status.latest_version} available` : status.update_available === false ? "Up to date" : `Latest ${status.latest_version}`}</span>}</p>}
     {!checking && (error || status?.check_status === "failed") && <p role="alert">Couldn’t check for updates. {error || status?.check_error}</p>}
     <p>Open DuckTerm on this Mac to update the complete app, or download it here.</p>
-    <div className="rd-update-actions"><a className="rd-btn rd-btn-sm rd-btn-primary" href={link} target="_blank" rel="noreferrer">Download update ↗</a><button className="rd-btn rd-btn-sm" disabled={checking} onClick={() => setAttempt(n => n + 1)}>Check again</button></div>
+    <div className="rd-update-actions"><a className="rd-btn rd-btn-sm rd-btn-primary" href={link} target="_blank" rel="noreferrer">Download update</a><button className="rd-btn rd-btn-sm" disabled={checking} onClick={() => setAttempt(n => n + 1)}>Check again</button></div>
     {operation && <div className="rd-update-progress" role="status">
       <strong>{verified ? `Updated to ${operation.target_version}` : operation.outcome === "failed" ? "Update failed" : operation.outcome === "succeeded" ? "Awaiting version verification" : `Updating to ${operation.target_version}`}</strong>
       <ol>{["snapshot", "install", "restart", "verify"].map(step => <li key={step} aria-current={operation.phase === step ? "step" : undefined}>{step}</li>)}</ol>

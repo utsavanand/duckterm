@@ -9,7 +9,7 @@ it("orders older active work first, filters done and opens the owning session", 
   await screen.findByText("Old");
   expect([...view.container.querySelectorAll("h4")].map(n => n.textContent)).toEqual(["Old", "New"]);
   expect(screen.queryByRole("heading", { name: "Done" })).toBeNull();
-  fireEvent.click(screen.getAllByRole("button", { name: "Design ↗" })[0]); expect(open).toHaveBeenCalledWith("agent");
+  fireEvent.click(screen.getAllByRole("button", { name: "Design" })[0]); expect(open).toHaveBeenCalledWith("agent");
   fireEvent.change(screen.getByLabelText("Filter tasks"), { target: { value: "done" } });
   expect(screen.getByRole("heading", { name: "Done" })).toBeVisible();
 });
