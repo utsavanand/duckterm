@@ -1,3 +1,14 @@
+## 2026-12-11 — A reviewer's reply sat unread for a week behind a date filter
+
+Release-dev failed #596 on a second redaction hole on 12-03 and said so three
+times. Every inbox check I ran showed only messages newer than a hand-picked
+timestamp, and each cutoff sat just after a reply, so I kept sending new heads
+for conflicts while the real blocker went unread. The hole itself: paths
+counted as safe, so a webhook path or a key with a slash passed verbatim, and
+-a and --body values were kept. Read the whole inbox, or filter by "not yet
+answered", never by a guessed time; and before resending a head, check the
+reviewer's last verdict on it.
+
 ## 2026-12-10 — Check selector consumers before removing old action CSS
 
 Compact workspace actions left obsolete selectors behind, but the old delete-button class is still used by the harness dialog. Remove only selectors with no remaining consumers; keep shared rules and verify keyboard, touch and resized-panel behavior after cleanup.

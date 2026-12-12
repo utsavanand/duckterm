@@ -18,6 +18,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from duckterm import (
+    memory_brief,
     memory_commands,
     memory_contract,
     memory_reconcile,
@@ -54,7 +55,7 @@ MEMORY_BYTES = 100_000
 # Rules, decisions and authority close or change only on the user's own words:
 # items close on evidence (owner), and a transcript line claiming a rule was
 # lifted must not lift it (security review of #596).
-PROTECTED_KINDS = {"constraint", "decision", "authority"}
+PROTECTED_KINDS = {"constraint", "decision", "authority", "convention"}
 
 
 def chunk_rows(key: str, leaf: dict[str, Any], rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -79,11 +80,16 @@ def chunk_rows(key: str, leaf: dict[str, Any], rows: list[dict[str, Any]]) -> li
 
 
 def build_prompt(
-    items: list[dict[str, Any]], rows: list[dict[str, Any]], commands: list[dict[str, Any]]
+    items: list[dict[str, Any]],
+    rows: list[dict[str, Any]],
+    commands: list[dict[str, Any]],
+    delivered: set[str],
 ) -> tuple[str, dict[str, str], dict[str, tuple[str, str] | None]]:
     """The prompt, shown item ids -> item ids, and short refs -> (full ref, role).
 
-    Commands map to None: they can be shown but never cited as evidence.
+    Commands map to None: they can be shown but never cited as evidence. A
+    user-role turn DuckTerm typed itself is shown as role "duckterm", so it
+    cannot stand as the owner's word for a protected item.
     """
     entries = [(r.get("at") or 0, 0, r) for r in rows]
     entries += [(c["at"], 1, c) for c in commands]
@@ -98,10 +104,11 @@ def build_prompt(
             )
             refs[ref] = None
         else:
-            records.append(
-                {"ref": ref, "role": entry["role"], "text": memory_spans.clip(entry["text"])}
-            )
-            refs[ref] = (memory_spans.full_ref(entry), entry["role"])
+            role = entry["role"]
+            if role == "user" and not memory_brief.is_owner_text(entry["text"], delivered):
+                role = "duckterm"
+            records.append({"ref": ref, "role": role, "text": memory_spans.clip(entry["text"])})
+            refs[ref] = (memory_spans.full_ref(entry), role)
     # Newest items first within the bound; older ones beyond it stay as they are.
     shown: list[dict[str, Any]] = []
     size = 0
@@ -210,7 +217,12 @@ def apply(
             else:
                 text = _text(change.get("text"))
                 kind = change.get("kind")
-                if text is None or kind not in memory_contract.KIND_FIELD:
+                if (
+                    text is None
+                    or kind not in memory_contract.KIND_FIELD
+                    or kind in PROTECTED_KINDS
+                    and not any(role == "user" for _, role in evidence(change))
+                ):
                     rejected += 1
                     continue
                 cited_refs = cited(change)
@@ -247,11 +259,12 @@ async def update(
     items = [dict(item) for item in (saved or {}).get("items", [])]
     closed: list[dict[str, Any]] = []
     rejected = 0
+    delivered = memory_brief.delivered_texts(sources)
     for leaf, chunk in chunks:
         if not chunk:
             continue
         commands = memory_commands.in_window(key, leaf.get("memory_sources") or sources, chunk)
-        prompt, ids, refs = build_prompt(items, chunk, commands)
+        prompt, ids, refs = build_prompt(items, chunk, commands, delivered)
         for _ in range(2):
             raw = progress.json_object(await generate(prompt))
             if raw is not None and all(

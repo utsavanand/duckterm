@@ -186,15 +186,35 @@ def _raw(key: str, source: dict[str, Any]) -> tuple[Path | None, int | None]:
 # header values. Kept: the program and subcommand words, flags without their
 # values, plain lowercase words, paths and package names, and shell operators.
 _WORD = re.compile(r"[a-z][a-z-]{0,23}")
+# Paths count as safe only when anchored (/ ./ ../ ~/) or all lowercase, and a
+# lowercase one that starts with a host name is a schemeless URL. A looser
+# pattern kept tokens and webhook paths verbatim (security review of #596).
 _PATH = re.compile(
-    r"(?:\.{1,2}/|~/|/)[\w.@/-]*|[a-z0-9_.-]+(?:/[\w.@-]+)+|@[a-z0-9_.-]+/[a-z0-9_.-]+(?:@[\w.-]+)?"
+    r"(?:\.{1,2}/|~/|/)[\w.@/+-]*|[a-z0-9_.-]+(?:/[a-z0-9_.@-]+)+"
+    r"|@[a-z0-9_.-]+/[a-z0-9_.-]+(?:@[\w.-]+)?"
+)
+_HOST = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}")
+# One path segment that looks like a key: a known prefix, or long and mixed.
+_KEY_SEGMENT = re.compile(
+    r"(?:AKIA|ASIA|AIza|xox[abposr]-|ghp_|gho_|ghs_|github_pat_|glpat-|sk-|hooks\.slack)\S*"
+    r"|(?=[^/]*\d)(?=[^/]*[A-Za-z])[^/]{20,}"
 )
 _OPERATOR = re.compile(r"\|\|?|&&?|;|[0-9]?>>?|<|2>&1|--")
 _SECRET_FLAG = re.compile(
-    r"-[pku]|-H|--(?:password|passwd|pass|key|api-key|token|secret|auth|user|header|data|"
-    r"cookie)|-d"
+    r"-[pkuaH]|-d|--(?:password|passwd|pass|key|api-key|token|secret|auth|user|header|data|"
+    r"cookie|body)"
 )
 _SECRET_WORD = re.compile(r"secret|passw|token|api_?key|credential|auth", re.I)
+
+
+def _safe_path(token: str) -> str:
+    """A path as kept, or <value> when any segment looks like a key."""
+    if any(_KEY_SEGMENT.fullmatch(part) for part in token.split("/") if part):
+        return "<value>"
+    head, _, rest = token.partition("/")
+    if token[0] not in "/.~@" and _HOST.fullmatch(head):
+        return head + ("/<value>" if rest else "")
+    return token
 
 
 def scrub(command: str) -> str:
@@ -209,30 +229,41 @@ def scrub(command: str) -> str:
         return command.split(" ", 1)[0] + " <unparsed>"
     out: list[str] = []
     hide_next = False
+    # After a secret word (gh secret set, aws_secret_access_key), every flag's
+    # value is hidden too: --body and -a carried secrets past the allowlist.
+    secret_context = False
     for token in tokens:
         if hide_next:
             out.append("<value>")
             hide_next = False
             continue
-        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", token, re.S):
+        if _OPERATOR.fullmatch(token):
+            out.append(token)
+            secret_context = False
+        elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", token, re.S):
             out.append(token.split("=", 1)[0] + "=<value>")
-        elif token.startswith("-") and not _OPERATOR.fullmatch(token):
+        elif token.startswith("-"):
             flag = token.split("=", 1)[0]
             if re.fullmatch(r"-[A-Za-z].+", flag):
                 flag = flag[:2]  # -phunter2 is -p with an attached value
             out.append(flag + ("=<value>" if "=" in token else ""))
             hide_next = (
-                "=" not in token and len(flag) == len(token) and bool(_SECRET_FLAG.fullmatch(flag))
+                "=" not in token
+                and len(flag) == len(token)
+                and (secret_context or bool(_SECRET_FLAG.fullmatch(flag)))
             )
         elif "://" in token:
             scheme, rest = token.split("://", 1)
             host = rest.split("/", 1)[0].rsplit("@", 1)[-1].split("?", 1)[0]
             out.append(f"{scheme}://{host}" + ("/<value>" if "/" in rest else ""))
-        elif _OPERATOR.fullmatch(token) or _WORD.fullmatch(token) or _PATH.fullmatch(token):
+        elif _WORD.fullmatch(token):
             out.append(token)
-            hide_next = bool(_SECRET_WORD.search(token))
+        elif _PATH.fullmatch(token):
+            out.append(_safe_path(token))
         else:
             out.append("<value>")
+        if not token.startswith("-") and "=" not in token and _SECRET_WORD.search(token):
+            hide_next = secret_context = True
     return " ".join(out)
 
 
