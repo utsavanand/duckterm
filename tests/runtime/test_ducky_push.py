@@ -120,10 +120,10 @@ def opened(messages):
     return json.loads(sealed.unseal(sealed.decode_key(PUSH_KEY), message["sealed"])), message
 
 
-def give_key(server, directory, phone=ALLOWED, key=PUSH_KEY):
+def give_key(server, directory, phone=ALLOWED, key=PUSH_KEY, notify=None):
     (directory / "ducky-bridge.json").write_text("{}")
     headers = {"authorization": "Ducky " + server.phone_tokens[phone]}
-    body = json.dumps({"key": key}).encode()
+    body = json.dumps({"key": key, **({"notify": notify} if notify else {})}).encode()
     return asyncio.run(Bridge(server, directory).dispatch("POST", "/v2/push-key", headers, body))
 
 
@@ -612,3 +612,88 @@ def test_a_long_question_keeps_its_first_sentence_without_examples():
         "Give the merge word for PR #631 in release-dev's terminal so it can be merged."
     )
     assert push._title("Approve", "a-very-long-agent-name") == "Approve · a-very-long-agent-n…"
+
+
+NOTIFY = {"gating": "on", "actionable": "on", "informational": "quiet"}
+
+
+@pytest.mark.parametrize(
+    "notify",
+    [
+        # Gating can be quiet but never off: an agent would wait with no sign.
+        {**NOTIFY, "gating": "off"},
+        {**NOTIFY, "informational": "loud"},
+        {"gating": "on", "actionable": "on"},
+        {**NOTIFY, "extra": "on"},
+    ],
+)
+def test_a_phone_cant_save_settings_outside_on_quiet_off(app, notify):
+    server, directory = app
+    assert give_key(server, directory, notify=notify)[0] == 400
+
+
+def test_a_phone_that_sends_only_its_key_keeps_its_saved_settings(app):
+    server, directory = app
+    quiet = {**NOTIFY, "actionable": "quiet"}
+    assert give_key(server, directory, notify=quiet)[0] == 200
+    assert give_key(server, directory)[0] == 200
+    assert Grants(directory).push_targets()[0]["notify"] == quiet
+
+
+ASKED = {"event_type": events.NOTIFICATION, "session_key": "agent"}
+APPROVE = {"event_type": events.PERMISSION_REQUEST, "session_key": "agent", "tool_name": "Edit"}
+FINISHED = {"event_type": events.STOP, "session_key": "agent"}
+
+
+@pytest.mark.parametrize(
+    ("notify", "event", "level"),
+    [
+        # The defaults are what build 15 does.
+        (None, APPROVE, "time-sensitive"),
+        (None, ASKED, "active"),
+        (None, FINISHED, "passive"),
+        ({**NOTIFY, "gating": "quiet"}, APPROVE, "passive"),
+        ({**NOTIFY, "actionable": "quiet"}, ASKED, "passive"),
+        ({**NOTIFY, "informational": "on"}, FINISHED, "active"),
+        ({**NOTIFY, "actionable": "off"}, ASKED, None),
+        ({**NOTIFY, "informational": "off"}, FINISHED, None),
+    ],
+)
+def test_each_kind_arrives_as_the_phone_set_it(app, notify, event, level):
+    server, directory = app
+    give_key(server, directory, notify=notify)
+    server.relay.add({"session_key": "agent", "kind": "question", "question": "Ship it?"})
+    sent = []
+    server.sealed_messages = []
+
+    def send(_directory, phones, kind, messages):
+        sent.append(phones)
+        server.sealed_messages.append(messages)
+
+    notifier = Notifier(server, directory, send=send, wall=lambda: WALL, window=0.01)
+
+    async def run():
+        task = asyncio.create_task(notifier.run())
+        await asyncio.sleep(0)
+        server.bus.publish(event)
+        await asyncio.sleep(0.1)
+        task.cancel()
+
+    asyncio.run(run())
+    if level is None:
+        # Off: not sent at all, not even the relay's fixed words.
+        assert sent == []
+    else:
+        content = opened(server.sealed_messages[0])[0]
+        assert content["level"] == level and "tier" not in content
+
+
+def test_a_question_the_agent_is_stopped_on_is_gating(app):
+    server, directory = app
+    give_key(server, directory, notify={**NOTIFY, "actionable": "off"})
+    server.relay.add(
+        {"session_key": "agent", "kind": "question", "question": "Which DB?", "urgency": "blocked"}
+    )
+    run_notifier(server, directory, [(ASKED, 0)], [1.0])
+    content = opened(server.sealed_messages[0])[0]
+    assert content["title"] == "Question · main-qa-2"

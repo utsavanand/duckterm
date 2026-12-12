@@ -47,6 +47,24 @@ CHOICES = 3
 # How each moment arrives on the phone: an approval stops the agent, so it breaks
 # through Focus; a finished turn waits quietly in Notification Center.
 LEVELS = {"Approve": "time-sensitive", "Finished": "passive"}
+# The owner's three kinds, each set On, Quiet or Off per phone in Ducky's Settings.
+# Gating: an agent is stopped until the owner acts. Actionable: something to do,
+# nothing stuck. Informational: for the owner's information.
+TIERS = {"Approve": "gating", "Finished": "informational"}
+NOTIFY = {"gating": "on", "actionable": "on", "informational": "quiet"}
+
+
+def valid_notify(notify: Any) -> bool:
+    """A phone's settings name every kind, each on, quiet or off; gating is never off,
+    since an agent would then wait on the owner with no sign."""
+    return (
+        isinstance(notify, dict)
+        and set(notify) == set(NOTIFY)
+        and all(notify[tier] in {"on", "quiet", "off"} for tier in NOTIFY)
+        and notify["gating"] != "off"
+    )
+
+
 # The sealed plaintext in UTF-8 bytes, name included: inside the relay's 2048-character
 # sealed limit and well inside APNs' 4 KB payload whatever the script.
 PLAINTEXT_BYTES = 1400
@@ -230,23 +248,24 @@ class Notifier:
             # (a pasted reply is refused while a menu shows), so a tap opens the agent.
             asked = choices_from(event.get("tool_input"))
             reason = _sentence(asked[0][0]) if asked else "Asked you a question"
-            return self.labelled(about, "Question", reason, reply=False)
+            return self.labelled(about, "Question", reason, reply=False, tier="gating")
         if event["event_type"] == events.PERMISSION_REQUEST:
             reason = _approval(str(event.get("tool_name") or ""), event.get("tool_input") or {})
             return self.labelled(about, "Approve", reason, reply=False)
         if event.get("notification_type") == "permission_prompt":
             reason = _sentence(str(event.get("message") or "Wants your approval"))
             return self.labelled(about, "Approve", reason, reply=False)
-        question, choices, reply = self.question(key)
+        question, choices, reply, blocked = self.question(key)
         if question:
             reason = _sentence(question)
-            return self.labelled(about, "Question", reason, reply=reply, choices=choices)
+            tier = "gating" if blocked else "actionable"
+            return self.labelled(about, "Question", reason, reply=reply, choices=choices, tier=tier)
         reason = _sentence(str(event.get("message") or "Waiting for you"))
         return self.labelled(about, "Needs you", reason)
 
-    def question(self, key: str) -> tuple[str | None, list[str], bool]:
+    def question(self, key: str) -> tuple[str | None, list[str], bool, bool]:
         """The agent's newest open question, its one-tap answers if it gave a few,
-        and whether a typed reply can answer it."""
+        whether a typed reply can answer it, and whether the agent is stopped on it."""
         for note in reversed(self.server.relay.open_notes()):
             if note["session_key"] != key:
                 continue
@@ -255,11 +274,12 @@ class Notifier:
                 # More choices than a notification shows, or any that can't be a
                 # one-tap reply, are answered with Reply or in Ducky.
                 fits = 0 < len(options) <= CHOICES and all(map(_button, options))
-                return str(note["question"]), options if fits else [], True
+                blocked = note.get("urgency") == "blocked"
+                return str(note["question"]), options if fits else [], True, blocked
             if note["kind"] == "choice" and note.get("questions"):
                 # A menu: answered in the agent's terminal, never by a typed reply.
-                return str(note["questions"][0]["question"]), [], False
-        return None, [], True
+                return str(note["questions"][0]["question"]), [], False, True
+        return None, [], True, False
 
     @staticmethod
     def labelled(
@@ -269,6 +289,7 @@ class Notifier:
         *,
         reply: bool = True,
         choices: list[str] | None = None,
+        tier: str | None = None,
     ) -> dict[str, Any]:
         content = {
             **about,
@@ -276,6 +297,7 @@ class Notifier:
             "reason": reason,
             "reply": reply,
             "level": LEVELS.get(label, "active"),
+            "tier": tier or TIERS.get(label, "actionable"),
         }
         return {**content, "choices": choices} if choices else content
 
@@ -300,6 +322,12 @@ class Notifier:
                 continue
             key = sealed.decode_key(target["push_key"])
             content = {**about, "at": int(now)}
+            tier = content.pop("tier")
+            setting = target["notify"].get(tier, NOTIFY[tier])
+            if setting == "quiet":
+                content["level"] = "passive"
+            elif tier == "informational":
+                content["level"] = "active"
             if "conversation:read" not in target["capabilities"]:
                 content["reason"] = (
                     "Finished its turn" if about["kind"] == "finished" else "Needs you"
@@ -343,6 +371,9 @@ class Notifier:
 
     async def deliver(self, kind: str, about: dict[str, Any]) -> None:
         targets = await asyncio.to_thread(Grants(self.directory).push_targets)
+        # A phone that turned this kind off isn't sent it, not even the relay's fixed words.
+        tier = about["tier"]
+        targets = [t for t in targets if t["notify"].get(tier, NOTIFY[tier]) != "off"]
         if not targets:
             return
         messages = self.sealed(targets, about)

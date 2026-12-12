@@ -301,10 +301,12 @@ struct ContentView: View {
         }.panel()
         AccountSettingsSection(account: account)
         Text("NOTIFICATIONS").font(.caption.bold()).tracking(1).foregroundStyle(Palette.muted)
-        Text(account.session == nil
-             ? "Ducky checks when you open or refresh the app. Sign in to get a notification when an agent needs you."
-             : "When an agent needs you or finishes its turn, your Mac notifies this iPhone. The notification never says which agent or what it did.")
-            .foregroundStyle(Palette.muted).panel()
+        if account.session == nil {
+            Text("Ducky checks when you open or refresh the app. Sign in to get a notification when an agent needs you.")
+                .foregroundStyle(Palette.muted).panel()
+        } else {
+            NotificationSettingsSection { model.sendPushSettings() }
+        }
         if model.host != nil {
             Text("PAIRING").font(.caption.bold()).tracking(1).foregroundStyle(Palette.muted)
             VStack(alignment: .leading, spacing: 14) {
@@ -327,5 +329,81 @@ struct ContentView: View {
                 if let error = model.error { Text(error).font(.footnote).foregroundStyle(Palette.amber) }
             }.panel()
         }
+    }
+}
+
+/// On, Quiet or Off for each kind of notification. Saved on this iPhone and sent to the Mac,
+/// which decides what to send.
+struct NotificationSettingsSection: View {
+    let changed: () -> Void
+    @State private var settings = NotificationSettingsStore().load()
+
+    private struct Row {
+        let kind: NotificationSettings.Kind
+        let name: String
+        let when: String
+        let mark: Color
+        let arrives: [NotificationSettings.Level: String]
+    }
+
+    private let rows = [
+        Row(kind: .gating, name: "Gating",
+            when: "An agent is stopped until you act: a command or edit to approve, or a question it can’t go on without.",
+            mark: Palette.amber,
+            arrives: [.on: "Time Sensitive · sound · gets through Focus", .quiet: "No sound · waits in Notification Center"]),
+        Row(kind: .actionable, name: "Actionable",
+            when: "Something for you to do, nothing stuck: an agent ended its turn with a question, or wants a review.",
+            mark: Palette.text,
+            arrives: [.on: "Sound · answer buttons when it offers choices", .quiet: "No sound · waits in Notification Center",
+                      .off: "Not sent · see it in Ducky"]),
+        Row(kind: .informational, name: "Informational",
+            when: "For your information: agents finished, a release shipped, a build uploaded.",
+            mark: Palette.muted,
+            arrives: [.on: "Sound · one card per 30 s", .quiet: "No sound · one card per 30 s", .off: "Not sent · see it in Ducky"]),
+    ]
+
+    var body: some View {
+        ForEach(rows, id: \.kind) { row in
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Rectangle().fill(row.mark).frame(width: 8, height: 8)
+                    Text(row.name).font(.headline)
+                }
+                Text(row.when).font(.subheadline).foregroundStyle(Palette.muted)
+                HStack(spacing: 0) {
+                    ForEach(NotificationSettings.Level.allCases, id: \.self) { level in
+                        segment(level, row: row)
+                    }
+                }.overlay(Rectangle().stroke(Palette.border, lineWidth: 1))
+                Text(row.arrives[settings[row.kind]] ?? "")
+                    .font(.system(.caption, design: .monospaced)).foregroundStyle(Palette.muted)
+            }.panel()
+        }
+        Text("For this iPhone. Your Mac only sends what you leave on, and the contents stay sealed so the relay can’t read them.")
+            .font(.footnote).foregroundStyle(Palette.muted)
+    }
+
+    private func segment(_ level: NotificationSettings.Level, row: Row) -> some View {
+        let allowed = NotificationSettings.allows(level, for: row.kind)
+        let selected = settings[row.kind] == level
+        let label = level.rawValue.capitalized
+        return Button {
+            settings.set(level, for: row.kind)
+            NotificationSettingsStore().save(settings)
+            changed()
+        } label: {
+            Text(label).font(.subheadline.weight(selected ? .semibold : .regular)).strikethrough(!allowed)
+                .frame(maxWidth: .infinity).padding(.vertical, 9)
+                .foregroundStyle(selected ? Palette.background : allowed ? Palette.text : Palette.muted.opacity(0.6))
+                .background(selected ? Palette.text : Color.clear)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!allowed)
+        .overlay(alignment: .leading) {
+            if level != .on { Rectangle().fill(Palette.border).frame(width: 1) }
+        }
+        .accessibilityLabel("\(row.name) \(label)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("notify-\(row.kind.rawValue)-\(level.rawValue)")
     }
 }

@@ -14,7 +14,7 @@ public protocol DuckyTransport: AnyObject {
     func analysisContext(scope: AnalysisScope) async throws -> AnalysisContext
     func askAnalysis(_ submission: AnalysisSubmission, scope: AnalysisScope) async throws -> AnalysisReceipt
     func analysisReceipt(requestID: String, scope: AnalysisScope) async throws -> AnalysisReceipt
-    func registerPushKey(_ key: String) async throws
+    func registerPushKey(_ key: String, notify: NotificationSettings?) async throws
     func home() async throws -> HomeDigest
     func oracleChat() async throws -> OracleChat
     func sendOracleChat(sessionID: String, text: String, requestID: String) async throws -> OracleChat
@@ -30,7 +30,7 @@ public extension DuckyTransport {
     func conversation(sessionID: String) async throws -> ConversationSnapshot { throw DuckyError.unavailable(404) }
     func send(_ message: OutgoingMessage) async throws -> MessageReceipt { throw DuckyError.unavailable(404) }
     func receipt(requestID: String, sessionID: String) async throws -> MessageReceipt { throw DuckyError.unavailable(404) }
-    func registerPushKey(_ key: String) async throws { throw DuckyError.unavailable(404) }
+    func registerPushKey(_ key: String, notify: NotificationSettings?) async throws { throw DuckyError.unavailable(404) }
     func home() async throws -> HomeDigest { throw DuckyError.unavailable(404) }
     func oracleChat() async throws -> OracleChat { throw DuckyError.unavailable(404) }
     func sendOracleChat(sessionID: String, text: String, requestID: String) async throws -> OracleChat { throw DuckyError.unavailable(404) }
@@ -121,6 +121,7 @@ public final class SessionModel: ObservableObject {
     private let retryPause: () async throws -> Void
     private let onLocalNetwork: () -> Bool
     private let pushKey: () -> String?
+    private let notifications: () -> NotificationSettings
     // The Mac learns this phone's push key once per connection, so a Mac that lost it relearns it.
     private var pushKeySent = false
     private var homeTask: Task<Void, Never>?
@@ -147,7 +148,8 @@ public final class SessionModel: ObservableObject {
                 retryPause: @escaping () async throws -> Void = { try await Task.sleep(nanoseconds: 2_000_000_000) },
                 onLocalNetwork: @escaping () -> Bool = { LocalNetworkPath.shared.available },
                 expansionStore: FolderExpansionStore = FolderExpansionStore(),
-                pushKey: @escaping () -> String? = { nil }) {
+                pushKey: @escaping () -> String? = { nil },
+                notifications: @escaping () -> NotificationSettings = { NotificationSettings() }) {
         self.credentials = credentials
         self.makeTransport = makeTransport
         self.now = now
@@ -157,6 +159,20 @@ public final class SessionModel: ObservableObject {
         self.onLocalNetwork = onLocalNetwork
         self.expansionStore = expansionStore
         self.pushKey = pushKey
+        self.notifications = notifications
+    }
+
+    /// Hands the Mac this phone's push key and notification settings, when it's an account
+    /// phone with a connection. Also sent after the owner changes a setting.
+    @discardableResult public func sendPushSettings() -> Bool {
+        guard let transport, host?.accountLogin != nil, let key = pushKey() else { return false }
+        let notify = notifications()
+        Task {
+            do { try await transport.registerPushKey(key, notify: notify) }
+            // A Mac from before notification settings refuses them; it still takes the key.
+            catch { try? await transport.registerPushKey(key, notify: nil) }
+        }
+        return true
     }
 
     public func makeAnalysisModel() -> AnalysisModel { AnalysisModel(session: self, makeTransport: makeTransport) }
@@ -294,10 +310,7 @@ public final class SessionModel: ObservableObject {
             error = nil
             statusRefreshing = false
             // Only an account phone gets pushes; a Mac from before sealed pushes answers 404.
-            if !pushKeySent, host?.accountLogin != nil, let key = pushKey() {
-                pushKeySent = true
-                Task { try? await transport.registerPushKey(key) }
-            }
+            if !pushKeySent { pushKeySent = sendPushSettings() }
             refreshHome()
             if recovering || accessChanged { await refreshConversation() }
         } catch DuckyError.unavailable(403) {
