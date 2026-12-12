@@ -84,6 +84,7 @@ DEVELOPMENT = frozenset(
         "ducky_remote",
         "multiple_shells",
         "floating_agents",
+        "running_memory",
     }
 )
 
