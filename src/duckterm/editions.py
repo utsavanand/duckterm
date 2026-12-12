@@ -84,6 +84,7 @@ DEVELOPMENT = frozenset(
         "ducky_remote",
         "multiple_shells",
         "floating_agents",
+        "paid_plans",
     }
 )
 
@@ -240,6 +241,7 @@ def _path_feature(method: str, path: str, body: bytes) -> str | None:
         ("/transfers", "remote_workspaces"),
         ("/oracle", "oracle"),
         ("/support", "support"),
+        ("/account/plan", "paid_plans"),
         ("/relay", "oracle"),
         ("/voice", "oracle"),
         ("/snapshots", "checkpoints"),

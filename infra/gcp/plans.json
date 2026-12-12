@@ -1,0 +1,18 @@
+{
+  "plans": {
+    "duckteams_paid": {
+      "edition": "duckteams",
+      "covers": ["duckteams"],
+      "features": ["cloud_machines", "ducky_away", "push"],
+      "cloud_hours": 30
+    },
+    "duckworks_paid": {
+      "edition": "duckworks",
+      "covers": ["duckworks", "duckteams"],
+      "features": ["cloud_machines", "ducky_away", "push", "ambient_autopilot", "triggers"],
+      "cloud_hours": 60
+    }
+  },
+  "prices": {},
+  "grace": {"past_due_days": 3}
+}
