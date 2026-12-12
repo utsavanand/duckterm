@@ -1,3 +1,11 @@
+## 2026-12-12 — Display labels must not determine installed app filenames
+
+The name-map refactor preserved paths today but let a future label change alter
+`desktop_profile.app_name`, which build and uninstall code use as an installation
+identity. Keep a fixed installation-name table. Test that changing both the app
+and edition labels leaves the complete profile unchanged for every production
+and test edition. A distribution rename needs its own reviewed packaging path.
+
 ## 2026-12-09 — A display-name refactor must preserve authorization
 
 The naming change also removed client-side edition checks. New tests endorsed
