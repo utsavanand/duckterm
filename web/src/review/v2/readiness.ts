@@ -3,7 +3,9 @@ import { TEST } from "./tree";
 import type { BlastData, GuardrailsData, QuestionsData, ReleaseCheck, ReleaseData, TestsData } from "../cardModel";
 
 export type ReadyStatus = "block" | "part" | "ok" | "wait";
-export interface ReadyLine { text: string; where?: string }
+// ai: the line was written by the model (open questions, guardrail findings,
+// test coverage); everything else is read from git, CI, rules or the diff.
+export interface ReadyLine { text: string; where?: string; ai?: boolean }
 // card: the review card the row is built from, so a fix request is recorded
 // against it (the send route keys sent items by card).
 export interface ReadyRow { id: string; name: string; sub: string; status: ReadyStatus; lines: ReadyLine[]; card: string; ask: string | null }
@@ -71,8 +73,8 @@ export function readinessRows(header: ReviewHeader, cards: ReviewCard[]): ReadyR
     const uncovered = tests.coverage.filter(row => row.covered === "no");
     const partial = tests.coverage.filter(row => row.covered === "partial");
     const lines: ReadyLine[] = [
-      ...uncovered.map(row => ({ text: `No test reaches ${row.path}` })),
-      ...tests.gaps.map(text => ({ text })),
+      ...uncovered.map(row => ({ text: `No test reaches ${row.path}`, ai: true })),
+      ...tests.gaps.map(text => ({ text, ai: true })),
       ...tests.slop.map(item => ({ text: `Test with ${item.kind}`, where: `${item.path}:${item.line}` })),
     ];
     const fix = [...lines];
@@ -120,7 +122,7 @@ export function readinessRows(header: ReviewHeader, cards: ReviewCard[]): ReadyR
     const manual = questions.items.filter(item => item.kind === "manual");
     rows.push(manual.length
       ? { id: "manual", name: "Manual tests", sub: "by a person", status: "part", card: "questions",
-        lines: manual.map(item => ({ text: item.text, where: item.paths[0] })),
+        lines: manual.map(item => ({ text: item.text, where: item.paths[0], ai: true })),
         ask: request(pr, "run these hand tests against a real build and post what you saw.", manual.map(item => ({ text: item.text }))) }
       : { id: "manual", name: "Manual tests", sub: "by a person", status: "ok", card: "questions", lines: [{ text: "Nothing in this diff needs a hand test" }], ask: null });
   }
@@ -139,7 +141,7 @@ export function readinessRows(header: ReviewHeader, cards: ReviewCard[]): ReadyR
   else {
     const findings = guard.findings.filter(item => item.status === "finding");
     const passed = guard.checks.filter(item => item.status === "pass").length;
-    const lines: ReadyLine[] = findings.map(item => ({ text: `${item.rule}: ${item.note}`, where: item.location || undefined }));
+    const lines: ReadyLine[] = findings.map(item => ({ text: `${item.rule}: ${item.note}`, where: item.location || undefined, ai: true }));
     lines.push({ text: `${passed} ${passed === 1 ? "check" : "checks"} passed`, where: "rules" });
     rows.push({ id: "guardrails", name: "Guardrails", sub: "AGENTS.md and slop rules", status: findings.length ? "part" : "ok", lines, card: "guardrails",
       ask: findings.length ? request(pr, "fix these guardrail findings.", lines.slice(0, -1)) : null });

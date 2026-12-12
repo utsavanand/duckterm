@@ -19,7 +19,7 @@ import secrets
 import threading
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -87,6 +87,10 @@ ALLOWED_QUERIES = frozenset({"", "beta=true"})
 # Reserved per call until its real usage is known, so parallel calls cannot
 # all pass admit() before any of them is charged.
 DEFAULT_RESERVE_OUTPUT = 8192
+# Bytes of call records kept per run token for the Model calls tab, so a
+# step that loops, or a call with a long path or refusal, cannot grow the
+# proxy's memory without bound (a count alone allowed ~128 MB per run).
+CALLS_BYTES = 1_000_000
 
 
 def allowed(method: str, path: str) -> str | None:
@@ -115,6 +119,10 @@ class Run:
     used: float = 0
     reserved: int = 0
     refusal: str | None = None
+    # what each call cost, for the run's Model calls tab; the runner saves
+    # them when it revokes the token
+    calls: list[dict[str, Any]] = field(default_factory=list)
+    calls_bytes: int = 0
 
 
 @dataclass
@@ -130,14 +138,14 @@ class Usage:
     def add_anthropic(self, usage: dict[str, Any]) -> None:
         # message_start carries input counts; message_delta carries the running
         # output total, so later values replace earlier ones.
-        for field, key in (
+        for name, key in (
             ("input", "input_tokens"),
             ("output", "output_tokens"),
             ("cache_read", "cache_read_input_tokens"),
             ("cache_write", "cache_creation_input_tokens"),
         ):
             if isinstance(usage.get(key), int) and usage[key]:
-                setattr(self, field, usage[key])
+                setattr(self, name, usage[key])
 
     def add_openai(self, usage: dict[str, Any]) -> None:
         cached = (usage.get("input_tokens_details") or {}).get("cached_tokens") or 0
@@ -296,10 +304,15 @@ class ModelProxy:
         cls = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
         return cls(url.netloc, timeout=UPSTREAM_TIMEOUT), auth, path
 
-    def log(self, **fields: Any) -> None:
-        line = json.dumps({"ts": round(time.time(), 3), **fields})
-        with self._lock, self._log_path.open("a") as f:
-            f.write(line + "\n")
+    def log(self, run: Run | None, **fields: Any) -> None:
+        call = {"ts": round(time.time(), 3), **fields}
+        line = json.dumps({**call, "run": run.run_id if run else None})
+        with self._lock:
+            if run is not None and run.calls_bytes + len(line) <= CALLS_BYTES:
+                run.calls.append(call)
+                run.calls_bytes += len(line)
+            with self._log_path.open("a") as f:
+                f.write(line + "\n")
 
     def server(self, host: str, port: int) -> ThreadingHTTPServer:
         proxy = self
@@ -339,7 +352,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _refuse(self, why: str, run: Run | None) -> None:
         self.proxy.log(
-            run=run.run_id if run else None,
+            run,
             step=self.headers.get("x-duckterm-step"),
             path=self.path,
             allowed=False,
@@ -415,7 +428,7 @@ class _Handler(BaseHTTPRequestHandler):
         usage = reader.finish()
         self.proxy.charge(run, usage, reader.reserved)
         self.proxy.log(
-            run=run.run_id,
+            run,
             step=self.headers.get("x-duckterm-step"),
             path=self.path,
             model=reader.model,
@@ -425,6 +438,7 @@ class _Handler(BaseHTTPRequestHandler):
             output=usage.output,
             cache_read=usage.cache_read,
             cache_write=usage.cache_write,
+            charged=round(usage.charge()),
         )
 
     do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = _handle
@@ -480,6 +494,7 @@ class _ControlHandler(BaseHTTPRequestHandler):
                 "used": run.used,
                 "expires": run.expires,
                 "refusal": run.refusal,
+                "calls": run.calls,
             },
         )
 

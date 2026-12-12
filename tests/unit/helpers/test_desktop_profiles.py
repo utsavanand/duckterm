@@ -110,7 +110,7 @@ def test_desktop_edition_mismatch_rejected(monkeypatch: pytest.MonkeyPatch) -> N
 
 @pytest.mark.parametrize("edition", ["lite", "code", "full"])
 @pytest.mark.parametrize("test", [False, True])
-def test_display_names_do_not_change_workspace_or_update_identity(monkeypatch, edition, test):
+def test_display_names_preserve_full_profile_identity(monkeypatch, edition, test):
     from duckterm import editions
 
     before = instance.desktop_profile(edition, test=test)
@@ -121,12 +121,7 @@ def test_display_names_do_not_change_workspace_or_update_identity(monkeypatch, e
     monkeypatch.setattr(instance, "APP_NAME", "Example App")
     monkeypatch.setitem(instance.EDITION_NAMES, edition, "Example Edition")
     after = instance.desktop_profile(edition, test=test)
-    assert after["app_name"] == ("Example App" if edition == "full" else "Example Edition") + (
-        " Test" if test else ""
-    )
-    assert {k: v for k, v in before.items() if k != "app_name"} == {
-        k: v for k, v in after.items() if k != "app_name"
-    }
+    assert after == before
     assert getattr(editions, edition.upper()).description() == {
         **original,
         "display_name": "Example Edition",

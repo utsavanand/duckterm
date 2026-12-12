@@ -118,3 +118,15 @@ it("reports legacy-host plain-text errors without losing their HTTP status", asy
   remote.mockResolvedValue({ status: 200, body: "plain file contents" });
   expect(await (await hostFetch("old-remote", "/file?path=notes")).text()).toBe("plain file contents");
 });
+
+it("preserves the shell id through native remote requests", async () => {
+  const { terminalSocket } = await import("./hostTransport");
+  const request = vi.fn().mockResolvedValue({ opened: true, status: 200, body: "{}" });
+  window.webkit = { messageHandlers: { launchRequest: { postMessage: request } } };
+  const ref = sessionRef("remote", "agent");
+  const socket = terminalSocket(ref, "shell", "27");
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ target: "remote", operation: "terminal-open", params: expect.objectContaining({ key: "agent", kind: "shell", shell_id: "27" }) }));
+  await routedFetch(`/sessions/${encodeURIComponent(ref)}/shell/27`, { method: "PATCH", body: '{"name":"Build"}' });
+  expect(request).toHaveBeenCalledWith({ target: "remote", operation: "session-request", params: { path: "/sessions/agent/shell/27", method: "PATCH", body: '{"name":"Build"}' } });
+  socket.close();
+});

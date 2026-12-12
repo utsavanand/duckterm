@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { GridView } from "./GridView";
@@ -46,4 +46,21 @@ it("keeps dock chips adding a pane to the grid", () => {
   expect(screen.getByRole("textbox", { name: "Terminal docked" })).toBeVisible();
   expect(screen.getAllByRole("textbox")).toHaveLength(4);
   expect(focusSession).not.toHaveBeenCalled();
+});
+
+it("keeps the Focus arrangement after leaving Focus and coming back", () => {
+  localStorage.removeItem("rd.grid.test-focus");
+  const rows = ["first", "second", "third", "fourth"].map(key => ({ key, label: key, state: "idle", pinned: true, ptyOwned: true } as SessionView));
+  const focus = () => <GridView title="Focus" focus storageKey="rd.grid.test-focus" agents={rows} folders={[]} themeFor={() => "dark"}
+    onFocusSession={() => undefined} onClose={() => undefined} onSwitchFolder={() => undefined} />;
+  const first = render(focus());
+  fireEvent.click(screen.getByRole("button", { name: "fourth" }));
+  fireEvent.click(within(screen.getByRole("textbox", { name: "Terminal first" }).closest(".rd-grid-tile")! as HTMLElement).getByTitle("Collapse to the dock"));
+  const arranged = screen.getAllByRole("textbox").map(t => t.getAttribute("aria-label"));
+  expect(arranged).toEqual(["Terminal second", "Terminal third", "Terminal fourth"]);
+  first.unmount();
+  render(focus());
+  expect(screen.getAllByRole("textbox").map(t => t.getAttribute("aria-label"))).toEqual(arranged);
+  expect(screen.getByRole("button", { name: "first" })).toBeInTheDocument();
+  localStorage.removeItem("rd.grid.test-focus");
 });

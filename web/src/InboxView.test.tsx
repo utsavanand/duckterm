@@ -112,6 +112,17 @@ it("labels authenticated owner notices without mistaking a peer named You for th
 });
 
 
+it("labels an autopilot hand-off as autopilot's, not the owner's", async () => {
+  vi.mocked(api.inbox).mockResolvedValue({ messages: [
+    { ...message, id: "handoff", kind: "broadcast", sender: "autopilot", sender_name: "Autopilot", sender_kind: "autopilot", requires_reply: false, status: "queued", answer: null },
+  ], next_cursor: null });
+  render(<InboxView session={session} />);
+  fireEvent.click((await screen.findByText("Autopilot", { selector: "small" })).closest("summary")!);
+  expect(screen.getByText("From Autopilot")).toBeVisible();
+  expect(screen.queryByText("Owner")).toBeNull();
+});
+
+
 it("filters only reply-required work and searches loaded replies without treating user text as HTML", async () => {
   vi.mocked(api.inbox).mockResolvedValue({ messages: [
     message,

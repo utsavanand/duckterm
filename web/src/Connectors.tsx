@@ -299,7 +299,7 @@ export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
             end so a routine control is never adjacent to the destructive one. */}
         {hasFooter && <div className="rd-ccard-foot">
           <button className="rd-btn rd-btn-sm" disabled={busy !== null} onClick={() => edit(c)}>Change credential</button>
-          <a className="rd-linkbtn" href={c.revoke_url} target="_blank" rel="noreferrer">Revoke at github.com ↗</a>
+          <a className="rd-linkbtn" href={c.revoke_url} target="_blank" rel="noreferrer">Revoke at github.com</a>
           <span className="rd-ccard-foot-spacer" />
           <button className="rd-btn rd-btn-danger rd-btn-sm" disabled={busy !== null} onClick={() => change(c, "forget")}>Sign out</button>
         </div>}

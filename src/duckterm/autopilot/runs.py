@@ -44,6 +44,11 @@ TOKEN_TTL = 6 * 3600
 LIMITS = runner.Limits(yolo=True)
 # What a gate shows the owner is a step's output; this much of it is plenty.
 SHOWN_CHARS = 20000
+# The CI step lists each check; a repository with more than this has the rest
+# on its pull request.
+CI_CHECKS_KEPT = 100
+# Model calls shown on a run's page: the latest this many.
+CALLS_SHOWN = 500
 
 
 def runs_root() -> Path:
@@ -273,7 +278,7 @@ def answer(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
             meta["state"] = "running"
         _write_meta(root, meta)
     if step == "merge-gate":
-        delivery.count_shadow(meta["autopilot"], meta["repo"], approved=False)
+        store.turn_off_auto_merge(meta["autopilot"])
         _settle(root)
         return {"ok": True}
     threading.Thread(
@@ -339,6 +344,7 @@ def _in_sandbox(
             chatgpt=chatgpt_login(),
         )
         box = Sandbox.create(meta["id"], gateway=gateway.name, mounts=dirs.mounts())
+        _sandbox_started(root, box)
         box.trust(str(dirs.project))
         token = gateway.mint(meta["id"], budget=left, ttl=TOKEN_TTL)
         _update(root, state="running", sandbox=box.name)
@@ -355,12 +361,61 @@ def _in_sandbox(
         return run
     finally:
         if token:
-            spent = gateway.usage(token).get("used")
+            info = gateway.usage(token)
+            spent = info.get("used")
             used += spent if isinstance(spent, int | float) else 0
             gateway.revoke(token)
             _update(root, tokens=used)
+            _save_calls(root, info.get("calls"))
         if box:
             box.destroy()
+            _sandbox_ended(root)
+
+
+def _sandbox_started(root: Path, box: Sandbox) -> None:
+    """A run gets a new sandbox each time it starts or resumes after a gate;
+    its Sandbox tab lists them."""
+    with _META_LOCK:
+        meta = json.loads((root / "autopilot.json").read_text())
+        entry = {"name": box.name, "runtime": box.runtime, "started_at": _now()}
+        meta["sandboxes"] = [*(meta.get("sandboxes") or []), entry][-50:]
+        _write_meta(root, meta)
+
+
+def _sandbox_ended(root: Path) -> None:
+    with _META_LOCK:
+        meta = json.loads((root / "autopilot.json").read_text())
+        boxes = meta.get("sandboxes") or []
+        if boxes and not boxes[-1].get("ended_at"):
+            boxes[-1]["ended_at"] = _now()
+            _write_meta(root, meta)
+
+
+def _save_calls(root: Path, calls: object) -> None:
+    """The model calls a sandbox's run token made, from the model proxy."""
+    if not isinstance(calls, list) or not calls:
+        return
+    with (root / "calls.jsonl").open("a") as f:
+        for call in calls:
+            if isinstance(call, dict):
+                f.write(json.dumps(call) + "\n")
+
+
+def _calls(root: Path) -> tuple[list[dict[str, Any]], int]:
+    """The latest CALLS_SHOWN model calls and how many there were."""
+    try:
+        lines = (root / "calls.jsonl").read_text().splitlines()
+    except OSError:
+        return [], 0
+    out = []
+    for line in lines[-CALLS_SHOWN:]:
+        try:
+            call = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(call, dict):
+            out.append(call)
+    return out, len(lines)
 
 
 # What triage chose when it ended the run: an issue's needs_info or decline,
@@ -391,6 +446,8 @@ def _settle(root: Path) -> None:
     """A run waiting at a gate has not ended; anything else has. Either way
     the issue hears where the run stands."""
     meta = json.loads((root / "autopilot.json").read_text())
+    if meta.get("stage") == "handoff":  # ends when the server delivers it
+        return
     if meta["state"] == "waiting_gate":
         gate = meta.get("merge_gate") or pending_gate(root) or {}
         _announce(root, str(gate.get("step") or "spec-gate"), str(gate.get("why") or ""))
@@ -428,7 +485,8 @@ def _announce(root: Path, kind: str, detail: str = "") -> None:
     except Exception as exc:  # noqa: BLE001 — a status comment must not end the run
         _update(root, comment_error=str(exc)[:200])
         return
-    _update(root, comments={**posted, kind: cid})
+    activity = [*(meta.get("activity") or []), {"kind": kind, "at": _now(), "text": body}]
+    _update(root, comments={**posted, kind: cid}, activity=activity)
 
 
 def _publish(
@@ -687,8 +745,14 @@ def _deliver(root: Path) -> None:
     fixes = int(meta.get("ci_fixes") or 0)
     while True:
         head = _git_out(project, "rev-parse", "HEAD")
-        _update(root, state="running", stage="ci", ci_head=head)
-        result, log = delivery.wait_ci(meta["repo"], head, token, stop=lambda: _cancelled(root))
+        _update(root, state="running", stage="ci", ci_head=head, ci_checks=[])
+        result, log = delivery.wait_ci(
+            meta["repo"],
+            head,
+            token,
+            stop=lambda: _cancelled(root),
+            seen=lambda found: _update(root, ci_checks=found[:CI_CHECKS_KEPT]),
+        )
         if result == "stopped":
             return
         _update(root, ci=result)
@@ -720,7 +784,7 @@ def _deliver(root: Path) -> None:
         # the autopilot now points at another repository: its rules and
         # auto-merge were set for that one, so this merge asks
         entry = {}
-    hits = delivery.path_hits(files, entry.get("rules") or {})
+    hits = delivery.path_hits(files, store.paths(entry) if entry else [])
     spec_class = classification(project, receipt, step="spec")
     diff_class = classification(project, receipt, step="security")
     if meta["trigger"] == "github-ci":
@@ -748,8 +812,7 @@ def _deliver(root: Path) -> None:
             any(g.get("step") == "spec-gate" for g in receipt.get("gates") or []),
         )
         # Merging without a person needs low risk too, read here from the
-        # final diff and CI; a shadow merge counts only if it would have
-        # qualified.
+        # final diff and CI.
         reasons += delivery.not_low_risk(
             changed,
             result,
@@ -760,9 +823,30 @@ def _deliver(root: Path) -> None:
             str(meta.get("test_command") or ""),
         )
         reasons = list(dict.fromkeys(reasons))
-        mode = str(entry.get("auto_merge") or "shadow")
-    gate = delivery.merge_gate(reasons, mode, int(entry.get("shadow_done") or 0), head, pr)
+        mode = str(entry.get("auto_merge") or "off")
     _update(root, path_hits=hits, merge_reasons=reasons)
+    merge_by = str(entry.get("merge_by") or "autopilot")
+    if merge_by == "owner":
+        _update(root, state="succeeded", stage=None, outcome="open for you to merge on GitHub")
+        _announce(root, "ready")
+        return
+    if merge_by == "agent":
+        agent = entry.get("merge_agent") or {}
+        handoff = {"key": agent.get("key"), "name": agent.get("name")}
+        if not reasons:
+            _update(root, stage="handoff", handoff={**handoff, "asked_at": _now()})
+            return
+        # A change that is not low risk waits for the owner's Touch ID before
+        # any agent may merge it, as every merge does (owner, 2026-11-28).
+        gate = delivery.merge_gate(reasons, "off", head, pr)
+        assert gate is not None  # reasons make a gate
+        gate["question"] = (
+            f"Hand pull request #{pr['number']} to {handoff['name'] or 'the agent'} to merge?"
+        )
+        gate["handoff"] = handoff
+        _update(root, state="waiting_gate", stage="merge-gate", merge_gate=gate)
+        return
+    gate = delivery.merge_gate(reasons, mode, head, pr)
     if gate:
         _update(root, state="waiting_gate", stage="merge-gate", merge_gate=gate)
         return
@@ -876,7 +960,19 @@ def merge_approve(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
                 "at": int(time.time() * 1000),
             }
         )
-        meta.update(state="running", stage="merging")
+        if gate.get("handoff"):
+            # approved for the merging agent: the server delivers it next
+            _apply(
+                meta,
+                {
+                    "state": "running",
+                    "stage": "handoff",
+                    "handoff": {**gate["handoff"], "asked_at": _now()},
+                },
+            )
+            _write_meta(root, meta)
+            return {"ok": True}
+        _apply(meta, {"state": "running", "stage": "merging"})
         _write_meta(root, meta)
     threading.Thread(
         target=_merge_approved, args=(root, gate), name=f"autopilot-{run_id}", daemon=True
@@ -890,11 +986,6 @@ def auto_merge_challenge(autopilot_id: str) -> dict[str, Any]:
     from duckterm.review import approvals
 
     entry = store.get(autopilot_id)
-    if int(entry.get("shadow_done") or 0) < store.SHADOW_RUNS:
-        raise ValueError(
-            f"Auto-merge turns on after {store.SHADOW_RUNS} merges you approved as they stood; "
-            f"{entry.get('shadow_done') or 0} so far"
-        )
     if not approvals.key_status()["enrolled"]:
         raise ValueError("No Touch ID key is bound; open the DuckTerm app on this Mac")
     payload = approvals.challenge(
@@ -933,15 +1024,13 @@ def auto_merge_approve(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any
     def refuse(entry: dict[str, Any]) -> str | None:
         if (fields["github"], fields["head"]) != (entry["repo"], _setup_digest(entry)):
             return "That approval was for another setup; approve again"
-        if int(entry.get("shadow_done") or 0) < store.SHADOW_RUNS:
-            return "Auto-merge is not earned yet"
         return None
 
     return store.turn_on_auto_merge(autopilot_id, refuse)
 
 
 def _setup_digest(entry: dict[str, Any]) -> str:
-    setup = [entry["repo"], store.issue_repo(entry), entry.get("rules") or {}]
+    setup = [entry["repo"], store.issue_repo(entry), store.paths(entry)]
     return hashlib.sha256(json.dumps(setup, sort_keys=True).encode()).hexdigest()
 
 
@@ -949,11 +1038,9 @@ def _merge_approved(root: Path, gate: dict[str, Any]) -> None:
     meta = json.loads((root / "autopilot.json").read_text())
     try:
         _merge(root, gate["head"])
-        if gate.get("shadow"):
-            delivery.count_shadow(meta["autopilot"], meta["repo"], approved=True)
     except Exception as exc:  # noqa: BLE001 — any failure ends the run with its reason
         _update(root, state="failed", error=str(exc)[:500])
-        delivery.count_shadow(meta["autopilot"], meta["repo"], approved=False)
+        store.turn_off_auto_merge(meta["autopilot"])
     _settle(root)
 
 
@@ -1029,6 +1116,19 @@ def classification(
     if not isinstance(found, dict):
         return None
     return {k: found[k] for k in CLASS_FIELDS if k in found}
+
+
+def _output_path(state: dict[str, Any], name: str) -> str | None:
+    """Where in the clone the newest output `name` was written, as the
+    receipt says; only a relative path inside the clone."""
+    found = None
+    for attempt in state.get("attempts") or []:
+        out = (attempt.get("outputs") or {}).get(name)
+        if isinstance(out, dict) and out.get("path"):
+            found = str(out["path"])
+    if not found or Path(found).is_absolute() or ".." in Path(found).parts:
+        return None
+    return found
 
 
 def _newest_output(
@@ -1160,6 +1260,8 @@ def recover() -> None:
             threading.Thread(
                 target=_resume_ci, args=(runs_root() / meta["id"],), daemon=True
             ).start()
+        elif meta["state"] in ACTIVE and meta.get("stage") == "handoff":
+            continue  # still in the outbox; the next tick delivers it
         elif meta["state"] in ACTIVE:
             _update(runs_root() / meta["id"], state="interrupted", error="DuckTerm restarted")
             Sandbox(meta["id"], "runc").destroy()
@@ -1176,6 +1278,7 @@ def _resume_ci(root: Path) -> None:
 def list_runs() -> list[dict[str, Any]]:
     out = []
     base = runs_root()
+    merge_by = {e["id"]: str(e.get("merge_by") or "autopilot") for e in store.load()}
     for meta_path in base.glob("*/autopilot.json") if base.is_dir() else []:
         meta = json.loads(meta_path.read_text())
         receipt = _receipt(meta_path.parent)
@@ -1199,8 +1302,101 @@ def list_runs() -> list[dict[str, Any]]:
             meta["classification"] = classification(meta_path.parent / "repo", receipt)
             meta["spec_class"] = classification(meta_path.parent / "repo", receipt, step="spec")
             meta["diff_class"] = classification(meta_path.parent / "repo", receipt, step="security")
+        meta["plan"] = planned_steps(meta, merge_by.get(meta["autopilot"], "autopilot"))
         out.append(meta)
     return sorted(out, key=lambda m: m["started_at"], reverse=True)
+
+
+# What the server does after a flow: open the pull request, wait for CI, then
+# whatever the autopilot's merge_by says.
+DELIVERY = {
+    "autopilot": ("pr", "ci", "merge-gate", "merging"),
+    "owner": ("pr", "ci"),
+    "agent": ("pr", "ci", "handoff"),
+}
+_FLOW_STEPS: dict[str, list[str]] = {}
+
+
+def planned_steps(meta: dict[str, Any], merge_by: str) -> list[str]:
+    """Every step a run is set to take, in order: the flow's own steps, then
+    the server's delivery stages for `merge_by` (its autopilot's setting as
+    it is now), for progress bars that show what is left."""
+    flow_id = str(meta.get("flow") or "")
+    if flow_id not in _FLOW_STEPS:
+        try:
+            flow = catalog.find(flow_id)
+            kit = kit_manifest.load(flow.kit_path)
+            for component in kit.by_kind("flow"):
+                data = json.loads((kit.root / str(component.path)).read_text())
+                if str(data.get("name") or component.name) == flow.name:
+                    steps = data.get("steps") or []
+                    _FLOW_STEPS[flow_id] = [str(s["id"]) for s in steps if "id" in s]
+            _FLOW_STEPS[flow_id]  # noqa: B018 — KeyError when no component matched
+        except (KeyError, OSError, ValueError):
+            return []
+    return [*_FLOW_STEPS[flow_id], *DELIVERY.get(merge_by, DELIVERY["autopilot"])]
+
+
+def handoffs() -> list[dict[str, Any]]:
+    """Pull requests waiting to be handed to their merging agent, for the
+    server to deliver on its own thread (session inboxes live in its
+    database)."""
+    return [
+        {
+            "run_id": m["id"],
+            "key": str((m.get("handoff") or {}).get("key") or ""),
+            "workspace": str(m.get("workspace") or ""),
+            "text": handoff_text(m),
+        }
+        for m in list_runs()
+        if m["state"] in ACTIVE and m.get("stage") == "handoff"
+    ]
+
+
+def handoff_text(meta: dict[str, Any]) -> str:
+    pr = meta.get("pr") or {}
+    item = meta.get("item") or {}
+    reasons = meta.get("merge_reasons") or []
+    lines = [
+        f"Autopilot run {meta['id']} opened pull request {meta['repo']}#{pr.get('number')} "
+        f"({pr.get('url')}) for {item.get('url') or 'its trigger'}, and CI passed on "
+        f"{str(meta.get('ci_head') or '')[:12]}.",
+        "Please review and merge it as you would any pull request handed to you.",
+    ]
+    if reasons:
+        lines.append(
+            "The owner approved handing it to you with Touch ID. It is not low risk: "
+            + "; ".join(str(r) for r in reasons)
+            + "."
+        )
+    return "\n\n".join(lines)
+
+
+def handed(run_id: str, message_id: str | None, error: str = "") -> None:
+    """The server delivered the hand-off (or could not): the run ends."""
+    root = runs_root() / run_id
+    meta = json.loads((root / "autopilot.json").read_text())
+    if meta.get("stage") != "handoff":
+        return
+    name = (meta.get("handoff") or {}).get("name") or "the agent"
+    if message_id:
+        _update(
+            root,
+            state="succeeded",
+            stage=None,
+            outcome=f"handed to {name}",
+            handoff={**meta["handoff"], "message_id": message_id, "sent_at": _now()},
+        )
+        _announce(root, "handed")
+    else:
+        _update(
+            root, state="failed", stage=None, error=f"could not hand it to {name}: {error}"[:500]
+        )
+    _settle(root)
+
+
+def _now() -> int:
+    return int(time.time() * 1000)
 
 
 def get(run_id: str) -> dict[str, Any]:
@@ -1247,8 +1443,18 @@ def detail(run_id: str) -> dict[str, Any]:
     meta["issue_body"] = str(issue.get("body") or "")
     meta["ci_log"] = str(issue.get("log") or "")
     meta["spec"] = spec_text(project, receipt) if receipt else None
+    meta["spec_path"] = _output_path(receipt, "spec") if receipt else None
     base = meta.get("base_sha") or _merge_base(project)
     meta["changes"] = changes(project, base) if base else None
+    meta["calls"], meta["calls_total"] = _calls(root)
+    limits = sandbox.Limits()
+    meta["sandbox_spec"] = {
+        "image": sandbox.IMAGE,
+        "cpus": limits.cpus,
+        "memory": limits.memory,
+        "pids": limits.pids,
+    }
+    meta["clone_path"] = str(project) if project.is_dir() else None
     return meta
 
 
@@ -1275,7 +1481,11 @@ def summary() -> dict[str, Any]:
         "active": sum(1 for m in runs if m["state"] in ACTIVE),
         "waiting_gate": sum(1 for m in runs if m["state"] == "waiting_gate"),
         "done_today": sum(1 for m in today if m["state"] in ("succeeded", "merged")),
+        "merged_today": sum(
+            1 for m in runs if m["state"] == "merged" and (m.get("ended_at") or 0) >= midnight
+        ),
         "failed_today": sum(1 for m in today if m["state"] == "failed"),
+        "tokens_today": int(sum(float(m.get("tokens") or 0) for m in today)),
     }
 
 
@@ -1364,5 +1574,21 @@ def _update(root: Path, **fields: Any) -> None:
             # a thread still finishing a cancelled run must not revive it
             fields.pop("state", None)
             fields.pop("stage", None)
-        meta.update(fields)
+        _apply(meta, fields)
         _write_meta(root, meta)
+
+
+def _apply(meta: dict[str, Any], fields: dict[str, Any]) -> None:
+    """Update meta, keeping when each delivery stage began and when the pull
+    request opened and merged, for the run's step list."""
+    now = _now()
+    events = list(meta.get("stages") or [])
+    if fields.get("stage") and fields["stage"] != meta.get("stage"):
+        events.append({"stage": fields["stage"], "at": now})
+    if fields.get("pr") and not meta.get("pr"):
+        events.append({"stage": "pr", "at": now})
+    if fields.get("state") == "merged" and meta.get("state") != "merged":
+        events.append({"stage": "merged", "at": now})
+    meta.update(fields)
+    if events:
+        meta["stages"] = events

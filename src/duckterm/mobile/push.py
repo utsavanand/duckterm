@@ -11,14 +11,18 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 import sys
 import time
+import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from duckterm.core import events
 from duckterm.core.approvals import request_detail
+from duckterm.core.relay import choices_from
+from duckterm.memory_summary_input import redact
 from duckterm.mobile import account, sealed
 from duckterm.mobile.grants import Grants
 
@@ -32,10 +36,17 @@ KINDS = {
 }
 # Claude's idle notice comes a minute after Stop already pushed "finished".
 SILENT_NOTICES = {"idle_prompt"}
-# Several agents finishing together make one push, not a buzzing phone. Each
-# agent that needs the owner still gets its own, once per window.
+# Agents that finish within this window make one quiet push, sent when it closes.
+# Each agent that needs the owner still gets its own, once per window.
 QUIET_SECONDS = 30
-REASON_CHARS = 180
+# What a lock screen shows without cutting: a one-line title, a two-line body.
+TITLE_CHARS = 30
+REASON_CHARS = 90
+CHOICE_CHARS = 40
+CHOICES = 3
+# How each moment arrives on the phone: an approval stops the agent, so it breaks
+# through Focus; a finished turn waits quietly in Notification Center.
+LEVELS = {"Approve": "time-sensitive", "Finished": "passive"}
 # The sealed plaintext in UTF-8 bytes, name included: inside the relay's 2048-character
 # sealed limit and well inside APNs' 4 KB payload whatever the script.
 PLAINTEXT_BYTES = 1400
@@ -48,7 +59,114 @@ def _short(text: str, limit: int = REASON_CHARS) -> str:
     # Agent text can hold lone surrogates (a JSON "\ud800" in a tool input), which UTF-8
     # can't encode; they become "?" here, before anything is sealed.
     text = " ".join(text.encode("utf-8", "replace").decode().split())
-    return text if len(text) <= limit else text[: limit - 1] + "…"
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1]
+    # End on a whole word when one ends nearby; CJK text has no spaces to find.
+    space = cut.rfind(" ", limit - 20)
+    return (cut[:space] if space > 0 else cut).rstrip(" ,;:") + "…"
+
+
+def _title(label: str, name: str) -> str:
+    """ "Approve · ui-dev", cutting the agent's name so the title never wraps."""
+    room = TITLE_CHARS - len(label) - 3
+    if room < 4:
+        return _short(label, TITLE_CHARS)
+    return f"{label} · {_short(name, room)}"
+
+
+_LANGUAGES = {
+    "python": "Python",
+    "python3": "Python",
+    "node": "Node",
+    "bash": "shell",
+    "sh": "shell",
+    "zsh": "shell",
+    "ruby": "Ruby",
+    "swift": "Swift",
+}
+_FILE = re.compile(
+    r"[\w./-]*\w\.(?:md|py|swift|json|ts|tsx|js|yml|yaml|toml|sh|html|css|txt|sql)\b"
+)
+
+
+# Credentials that memory_summary_input.redact doesn't catch, hidden only here: a lock
+# screen is read by whoever holds the phone. Changing redact would change memory too.
+_LOCK_SCREEN = (
+    (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), "<redacted>"),
+    (re.compile(r"\b(?:glpat|npm)[-_][A-Za-z0-9_-]{12,}"), "<redacted>"),
+    (re.compile(r"(_authToken[= ])\S+"), r"\1<redacted>"),
+    (
+        re.compile(r"(\b\w*(?:secret|token|password|passwd|api_?key)\w*\s+)[^\s-]\S*", re.I),
+        r"\1<redacted>",
+    ),
+    (re.compile(r"(\bmysql\w*\b.*?\s-p)[^\s]+"), r"\1<redacted>"),
+    (re.compile(r"(\bsshpass\s+-p\s*)\S+"), r"\1<redacted>"),
+    (re.compile(r"(\s(?:-u|--user)[ =]?[^\s:]+:)\S+"), r"\1<redacted>"),
+    (re.compile(r"(--pass(?:word)?[ =])\S+"), r"\1<redacted>"),
+    (
+        re.compile(r"((?:X-Api-Key|X-Auth-Token|Cookie|Proxy-Authorization):\s*)[^'\"]+", re.I),
+        r"\1<redacted>",
+    ),
+)
+
+
+def _hidden(text: str) -> str:
+    text = redact(text)
+    for pattern, replacement in _LOCK_SCREEN:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def _command(command: str) -> str:
+    """A shell command as one short line: as typed when it fits, else what runs and on what."""
+    lines = [line for line in command.strip().splitlines() if line.strip()]
+    if len(lines) <= 1:
+        # A lock screen is no place for a token the command carries.
+        return _short("Run " + " ".join(_hidden(command).split()))
+    program = command.split()[0].rsplit("/", 1)[-1]
+    kind = f"{_LANGUAGES[program]} script" if program in _LANGUAGES else f"{program} command"
+    files = list(dict.fromkeys(m.rsplit("/", 1)[-1] for m in _FILE.findall(command)))[:2]
+    on = f" on {' and '.join(files)}" if files else ""
+    return _short(f"Run a {len(lines)}-line {kind}{on}")
+
+
+def _approval(tool_name: str, tool_input: dict[str, Any]) -> str:
+    """What an approval would let the agent do, in one short sentence."""
+    path = tool_input.get("file_path") or tool_input.get("notebook_path")
+    if tool_name in {"Edit", "MultiEdit", "NotebookEdit"} and path:
+        return _short(f"Edit {str(path).rsplit('/', 1)[-1]}")
+    if tool_name == "Write" and path:
+        return _short(f"Write {str(path).rsplit('/', 1)[-1]}")
+    if isinstance(tool_input.get("command"), str):
+        return _command(tool_input["command"])
+    detail = _hidden(request_detail(tool_input, tool_name))
+    return _short(f"Use {tool_name or 'a tool'}" + (f": {detail}" if detail else ""))
+
+
+def _sentence(text: str) -> str:
+    """A question's first sentence, without examples, cut to the body's length."""
+    text = re.sub(r"\s*\((?:e\.g\.|eg\.|for example)[^)]*\)", "", " ".join(text.split()))
+    first = re.match(r"(.+?[.?!])(?:\s|$)", text)
+    return _short(first.group(1) if first else text)
+
+
+# Control, format (bidi), surrogate, private-use and unassigned characters, line breaks.
+_UNSAFE = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}
+# Letters that draw nothing, so a button would look blank.
+_BLANK = set("\u115f\u1160\u3164\uffa0")
+
+
+def _button(choice: str) -> bool:
+    """Whether an agent's choice is safe as a one-tap reply: short, one line, visible,
+    no hidden or reordering characters, and not a harness command the send would refuse."""
+    shown = choice.strip()
+    return (
+        0 < len(choice) <= CHOICE_CHARS
+        and bool(shown.strip("".join(_BLANK)))
+        and shown[0] not in "/!#"
+        and not any(unicodedata.category(c) in _UNSAFE or c in _BLANK for c in choice)
+    )
 
 
 def _plaintext(content: dict[str, Any]) -> bytes:
@@ -73,6 +191,7 @@ class Notifier:
         send: Send = account.notify,
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
+        window: float = QUIET_SECONDS,
     ) -> None:
         self.server = server
         self.directory = directory
@@ -80,7 +199,10 @@ class Notifier:
         self.clock = clock
         # Sealed into each push so the phone can refuse a replayed old one.
         self.wall = wall
-        self.last_push: float | None = None
+        self.window = window
+        # Agents that finished since the window opened, oldest first; flushed as one push.
+        self.finishing: dict[str, None] = {}
+        self.flushing: asyncio.Task[None] | None = None
         self.last_attention: dict[str, float] = {}
 
     def kind(self, event: dict[str, Any]) -> str | None:
@@ -92,35 +214,79 @@ class Notifier:
             return None
         return kind
 
-    def describe(self, event: dict[str, Any]) -> dict[str, Any]:
-        """The agent's name, why it needs the owner, and whether a typed reply can answer."""
-        key = str(event["session_key"])
+    def name(self, key: str) -> str:
         row = self.server.history.session(key) or {}
-        about: dict[str, Any] = {
-            "kind": KINDS[event["event_type"]],
-            "session": key,
-            "name": str(row.get("name") or key[:8]),
-        }
-        if event["event_type"] == events.STOP:
-            return {**about, "reason": "Finished its turn", "reply": True}
+        return str(row.get("name") or key[:8])
+
+    def describe(self, event: dict[str, Any]) -> dict[str, Any]:
+        """Which agent, what kind of moment (the title's first word), why in one short
+        sentence, how loudly it arrives, and the answers a tap can give."""
+        key = str(event["session_key"])
+        about = {"kind": KINDS[event["event_type"]], "session": key, "name": self.name(key)}
+        if event.get("tool_name") == "AskUserQuestion" or "AskUserQuestion" in str(
+            event.get("message") or ""
+        ):
+            # Claude asking, not a permission. Its menu is answered in the terminal
+            # (a pasted reply is refused while a menu shows), so a tap opens the agent.
+            asked = choices_from(event.get("tool_input"))
+            reason = _sentence(asked[0][0]) if asked else "Asked you a question"
+            return self.labelled(about, "Question", reason, reply=False)
         if event["event_type"] == events.PERMISSION_REQUEST:
-            detail = request_detail(event.get("tool_input") or {}, event.get("tool_name") or "")
-            wants = f"Wants to run: {_short(detail or str(event.get('tool_name') or 'a tool'))}"
-            return {**about, "reason": wants + "\nApprove on your Mac", "reply": False}
+            reason = _approval(str(event.get("tool_name") or ""), event.get("tool_input") or {})
+            return self.labelled(about, "Approve", reason, reply=False)
         if event.get("notification_type") == "permission_prompt":
-            asked = _short(str(event.get("message") or "Needs your approval"))
-            return {**about, "reason": asked + "\nApprove on your Mac", "reply": False}
-        question = next(
-            (
-                n.get("question")
-                for n in reversed(self.server.relay.open_notes())
-                if n["session_key"] == key and n["kind"] == "question" and n.get("question")
-            ),
-            None,
-        )
+            reason = _sentence(str(event.get("message") or "Wants your approval"))
+            return self.labelled(about, "Approve", reason, reply=False)
+        question, choices, reply = self.question(key)
         if question:
-            return {**about, "reason": f"Asked: {_short(str(question))}", "reply": True}
-        return {**about, "reason": _short(str(event.get("message") or "Needs you")), "reply": True}
+            reason = _sentence(question)
+            return self.labelled(about, "Question", reason, reply=reply, choices=choices)
+        reason = _sentence(str(event.get("message") or "Waiting for you"))
+        return self.labelled(about, "Needs you", reason)
+
+    def question(self, key: str) -> tuple[str | None, list[str], bool]:
+        """The agent's newest open question, its one-tap answers if it gave a few,
+        and whether a typed reply can answer it."""
+        for note in reversed(self.server.relay.open_notes()):
+            if note["session_key"] != key:
+                continue
+            if note["kind"] == "question" and note.get("question"):
+                options = [str(o) for o in note.get("options") or []]
+                # More choices than a notification shows, or any that can't be a
+                # one-tap reply, are answered with Reply or in Ducky.
+                fits = 0 < len(options) <= CHOICES and all(map(_button, options))
+                return str(note["question"]), options if fits else [], True
+            if note["kind"] == "choice" and note.get("questions"):
+                # A menu: answered in the agent's terminal, never by a typed reply.
+                return str(note["questions"][0]["question"]), [], False
+        return None, [], True
+
+    @staticmethod
+    def labelled(
+        about: dict[str, Any],
+        label: str,
+        reason: str,
+        *,
+        reply: bool = True,
+        choices: list[str] | None = None,
+    ) -> dict[str, Any]:
+        content = {
+            **about,
+            "title": _title(label, about["name"]),
+            "reason": reason,
+            "reply": reply,
+            "level": LEVELS.get(label, "active"),
+        }
+        return {**content, "choices": choices} if choices else content
+
+    def finished(self, keys: list[str]) -> dict[str, Any]:
+        """One quiet push for every agent that finished in the window."""
+        names = [self.name(key) for key in keys]
+        about = {"kind": "finished", "session": keys[-1], "name": names[-1]}
+        if len(keys) == 1:
+            return self.labelled(about, "Finished", "Ended its turn")
+        content = self.labelled(about, "Finished", _short(", ".join(names)), reply=False)
+        return {**content, "title": _short(f"{len(keys)} agents finished", TITLE_CHARS)}
 
     def sealed(
         self, targets: list[dict[str, Any]], about: dict[str, Any]
@@ -138,32 +304,48 @@ class Notifier:
                 content["reason"] = (
                     "Finished its turn" if about["kind"] == "finished" else "Needs you"
                 )
+                content.pop("choices", None)
             if "session:send" not in target["capabilities"]:
                 content["reply"] = False
+                content.pop("choices", None)
             messages[target["phone_id"]] = {
                 "sealed": sealed.seal(key, _plaintext(content)),
                 "thread": sealed.thread(key, about["session"], day),
             }
         return messages
 
-    def quiet(self, kind: str, key: str, now: float) -> bool:
-        if kind == "finished":
-            return self.last_push is not None and now - self.last_push < QUIET_SECONDS
-        last = self.last_attention.get(key)
-        return last is not None and now - last < QUIET_SECONDS
-
     async def push(self, kind: str, event: dict[str, Any]) -> None:
         now = self.clock()
         key = str(event["session_key"])
-        if self.quiet(kind, key, now):
+        if kind == "finished":
+            self.finishing[key] = None
+            if self.flushing is None:
+                self.flushing = asyncio.create_task(self.flush())
             return
+        # An agent that needs the owner isn't also reported as finished.
+        self.finishing.pop(key, None)
+        last = self.last_attention.get(key)
+        if last is not None and now - last < QUIET_SECONDS:
+            return
+        self.last_attention[key] = now
+        await self.deliver(kind, self.describe(event))
+
+    async def flush(self) -> None:
+        await asyncio.sleep(self.window)
+        keys, self.finishing, self.flushing = list(self.finishing), {}, None
+        # Every agent in the batch went on to need the owner and was told so already.
+        if not keys:
+            return
+        try:
+            await self.deliver("finished", self.finished(keys))
+        except Exception as exc:
+            print(f"[duckterm] Ducky push failed: {exc!r}", file=sys.stderr)
+
+    async def deliver(self, kind: str, about: dict[str, Any]) -> None:
         targets = await asyncio.to_thread(Grants(self.directory).push_targets)
         if not targets:
             return
-        self.last_push = now
-        if kind == "attention":
-            self.last_attention[key] = now
-        messages = self.sealed(targets, self.describe(event))
+        messages = self.sealed(targets, about)
         phones = [target["phone_id"] for target in targets]
         # An unreachable service or a signed-out Mac just means no push this time.
         with contextlib.suppress(account.AccountError):

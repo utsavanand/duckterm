@@ -67,6 +67,12 @@ public struct PushContent: Codable, Equatable {
     public let reply: Bool
     /// The Mac's clock when it sealed the push, in seconds.
     public let at: Int64
+    /// "Approve · ui-dev": the kind of moment, then the agent. Macs before 0.4.233 send none.
+    public let title: String?
+    /// "time-sensitive" (an approval stops the agent), "passive" (finished) or "active".
+    public let level: String?
+    /// Short answers to the agent's question, each one tap.
+    public let choices: [String]?
 
     public static let replyCategory = "ducky.reply"
     public static let openCategory = "ducky.open"
@@ -93,12 +99,29 @@ public struct PushContent: Codable, Equatable {
         return try? open(sealed, key: key)
     }
 
-    /// Replaces the relay's fixed words; Reply is offered only when the Mac said a typed answer can land.
+    /// The answers a tap can send: only when a typed reply can land, and at most three.
+    public var answers: [String] { reply ? Array((choices ?? []).prefix(3)) : [] }
+
+    /// Replaces the relay's fixed words and sets how loudly it arrives. Reply is offered
+    /// only when the Mac said a typed answer can land; the answers come with it.
     public func apply(to content: UNMutableNotificationContent) {
-        content.title = name
+        content.title = title ?? name
         content.body = reason
         content.threadIdentifier = session
-        content.categoryIdentifier = reply ? Self.replyCategory : Self.openCategory
+        switch level {
+        case "time-sensitive":
+            content.interruptionLevel = .timeSensitive
+            content.relevanceScore = 1
+        case "passive":
+            content.interruptionLevel = .passive
+            content.relevanceScore = 0.1
+            content.sound = nil
+        default:
+            content.interruptionLevel = .active
+            content.relevanceScore = 0.6
+        }
+        content.categoryIdentifier = !reply ? Self.openCategory
+            : answers.isEmpty ? Self.replyCategory : PushCategories.choiceIdentifier(answers)
     }
 
     /// For a push that isn't trusted: the fixed words (whatever alert the relay sent), no
@@ -110,6 +133,52 @@ public struct PushContent: Codable, Equatable {
         content.categoryIdentifier = ""
         content.userInfo["session"] = nil
         content.userInfo["name"] = nil
+    }
+}
+
+/// The notification actions. Reply and the answer buttons need the phone unlocked, so the
+/// device credential is readable. There is no Approve: a permission request is answered on the Mac.
+public enum PushCategories {
+    static let choicePrefix = "ducky.choice."
+    /// Choice categories kept registered, so a delivered notification keeps its buttons.
+    static let keptChoices = 24
+
+    static var open: UNNotificationAction { UNNotificationAction(identifier: "open", title: "Open", options: [.foreground]) }
+    static var reply: UNTextInputNotificationAction {
+        UNTextInputNotificationAction(identifier: "reply", title: "Reply…", options: [.authenticationRequired],
+                                      textInputButtonTitle: "Send", textInputPlaceholder: "Message agent")
+    }
+    public static let fixed: Set<UNNotificationCategory> = [
+        UNNotificationCategory(identifier: PushContent.replyCategory, actions: [reply, open], intentIdentifiers: []),
+        UNNotificationCategory(identifier: PushContent.openCategory, actions: [open], intentIdentifiers: []),
+    ]
+
+    /// iOS fixes an action's title when its category is registered, so each set of
+    /// answers gets its own category, named by a hash of the answers.
+    public static func choiceIdentifier(_ answers: [String]) -> String {
+        let digest = SHA256.hash(data: Data(answers.joined(separator: "\u{1F}").utf8))
+        return choicePrefix + digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func choices(_ answers: [String]) -> UNNotificationCategory {
+        let buttons = answers.enumerated().map { index, answer in
+            UNNotificationAction(identifier: "choice.\(index)", title: answer, options: [.authenticationRequired])
+        }
+        return UNNotificationCategory(identifier: choiceIdentifier(answers), actions: buttons + [reply, open], intentIdentifiers: [])
+    }
+
+    /// The fixed categories, the choice categories already there, and `extra`.
+    static func merged(_ existing: Set<UNNotificationCategory>, adding extra: UNNotificationCategory?) -> Set<UNNotificationCategory> {
+        let kept = existing.filter { $0.identifier.hasPrefix(choicePrefix) && $0.identifier != extra?.identifier }
+        return fixed.union(kept.prefix(keptChoices - 1)).union(extra.map { [$0] } ?? [])
+    }
+
+    /// Registers the categories, plus `extra`; true when `extra` is registered afterwards.
+    @discardableResult
+    public static func install(adding extra: UNNotificationCategory? = nil, center: UNUserNotificationCenter = .current()) async -> Bool {
+        center.setNotificationCategories(merged(await center.notificationCategories(), adding: extra))
+        guard let extra else { return true }
+        return await center.notificationCategories().contains { $0.identifier == extra.identifier }
     }
 }
 

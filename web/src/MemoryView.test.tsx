@@ -183,7 +183,7 @@ it("pages revision history and opens the exact historical revision", async () =>
   await screen.findByText("21–22 of 22 revisions");
   expect(get).toHaveBeenLastCalledWith("history-pages", "", { revisions_cursor: "older-page" });
   const exact = fixture(); exact.revision = { ...exact.revision!, id: "oldest-exact", summary: "Exact historical evidence" }; delete exact.memory;
-  get.mockResolvedValueOnce(exact); fireEvent.click(screen.getByRole("button", { name: "Open summary oldest-e ↗" }));
+  get.mockResolvedValueOnce(exact); fireEvent.click(screen.getByRole("button", { name: "Open summary oldest-e" }));
   await screen.findByText("Exact historical evidence");
   expect(get).toHaveBeenLastCalledWith("history-pages", "", { revision: "oldest-exact" });
 });

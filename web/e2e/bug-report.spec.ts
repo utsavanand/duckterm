@@ -24,6 +24,7 @@ test("bug report downloads the exact reviewed body and captured attachments", as
     await report.getByRole('textbox', { name: 'Summary' }).fill('Clipboard test');
     await report.getByRole('textbox', { name: 'What happened?' }).fill('Selected terminal text did not copy.\nExpected the selected text in the clipboard.');
     expect((await contextReady).ok()).toBe(true);
+    await expect(report.getByRole('button', { name: 'Send report', exact: true })).toHaveCount(0);
     await expect(report.getByRole('checkbox', { name: /DuckTerm version/ })).toBeChecked();
     await expect(report.getByRole('checkbox', { name: /Resume readiness/ })).toBeChecked();
     await expect(report.getByLabel('Complete report')).toContainText('### Resume readiness');
@@ -39,6 +40,7 @@ test("bug report downloads the exact reviewed body and captured attachments", as
     await report.getByRole('button', { name: 'Prepare mail draft', exact: true }).click();
     await expect(report.getByRole('heading', { name: 'Draft prepared', exact: true })).toBeVisible();
     await expect(report.getByText(/Nothing has been sent/)).toBeVisible();
+    await expect(report.getByRole('button', { name: /Send report|Retry report/ })).toHaveCount(0);
     const mail = await report.getByRole('link', { name: 'Open mail draft', exact: true }).getAttribute('href');
     expect(new URL(mail!).searchParams.get('body')).toBe(reviewed);
     const downloading = page.waitForEvent('download');

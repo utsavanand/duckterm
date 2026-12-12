@@ -2642,11 +2642,7 @@ select {
   background: var(--brand-green);
   opacity: 0.35;
 }
-/* Folder header actions (grid / new subfolder) match the delete button. */
-.rd-group-grid,
-.rd-group-rename,
-.rd-group-subfolder,
-.rd-group-unnest,
+/* Primary workspace action; hover visibility lives with the compact header. */
 .rd-group-add {
   border: none;
   background: transparent;
@@ -2656,25 +2652,6 @@ select {
   padding: 0 4px;
   flex-shrink: 0;
 }
-/* Secondary folder actions surface on hover (like ✕) — nine always-visible
-   controls overflowed the 240px-min panel and got clipped. + stays visible:
-   it's the primary action. */
-.rd-group-rename,
-.rd-group-subfolder,
-.rd-group-unnest,
-.rd-group-grid {
-  display: none;
-}
-.rd-group-head:hover .rd-group-rename,
-.rd-group-head:hover .rd-group-subfolder,
-.rd-group-head:hover .rd-group-unnest,
-.rd-group-head:hover .rd-group-grid {
-  display: inline-block;
-}
-.rd-group-grid:hover,
-.rd-group-rename:hover,
-.rd-group-subfolder:hover,
-.rd-group-unnest:hover,
 .rd-group-add:hover {
   color: var(--text);
 }
@@ -2811,37 +2788,6 @@ select {
 .rd-term-theme:hover {
   border-color: var(--border-strong);
   color: var(--text);
-}
-
-/* Folder color settings stay reachable by pointer and keyboard. */
-.rd-group-theme-wrap {
-  position: relative;
-  font-size: 0.75rem;
-  opacity: 0.45;
-  cursor: pointer;
-  flex-shrink: 0;
-  display: inline-block;
-  border: 0;
-  background: transparent;
-  color: var(--text-soft);
-  padding: 3px 4px;
-}
-.rd-group-theme-wrap svg {
-  display: block;
-}
-.rd-group-head:hover .rd-group-theme-wrap,
-.rd-group-theme-wrap.set {
-  display: inline-block;
-}
-.rd-group-theme-wrap.set,
-.rd-group-theme-wrap:hover {
-  opacity: 1;
-}
-.rd-group-theme {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  cursor: pointer;
 }
 
 /* Per-session theme picker in the right panel. */
@@ -3253,9 +3199,6 @@ select {
 }
 
 /* Keep folder history discoverable regardless of hover, collapse or pending count. */
-.rd-group-phone { flex: 0 0 24px; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border: none; border-radius: var(--radius); padding: 3px; background: transparent; color: var(--idle); cursor: pointer; }
-.rd-group-phone:hover { background: var(--bg-soft); }
-.rd-group-phone:focus-visible { outline: 2px solid var(--idle); outline-offset: 2px; }
 .rd-folder-inbox { padding: 0; }
 
 /* Transient feedback for a turn witnessed finishing in this browser. */

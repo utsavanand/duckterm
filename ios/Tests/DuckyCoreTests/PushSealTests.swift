@@ -50,6 +50,49 @@ final class PushSealTests: XCTestCase {
         XCTAssertEqual(content.categoryIdentifier, PushContent.openCategory)
     }
 
+    private func content(_ json: String) throws -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.sound = .default
+        let sealed = PushSeal.seal(Data(json.utf8), key: key, nonce: nonce)
+        try XCTUnwrap(PushContent.trusted(["sealed": sealed], key: key, now: arrived)).apply(to: content)
+        return content
+    }
+
+    func testTheTitleSaysWhatKindAndTheLevelSaysHowLoud() throws {
+        let approve = try content(#"{"kind":"attention","session":"agent","name":"ui-dev","title":"Approve · ui-dev","reason":"Run a 14-line Python script on RETRO.md","reply":false,"level":"time-sensitive","at":\#(sealedAt)}"#)
+        XCTAssertEqual(approve.title, "Approve · ui-dev")
+        XCTAssertEqual(approve.interruptionLevel, .timeSensitive)
+        XCTAssertNotNil(approve.sound)
+        XCTAssertEqual(approve.categoryIdentifier, PushContent.openCategory)
+
+        let finished = try content(#"{"kind":"finished","session":"agent","name":"autopilot","title":"2 agents finished","reason":"release-dev, autopilot","reply":false,"level":"passive","at":\#(sealedAt)}"#)
+        XCTAssertEqual(finished.interruptionLevel, .passive)
+        XCTAssertNil(finished.sound, "A finished turn arrives without a sound")
+        XCTAssertLessThan(finished.relevanceScore, approve.relevanceScore)
+    }
+
+    func testAQuestionsChoicesBecomeButtonsOnlyWhenAReplyCanLand() throws {
+        let asked = try content(#"{"kind":"attention","session":"agent","name":"main-qa-2","title":"Question · main-qa-2","reason":"Run the full journey on build 13?","reply":true,"level":"active","choices":["Full journey","Chat only"],"at":\#(sealedAt)}"#)
+        XCTAssertEqual(asked.interruptionLevel, .active)
+        XCTAssertEqual(asked.categoryIdentifier, PushCategories.choiceIdentifier(["Full journey", "Chat only"]))
+        let category = PushCategories.choices(["Full journey", "Chat only"])
+        XCTAssertEqual(category.actions.map(\.title), ["Full journey", "Chat only", "Reply…", "Open"])
+        XCTAssertEqual(category.actions.map(\.identifier), ["choice.0", "choice.1", "reply", "open"])
+
+        let readOnly = try content(#"{"kind":"attention","session":"agent","name":"main-qa-2","reason":"Run it?","reply":false,"choices":["Yes"],"at":\#(sealedAt)}"#)
+        XCTAssertEqual(readOnly.categoryIdentifier, PushContent.openCategory)
+        XCTAssertEqual(readOnly.title, "main-qa-2", "A Mac before titles still names the agent")
+    }
+
+    func testRegisteringAnswersKeepsTheFixedCategoriesAndRecentAnswers() {
+        let old = Set((0..<40).map { PushCategories.choices(["Option \($0)"]) })
+        let new = PushCategories.choices(["Full journey"])
+        let merged = PushCategories.merged(old.union(PushCategories.fixed), adding: new)
+        XCTAssertTrue(PushCategories.fixed.isSubset(of: merged))
+        XCTAssertTrue(merged.contains { $0.identifier == new.identifier })
+        XCTAssertEqual(merged.filter { $0.identifier.hasPrefix("ducky.choice.") }.count, PushCategories.keptChoices)
+    }
+
     func testAHostileRelaysPlainFieldsNeverChooseTheAgent() throws {
         // The relay controls every unsealed field: its own category, alert and a plain "session".
         let hostile: [AnyHashable: Any] = ["session": "relay-chosen", "name": "release-dev",

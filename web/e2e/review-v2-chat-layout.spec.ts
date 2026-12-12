@@ -8,6 +8,7 @@ import { apiDelete, apiPatch, apiPost, base, expandFolder } from "./helpers";
 // The review v2 chat with a long conversation and a fix draft open: the board
 // keeps its width in a narrow window, and the suggestions, composer and draft
 // never overlap (ui-dev's legacy chat fix found the same squeeze on the old page).
+// A fix draft takes the composer's place, as in the approved mock.
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-c", "user.email=qa@duckterm.local", "-c", "user.name=QA", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim();
 }
@@ -66,12 +67,20 @@ test("review v2 chat keeps the board usable and nothing overlaps at any width", 
       // Side by side when wide; over the board when narrow, which keeps its full width.
       expect(board.width).toBeGreaterThanOrEqual(width >= 1000 ? width - 400 : width - 1);
       expect((await box(rail)).width).toBeLessThanOrEqual(Math.min(380, width));
-      // The rail's own chat header is hidden; the Chat / My notes tabs replace it.
+      // The shared panel's header is hidden; the rail's own header names the PR.
       await expect(rail.locator(".rd-review-chat-head")).toBeHidden();
+      await expect(rail.locator(".rv2-chathead")).toBeVisible();
+      if (!(await rail.getByRole("textbox", { name: "Fix request" }).count())) {
+        await workspace.getByRole("button", { name: /to fix →/ }).click();
+      }
       const send = rail.getByRole("button", { name: /^Send to / });
       await send.scrollIntoViewIfNeeded();
       await expect(send).toBeInViewport();
-      const composer = rail.getByRole("textbox", { name: /Ask about|Message/ }).last();
+      // One composer: the draft replaces the question box until it is sent or discarded.
+      await expect(rail.getByRole("textbox", { name: "Ask about this pull request" })).toHaveCount(0);
+      expect((await box(rail.locator(".rd-review-chat-body"))).height).toBeGreaterThanOrEqual(150);
+      await rail.getByRole("button", { name: "Discard draft" }).click();
+      const composer = rail.getByRole("textbox", { name: "Ask about this pull request" });
       await composer.scrollIntoViewIfNeeded();
       await expect(composer).toBeInViewport();
       const suggestion = await box(rail.getByRole("button", { name: "What breaks if CI is pending?" }));

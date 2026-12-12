@@ -135,6 +135,17 @@ def test_an_at_send_refuses_control_characters_and_long_text(phone, text, status
     assert dispatch(server, "GET", "/oracle/chat", owner)[1]["messages"] == []
 
 
+@pytest.mark.parametrize("text", ["/clear", "!rm -rf .", "#note", "\u200b/compact", "  /exit"])
+def test_an_at_send_refuses_harness_commands_like_agent_messages_do(phone, text) -> None:
+    server, owner, _, device, send = phone
+    request = {"session_id": "pm", "text": text, "request_id": str(uuid.uuid4())}
+    assert send(device(ALL), "POST", "/v2/oracle-chat", request) == (
+        400,
+        {"error": "local_command_unavailable"},
+    )
+    assert dispatch(server, "GET", "/oracle/chat", owner)[1]["messages"] == []
+
+
 def test_a_phone_send_has_its_own_key_namespace(phone) -> None:
     server, owner, history, device, send = phone
     request_id = str(uuid.uuid4())

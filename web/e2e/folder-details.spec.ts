@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { apiDelete, apiPatch, apiPost, base } from "./helpers";
+import { workspaceHeader, apiDelete, apiPatch, apiPost, base } from "./helpers";
 
 test("folder details keep categorized files and show removed provenance across reloads", async ({ page }) => {
   test.setTimeout(60_000);
@@ -22,7 +22,7 @@ test("folder details keep categorized files and show removed provenance across r
     await apiDelete(`/sessions/${key}/artifacts/${ids[2]}`);
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.emulateMedia({ colorScheme: "dark" }); await page.goto(base());
-    const openFolder = async () => { await page.locator(".rd-group-head").filter({ has: page.getByRole("button", { name: `View interactions in ${folder}`, exact: true }) }).locator(".rd-group-name").click(); };
+    const openFolder = async () => { await workspaceHeader(page, `${folder}`).locator(".rd-group-name").click(); };
     await openFolder();
     const details = page.getByRole("complementary", { name: "Workspace details", exact: true });
     await expect(details).toContainText("1 session");

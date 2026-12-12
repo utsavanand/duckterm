@@ -134,7 +134,13 @@ def merge_reasons(
     if spec.get("user_visible") is not False or diff.get("user_visible") is True:
         reasons.append("user visible")
     for hit in path_hits:
-        reasons.append(f"path rule ({hit['field']}): {hit['path']}")
+        field = hit.get("field")
+        # one path-rules box (2026-11-30); older runs named the box it was in
+        reasons.append(
+            f"path rule: {hit['path']}"
+            if field == "path"
+            else f"path rule ({field}): {hit['path']}"
+        )
     higher = higher_fields(spec, diff) if diff else []
     if higher:
         reasons.append("the review rated it higher than the spec: " + ", ".join(higher))

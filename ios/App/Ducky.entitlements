@@ -8,6 +8,8 @@
 	<array>
 		<string>Default</string>
 	</array>
+	<key>com.apple.developer.usernotifications.time-sensitive</key>
+	<true/>
 	<key>keychain-access-groups</key>
 	<array>
 		<string>C8CT7D82V3.com.rubberduckhq.ducky</string>

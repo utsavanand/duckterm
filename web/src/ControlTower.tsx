@@ -216,7 +216,7 @@ export function ControlTower({
           <div {...panel("fleet")} className="rd-tower-scroll">{fleetTeams}{factsSection}</div>
           <div {...panel("analytics")} className="rd-tower-scroll">
             {widgets}
-            <button className="rd-btn rd-btn-ghost rd-btn-sm" onClick={() => onAnalytics("tokens")}>Full analytics ↗</button>
+            <button className="rd-btn rd-btn-ghost rd-btn-sm" onClick={() => onAnalytics("tokens")}>Full analytics</button>
           </div>
         </div>
         </div>
@@ -240,7 +240,7 @@ export function ControlTower({
         <h1 className="rd-tower-title">
           Control tower <small>{oracle ? "Oracle · fleet monitor" : "Agent overview"}</small>
         </h1>
-        <button className="rd-btn rd-btn-ghost rd-btn-sm rd-analytics-link" onClick={() => onAnalytics("tokens")}>Analytics ↗</button>
+        <button className="rd-btn rd-btn-ghost rd-btn-sm rd-analytics-link" onClick={() => onAnalytics("tokens")}>Analytics</button>
       </div>
 
       <div className="rd-tower-columns">

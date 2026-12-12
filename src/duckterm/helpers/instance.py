@@ -31,6 +31,11 @@ EDITION_NAMES = {
     "full": f"{APP_NAME} Full",
 }
 
+# Installation identities are stable even when display branding changes.
+# Build paths and uninstall plans consume these names; a later packaging rename
+# must be an explicit migration, not a side effect of changing a UI label.
+_INSTALLATION_APP_NAMES = {"full": "DuckTerm", "lite": "DuckTerm Lite", "code": "DuckTerm Code"}
+
 _DEFAULT_PORT = 4300
 # Ports for derived instances live above the default so they don't collide with
 # a plain (no-instance) server on 4300. Range chosen to stay well clear of it.
@@ -78,8 +83,7 @@ def desktop_profile(edition: str, *, test: bool = False) -> DesktopProfile:
         "tmux_socket": f"duckterm-{iid}" if iid else "duckterm",
         "port": _port_for(iid),
         "bundle_id": "com.rubberduckhq.rubberterm" + suffix,
-        "app_name": (APP_NAME if edition == "full" else EDITION_NAMES[edition])
-        + (" Test" if test else ""),
+        "app_name": _INSTALLATION_APP_NAMES[edition] + (" Test" if test else ""),
     }
 
 

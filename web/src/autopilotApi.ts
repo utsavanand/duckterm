@@ -26,14 +26,17 @@ export interface AutopilotEntry {
   repo: string;
   issue_repo?: string;
   triggers: Partial<Record<TriggerType, TriggerSettings>>;
-  approvals: { spec_on_visible: boolean; keep_merge_approval: boolean };
+  approvals: { spec_on_visible: boolean };
   budget_m: number;
   max_runs: number;
   test_command?: string;
   auto_merge?: AutoMerge;
-  // shadow merges approved as they stood, in a row; auto-merge needs 10
-  shadow_done?: number;
-  rules?: PathRules;
+  // changed files matching these globs always ask before merging
+  paths?: string[];
+  // autopilots saved before the one path box had three (security, data, AI)
+  rules?: Record<string, string[]>;
+  merge_by?: MergeBy;
+  merge_agent?: { key: string; name: string };
   active: number;
   watch: { checked_at?: number; error?: string };
 }
@@ -52,9 +55,24 @@ export interface AutopilotRun {
   branch: string;
   state: "starting" | "running" | "waiting_gate" | "succeeded" | "merged" | "ended" | "rejected" | "needs_info" | "declined" | "failed" | "cancelled" | "interrupted";
   // After the pull request opens: waiting for CI, fixing it, at the merge gate, merging.
-  stage?: "ci" | "fixing-ci" | "merge-gate" | "merging" | null;
+  stage?: "ci" | "fixing-ci" | "merge-gate" | "merging" | "handoff" | null;
+  // when each delivery stage began (and the pull request opened, merged)
+  stages?: { stage: string; at: number }[];
+  // every step the run is set to take: its flow's, then the server's delivery stages
+  plan?: string[];
+  // the run's token budget, in millions, copied from its autopilot when it started
+  budget_m?: number;
+  sandbox?: string;
+  // each sandbox the run had: a new one starts after every gate
+  sandboxes?: { name: string; runtime: string; started_at: number; ended_at?: number }[];
+  // what the run posted on the issue, in order
+  activity?: { kind: string; at: number; text: string }[];
+  // set when the pull request was handed to an agent to merge
+  handoff?: { key: string; name: string; asked_at: number; sent_at?: number };
   ci?: "pass" | "fail" | "timeout" | "none";
   ci_head?: string;
+  // each check on ci_head as last read: GitHub's conclusion, or its status while running
+  ci_checks?: { name: string; state: string; url: string }[];
   ci_fixes?: number;
   merged_sha?: string;
   cancel_reason?: string;
@@ -84,8 +102,8 @@ export interface AutopilotRun {
   // step's reason for asking.
   gate?: {
     step: string; question: string; choices: string[]; shown: string; shown_sha256?: string; why: string; asked_at: number;
-    // merge gates: the commit to merge, and whether only shadow mode asks
-    head?: string; shadow?: boolean; shadow_run?: number | null;
+    // merge gates: the commit to merge; shadow is set on gates from before 2026-11-30
+    head?: string; shadow?: boolean;
   } | null;
   answers?: { step: string; answer: string; note?: string | null; by: string; at: number }[];
   // What the spec step judged the fix to touch; the policy reads it.
@@ -147,8 +165,31 @@ export interface AutopilotRunDetail extends AutopilotRun {
   // a CI fix: the failed checks' log that started it
   ci_log?: string;
   spec: string | null;
+  // where the spec file sits in the repository
+  spec_path?: string | null;
   changes: AutopilotChanges | null;
-  sandbox?: string;
+  // the latest model calls, saved from the model proxy when each sandbox stops
+  calls?: ModelCall[];
+  calls_total?: number;
+  sandbox_spec?: { image: string; cpus: string; memory: string; pids: number };
+  // the run's clone on this Mac, for Open in a terminal
+  clone_path?: string | null;
+}
+
+// One call through the model proxy. `ts` is Unix seconds; a refused call has
+// `why` and no usage.
+export interface ModelCall {
+  ts: number;
+  path?: string;
+  model?: string | null;
+  status?: number | null;
+  allowed: boolean;
+  why?: string;
+  input?: number;
+  output?: number;
+  cache_read?: number;
+  cache_write?: number;
+  charged?: number;
 }
 
 export interface AutopilotSummary {
@@ -156,7 +197,9 @@ export interface AutopilotSummary {
   active: number;
   waiting_gate: number;
   done_today: number;
+  merged_today: number;
   failed_today: number;
+  tokens_today: number;
 }
 
 export interface AutopilotOverview {
@@ -166,6 +209,8 @@ export interface AutopilotOverview {
   runs: AutopilotRun[];
   summary: AutopilotSummary;
   problems: string[];
+  // what a new autopilot's path-rules box starts with
+  defaults?: { path_rules: string[] };
 }
 
 export interface AutopilotDraft {
@@ -176,19 +221,21 @@ export interface AutopilotDraft {
   // "" when issues come from repo itself
   issue_repo: string;
   triggers: Partial<Record<TriggerType, TriggerSettings>>;
-  approvals: { spec_on_visible: boolean; keep_merge_approval: boolean };
+  approvals: { spec_on_visible: boolean };
   budget_m: number;
   max_runs: number;
   test_command: string;
   auto_merge: AutoMerge;
-  rules: PathRules;
+  paths: string[];
+  merge_by: MergeBy;
+  merge_agent?: { key: string; name: string };
 }
 
-// "off": approve every merge; "shadow": approve every merge, counting those
-// the policy would make alone; "on": those merge when CI passes.
-export type AutoMerge = "off" | "shadow" | "on";
-// Changed files matching these globs raise that field at merge.
-export type PathRules = { security: string[]; data: string[]; ai: string[] };
+// "off": you approve every merge; "on": a low-risk one merges when CI passes.
+// Turning it on takes Touch ID.
+export type AutoMerge = "off" | "on";
+// Who merges once CI passes: the autopilot (at its merge gate), you on GitHub, or an agent.
+export type MergeBy = "autopilot" | "owner" | "agent";
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
@@ -218,6 +265,9 @@ export const autopilotApi = {
   // Open issues an edit's labels and issue repository would match that have not run.
   backlog: (id: string, patch: Partial<AutopilotDraft>) =>
     call<{ issues: number[] }>("POST", `/api/autopilot/autopilots/${encodeURIComponent(id)}/backlog`, patch),
+  // Test commands the repository's own CI and project files run.
+  checkRepo: (repo: string) =>
+    call<{ candidates: { command: string; source: string }[]; note: string }>("POST", "/api/autopilot/check-repo", { repo }),
   remove: (id: string) => call<{ ok: boolean }>("DELETE", `/api/autopilot/autopilots/${encodeURIComponent(id)}`),
   run: (id: string) => call<AutopilotRunDetail>("GET", `/api/autopilot/runs/${encodeURIComponent(id)}`),
   // issue is left out for a CI autopilot: it fixes its branch's newest failed commit

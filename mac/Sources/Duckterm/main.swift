@@ -141,6 +141,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard isCurrent(), !self.editionSwitcher.isRunning else { throw RuntimeSetupController.Failure.stale }
             return try await self.runtimeSetup.perform(operation: operation, params: params)
         }
+        window?.onFloatingRelease = { [weak self] ref in
+            guard let identity = FloatingAgentRequest.identity(ref) else { return }
+            self?.sessionTransport.closeSession(host: identity.host, key: identity.key)
+        }
+        window?.onFloatingAllowed = { [weak self] in
+            guard let self else { throw LaunchDestination.Failure.message("App closed") }
+            try await self.requireFeature("floating_agents")
+        }
         window?.onReportBug = { [weak self] in self?.reportBug(nil) }
         window?.onClose = { [weak self] in self?.duckyPairing?.close(); self?.duckyClaim?.close() }
         window?.desktopHosts = []
@@ -654,14 +662,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window?.captureForReport { [weak self] image in
             guard let self else { return }
             self.capturingReport = false
-            self.bugReport = BugReportController(screenshot: image, loadResumeReadiness: self.reportResumeReadiness)
+            self.bugReport = BugReportController(screenshot: image, loadResumeReadiness: self.reportResumeReadiness, canSendReport: self.canSendReport)
             self.bugReport?.show()
         }
         if window == nil {
             capturingReport = false
-            bugReport = BugReportController(screenshot: nil, loadResumeReadiness: reportResumeReadiness)
+            bugReport = BugReportController(screenshot: nil, loadResumeReadiness: reportResumeReadiness, canSendReport: canSendReport)
             bugReport?.show()
         }
+    }
+
+    private func canSendReport() async -> Bool {
+        (try? await refreshEdition())?.includes("send_report") == true
     }
 
     private func reportResumeReadiness() async throws -> String? {
@@ -683,7 +695,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.sendAction(Selector(("copy:")), to: nil, from: sender)
             return
         }
-        window?.evaluate("window.__rtCopy ? window.__rtCopy() : ''") { result in
+        window?.evaluateInKeyWindow("window.__rtCopy ? window.__rtCopy() : ''") { result in
             guard let text = result as? String, !text.isEmpty else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
@@ -695,7 +707,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.sendAction(Selector(("paste:")), to: nil, from: sender)
             return
         }
-        window?.evaluate("window.__rtPasteTarget ? window.__rtPasteTarget() : null") { [weak self] result in
+        window?.evaluateInKeyWindow("window.__rtPasteTarget ? window.__rtPasteTarget() : null") { [weak self] result in
             guard let self, let target = result as? String else { return }
             if target == "field" {
                 NSApp.sendAction(Selector(("paste:")), to: nil, from: sender)
@@ -708,7 +720,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let text = pasteboard.string(forType: .string), !text.isEmpty,
                    let data = try? JSONSerialization.data(withJSONObject: [text]) {
                     let json = String(decoding: data, as: UTF8.self)
-                    self.window?.evaluate("window.__rtPasteSetup && window.__rtPasteSetup((\(json))[0])")
+                    self.window?.evaluateInKeyWindow("window.__rtPasteSetup && window.__rtPasteSetup((\(json))[0])")
                 }
                 return
             }
@@ -717,7 +729,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     if target.hasPrefix("~remote~") {
                         let data = try JSONSerialization.data(withJSONObject: [png.base64EncodedString(), target])
                         let json = String(decoding: data, as: UTF8.self)
-                        self.window?.evaluate("window.__rtPasteImageData && window.__rtPasteImageData(...\(json))") { accepted in
+                        self.window?.evaluateInKeyWindow("window.__rtPasteImageData && window.__rtPasteImageData(...\(json))") { accepted in
                             if accepted as? Bool != true { self.pasteError(ClipboardImage.Failure.changedTarget) }
                         }
                         return
@@ -725,7 +737,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let path = try ClipboardImage.save(png, in: AppIdentity.home.appendingPathComponent("pastes"))
                     let data = try JSONSerialization.data(withJSONObject: [path.path, target])
                     let json = String(decoding: data, as: UTF8.self)
-                    self.window?.evaluate("window.__rtPasteImage && window.__rtPasteImage(...\(json))") { accepted in
+                    self.window?.evaluateInKeyWindow("window.__rtPasteImage && window.__rtPasteImage(...\(json))") { accepted in
                         if accepted as? Bool != true {
                             try? FileManager.default.removeItem(at: path)
                             self.pasteError(ClipboardImage.Failure.changedTarget)
@@ -749,7 +761,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let data = try? JSONSerialization.data(withJSONObject: [text]),
             let json = String(data: data, encoding: .utf8)
         else { return }
-        window?.evaluate("window.__rtPaste && window.__rtPaste((\(json))[0])")
+        window?.evaluateInKeyWindow("window.__rtPaste && window.__rtPaste((\(json))[0])")
     }
 
     private func notify(session: Session, host: String) {

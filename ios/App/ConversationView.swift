@@ -3,14 +3,14 @@ import SwiftUI
 import UIKit
 
 enum ChatColor {
-    static let background = Color(red: 0.063, green: 0.071, blue: 0.082)
-    static let text = Color(red: 0.831, green: 0.843, blue: 0.863)
-    static let muted = Color(red: 0.588, green: 0.616, blue: 0.655)
-    static let accent = Color(red: 0.510, green: 0.780, blue: 0.675)
-    static let input = Color(red: 0.110, green: 0.129, blue: 0.153)
-    static let outgoing = Color(red: 0.106, green: 0.125, blue: 0.145)
-    static let code = Color(red: 0.090, green: 0.106, blue: 0.125)
-    static let warning = Color(red: 1, green: 0.75, blue: 0.16)
+    static let background = Color(light: Color(white: 0.973), dark: Color(red: 0.063, green: 0.071, blue: 0.082))
+    static let text = Color(light: Color(white: 0.10), dark: Color(red: 0.831, green: 0.843, blue: 0.863))
+    static let muted = Color(light: Color(white: 0.38), dark: Color(red: 0.588, green: 0.616, blue: 0.655))
+    static let accent = Color(light: Color(red: 0.158, green: 0.442, blue: 0.348), dark: Color(red: 0.510, green: 0.780, blue: 0.675))
+    static let input = Color(light: Color(white: 0.918), dark: Color(red: 0.110, green: 0.129, blue: 0.153))
+    static let outgoing = Color(light: Color(white: 0.929), dark: Color(red: 0.106, green: 0.125, blue: 0.145))
+    static let code = Color(light: Color(white: 0.937), dark: Color(red: 0.090, green: 0.106, blue: 0.125))
+    static let warning = Color(light: Color(red: 0.539, green: 0.366, blue: 0), dark: Color(red: 1, green: 0.75, blue: 0.16))
 }
 
 struct ConversationReadingPosition {

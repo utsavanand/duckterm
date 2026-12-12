@@ -23,6 +23,9 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     // Security on #590: the properties rule must not catch the word in text.
     ["properties in a message", "sequenceDiagram\n  A->>B: set properties x\n  note over A: properties of x"],
     ["a Windows path label", "graph LR\n  A[\"C:\\\\Users\\\\duck\"] --> B"],
+    // QA on #590: a keyword after ";" inside a quoted label is text, not a statement.
+    ["a click in a quoted label", 'graph LR\n  A["go; click here"] --> B'],
+    ["a style in a quoted label", 'graph LR\n  A["fix; style it"] --> B'],
   ])("renders %s", (_, source) => {
     expect(diagramSourceSafe(source)).toBe(true);
   });
@@ -77,6 +80,17 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     ["a class diagram HTML label", "classDiagram\n  class A[\"<img srcset='https://evil.example/q 1x'>\"]"],
     ["a closing tag", "graph LR\n  A[\"</text><img src='https://evil.example/x'>\"] --> B"],
     ["an HTML comment", "graph LR\n  A[\"<!-- x -->\"] --> B"],
+    // Security on #590: todayMarker's value is CSS, so a backslash escape decodes to url(.
+    ["an escaped todayMarker", "gantt\n  dateFormat YYYY-MM-DD\n  todayMarker stroke:\\75rl(https://evil.example/t2)\n  section s\n  t1 :a1, 2026-11-01, 60d"],
+    // Skipping quoted labels must not skip a statement that follows one.
+    ["a style after a quoted label", 'graph LR\n  A["x"] --> B; style A fill:red'],
+    ["a click after a quoted label", 'graph LR\n  A["x; y"] --> B; click A call cb()'],
+    // QA on #621: a label spanning lines must not shift the quote pairing.
+    ["a style after a multiline label", 'graph LR\n  A["x\n  y"] --> B; style A fill:red; C["z"]'],
+    ["a classDef after a multiline label", 'graph LR\n  A["x\n  y"] --> B; classDef big font-size:90px; C["z"]'],
+    ["a linkStyle after a multiline label", 'graph LR\n  A["x\n  y"] --> B; linkStyle 0 stroke:red; C["z"]'],
+    // A lone quote in a %% comment (mermaid skips the line) must not pair with a label's.
+    ["a style after a quote in a comment", 'graph LR\n  %% "\n  A --> B; style A fill:red\n  C["z"]'],
     ["a tag hidden behind a stereotype", "classDiagram\n  class A{\n    <<interface>><img src='https://evil.example/y'>\n  }"],
   ])("keeps a diagram with %s as source", (_, source) => {
     expect(diagramSourceSafe(source)).toBe(false);
@@ -108,5 +122,18 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
     ["markup that does not parse", "<svg><g></svg>"],
   ])("refuses an SVG with %s", (_, svg) => {
     expect(diagramSvgSafe(svg)).toBe(false);
+  });
+
+  // release-dev on #621: the properties rule took 6.3 s on 400 KB, and a
+  // line-start \s* ran across every blank line (4 s on 100 KB of newlines).
+  it.each([
+    ["repeated properties", "properties ".repeat(40000)],
+    ["blank lines", "\n".repeat(400000)],
+    ["carriage returns", "\r".repeat(400000)],
+    ["spaced line breaks", " \n".repeat(200000)],
+  ])("checks %s in linear time", (_, source) => {
+    const started = performance.now();
+    diagramSourceSafe(source);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
