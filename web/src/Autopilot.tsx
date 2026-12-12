@@ -1358,6 +1358,8 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
   const [workspaces, setWorkspaces] = useState<string[]>([]);
   const [labelsText, setLabelsText] = useState((editing?.triggers["github-issue"]?.labels ?? ["autopilot"]).join(", "));
   const [error, setError] = useState("");
+  // A save refused because the code repository is empty; shown under that field while it is still the one chosen.
+  const [repoError, setRepoError] = useState("");
   const [busy, setBusy] = useState(false);
   // Open issues that the edited labels or issue repository newly match.
   const [backlog, setBacklog] = useState<number[]>([]);
@@ -1422,6 +1424,7 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
     }
     setBusy(true);
     setError("");
+    setRepoError("");
     try {
       if (editing) {
         // "on" is set only by a Touch ID approval of the saved setup, never by the edit itself
@@ -1435,7 +1438,11 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
       }
       onSaved();
     } catch (e) {
-      setError((e as Error).message);
+      const message = (e as Error).message;
+      if (message.startsWith(`${draft.repo} has no commits`)) {
+        setRepoError(message);
+        setStep("triggers");
+      } else setError(message);
       setBusy(false);
     }
   }
@@ -1497,6 +1504,7 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
           </select>
           : <input style={inputStyle} value={draft.repo} placeholder={repos ? "owner/name" : "Loading repositories…"}
             onChange={e => setDraft({ ...draft, repo: e.target.value.trim() })} />}
+        {repoError.startsWith(`${draft.repo} has no commits`) && <p className="ap-error-text" role="alert">{repoError}</p>}
       </label>
       </div>
       <div className="ap-label">Start a run on</div>
@@ -1523,7 +1531,7 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
               </label>
               <label className="ap-field"><span>Labels</span>
                 <input style={inputStyle} value={labelsText} onChange={e => setLabelsText(e.target.value)} placeholder="Leave empty for every new issue" /></label>
-              <p className="ap-muted ap-small">Issues with any of these labels, labelled from now on.</p>
+              <p className="ap-muted ap-small">Issues in {draft.issue_repo || draft.repo} with any of these labels, labelled from now on.</p>
               {clash && <p className="ap-warn">{clash.name} also watches {clash.repo} for “{clash.label}”, so both would start a run for the same issue.</p>}
             </div>}
             {checked && kind === "github-ci" && <div className="ap-trig-fields">

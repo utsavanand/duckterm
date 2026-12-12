@@ -115,6 +115,27 @@ it("takes issues from another repository and warns when another autopilot would 
   expect(sent.find(r => r.method === "POST")?.body).toMatchObject({ repo: "o/uv-suite", issue_repo: "o/duckterm" });
 });
 
+it("a save refused for an empty code repository goes back and shows why under that field", async () => {
+  const refusal = "o/uv-suite has no commits on its default branch, so a run has nothing to clone. It looks like an issues-only repository — are the code repository and the issue repository swapped?";
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => init?.method === "POST"
+    ? new Response(JSON.stringify({ error: refusal }), { status: 400 }) : answer(input, init));
+  await mount();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Set up" })); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  fireEvent.change(screen.getByLabelText("Code repository"), { target: { value: "o/uv-suite" } });
+  expect(screen.getByText("Issues in o/uv-suite with any of these labels, labelled from now on.")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Issues from"), { target: { value: "o/duckterm" } });
+  expect(screen.getByText("Issues in o/duckterm with any of these labels, labelled from now on.")).toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Next" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Turn on" })); });
+  const field = screen.getByText("Code repository").closest("label")!;
+  expect(within(field).getByRole("alert")).toHaveTextContent(refusal);
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  fireEvent.change(within(field).getByRole("combobox"), { target: { value: "o/duckterm" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("an edit that changes the labels asks whether open issues that now match should run", async () => {
   overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "kaho reports", repo: "o/duckterm",
     workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false },
