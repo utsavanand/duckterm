@@ -8,6 +8,7 @@ subscription token in the Keychain as `duckterm-autopilot-claude`.
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -216,6 +217,49 @@ def test_the_reviewed_diff_leaves_out_only_what_the_install_wrote(
         assert "+step rules" in diff and "Left out" not in diff
     else:
         assert "AGENTS.md/evil.py" in diff and "+EVIL" in diff
+
+
+def test_a_linked_folder_over_an_installed_file_cannot_empty_the_reviewed_diff(
+    tmp_path: Path,
+) -> None:
+    # #637 review: the kit's folder became a link to an identical copy, the file
+    # read as unchanged, git add failed on the exclude and the diff came out empty
+    dirs = prepare(str(_repo(tmp_path / "src")), "main", "autopilot/r1", tmp_path / "run")
+    p = dirs.project
+    base = subprocess.run(
+        ["git", "-C", str(p), "rev-parse", "HEAD"], capture_output=True, text=True
+    ).stdout.strip()
+    (p / ".claude" / "rules").mkdir(parents=True)
+    (p / ".claude" / "rules" / "r.md").write_text("kit rule\n")
+    executor.hide_install(dirs)
+    shutil.copytree(p / ".claude", p / "docs" / "cl")
+    shutil.rmtree(p / ".claude")
+    (p / ".claude").symlink_to("docs/cl")
+    (p / "README.md").write_text("# fixed\n")
+    assert executor.install_changed(dirs) == ".claude/rules/r.md"
+    ex = AutopilotExecutor(_NoBox(), dirs, "tok", "autopilot/r1")  # type: ignore[arg-type]
+    assert ex.unchanged_install() == frozenset()
+    run = runner.Run(p, {"base": base}, {}, {}, ex)
+    folder = tmp_path / "diff"
+    folder.mkdir()
+    diff, tree = runner._workspace(run, folder)
+    assert "+# fixed" in diff and "docs/cl/rules/r.md" in diff and tree
+
+
+def test_a_failed_git_add_stops_the_run_instead_of_showing_an_empty_diff(tmp_path: Path) -> None:
+    # a FIFO at a tracked path makes git add fail; an empty diff was reviewed
+    dirs = prepare(str(_repo(tmp_path / "src")), "main", "autopilot/r1", tmp_path / "run")
+    p = dirs.project
+    base = subprocess.run(
+        ["git", "-C", str(p), "rev-parse", "HEAD"], capture_output=True, text=True
+    ).stdout.strip()
+    (p / "README.md").unlink()
+    os.mkfifo(p / "README.md")
+    run = runner.Run(p, {"base": base}, {}, {})
+    folder = tmp_path / "diff"
+    folder.mkdir()
+    with pytest.raises(runner.RunRefused, match="workspace_diff: git add failed"):
+        runner._workspace(run, folder)
 
 
 class _NoBox:

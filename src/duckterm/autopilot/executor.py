@@ -115,7 +115,7 @@ def hide_install(dirs: RunDirs) -> list[str]:
             f.write("".join(f"/{p}\n" for p in new))
     if changed:
         _git("-C", str(dirs.project), "update-index", "--skip-worktree", "--", *changed)
-    digests = {p: _digest(dirs.project / p) for p in new + changed}
+    digests = {p: _digest(dirs.project, p) for p in new + changed}
     (dirs.root / INSTALLED).write_text(json.dumps(digests, indent=2) + "\n")
     return new + changed
 
@@ -132,23 +132,37 @@ def install_changed(dirs: RunDirs) -> str | None:
     except FileNotFoundError:
         return None  # a run from before digests were kept
     for path, digest in digests.items():
-        if _digest(dirs.project / path) != digest:
+        if _digest(dirs.project, path) != digest:
             return str(path)
     return None
 
 
-def _digest(path: Path) -> str | None:
-    """sha256 of a regular file, None for anything else; a link is not
-    followed and a FIFO does not block."""
+def _digest(root: Path, rel: str) -> str | None:
+    """sha256 of the regular file at rel under root, None for anything else.
+    Every component is opened with O_NOFOLLOW from its parent's descriptor,
+    so a link anywhere on the path is not followed: O_NOFOLLOW on the whole
+    path covers only the last one, and a linked parent folder holding an
+    identical copy read as unchanged (#637 review). A FIFO does not block."""
+    parts = Path(rel).parts
+    if not parts or Path(rel).is_absolute() or ".." in parts:
+        return None
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for part in parts[:-1]:
+                parent = fd
+                fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                os.close(parent)
+            leaf = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        finally:
+            os.close(fd)
     except OSError:
         return None
     # fdopen refuses a directory, so check the type on the bare descriptor
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
-        os.close(fd)
+    if not stat.S_ISREG(os.fstat(leaf).st_mode):
+        os.close(leaf)
         return None
-    with os.fdopen(fd, "rb") as f:
+    with os.fdopen(leaf, "rb") as f:
         return hashlib.sha256(f.read(INSTALLED_CAP)).hexdigest()
 
 
@@ -218,7 +232,7 @@ class AutopilotExecutor(runner.Executor):
             digests = json.loads((self.dirs.root / INSTALLED).read_text())
         except FileNotFoundError:
             return frozenset()
-        return frozenset(p for p, d in digests.items() if _digest(self.dirs.project / p) == d)
+        return frozenset(p for p, d in digests.items() if _digest(self.dirs.project, p) == d)
 
     def after_step(self, run: runner.Run, attempt: dict[str, Any]) -> None:
         """Commit the attempt's changes to the run branch before the runner

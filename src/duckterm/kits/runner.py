@@ -658,7 +658,10 @@ def _drive(run: Run, start_id: str | None, ex: Executor, lim: Limits) -> Run:
             run.save()
             kind = step_kind(step)
             if kind == "gate":
-                return _gate(run, step)
+                try:
+                    return _gate(run, step)
+                except RunRefused as exc:
+                    return _fail(run, target, run.state["current"]["attempt"], str(exc))
             try:
                 outcome = _perform(run, step, kind, ex, lim)
             except GatePending:
@@ -957,23 +960,42 @@ def _workspace(run: Run, folder: Path) -> tuple[str, str]:
         )
 
     installed = sorted(run.executor.unchanged_install())
+    # put back to the base: the runs folder and what the kit installed. Not
+    # exclude pathspecs: git add exits 1 when one names an ignored path.
+    keep = [f":(literal){p}" for p in [RUNS, *installed]]
     try:
-        if git("read-tree", "--end-of-options", base).returncode != 0:
+        try:
+            if git("read-tree", "--end-of-options", base).returncode != 0:
+                return "", ""
+        except (OSError, subprocess.TimeoutExpired):
             return "", ""
-        left_out = [f":(exclude,literal){p}" for p in installed]
-        git("add", "-A", "--", ".", f":(exclude){RUNS}", *left_out)
-        diff = git("diff", "--no-ext-diff", "--no-textconv", "--cached", "--end-of-options", base)
-        tree = git("write-tree")
-    except (OSError, subprocess.TimeoutExpired):
-        return "", ""
+        # From here a failure must stop the run: a git add that failed on a
+        # pathspec beyond a link, or on a FIFO, left an empty diff to review
+        # while the step's commit still took everything (#637 review).
+        done: list[subprocess.CompletedProcess[str]] = []
+        try:
+            for args in (
+                ("add", "-A", "--", "."),
+                ("reset", "-q", "--end-of-options", base, "--", *keep),
+                ("diff", "--no-ext-diff", "--no-textconv", "--cached", "--end-of-options", base),
+                ("write-tree",),
+            ):
+                proc = git(*args)
+                if proc.returncode != 0:
+                    raise RunRefused(
+                        f"workspace_diff: git {args[0]} failed: {proc.stderr.strip()[:300]}"
+                    )
+                done.append(proc)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RunRefused(f"workspace_diff: {exc}") from exc
     finally:
         index.unlink(missing_ok=True)
-    text = diff.stdout if diff.returncode == 0 else ""
+    text, tree = done[2].stdout, done[3].stdout.strip()
     if text and installed:
         text = (
             f"# Left out, unchanged since the kit installed them: {', '.join(installed)}\n" + text
         )
-    return text, tree.stdout.strip() if tree.returncode == 0 else ""
+    return text, tree
 
 
 def _start_commit(project: Path) -> str | None:

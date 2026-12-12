@@ -20,8 +20,19 @@ Lesson: when two views of the same change are built two ways (the commit through
 real index, the review through a temporary one), every rule that shapes one has to
 shape the other, or the review judges something that never ships. Test a flow on a
 repository that already has the files the kit writes, not only on one that doesn't.
+The second version opened a worse hole, and the re-review found it. A step copied
+.claude elsewhere and replaced it with a link to the copy. O_NOFOLLOW covers only the
+last path component, so the kit file read as unchanged. git add then failed on the
+exclude pathspec, and nothing checked its exit code: the reviewed diff was empty while
+the step's commit took everything. Now every component is opened without following
+links, and any git failure while building the diff fails the run. Left-out paths are
+reset to the base in the temporary index rather than excluded, because git add exits 1
+whenever an exclude pathspec names an ignored folder such as .duckterm/runs.
+
 When a fix makes the review show less, decide what is hidden from a record the agent
 cannot write, and compare contents, not names: a path names a file, a directory or a link.
+Check every exit code on the path that builds what a reviewer sees, because an empty
+result looks the same as "nothing changed".
 
 ## 2026-12-10 — Ducky notifications said everything and helped decide nothing
 
