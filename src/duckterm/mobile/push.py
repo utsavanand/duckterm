@@ -90,12 +90,40 @@ _FILE = re.compile(
 )
 
 
+# Credentials that memory_summary_input.redact doesn't catch, hidden only here: a lock
+# screen is read by whoever holds the phone. Changing redact would change memory too.
+_LOCK_SCREEN = (
+    (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), "<redacted>"),
+    (re.compile(r"\b(?:glpat|npm)[-_][A-Za-z0-9_-]{12,}"), "<redacted>"),
+    (re.compile(r"(_authToken[= ])\S+"), r"\1<redacted>"),
+    (
+        re.compile(r"(\b\w*(?:secret|token|password|passwd|api_?key)\w*\s+)[^\s-]\S*", re.I),
+        r"\1<redacted>",
+    ),
+    (re.compile(r"(\bmysql\w*\b.*?\s-p)[^\s]+"), r"\1<redacted>"),
+    (re.compile(r"(\bsshpass\s+-p\s*)\S+"), r"\1<redacted>"),
+    (re.compile(r"(\s(?:-u|--user)[ =]?[^\s:]+:)\S+"), r"\1<redacted>"),
+    (re.compile(r"(--pass(?:word)?[ =])\S+"), r"\1<redacted>"),
+    (
+        re.compile(r"((?:X-Api-Key|X-Auth-Token|Cookie|Proxy-Authorization):\s*)[^'\"]+", re.I),
+        r"\1<redacted>",
+    ),
+)
+
+
+def _hidden(text: str) -> str:
+    text = redact(text)
+    for pattern, replacement in _LOCK_SCREEN:
+        text = pattern.sub(replacement, text)
+    return text
+
+
 def _command(command: str) -> str:
     """A shell command as one short line: as typed when it fits, else what runs and on what."""
     lines = [line for line in command.strip().splitlines() if line.strip()]
     if len(lines) <= 1:
         # A lock screen is no place for a token the command carries.
-        return _short("Run " + " ".join(redact(command).split()))
+        return _short("Run " + " ".join(_hidden(command).split()))
     program = command.split()[0].rsplit("/", 1)[-1]
     kind = f"{_LANGUAGES[program]} script" if program in _LANGUAGES else f"{program} command"
     files = list(dict.fromkeys(m.rsplit("/", 1)[-1] for m in _FILE.findall(command)))[:2]
@@ -112,7 +140,7 @@ def _approval(tool_name: str, tool_input: dict[str, Any]) -> str:
         return _short(f"Write {str(path).rsplit('/', 1)[-1]}")
     if isinstance(tool_input.get("command"), str):
         return _command(tool_input["command"])
-    detail = redact(request_detail(tool_input, tool_name))
+    detail = _hidden(request_detail(tool_input, tool_name))
     return _short(f"Use {tool_name or 'a tool'}" + (f": {detail}" if detail else ""))
 
 
@@ -123,13 +151,21 @@ def _sentence(text: str) -> str:
     return _short(first.group(1) if first else text)
 
 
+# Control, format (bidi), surrogate, private-use and unassigned characters, line breaks.
+_UNSAFE = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}
+# Letters that draw nothing, so a button would look blank.
+_BLANK = set("\u115f\u1160\u3164\uffa0")
+
+
 def _button(choice: str) -> bool:
-    """Whether an agent's choice is safe as a one-tap reply: short, one line, no hidden
-    or reordering characters, and not a harness command the send would refuse."""
+    """Whether an agent's choice is safe as a one-tap reply: short, one line, visible,
+    no hidden or reordering characters, and not a harness command the send would refuse."""
+    shown = choice.strip()
     return (
         0 < len(choice) <= CHOICE_CHARS
-        and choice[0] not in "/!#"
-        and not any(unicodedata.category(c) in {"Cc", "Cf"} for c in choice)
+        and bool(shown.strip("".join(_BLANK)))
+        and shown[0] not in "/!#"
+        and not any(unicodedata.category(c) in _UNSAFE or c in _BLANK for c in choice)
     )
 
 
@@ -187,7 +223,9 @@ class Notifier:
         sentence, how loudly it arrives, and the answers a tap can give."""
         key = str(event["session_key"])
         about = {"kind": KINDS[event["event_type"]], "session": key, "name": self.name(key)}
-        if event.get("tool_name") == "AskUserQuestion":
+        if event.get("tool_name") == "AskUserQuestion" or "AskUserQuestion" in str(
+            event.get("message") or ""
+        ):
             # Claude asking, not a permission. Its menu is answered in the terminal
             # (a pasted reply is refused while a menu shows), so a tap opens the agent.
             asked = choices_from(event.get("tool_input"))
