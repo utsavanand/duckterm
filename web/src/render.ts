@@ -109,17 +109,31 @@ export function modelHtml(md: string): string {
 // A <--> B, <<interface>> and <<choice>> render. <br> alone is kept: agents use
 // it for line breaks, and with HTML labels off mermaid draws it as one. A
 // refused diagram stays as readable source.
-const UNSAFE_SOURCE = /%%\{|^\s*---|\b(properties|details)\s[^\n:;]*:|url\s*\(|@import|image-set|<[a-z/!?]|@\{|[#&]#?\w+;/im;
+// Whitespace at a line start never runs on past the line's end, and
+// properties/details are checked per statement in actorProperties: both keep
+// the check linear on long or adversarial text (release-dev on #621: 6.3 s
+// for 400 KB of "properties ").
+const UNSAFE_SOURCE = /%%\{|^[^\S\n\r\u2028\u2029]*---|url\s*\(|@import|image-set|<[a-z/!?]|@\{|[#&]#?\w+;/im;
 // Quoted label text is skipped here, so A["go; click here"] still renders.
 // Only quotes paired on one line are skipped: mermaid strings span lines, and
 // a %% comment can hold a lone quote, so any unpaired quote shifts the pairing
 // (QA on #621) and the whole source is checked instead.
-const STATEMENT = /(^|[;}])\s*(classDef|style|linkStyle|click)\s/im;
-const STYLES = /classDef|style|linkStyle|todayMarker|\$\w+\s*=|^\s*C4\w*/im;
+const STATEMENT = /(^|[;}])[^\S\n\r\u2028\u2029]*(classDef|style|linkStyle|click)\s/im;
+const STYLES = /classDef|style|linkStyle|todayMarker|\$\w+\s*=|^[^\S\n\r\u2028\u2029]*C4\w*/im;
+// A sequence actor's properties or details, matched up to the colon because an
+// actor name can hold spaces: the first keyword in a statement with a colon
+// after it.
+function actorProperties(source: string): boolean {
+  return source.split(/[\n;]/).some(statement => {
+    const at = statement.search(/\b(properties|details)\s/i);
+    return at >= 0 && statement.indexOf(":", at) >= 0;
+  });
+}
 export function diagramSourceSafe(source: string): boolean {
   if (source.includes("\\") && STYLES.test(source)) return false;
   const unquoted = source.replace(/"[^"\n]*"/g, "");
   if (STATEMENT.test(unquoted.includes('"') ? source : unquoted)) return false;
+  if (actorProperties(source)) return false;
   return !UNSAFE_SOURCE.test(source.replace(/<br\s*\/?>|<<\w+>>/gi, ""));
 }
 

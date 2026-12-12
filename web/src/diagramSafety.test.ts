@@ -123,4 +123,17 @@ describe("diagrams in model text load nothing remote (security on #509)", () => 
   ])("refuses an SVG with %s", (_, svg) => {
     expect(diagramSvgSafe(svg)).toBe(false);
   });
+
+  // release-dev on #621: the properties rule took 6.3 s on 400 KB, and a
+  // line-start \s* ran across every blank line (4 s on 100 KB of newlines).
+  it.each([
+    ["repeated properties", "properties ".repeat(40000)],
+    ["blank lines", "\n".repeat(400000)],
+    ["carriage returns", "\r".repeat(400000)],
+    ["spaced line breaks", " \n".repeat(200000)],
+  ])("checks %s in linear time", (_, source) => {
+    const started = performance.now();
+    diagramSourceSafe(source);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
 });

@@ -23,6 +23,17 @@ to the code that carries it out: a button the send path always refuses is worse 
 no button. A length limit that only stops the
 payload being too big still lets the text be too long to read.
 
+## 2026-12-10 — Fuzz a regex with the input that repeats its own prefix
+
+The diagram check's `\b(properties|details)\s[^\n:;]*:` rescanned to the line
+end from every keyword, 6.3 s on 400 KB (release-dev on #621). Timing every
+pattern on repeated prefixes found worse: three line-start `^\s*` patterns ran
+across every following blank line, 150 s on 400 KB of newlines, enough to
+freeze the page on a model reply. Keep line-start whitespace to one line, and
+move "keyword, then a colon later in the statement" into code that scans each
+statement once. Time each new pattern on its own prefix repeated before
+shipping it.
+
 ## 2026-12-10 — Check selector consumers before removing old action CSS
 
 Compact workspace actions left obsolete selectors behind, but the old delete-button class is still used by the harness dialog. Remove only selectors with no remaining consumers; keep shared rules and verify keyboard, touch and resized-panel behavior after cleanup.
