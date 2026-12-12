@@ -47,7 +47,10 @@ export default async function globalSetup() {
   // monitor, which replaces the Control tower these specs drive, Ask intents,
   // which sends every Ask Oracle message through a classifier the fake LLM
   // can't answer, and review_v2, which replaces the review page these specs drive.
-  writeFileSync(join(home, "flags.json"), JSON.stringify({ enabled: DEVELOPMENT.filter(flag => !["home", "fleet_monitor", "ask_intents", "review_v2"].includes(flag)) }));
+  const developmentFlags = process.env.RD_TEST_DEVELOPMENT_FLAGS;
+  writeFileSync(join(home, "flags.json"), JSON.stringify({ enabled: developmentFlags === undefined
+    ? DEVELOPMENT.filter(flag => !["home", "fleet_monitor", "ask_intents", "review_v2"].includes(flag))
+    : developmentFlags.split(",").filter(Boolean) }));
 
   // Existing integration workflows deliberately exercise opt-in features.
   // The separate default-off run passes an empty list and tests real defaults.

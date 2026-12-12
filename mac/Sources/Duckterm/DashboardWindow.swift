@@ -6,6 +6,18 @@ import WebKit
 /// spawning duplicates.
 final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     private var window: NSWindow?
+    private weak var floatingOwner: DashboardWindow?
+    private var floatingSession: String?
+    private var floatingWindows: [String: DashboardWindow] = [:]
+    private var floatingClosing = false
+    private var titleObservation: NSKeyValueObservation?
+    private var terminalIDs: [String: String] = [:]
+    private var terminalOpenings: [String: Task<Any, Error>] = [:]
+    var onFloatingRelease: ((String) -> Void)?
+    var onFloatingAllowed: (() async throws -> Void)?
+    private var restoredFloating = false
+    private var floatingKeys: [String] { Array(floatingWindows.keys).sorted() }
+
     private let remoteSettings: RemoteSettingsControls
     private var web: WKWebView?
     private var dashboardLoaded = false
@@ -48,12 +60,18 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             "currentTarget": desktopTarget,
             "testBuild": AppIdentity.isTest,
             "canSetWindowAppearance": true,
+            "canFloatAgents": desktopTarget == "local",
+            "floatingKeys": floatingOwner?.floatingKeys ?? floatingKeys,
             "canCollaborate": true, "canReportBug": true, "canUpdateApp": true,
             "canApprove": ApprovalSigner.available,
             "targets": [["id": "local", "name": "This Mac"]] + desktopHosts.map {
                 ["id": $0.target, "name": "Remote — \($0.name)"]
             }
         ]
+        if let floatingSession {
+            state["floatingSession"] = floatingSession
+            state["floatingPinned"] = UserDefaults.standard.bool(forKey: "floatingPinned." + floatingSession)
+        }
         if let launchDraft { state["draft"] = launchDraft }
         if let launchTarget { state["launchTarget"] = launchTarget }
         if let selectedSession { state["selectedSession"] = selectedSession }
@@ -69,6 +87,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private func configureDesktop(_ config: WKWebViewConfiguration) {
         config.userContentController.addUserScript(desktopScript())
         config.userContentController.add(self, name: "remoteSession")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "agentWindow")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "windowAppearance")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "launchRequest")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "approval")
@@ -111,6 +130,52 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                                didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         let origin = message.frameInfo.securityOrigin
+        if message.name == "agentWindow" {
+            guard message.webView === web, message.frameInfo.isMainFrame,
+                  origin.protocol == url.scheme, origin.host == url.host, origin.port == url.port,
+                  desktopTarget == "local", let request = FloatingAgentRequest(message.body),
+                  let owner = floatingOwner ?? (floatingSession == nil ? self : nil) else {
+                replyHandler(nil, "Invalid agent window request"); return
+            }
+            let generation = pageGeneration
+            Task { @MainActor [weak self] in
+                guard let self else { replyHandler(nil, "Window closed"); return }
+                do {
+                    guard let check = owner.onFloatingAllowed else { throw LaunchDestination.Failure.message("Floating agents unavailable") }
+                    if request.operation != "release" { try await check() }
+                    guard self.pageGeneration == generation, self.web === message.webView else { throw LaunchDestination.Failure.message("Window changed") }
+                    if let own = self.floatingSession, request.key != own { throw LaunchDestination.Failure.message("Choose this window's agent") }
+                    switch request.operation {
+                    case "release":
+                        guard self === owner else { throw LaunchDestination.Failure.message("Open the main window") }
+                        for key in owner.floatingKeys { await owner.dockFloating(key) }
+                    case "restore":
+                        guard self === owner else { throw LaunchDestination.Failure.message("Open the main window") }
+                        if !owner.restoredFloating {
+                            owner.restoredFloating = true
+                            // The page validates saved identities against loaded host data before opening.
+                            let saved = UserDefaults.standard.stringArray(forKey: "floatingAgentWindows") ?? []
+                            replyHandler(["restore": Array(saved.filter(FloatingAgentRequest.validKey).prefix(8)), "keys": owner.floatingKeys], nil)
+                            return
+                        }
+                    case "open":
+                        guard self === owner else { throw LaunchDestination.Failure.message("Open the main window") }
+                        try await owner.openFloating(request.key)
+                    case "focus":
+                        if let child = owner.floatingWindows[request.key], child.window != nil { child.show() }
+                    case "dock", "forget":
+                        await owner.dockFloating(request.key, deleted: request.operation == "forget")
+                    case "pin":
+                        guard let child = owner.floatingWindows[request.key] else { throw LaunchDestination.Failure.message("Window unavailable") }
+                        child.window?.level = request.pinned ? .floating : .normal
+                        UserDefaults.standard.set(request.pinned, forKey: "floatingPinned." + request.key)
+                    default: break
+                    }
+                    replyHandler(["keys": owner.floatingKeys], nil)
+                } catch { replyHandler(nil, error.localizedDescription) }
+            }
+            return
+        }
         if message.name == "windowAppearance" {
             guard message.webView === web, message.frameInfo.isMainFrame,
                   origin.protocol == url.scheme, origin.host == url.host, origin.port == url.port,
@@ -163,9 +228,26 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
               let handler = onLaunchRequest else {
             replyHandler(nil, "Invalid launch request"); return
         }
+        let generation = pageGeneration
         Task { @MainActor in
-            do { replyHandler(try await handler(target, operation, params), nil) }
-            catch { replyHandler(nil, error.localizedDescription) }
+            do {
+                if operation == "terminal-open", let id = params["id"] as? String {
+                    let opening = Task { @MainActor in try await handler(target, operation, params) }
+                    terminalOpenings[id] = opening
+                    defer { terminalOpenings.removeValue(forKey: id) }
+                    let result = try await opening.value
+                    guard generation == pageGeneration, web === message.webView, !floatingClosing else {
+                        _ = try? await handler(target, "terminal-close", ["id": id])
+                        throw LaunchDestination.Failure.message("Window changed")
+                    }
+                    terminalIDs[id] = target
+                    replyHandler(result, nil)
+                } else {
+                    let result = try await handler(target, operation, params)
+                    if operation == "terminal-close", let id = params["id"] as? String { terminalIDs.removeValue(forKey: id) }
+                    replyHandler(result, nil)
+                }
+            } catch { replyHandler(nil, error.localizedDescription) }
         }
     }
 
@@ -296,6 +378,10 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     }
 
     func refreshDesktop() {
+        for child in floatingWindows.values {
+            child.desktopHosts = desktopHosts
+            child.refreshDesktop()
+        }
         let script = desktopScript()
         web?.configuration.userContentController.removeAllUserScripts()
         web?.configuration.userContentController.addUserScript(script)
@@ -303,11 +389,17 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     }
 
     func dispatch(name: String, detail: [String: Any]) {
+        if name == "remote-terminal" {
+            for child in floatingWindows.values { child.dispatch(name: name, detail: detail) }
+        }
         guard let data = try? JSONSerialization.data(withJSONObject: ["name": name, "detail": detail]) else { return }
         evaluate("(() => { const e = \(String(decoding: data, as: UTF8.self)); window.dispatchEvent(new CustomEvent(e.name, {detail:e.detail})); })()")
     }
 
     func dispatchAndWait(name: String, detail: [String: Any]) async {
+        if name == "remote-terminal" {
+            for child in floatingWindows.values { await child.dispatchAndWait(name: name, detail: detail) }
+        }
         guard let web, let data = try? JSONSerialization.data(withJSONObject: ["name": name, "detail": detail]) else { return }
         let script = "(() => { const e = \(String(decoding: data, as: UTF8.self)); window.dispatchEvent(new CustomEvent(e.name, {detail:e.detail})); })()"
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -343,6 +435,11 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     /// Run JS in the dashboard page — the Edit-menu clipboard bridge.
     func evaluate(_ js: String, done: ((Any?) -> Void)? = nil) {
         web?.evaluateJavaScript(js) { result, _ in done?(result) }
+    }
+
+    func evaluateInKeyWindow(_ js: String, done: ((Any?) -> Void)? = nil) {
+        if let child = floatingWindows.values.first(where: { $0.window?.isKeyWindow == true }) { child.evaluate(js, done: done) }
+        else { evaluate(js, done: done) }
     }
 
     func reportContextPath() async -> String {
@@ -385,7 +482,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         dashboardLoaded = false
         let config = WKWebViewConfiguration()
         configureDesktop(config)
-        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1100, height: 760), configuration: config)
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: floatingSession == nil ? 1100 : 720, height: floatingSession == nil ? 760 : 620), configuration: config)
         if #available(macOS 13.3, *) {
             web.isInspectable = true  // debuggable from Safari's Develop menu
         }
@@ -408,9 +505,25 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         remoteSettings.attach(to: win)
         installMaterial(web, in: win)
         win.center()
+        if let key = floatingSession {
+            // A floated agent is always an independent OS window, even when
+            // macOS prefers tabs or the main dashboard is in full screen.
+            win.tabbingMode = .disallowed
+            win.tabbingIdentifier = "floatingAgent." + key
+            win.collectionBehavior.insert(.fullScreenAuxiliary)
+            win.title = "Agent — DuckTerm"
+            win.minSize = NSSize(width: 480, height: 360)
+            win.setFrameAutosaveName("floatingAgent." + key)
+            win.level = UserDefaults.standard.bool(forKey: "floatingPinned." + key) ? .floating : .normal
+        }
         win.delegate = self
         win.isReleasedWhenClosed = false
         window = win
+        if floatingSession != nil {
+            titleObservation = web.observe(\.title, options: [.new]) { [weak self] view, _ in
+                self?.window?.title = String((view.title ?? "Agent — DuckTerm").prefix(200))
+            }
+        }
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -483,6 +596,14 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         return nil
     }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if let key = floatingSession, let owner = floatingOwner, !floatingClosing {
+            Task { @MainActor in await owner.dockFloating(key) }
+            return false
+        }
+        return true
+    }
+
     func windowWillClose(_ notification: Notification) {
         onClose?()
         window = nil  // rebuild fresh next open so it reloads the dashboard
@@ -494,6 +615,76 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         didBecome download: WKDownload
     ) {
         download.delegate = artifactDownloads
+    }
+
+    @MainActor private func openFloating(_ key: String) async throws {
+        if let child = floatingWindows[key] { if child.window != nil { child.show() }; return }
+        guard floatingWindows.count < 8 else { throw LaunchDestination.Failure.message("Up to eight agent windows can be open") }
+        let child = DashboardWindow(url: url)
+        child.floatingOwner = self
+        child.floatingSession = key
+        child.desktopHosts = desktopHosts
+        child.onLaunchRequest = onLaunchRequest
+        child.onReportBug = onReportBug
+        floatingWindows[key] = child
+        // Flush the main React tree before opening a second native view. Its
+        // terminal cleanup runs synchronously in the handoff event listener.
+        await dispatchAndWait(name: "floating-agents-changed", detail: ["keys": floatingKeys])
+        do { try await waitForTerminalRelease() }
+        catch {
+            floatingWindows.removeValue(forKey: key)
+            await dispatchAndWait(name: "floating-agents-changed", detail: ["keys": floatingKeys])
+            throw error
+        }
+        guard floatingWindows[key] === child, !child.floatingClosing else { return }
+        for opening in terminalOpenings.values { _ = try? await opening.value }
+        guard floatingWindows[key] === child, !child.floatingClosing else { return }
+        onFloatingRelease?(key)
+        persistFloating()
+        child.show()
+    }
+
+    @MainActor private func waitForTerminalRelease() async throws {
+        guard let web else { return }
+        _ = try await web.callAsyncJavaScript("if (!window.__ducktermReleaseTerminals) throw new Error('Update the dashboard'); await window.__ducktermReleaseTerminals(); return true;", arguments: [:], in: nil, contentWorld: .page)
+    }
+
+    @MainActor private func closeOwnedTerminals() async {
+        pageGeneration += 1
+        for opening in terminalOpenings.values { _ = try? await opening.value }
+        if let handler = onLaunchRequest {
+            for (id, target) in terminalIDs { _ = try? await handler(target, "terminal-close", ["id": id]) }
+        }
+        terminalIDs.removeAll()
+    }
+
+    @MainActor private func dockFloating(_ key: String, deleted: Bool = false) async {
+        guard let child = floatingWindows[key], !child.floatingClosing else { return }
+        child.floatingClosing = true
+        // Dispose local and remote viewers before letting the main window attach.
+        await child.dispatchAndWait(name: "floating-agent-closing", detail: [:])
+        // A failed disconnect leaves the main placeholder in place until the
+        // native sockets and web view are torn down below.
+        do { try await child.waitForTerminalRelease() }
+        catch {
+            child.floatingClosing = false
+            child.dispatch(name: "floating-agent-reopen", detail: ["error": "Terminal is still disconnecting. Try Dock again."])
+            return
+        }
+        await child.closeOwnedTerminals()
+        onFloatingRelease?(key)
+        child.web?.stopLoading()
+        child.web?.configuration.userContentController.removeAllScriptMessageHandlers()
+        child.window?.close()
+        floatingWindows.removeValue(forKey: key)
+        persistFloating()
+        refreshDesktop()
+        await dispatchAndWait(name: "floating-agents-changed", detail: ["keys": floatingKeys, "docked": key, "deleted": deleted])
+        if !deleted { show() }
+    }
+
+    private func persistFloating() {
+        UserDefaults.standard.set(floatingKeys, forKey: "floatingAgentWindows")
     }
 
     private func showArtifactDownloadError(_ error: Error) {

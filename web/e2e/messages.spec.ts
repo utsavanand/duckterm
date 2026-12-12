@@ -81,6 +81,27 @@ test("messages view renders structured conversation as HTML", async ({
   await expect(page.locator(".rd-msg-tools")).toContainText("Bash");
   // The prompt that started the turn shows as context.
   await expect(page.locator(".rd-turn-prompt")).toContainText("tell me about");
+  // Reply text is already visible, but it must not hide an active turn.
+  await apiPost("/events", { ...(await fixtureHookIdentity(String(r.body.session_key))), runtime: "claude-code", event_type: "PreToolUse", tool_name: "Bash", session_key: r.body.session_key, test: true });
+  await expect(page.getByRole("status", { name: "Working", exact: true })).toBeVisible();
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("status", { name: "Working", exact: true }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `/tmp/messages-progress-${theme}.png` });
+    const status = page.getByRole("status", { name: "Working", exact: true });
+    expect(await status.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator(".rd-turn-progress-block")).toHaveCSS("animation-name", "none");
+  await apiPost("/events", { ...(await fixtureHookIdentity(String(r.body.session_key))), runtime: "claude-code", event_type: "PermissionRequest", tool_name: "Bash", session_key: r.body.session_key, test: true });
+  await expect(page.getByRole("status", { name: "Needs you", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Open terminal", exact: true }).click();
+  await expect(page.locator(".rd-view-toggle").getByRole("button", { name: "Terminal", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.locator(".rd-view-toggle").getByRole("button", { name: "Messages", exact: true }).click();
+  await apiPost("/events", { ...(await fixtureHookIdentity(String(r.body.session_key))), runtime: "claude-code", event_type: "Notification", notification_type: "idle_prompt", session_key: r.body.session_key, test: true });
+  await expect(page.locator(".rd-message-turn-status")).toHaveCount(0, { timeout: 12000 });
+
 });
 
 test("annotating a span stores it and sends it back to the agent", async ({

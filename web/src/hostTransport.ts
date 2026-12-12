@@ -98,6 +98,21 @@ export interface TerminalSocket {
   close(): void;
 }
 
+const pendingTerminalCloses = new Set<Promise<unknown>>();
+function trackTerminalClose(promise: Promise<unknown>) {
+  pendingTerminalCloses.add(promise);
+  void promise.finally(() => pendingTerminalCloses.delete(promise)).catch(() => undefined);
+}
+export async function waitForTerminalRelease(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      (async () => { while (pendingTerminalCloses.size) await Promise.all([...pendingTerminalCloses]); })(),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Terminal is still disconnecting. Try again.")), 4000); }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
+
 class NativeTerminal implements TerminalSocket {
   readyState = 0;
   binaryType = "arraybuffer";
@@ -121,9 +136,9 @@ class NativeTerminal implements TerminalSocket {
       this.onmessage?.({ data: bytes.buffer });
     }
   };
-  constructor(private host: string, key: string, kind: "agent" | "shell" = "agent") {
+  constructor(private host: string, key: string, kind: "agent" | "shell" = "agent", shellId?: string) {
     window.addEventListener("remote-terminal", this.listener);
-    this.opened = destinationRequest(host, "terminal-open", { id: this.id, key, ...(kind === "shell" ? { kind } : {}) });
+    this.opened = destinationRequest(host, "terminal-open", { id: this.id, key, ...(kind === "shell" ? { kind, ...(shellId ? { shell_id: shellId } : {}) } : {}) });
     void this.opened.catch(() => this.finish());
   }
   send(data: string | Uint8Array): void {
@@ -146,15 +161,21 @@ class NativeTerminal implements TerminalSocket {
   close(): void {
     this.finish();
     // A cancelled opening must close after native registration, never before it.
-    void this.opened.then(() => destinationRequest(this.host, "terminal-close", { id: this.id })).catch(() => undefined);
+    trackTerminalClose(this.opened.then(() => destinationRequest(this.host, "terminal-close", { id: this.id })).catch(() => undefined));
   }
 }
 
-export function terminalSocket(ref: string, kind: "agent" | "shell" = "agent"): TerminalSocket {
+export function terminalSocket(ref: string, kind: "agent" | "shell" = "agent", shellId?: string): TerminalSocket {
   const { host, key } = splitSessionRef(ref);
-  if (host !== "local") return new NativeTerminal(host, key, kind);
+  if (host !== "local") return new NativeTerminal(host, key, kind, shellId);
   const protocol = location.protocol === "https:" ? "wss" : "ws";
-  const path = `/sessions/${encodeURIComponent(key)}/${kind === "shell" ? "shell/" : ""}terminal`;
+  const path = `/sessions/${encodeURIComponent(key)}/${kind === "shell" ? `shell/${shellId ? `${encodeURIComponent(shellId)}/` : ""}` : ""}terminal`;
   const token = document.querySelector('meta[name="duckterm-token"]')?.getAttribute("content") ?? "";
-  return new WebSocket(`${protocol}://${location.host}${path}`, kind === "shell" ? ["duckterm-shell", `duckterm-owner.${token}`] : []) as unknown as TerminalSocket;
+  const socket = new WebSocket(`${protocol}://${location.host}${path}`, kind === "shell" ? ["duckterm-shell", `duckterm-owner.${token}`] : []);
+  const close = socket.close.bind(socket);
+  socket.close = () => {
+    if (socket.readyState !== WebSocket.CLOSED) trackTerminalClose(new Promise<void>(resolve => socket.addEventListener("close", () => resolve(), { once: true })));
+    close();
+  };
+  return socket as unknown as TerminalSocket;
 }

@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { apiDelete, apiPatch, apiPost, base, expandFolder, forEdition, seedSession, sessionMenu } from "./helpers";
+import { workspaceAction, workspaceHeader, apiDelete, apiPatch, apiPost, base, expandFolder, forEdition, seedSession, sessionMenu } from "./helpers";
 import { CODE, FULL, LITE } from "../src/test/editionFeatures";
 
 // An unavailable description enables none of these optional requests.
@@ -61,7 +61,7 @@ test("Lite runs continuity, saved artifacts and factual overviews without coding
     await expect(page.getByRole("button", { name: "Oracle", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "AGENTS.md", exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Connectors" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: `View interactions in ${folder}` })).toBeVisible();
+    await expect(workspaceHeader(page, `${folder}`).locator(".rd-group-name")).toBeVisible();
 
     // Core flows: the shell, messages, the session menu and folder controls.
     await page.locator("#rd-shell-toggle button").click();
@@ -126,9 +126,7 @@ test("desktop folders without the inbox capability use core HTTP despite a nativ
   const renamed = `${parent}/${renamedLeaf}`;
   const key = `lite-folder-agent-${suffix}`;
   const name = "Lite folder agent";
-  const header = (folder: string) => page.locator(".rd-group-head").filter({
-    has: page.getByRole("button", { name: `Terminal colors for ${folder}`, exact: true }),
-  });
+  const header = (folder: string) => workspaceHeader(page, `${folder}`);
   async function coreWrite(method: string, path: string, body: object | null, action: () => Promise<void>) {
     const [response] = await Promise.all([
       page.waitForResponse(response => response.url() === `${base()}${path}` && response.request().method() === method),
@@ -181,7 +179,7 @@ test("desktop folders without the inbox capability use core HTTP despite a nativ
 
     await header(renamed).hover();
     await coreWrite("PATCH", `/folders/${encodeURIComponent(renamed)}`, { parent: "" }, async () => {
-      await header(renamed).getByTitle("Move this workspace to the top level", { exact: true }).click();
+      await workspaceAction(page, renamed, "Move to top level");
     });
     await expect(header(renamedLeaf)).toBeVisible();
     await expect(header(renamed)).toHaveCount(0);
@@ -193,7 +191,7 @@ test("desktop folders without the inbox capability use core HTTP despite a nativ
     await header(renamedLeaf).hover();
     await coreWrite("DELETE", `/folders/${encodeURIComponent(renamedLeaf)}`, null, async () => {
       const confirm = page.waitForEvent("dialog").then(dialog => dialog.accept());
-      await header(renamedLeaf).getByTitle("Delete workspace and its nested workspaces (sessions return to Ungrouped)", { exact: true }).click();
+      await workspaceAction(page, renamedLeaf, "Delete workspace…");
       await confirm;
     });
     await expect(header(renamedLeaf)).toHaveCount(0);

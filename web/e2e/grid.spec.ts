@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { apiPatch, apiPost, base, expandFolder } from "./helpers";
+import { workspaceAction, apiPatch, apiPost, base, expandFolder } from "./helpers";
 
 // The grid opens from a FOLDER's ⛶ (scoped to it and its subfolders): tiles
 // arrange 2D via the columns control, resize via the bars between tiles,
@@ -37,7 +37,7 @@ test("folder grid: subtree tiles, resize, dock, exit", async ({ page }) => {
   const head = page.locator(".rd-group-head", { hasText: folder });
   await expect(head).toBeVisible();
   await head.hover(); // grid button is hover-revealed
-  await head.locator(".rd-group-grid").click();
+  await workspaceAction(page, folder, "Open terminals in grid");
 
   // Default: vertical sections with at most 3 expanded — the 4th starts in
   // the dock, out-of-scope sessions nowhere.

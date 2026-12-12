@@ -27,6 +27,18 @@ def add_parser(sub: Any) -> None:
     )
     actions = parser.add_subparsers(dest="session_action", required=True)
     actions.add_parser("self", help="show your live session card")
+    actions.add_parser("shells", help="list your own open companion shells (read-only)")
+    shell = actions.add_parser("shell", help="read your own companion-shell output")
+    shell_actions = shell.add_subparsers(dest="shell_action", required=True)
+    read_shell = shell_actions.add_parser(
+        "read", help="read a plain-text snapshot; never sends input"
+    )
+    read_shell.add_argument(
+        "shell", nargs="?", help="shell ID or exact name; default: first open shell"
+    )
+    read_shell.add_argument(
+        "--lines", type=int, default=200, help="last 1–2000 lines (default: 200)"
+    )
     discover = actions.add_parser("discover", help="discover permitted sessions")
     discover.add_argument(
         "--scope",
@@ -272,6 +284,15 @@ def main(args: argparse.Namespace) -> int:
                         for field in ("status", "note")
                         if getattr(args, field) is not None
                     }
+        elif action == "shells":
+            path = "/shells"
+        elif action == "shell":
+            if not 1 <= args.lines <= 2000:
+                raise ValueError("--lines must be between 1 and 2000")
+            query = {"lines": args.lines}
+            if args.shell is not None:
+                query["shell"] = args.shell
+            path = "/shell/read?" + urllib.parse.urlencode(query)
         elif action == "self":
             path = "/self"
         elif action == "artifacts":
@@ -361,7 +382,10 @@ def main(args: argparse.Namespace) -> int:
                 "Saved copies appear in the Mac app Artifacts tab. Local-only, "
                 "5 MiB/file; register deliverables, not source edits, logs or credentials."
             )
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        if action == "shell":
+            print(result["text"], end="" if result["text"].endswith("\n") else "\n")
+        else:
+            print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0
     except urllib.error.HTTPError as exc:
         print(f"Session API {exc.code}: {exc.read().decode(errors='replace')}", file=sys.stderr)
