@@ -9,6 +9,42 @@ counted as safe, so a webhook path or a key with a slash passed verbatim, and
 answered", never by a guessed time; and before resending a head, check the
 reviewer's last verdict on it.
 
+## 2026-12-10 — Ducky notifications said everything and helped decide nothing
+
+The owner sent a screenshot of Notification Center: ui-dev's approval was a raw heredoc,
+cut off after four lines, so "Approve on your Mac" never showed; a question carried its
+"(e.g. …)" example; two "Finished its turn" cards sat beside them, all arriving the
+same way. Nothing said which one was urgent. The push copied agent text up to 180
+characters and gave every moment the same title, sound and level.
+
+Now the title says the kind of moment first ("Approve · ui-dev"), the body is one
+sentence of at most 90 characters (commands are summarised: "Run a 14-line Python
+script on RETRO.md"), approvals are Time Sensitive, finished turns are passive and
+batched, and short choices become buttons.
+
+Release-dev's review then found that Claude's own questions (AskUserQuestion) arrive as
+permission requests, so they showed as Time Sensitive "Approve"; and that buttons were
+offered for menus, which can only be answered in the terminal (a pasted reply is
+refused while a menu shows). A question now says Question; only free-text questions get
+Reply and buttons, and choices that a send would refuse never become buttons.
+
+Lesson: a notification is read in one glance on a lock screen. Design it from that
+screen at real size, not from the data available. Before offering an action, follow it
+to the code that carries it out: a button the send path always refuses is worse than
+no button. A length limit that only stops the
+payload being too big still lets the text be too long to read.
+
+## 2026-12-10 — Fuzz a regex with the input that repeats its own prefix
+
+The diagram check's `\b(properties|details)\s[^\n:;]*:` rescanned to the line
+end from every keyword, 6.3 s on 400 KB (release-dev on #621). Timing every
+pattern on repeated prefixes found worse: three line-start `^\s*` patterns ran
+across every following blank line, 150 s on 400 KB of newlines, enough to
+freeze the page on a model reply. Keep line-start whitespace to one line, and
+move "keyword, then a colon later in the statement" into code that scans each
+statement once. Time each new pattern on its own prefix repeated before
+shipping it.
+
 ## 2026-12-10 — Check selector consumers before removing old action CSS
 
 Compact workspace actions left obsolete selectors behind, but the old delete-button class is still used by the harness dialog. Remove only selectors with no remaining consumers; keep shared rules and verify keyboard, touch and resized-panel behavior after cleanup.
