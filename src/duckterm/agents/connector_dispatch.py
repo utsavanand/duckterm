@@ -167,5 +167,8 @@ def preserve_legacy_runtime(entry: dict[str, Any]) -> None:
         # the only unambiguous relative registration we can migrate from Code.
         command = str(Path.home() / ".local/bin/duckterm")
         if not Path(command).is_file():
-            raise ValueError("Open DuckTerm Full once to migrate its legacy connector runtime")
+            raise ValueError(
+                f"Open {instance.EDITION_NAMES['full']} "
+                "once to migrate its legacy connector runtime"
+            )
     register_runtime(command, context=legacy_context(), replace=False)

@@ -116,7 +116,8 @@ def _github() -> github_watch.Get:
     def shown(path: str) -> Any:
         try:
             return get(path)
-        except urllib.error.URLError as exc:
+        # a read that times out raises TimeoutError, not URLError
+        except (urllib.error.URLError, TimeoutError) as exc:
             raise ValueError(f"Couldn't reach GitHub: {exc}") from None
 
     return shown
@@ -226,6 +227,10 @@ def tick() -> None:
 
 def _tick_issues(get: github_watch.Get, entry: dict[str, Any]) -> None:
     room = entry["max_runs"] - runs.active(entry["id"])
+    if room > 0:
+        # before poll marks issues started: an autopilot turned on before the
+        # check existed would otherwise use them up failing at clone
+        github_watch.check_cloneable(get, entry["repo"], store.issue_repo(entry))
     labels = entry["triggers"]["github-issue"]["labels"]
     ready = github_watch.poll(
         get, store.issue_repo(entry), labels, _seen(entry["id"]), max(0, room), entry["repo"]

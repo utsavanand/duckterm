@@ -47,7 +47,7 @@ tmux, the dashboard and its local backend are included. No Homebrew, pipx or
 separate backend installation is required for the app.
 
 Code and Full are available through the edition download forms on the
-[DuckTerm website](https://duckterm.utsava.xyz/). Lite includes folders, workstreams,
+[DuckTerm website](https://duckteams.utsava.dev/). Lite includes folders, workstreams,
 coding-agent sessions, forks, terminals, Shell, Messages and session status.
 Install and sign in to your chosen coding agent separately; Git is needed for
 Git workstreams. Your agents use their existing tools, environments and accounts.
