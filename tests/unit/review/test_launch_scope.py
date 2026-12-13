@@ -426,14 +426,13 @@ def test_launch_facts_refuse_a_git_dir_that_does_not_point_back(
     assert git.launch_facts(folder) is None
 
 
-def test_launch_facts_read_a_submodule_and_a_separate_git_dir(tmp_path: Path) -> None:
+def test_launch_facts_read_a_submodule_and_refuse_a_separate_git_dir(tmp_path: Path) -> None:
+    # Nothing in a --separate-git-dir names its checkout, so an agent's .git
+    # file naming the owner's looks the same (security on #591 at a8fb7006).
     separate = tmp_path / "separate"
     separate.mkdir()
     run(separate, "init", "-q", "--separate-git-dir", str(tmp_path / "meta"))
-    assert git.launch_facts(separate) == (
-        str(separate.resolve()),
-        str((tmp_path / "meta").resolve()),
-    )
+    assert git.launch_facts(separate) is None
     inner = tmp_path / "inner"
     inner.mkdir()
     run(inner, "init", "-q", "-b", "main")

@@ -1,3 +1,15 @@
+## 2026-12-12 — A check that guards one door guards only that door
+
+#591's back-pointer check made launch records trustworthy, but two writers
+never consulted it. `git worktree add` ran in whatever repo_path a request
+named, and an owner's --separate-git-dir has no back-pointer to check, so an
+agent's .git naming it was accepted; fork, worktree launch and spotlight then
+wrote branches and a staged deletion into the owner's repository (security on
+a8fb7006). Every path that hands a folder to a writing git command now goes
+through the same check, and --separate-git-dir checkouts aren't reviewed.
+When adding a guard, grep for every caller that writes, not only the one in
+the report.
+
 ## 2026-12-09 — A record keyed on one folder leaves every other door open
 
 #591 stopped a second session re-reading a folder's .git by copying the

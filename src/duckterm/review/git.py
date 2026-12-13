@@ -298,7 +298,8 @@ def launch_facts(folder: str | Path) -> tuple[str, str] | None:
     """(main repository working tree, git common dir) of a folder DuckTerm is
     launching a session in, read before the agent starts so later rewrites of
     its .git can't change them. None outside a git checkout, for a bare
-    repository, or where the main working tree can't be told."""
+    repository or a --separate-git-dir checkout, or where the main working
+    tree can't be told."""
     try:
         out = run(
             folder,
@@ -338,13 +339,13 @@ def _points_back(top: Path, common: Path) -> bool:
         named = dotgit.read_text().removeprefix("gitdir:").strip()
         gitdir = (top / named).resolve()
         if gitdir == common:
-            # --separate-git-dir leaves no core.worktree. Its git dir is then
-            # this checkout's alone (main = top), unless it is another
-            # checkout's own .git directory.
+            # --separate-git-dir leaves no core.worktree, so nothing in the
+            # git dir names its checkout: an agent's .git file naming the
+            # owner's separate git dir looks the same, and spotlight and
+            # worktree add then write into the owner's index and refs
+            # (security on #591 at a8fb7006). Such checkouts aren't reviewed.
             named_tree = _config_worktree(common)
-            if named_tree is None:
-                return common.name != ".git"
-            return (common / named_tree).resolve() == top
+            return named_tree is not None and (common / named_tree).resolve() == top
         back = Path((gitdir / "gitdir").read_text().strip())
         return gitdir.parent == common / "worktrees" and (gitdir / back).resolve() == dotgit
     except (OSError, ValueError):

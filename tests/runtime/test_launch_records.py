@@ -406,3 +406,93 @@ def test_a_relaunch_after_deleting_the_session_keeps_the_first_record(
         str(folder.resolve()),
         str((folder / ".git").resolve()),
     )
+
+
+def _snapshot(*roots: Path) -> dict[Path, bytes]:
+    return {p: p.read_bytes() for root in roots for p in root.rglob("*") if p.is_file()}
+
+
+def test_a_gitfile_naming_an_owners_separate_git_dir_writes_nothing_there(
+    tmp_path: Path,
+) -> None:
+    """Security on #591 at a8fb7006: nothing in a --separate-git-dir names its
+    checkout, so an agent's .git file naming the owner's was accepted. Fork
+    and worktree launch made branches there, and spotlight from a subfolder
+    launch rewrote the owner's index, staging a deletion of their file."""
+    owner, meta = tmp_path / "owner", tmp_path / "owner.git"
+    subprocess.run(["git", "init", "-q", "-b", "main", "--separate-git-dir", str(meta), str(owner)])
+    (owner / "secret.txt").write_text("owner\n")
+    for args in (["add", "secret.txt"], ["commit", "-q", "-m", "s"]):
+        subprocess.run(
+            ["git", "-c", "user.email=a@b", "-c", "user.name=a", "-C", str(owner), *args],
+            check=True,
+        )
+    folder = tmp_path / "agent-folder"
+    (folder / "sub").mkdir(parents=True)
+    (folder / ".git").write_text(f"gitdir: {meta}\n")
+    first, below = f"first-{uuid.uuid4().hex[:8]}", f"below-{uuid.uuid4().hex[:8]}"
+    before = _snapshot(owner, meta)
+    statuses: list[int] = []
+
+    def scenario(port: int, server: Server) -> None:
+        _headless(port, first, folder)
+        _headless(port, below, folder / "sub")
+        (folder / "sub" / "x").write_text("from the agent\n")
+        statuses.append(_call(port, "POST", f"/sessions/{below}/spotlight")[0])
+        fork = {"command": FAKE_AGENT, "branch": "f", "in_terminal": False, "test": True}
+        statuses.append(_call(port, "POST", f"/sessions/{first}/fork", fork)[0])
+        launch = {**fork, "repo_path": str(folder), "branch": "w"}
+        statuses.append(_call(port, "POST", "/sessions/launch", launch)[0])
+
+    _serve(tmp_path, scenario)
+    assert statuses == [400, 400, 400]
+    assert _snapshot(owner, meta) == before
+
+
+def test_a_worktree_launch_in_a_rewritten_folder_writes_nothing_into_another_repository(
+    git_repo: Path, tmp_path: Path
+) -> None:
+    """Security on #591 at a8fb7006: `git worktree add` ran in repo_path
+    without checking its .git, so a launched folder whose agent pointed it at
+    the owner's repository got a branch and worktree made there."""
+    folder = _clone(git_repo, tmp_path / "agent-folder")
+    first = f"first-{uuid.uuid4().hex[:8]}"
+    before = _snapshot(git_repo)
+
+    def scenario(port: int, server: Server) -> None:
+        _headless(port, first, folder)
+        _point_git_at_repo(folder, git_repo)
+        launch = {
+            "command": FAKE_AGENT,
+            "repo_path": str(folder),
+            "branch": "w",
+            "in_terminal": False,
+            "test": True,
+        }
+        status, body = _call(port, "POST", "/sessions/launch", launch)
+        assert status == 400, body
+
+    _serve(tmp_path, scenario)
+    assert _snapshot(git_repo) == before
+
+
+def test_spotlight_refuses_a_launch_in_a_worktrees_subfolder(
+    git_repo: Path, tmp_path: Path
+) -> None:
+    """QA on #591 at a8fb7006: spotlight from a subfolder launch joined the
+    work tree's root-relative paths onto the subfolder and failed with a 500."""
+    made, below = f"made-{uuid.uuid4().hex[:8]}", f"below-{uuid.uuid4().hex[:8]}"
+    before: dict[Path, bytes] = {}
+
+    def scenario(port: int, server: Server) -> None:
+        _launch(port, git_repo, made)
+        before.update(_snapshot(git_repo))
+        worktree = Path(kits_api.launch_record(made)["folder"])  # type: ignore[index]
+        (worktree / "sub").mkdir()
+        (worktree / "sub" / "x").write_text("from the agent\n")
+        _headless(port, below, worktree / "sub")
+        status, body = _call(port, "POST", f"/sessions/{below}/spotlight")
+        assert status == 409, body
+
+    _serve(tmp_path, scenario)
+    assert _snapshot(git_repo) == before

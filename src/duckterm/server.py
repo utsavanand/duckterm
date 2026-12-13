@@ -3103,6 +3103,16 @@ class Server:
 
         return kits_api.launch_facts_for(folder) or git_review.launch_facts(folder)
 
+    @staticmethod
+    def _worktree_source(folder: str) -> tuple[str, str] | None:
+        """_owner_facts for a folder `git worktree add` will run in, when git
+        there still reads them: worktree add writes a branch and worktrees/
+        entry into whichever git dir the folder's .git names, and an agent
+        may have pointed a launched folder's .git at another repository
+        (security on #591 at a8fb7006)."""
+        facts = Server._owner_facts(folder)
+        return facts if facts and git_review.launch_facts(folder) == facts else None
+
     def _apply_kit_policies(self, event: dict[str, Any], before: dict[str, Any] | None) -> None:
         """A session started: kits enabled for its workspace (or for all) are
         installed into its repository if missing. The target is the folder
@@ -3324,10 +3334,21 @@ class Server:
                 await _write_json(writer, 400, {"error": str(e)})
                 return
 
+        # Read before the agent starts in it.
+        if repo_path:
+            facts = await asyncio.to_thread(self._worktree_source, repo_path)
+            if facts is None:
+                await _write_json(
+                    writer,
+                    400,
+                    {"error": f"{repo_path} isn't a git checkout DuckTerm can branch from"},
+                )
+                return
+        else:
+            facts = await asyncio.to_thread(self._owner_facts, cwd or ".")
+
         # Headless: Duckterm supervises the agent invisibly (automation / CI).
         if os.environ.get("DUCKTERM_HOSTED") or not req.get("in_terminal", True):
-            # Read before the agent starts in it.
-            facts = await asyncio.to_thread(self._owner_facts, repo_path or cwd or ".")
             try:
                 key = await self.orchestrator.launch(
                     runtime=_build_runtime(req.get("runtime"), command),
@@ -3419,9 +3440,7 @@ class Server:
                 "command": command,
             }
         )
-        self._remember_launch(
-            key, run_cwd, self._owner_facts(repo_path if worktree_path else run_cwd)
-        )
+        self._remember_launch(key, run_cwd, facts)
         opened = open_in_terminal(
             str(run_cwd),
             argv,
@@ -3458,7 +3477,7 @@ class Server:
             )
             return
         facts = (launch["repo"], launch["common"])
-        if not self._git_common_is(launch["repo"], launch["common"]):
+        if not self._checkout_of(launch["repo"], launch["common"]):
             await _write_json(
                 writer, 409, {"error": "The parent's repository no longer matches its launch"}
             )
@@ -3617,6 +3636,11 @@ class Server:
             await _write_json(writer, 400, {"error": "session has no directory to branch from"})
             return
         repo = Path(str(repo_dir))
+        if await asyncio.to_thread(self._worktree_source, str(repo)) is None:
+            await _write_json(
+                writer, 400, {"error": f"{repo} isn't a git checkout DuckTerm can branch from"}
+            )
+            return
         branch = req.get("branch") or _branch_name(row.get("name") or session_key)
         base = req.get("base") or None
         try:
@@ -7702,14 +7726,20 @@ class Server:
         )
 
     @staticmethod
-    def _git_common_is(folder: str, common: str | None) -> bool:
-        """Whether git, checked by review's scope, uses the recorded common
-        dir at `folder`: a launched root alone isn't enough when the record
-        came from a folder an agent could rewrite."""
+    def _checkout_of(folder: str, common: str | None) -> bool:
+        """Whether `folder` is, by review's scope, a work tree of its own using
+        the recorded common dir: a launched root alone isn't enough when the
+        record came from a folder an agent could rewrite, and git in a
+        subfolder reports paths from the work tree's root (QA on #591)."""
         try:
-            return bool(common) and git_review.scope(folder)["GIT_COMMON_DIR"] == common
+            pinned = git_review.scope(folder)
         except GitErrorReview:
             return False
+        return (
+            bool(common)
+            and pinned["GIT_COMMON_DIR"] == common
+            and Path(pinned["GIT_WORK_TREE"]) == Path(folder).resolve()
+        )
 
     async def _spotlight(self, writer: asyncio.StreamWriter, session_key: str) -> None:
         from duckterm.kits import api as kits_api
@@ -7721,7 +7751,7 @@ class Server:
             await _write_json(writer, 400, {"error": "session has no worktree/repo"})
             return
         if not all(
-            self._git_common_is(folder, launch.get("common"))
+            self._checkout_of(folder, launch.get("common"))
             for folder in (launch["repo"], launch["folder"])
         ):
             await _write_json(
