@@ -9,7 +9,10 @@ starts. A failed copy stops startup before schema migration. A new, empty
 database or one already on the current schema needs no copy.
 
 The copy and its verification metadata are private files. A retry reuses the
-verified copy for the same application and schema versions. The two newest
+verified copy for the same application and schema versions. An interrupted
+copy is retried at the next start; a completed copy with unfinished metadata
+is verified and finalized. Only staging files named in its saved recovery
+record are cleaned up. Concurrent backup attempts wait for one another. The two newest
 verified copies for this database are retained. Unmarked files, modified copies,
 and older `db.sqlite.before-saved-state-v12` files are preserved. This local
 rollback protection runs independently of optional cloud-backup settings and

@@ -107,7 +107,8 @@ the final signed and notarized Lite, Code and Full ZIPs and DMGs to
 | --- | --- |
 | `DuckTeams-macos-arm64.zip` and `.dmg` | Code |
 | `DuckWorks-macos-arm64.zip` and `.dmg` | Full |
-| Existing unversioned `DuckTerm-Code-*` and `DuckTerm-Lite-*` aliases | Code |
+| Existing unversioned `DuckTerm-Lite-*` aliases | Lite, until the rename ships |
+| Existing unversioned `DuckTerm-Code-*` aliases | Code |
 | Existing unversioned `DuckTerm-Full-*` aliases | Full |
 
 Versioned `DuckTerm-{Lite,Code,Full}-<version>-macos-arm64.*` archives and all
@@ -121,3 +122,8 @@ change and signed updater acceptance pass: existing installations from
 0.4.209 and the preceding release must update in a spare user or VM, and fresh
 DuckTeams and DuckWorks must run side by side with separate workspaces.
 Verify both new DMG assets before publishing the website download links.
+
+Keep the Lite download alias on Lite until the rename and revised installation
+instructions ship together. The packaging preparation must not change where an
+existing user lands after reinstalling. Change that mapping only in the rename
+release after its signed upgrade acceptance passes.

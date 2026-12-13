@@ -47,7 +47,7 @@ def test_backup_failure_stops_before_migration(tmp_path, monkeypatch):
         history.HistoryStore(path)
     assert conn.execute("PRAGMA user_version").fetchone()[0] == 11
     assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='events'").fetchone()
-    assert list((tmp_path / "backups").iterdir()) == []
+    assert [p.name for p in (tmp_path / "backups").iterdir()] == [".migration.lock"]
     conn.close()
 
 
@@ -173,3 +173,163 @@ def test_directory_sync_is_not_attempted_on_windows(tmp_path, monkeypatch):
         patch.setattr(migration_backup.os, "name", "nt")
         patch.setattr(migration_backup.os, "open", fail)
         migration_backup._sync_directory(tmp_path)
+
+
+@pytest.mark.parametrize("phase", ["intent", "copy", "ready", "before_marker", "after_marker"])
+def test_killed_backup_recovers_on_next_start(tmp_path, monkeypatch, phase):
+    import subprocess
+    import sys
+
+    path = tmp_path / "db.sqlite"
+    conn = source(path)
+    script = r"""
+import os, sys
+from pathlib import Path
+from duckterm.persistence import migration_backup as m
+phase = sys.argv[2]
+original = m._publish_json
+
+def publish(path, value, **kwargs):
+    is_marker = path.name.endswith('.sqlite.json')
+    if phase == 'before_marker' and is_marker:
+        os._exit(73)
+    original(path, value, **kwargs)
+    if (phase == 'intent' and value.get('state') == 'copying'
+        or phase == 'ready' and value.get('state') == 'ready'
+        or phase == 'after_marker' and is_marker):
+        os._exit(73)
+
+m._publish_json = publish
+if phase == 'copy':
+    def interrupted(source, target):
+        target.write_bytes(b'partial SQLite data')
+        Path(str(target) + '-journal').write_bytes(b'partial journal')
+        os._exit(73)
+    m._database = interrupted
+m.before_migration(Path(sys.argv[1]), 11, 12, '0.4.1')
+"""
+    result = subprocess.run([sys.executable, "-c", script, str(path), phase], timeout=15)
+    assert result.returncode == 73
+    directory = tmp_path / "backups"
+    unrelated = directory / ".migration-personal.sqlite"
+    unrelated.write_bytes(b"keep this file")
+    if phase in ("ready", "before_marker", "after_marker"):
+
+        def no_recopy(*args):
+            raise AssertionError("A complete, verified snapshot should be reused")
+
+        monkeypatch.setattr(migration_backup, "_database", no_recopy)
+    backup = migration_backup.before_migration(path, 11, 12, "0.4.1")
+    assert migration_backup.before_migration(path, 11, 12, "0.4.1") == backup
+    with sqlite3.connect(backup) as saved:
+        assert saved.execute("PRAGMA quick_check").fetchone() == ("ok",)
+        assert saved.execute("SELECT value FROM saved_work").fetchone()[0] == "keep this decision"
+        assert saved.execute("PRAGMA user_version").fetchone()[0] == 11
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 11
+    assert migration_backup._owned(backup)
+    assert backup.stat().st_mode & 0o777 == 0o600
+    assert list(directory.glob(".migration-*.sqlite")) == [unrelated]
+    assert not list(directory.glob("*.pending.json"))
+    assert not list(directory.glob(".migration-*.sqlite-*"))
+    assert unrelated.read_bytes() == b"keep this file"
+    conn.close()
+
+
+def test_two_processes_share_one_verified_snapshot(tmp_path):
+    import subprocess
+    import sys
+
+    path = tmp_path / "db.sqlite"
+    conn = source(path)
+    script = r"""
+import sys, time
+from pathlib import Path
+from duckterm.persistence import migration_backup as m
+original = m._database
+
+def slow_copy(source, target):
+    time.sleep(0.3)
+    original(source, target)
+m._database = slow_copy
+print(m.before_migration(Path(sys.argv[1]), 11, 12, '0.4.1'))
+"""
+    commands = [
+        subprocess.Popen(
+            [sys.executable, "-c", script, str(path)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(2)
+    ]
+    outputs = []
+    for command in commands:
+        out, err = command.communicate(timeout=15)
+        assert command.returncode == 0, err
+        outputs.append(out)
+    assert outputs[0] == outputs[1]
+    assert migration_backup._owned(Path(outputs[0].strip()))
+    assert not list((tmp_path / "backups").glob(".migration-*.sqlite"))
+    conn.close()
+
+
+def test_publication_failure_keeps_verified_bytes_for_retry(tmp_path, monkeypatch):
+    path = tmp_path / "db.sqlite"
+    conn = source(path)
+    original = migration_backup._publish_json
+
+    def fail_marker(marker, value, **kwargs):
+        if marker.name.endswith(".sqlite.json"):
+            raise OSError("metadata disk full")
+        original(marker, value, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(migration_backup, "_publish_json", fail_marker)
+        with pytest.raises(OSError, match="metadata disk full"):
+            migration_backup.before_migration(path, 11, 12, "0.4.1")
+    target = tmp_path / "backups/pre-0.4.1.sqlite"
+    saved = target.read_bytes()
+    assert migration_backup.before_migration(path, 11, 12, "0.4.1") == target
+    assert target.read_bytes() == saved
+    assert not list(target.parent.glob(".migration-*.sqlite"))
+    conn.close()
+
+
+@pytest.mark.parametrize("change", ["path", "symlink", "bytes"])
+def test_recovery_preserves_unverified_or_changed_files(tmp_path, monkeypatch, change):
+    import json
+
+    path = tmp_path / "db.sqlite"
+    conn = source(path)
+    original = migration_backup._publish_json
+
+    def fail_marker(marker, value, **kwargs):
+        if marker.name.endswith(".sqlite.json"):
+            raise OSError("stop before metadata")
+        original(marker, value, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(migration_backup, "_publish_json", fail_marker)
+        with pytest.raises(OSError, match="stop before metadata"):
+            migration_backup.before_migration(path, 11, 12, "0.4.1")
+    directory = tmp_path / "backups"
+    intent = directory / ".pre-0.4.1.pending.json"
+    pending = json.loads(intent.read_text())
+    staging = directory / pending["temporary"]
+    unrelated = tmp_path / "personal.sqlite"
+    unrelated.write_bytes(b"keep this personal copy")
+    if change == "path":
+        pending["temporary"] = "../personal.sqlite"
+        intent.write_text(json.dumps(pending))
+    elif change == "symlink":
+        staging.unlink()
+        staging.symlink_to(unrelated)
+    else:
+        staging.write_bytes(b"changed after crash")
+    with pytest.raises(RuntimeError, match="preserved"):
+        migration_backup.before_migration(path, 11, 12, "0.4.1")
+    assert intent.exists()
+    assert staging.exists()
+    assert unrelated.read_bytes() == b"keep this personal copy"
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 11
+    conn.close()
