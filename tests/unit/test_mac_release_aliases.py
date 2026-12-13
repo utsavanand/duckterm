@@ -80,7 +80,7 @@ def test_release_stages_two_app_downloads_and_preserves_three_profile_updates(
     for edition in ("Lite", "Code", "Full"):
         assert by_name[f"appcast-{edition.lower()}-arm64.xml"].read_text() == edition.lower()
         for ext in ("zip", "dmg"):
-            source = edition
+            source = "Code" if edition == "Lite" else edition
             assert by_name[f"DuckTerm-{edition}-macos-arm64.{ext}"].read_bytes() == (
                 f"{source}:{ext}".encode()
             )

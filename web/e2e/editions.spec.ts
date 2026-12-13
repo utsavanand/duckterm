@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { workspaceAction, workspaceHeader, apiDelete, apiPatch, apiPost, base, expandFolder, forEdition, seedSession, sessionMenu } from "./helpers";
+import { workspaceAction, workspaceHeader, apiDelete, apiPatch, apiPost, base, expandFolder, forEdition, seedSession } from "./helpers";
 import { CODE, FULL, LITE } from "../src/test/editionFeatures";
 
 // An unavailable description enables none of these optional requests.

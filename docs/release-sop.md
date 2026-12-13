@@ -107,7 +107,7 @@ the final signed and notarized Lite, Code and Full ZIPs and DMGs to
 | --- | --- |
 | `DuckTeams-macos-arm64.zip` and `.dmg` | Code |
 | `DuckWorks-macos-arm64.zip` and `.dmg` | Full |
-| Existing unversioned `DuckTerm-Lite-*` aliases | Lite, until the rename ships |
+| Existing unversioned `DuckTerm-Lite-*` aliases | Code, for fresh installs |
 | Existing unversioned `DuckTerm-Code-*` aliases | Code |
 | Existing unversioned `DuckTerm-Full-*` aliases | Full |
 
