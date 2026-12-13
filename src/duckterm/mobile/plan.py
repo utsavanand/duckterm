@@ -60,8 +60,10 @@ def refresh(
         return current(directory, now)
     if (
         not isinstance(account, dict)
-        or not account.get("cloud_url")
-        or not account.get("session_token")
+        or not isinstance(account.get("cloud_url"), str)
+        or not isinstance(account.get("session_token"), str)
+        or not account["cloud_url"]
+        or not account["session_token"]
     ):
         (directory / PLAN_FILE).unlink(missing_ok=True)
         return {**FREE, "read_at": None}
