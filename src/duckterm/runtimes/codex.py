@@ -181,9 +181,11 @@ def _rollout_cwd(path: Path) -> str | None:
         obj = json.loads(first)
     except (OSError, json.JSONDecodeError):
         return None
-    if obj.get("type") != "session_meta":
+    if not isinstance(obj, dict) or obj.get("type") != "session_meta":
         return None
-    payload = obj.get("payload") or {}
+    payload = obj.get("payload")
+    if not isinstance(payload, dict):
+        return None
     cwd = payload.get("cwd")
     return str(cwd) if cwd else None
 
@@ -200,9 +202,11 @@ def parse_codex_transcript(path: Path) -> list[dict[str, str]]:
             obj = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if obj.get("type") != "response_item":
+        if not isinstance(obj, dict) or obj.get("type") != "response_item":
             continue
-        payload = obj.get("payload") or {}
+        payload = obj.get("payload")
+        if not isinstance(payload, dict):
+            continue
         if payload.get("type") != "message":
             continue
         role = payload.get("role")
@@ -235,9 +239,11 @@ def _parse_message_lines(lines: Iterable[str], start: int) -> list[dict[str, obj
             obj = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if obj.get("type") != "response_item":
+        if not isinstance(obj, dict) or obj.get("type") != "response_item":
             continue
-        payload = obj.get("payload") or {}
+        payload = obj.get("payload")
+        if not isinstance(payload, dict):
+            continue
         ptype = payload.get("type")
         if ptype == "message":
             role = payload.get("role")

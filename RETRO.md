@@ -1,3 +1,11 @@
+## 2026-12-13 — Valid JSON can still be an invalid transcript record
+
+A decoded JSON value may be null, a list or a scalar. Calling .get on it
+aborted Codex transcript reads and hid valid neighboring messages. Validate
+the record and payload shapes before accessing fields, skip malformed entries,
+and preserve their line positions so later message IDs and cached keys stay
+stable. Cover cold reads, appended records and transcript discovery.
+
 ## 2026-12-13 — Cache identity results, not saved conversation blobs
 
 Session polling repeatedly decoded large restart contexts for a tiny identity.
