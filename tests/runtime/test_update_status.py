@@ -67,3 +67,27 @@ def test_owner_only_endpoint_and_no_install_route(tmp_path, monkeypatch):
         assert writer.data.startswith(b"HTTP/1.1 404")
     finally:
         history.close()
+
+
+def test_display_name_changes_do_not_change_update_asset_identity(monkeypatch):
+    monkeypatch.setattr(
+        update_status.instance,
+        "configured_profile",
+        lambda: {"edition": "lite", "profile_id": "lite"},
+    )
+    monkeypatch.setitem(update_status.instance.EDITION_NAMES, "lite", "Example Edition")
+    monkeypatch.setenv("DUCKTERM_RELEASE_CHECK", "off")
+    status = update_status.status()
+    assert "Download Example Edition and replace DuckTerm Lite.app." in status["reason"]
+    monkeypatch.delenv("DUCKTERM_RELEASE_CHECK")
+    assets = []
+    monkeypatch.setattr(
+        update_status.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: io.BytesIO(
+            json.dumps({"tag_name": "v0.4.999", "assets": assets}).encode()
+        ),
+    )
+    assert "A matching Example Edition app" in update_status.status()["reason"]
+    assets.append({"name": "DuckTerm-Lite-0.4.999-macos-arm64.zip"})
+    assert update_status.status()["release_url"].endswith("/DuckTerm-Lite-0.4.999-macos-arm64.zip")

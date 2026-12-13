@@ -64,3 +64,16 @@ def test_distribution_rejects_wrong_or_unsigned_app(change):
     )
     with pytest.raises(ValueError):
         feed["validate_info"]({**info, **change}, "full", "0.4.210")
+
+
+def test_display_name_changes_do_not_move_signed_update_assets(monkeypatch):
+    names = feed["feed_xml"].__globals__["_NAMES"]
+    monkeypatch.setitem(names, "APP_NAME", "Example App")
+    monkeypatch.setitem(names["EDITION_NAMES"], "full", "Example Edition")
+    root = ET.fromstring(feed["feed_xml"]("full", "0.4.210", 1234, SIG, "13.0"))
+    assert root.findtext("./channel/title") == "Example Edition"
+    assert root.findtext("./channel/item/title") == "Example App 0.4.210"
+    assert root.find("./channel/item/enclosure").attrib["url"] == (
+        "https://github.com/utsavanand/duckterm/releases/download/v0.4.210/"
+        "DuckTerm-Full-0.4.210-macos-arm64.zip"
+    )

@@ -226,3 +226,14 @@ it("renders workspace answers and agent replies without anything that loads remo
   expect(await screen.findAllByText("Leak check")).toHaveLength(2);
   expect(remoteRefs(container)).toEqual([]);
 });
+
+it("requires the Full edition and autopilot capability for Flows", async () => {
+  vi.mocked(api.folderChat).mockResolvedValue({ messages: [] });
+  const view = render(<StaticEdition id="code" features={[...CODE, "autopilot", "oracle"]}><FolderView folder="Website" /></StaticEdition>);
+  await act(async () => {});
+  expect(screen.queryByRole("tab", { name: "Flows" })).not.toBeInTheDocument();
+  view.rerender(<StaticEdition id="full" features={[...CODE, "autopilot"]}><FolderView folder="Website" /></StaticEdition>);
+  expect(screen.getByRole("tab", { name: "Flows" })).toBeVisible();
+  view.rerender(<StaticEdition id="full" features={[...CODE, "oracle"]}><FolderView folder="Website" /></StaticEdition>);
+  expect(screen.queryByRole("tab", { name: "Flows" })).not.toBeInTheDocument();
+});

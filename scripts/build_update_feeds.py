@@ -9,11 +9,17 @@ import argparse
 import base64
 import plistlib
 import re
+import runpy
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+
+# Load only this stdlib file; importing duckterm can start runtime initialization.
+_NAMES = runpy.run_path(
+    str(Path(__file__).resolve().parents[1] / "src/duckterm/helpers/instance.py")
+)
 
 SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 ET.register_namespace("sparkle", SPARKLE)
@@ -53,9 +59,9 @@ def feed_xml(edition, version, length, signature, minimum_os):
         raise ValueError("Missing EdDSA archive signature")
     root = ET.Element("rss", version="2.0")
     channel = ET.SubElement(root, "channel")
-    ET.SubElement(channel, "title").text = f"DuckTerm {edition.title()}"
+    ET.SubElement(channel, "title").text = _NAMES["EDITION_NAMES"][edition]
     item = ET.SubElement(channel, "item")
-    ET.SubElement(item, "title").text = f"DuckTerm {version}"
+    ET.SubElement(item, "title").text = f"{_NAMES['APP_NAME']} {version}"
     ET.SubElement(item, f"{{{SPARKLE}}}version").text = version
     ET.SubElement(item, f"{{{SPARKLE}}}shortVersionString").text = version
     ET.SubElement(item, f"{{{SPARKLE}}}minimumSystemVersion").text = minimum_os

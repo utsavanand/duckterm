@@ -1,3 +1,29 @@
+## 2026-12-12 — Display labels must not determine installed app filenames
+
+The name-map refactor preserved paths today but let a future label change alter
+`desktop_profile.app_name`, which build and uninstall code use as an installation
+identity. Keep a fixed installation-name table. Test that changing both the app
+and edition labels leaves the complete profile unchanged for every production
+and test edition. A distribution rename needs its own reviewed packaging path.
+
+## 2026-12-09 — A display-name refactor must preserve authorization
+
+The naming change also removed client-side edition checks. New tests endorsed
+that change while existing native pairing tests correctly rejected it. Restore
+the original predicates and run the full native suite alongside the web/Python
+gate; a selected native subset cannot establish that the whole app is green.
+Keep internal design artifacts outside public source branches and inspect the
+complete publication diff, including documents, before pushing.
+
+## 2026-12-07 — Separate product labels from installation identity
+
+Edition labels were derived from internal IDs in several clients and release
+scripts. Centralize display names without using them for home directories,
+ports, sockets, bundle IDs or signed update asset names. Test a changed label
+against unchanged identity fields and update URLs, and keep fallbacks for
+older servers. Existing authorization checks on internal edition IDs remain
+independent of display labels; a naming refactor must preserve them.
+
 ## 2026-12-12 — The empty-repository check ran only where the repository was typed
 
 #636 refused an empty code repository at save time. Release-dev's review found three
