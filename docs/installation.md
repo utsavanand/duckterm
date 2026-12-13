@@ -113,8 +113,11 @@ unchanged. An existing installed app can retain its original filename.
 
 Use **Settings → Update & restart** in the existing native app. This updates
 the complete app and bundled runtime while retaining its workspace. Do not
-replace an existing Lite installation with the fresh Code-profile download:
-that opens a separate workspace. There is no automatic cross-app data migration.
+replace an existing Lite installation with the fresh Code-profile download.
+
+**Existing DuckTerm Lite users: use Update & restart. Do not reinstall from the
+website, or you will start a new, empty DuckTeams workspace.** Your original Lite
+data remains separate; there is no automatic cross-app data migration.
 
 `duckterm backup` requires the `backup` feature flag; see [backup and restore](backups.md).
 

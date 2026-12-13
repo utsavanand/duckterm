@@ -1,3 +1,12 @@
+## 2026-12-13 — Upgrade advice must preserve the installation profile
+
+A profile-specific updater was correct, but its fallback text told existing Lite
+users to download DuckTeams. The fresh download uses Code's home, so following
+that advice would make existing sessions appear missing. Existing installations
+must use Update & restart; fresh downloads are not an upgrade substitute.
+Regression coverage checks Lite guidance with available, missing, offline and
+disabled release checks. Review instructions alongside the paths they recommend.
+
 ## 2026-12-12 — The Mac's plan copy trusted every file and answer it read
 
 ## 2026-12-13 — Two public app names do not mean two update identities

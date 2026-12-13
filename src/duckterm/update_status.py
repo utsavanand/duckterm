@@ -33,8 +33,7 @@ def status() -> dict[str, Any]:
         result.update(edition=profile["edition"], profile=profile["profile_id"])
         result.update(
             release_url=WEBSITE_URL + "/",
-            reason=f"Download {instance.EDITION_NAMES[profile['edition']]} for this installation "
-            "and replace only its installed app. Its workspace stays in place.",
+            reason="Use Update & restart in the installed app to retain its workspace.",
         )
     if os.environ.get("DUCKTERM_RELEASE_CHECK") == "off":
         result["check_error"] = "Release checks are disabled in this test instance."
