@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Any, cast
 
-from duckterm import editions
+from duckterm import __version__, editions
 from duckterm.core import events
 from duckterm.core.session_api import SYSTEM_SENDERS, SessionAPI
 from duckterm.helpers import paths
@@ -340,18 +340,19 @@ class HistoryStore:
                 f"supports up to v{_SCHEMA_VERSION} — upgrade DuckTerm, or point "
                 f"DUCKTERM_HOME/DUCKTERM_INSTANCE at a matching data dir."
             )
-        if 0 < db_version < 12:
-            # SQLite backup includes committed WAL content. Keep the pre-upgrade
-            # database for an explicit rollback; never try to downgrade in place.
-            backup_path = path.with_name(path.name + ".before-saved-state-v12")
-            if not backup_path.exists():
-                backup_path.touch(mode=0o600, exist_ok=False)
-                try:
-                    with sqlite3.connect(str(backup_path)) as backup:
-                        self._conn.backup(backup)
-                except BaseException:
-                    backup_path.unlink(missing_ok=True)
-                    raise
+        if (
+            db_version < _SCHEMA_VERSION
+            and self._conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1"
+            ).fetchone()
+        ):
+            from duckterm.persistence.migration_backup import before_migration
+
+            try:
+                before_migration(path, db_version, _SCHEMA_VERSION, __version__)
+            except Exception:
+                self._conn.close()
+                raise
         self._conn.executescript(_SCHEMA)
         self._migrate()
         self._conn.execute(
