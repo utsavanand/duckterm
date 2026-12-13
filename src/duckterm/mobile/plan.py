@@ -53,8 +53,16 @@ def refresh(
     directory: Path, *, call: Fetch | None = None, now: float | None = None
 ) -> dict[str, Any]:
     """Ask the account service for the plan; on failure, keep the last one read."""
-    account = load(directory)
-    if not account or not account.get("cloud_url") or not account.get("session_token"):
+    try:
+        account = load(directory)
+    except ValueError:
+        # A corrupt account file: keep the last plan until the next sign-in rewrites it.
+        return current(directory, now)
+    if (
+        not isinstance(account, dict)
+        or not account.get("cloud_url")
+        or not account.get("session_token")
+    ):
         (directory / PLAN_FILE).unlink(missing_ok=True)
         return {**FREE, "read_at": None}
     try:
@@ -84,7 +92,7 @@ def _valid(plan: Any) -> dict[str, Any] | None:
     return {
         **plan,
         "covers": [c for c in covers if isinstance(c, str)],
-        "features": [f for f in paid if f in PAID_FEATURES],
+        "features": [f for f in paid if isinstance(f, str) and f in PAID_FEATURES],
     }
 
 
