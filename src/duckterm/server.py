@@ -8249,6 +8249,11 @@ class Server:
                 writer, 400, {"error": "repo_path and a non-empty variants list are required"}
             )
             return
+        if await asyncio.to_thread(self._worktree_source, str(repo_path)) is None:
+            await _write_json(
+                writer, 400, {"error": f"{repo_path} isn't a git checkout DuckTerm can branch from"}
+            )
+            return
         group = req.get("group") or f"cmp-{int(time.time() * 1000)}"
         keys = []
         try:

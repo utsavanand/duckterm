@@ -471,6 +471,9 @@ def test_a_worktree_launch_in_a_rewritten_folder_writes_nothing_into_another_rep
         }
         status, body = _call(port, "POST", "/sessions/launch", launch)
         assert status == 400, body
+        compare = {"repo_path": str(folder), "variants": [{"command": FAKE_AGENT}]}
+        status, body = _call(port, "POST", "/sessions/compare", compare)
+        assert status == 400, body
 
     _serve(tmp_path, scenario)
     assert _snapshot(git_repo) == before
