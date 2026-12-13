@@ -1,3 +1,11 @@
+## 2026-12-13 — Cache identity results, not saved conversation blobs
+
+Session polling repeatedly decoded large restart contexts for a tiny identity.
+Bound the cache to small detached results; invalidate for local and external
+database writes, and bypass it inside transactions so a rollback cannot expose
+a cached uncommitted identity. Test both allocation and invalidation, rather
+than treating an unchanged session key as proof the conversation is unchanged.
+
 ## 2026-12-12 — The Mac's plan copy trusted every file and answer it read
 
 Release-dev's review of #640 found that the Mac's copy of its paid plan broke on
