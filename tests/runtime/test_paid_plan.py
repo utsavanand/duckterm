@@ -96,7 +96,7 @@ def test_a_saved_plan_read_in_the_future_is_not_trusted(tmp_path):
     [
         ({"plan": {**TEAMS_PAID, "covers": "duckteams"}}, ("free", [])),
         (
-            {"plan": {**TEAMS_PAID, "features": ["push", "free_money"]}},
+            {"plan": {**TEAMS_PAID, "features": ["push", "free_money", {"a": 1}, ["b"]]}},
             ("duckteams_paid", ["push"]),
         ),
     ],
@@ -114,6 +114,22 @@ def test_a_non_json_answer_or_a_half_written_account_does_not_raise(tmp_path):
     assert plan.refresh(tmp_path, call=garbled, now=NOW + 60)["id"] == "duckteams_paid"
     private_write(tmp_path / ACCOUNT_FILE, json.dumps({"cloud_url": "https://cloud.example"}))
     assert plan.refresh(tmp_path, call=garbled, now=NOW + 60)["id"] == "free"
+
+
+def test_a_corrupt_account_file_keeps_the_last_plan(tmp_path):
+    signed_in(tmp_path)
+    plan.refresh(tmp_path, call=service({"plan": TEAMS_PAID})[0], now=NOW)
+    private_write(tmp_path / ACCOUNT_FILE, "{not json")
+    call, calls = service({"plan": TEAMS_PAID})
+    assert plan.refresh(tmp_path, call=call, now=NOW + 60)["id"] == "duckteams_paid"
+    assert calls == []
+
+
+def test_an_account_file_that_is_not_an_object_reads_as_signed_out(tmp_path):
+    private_write(tmp_path / ACCOUNT_FILE, "[]")
+    call, calls = service({"plan": TEAMS_PAID})
+    assert plan.refresh(tmp_path, call=call, now=NOW)["id"] == "free"
+    assert calls == []
 
 
 def _server(tmp_path, monkeypatch, features):
