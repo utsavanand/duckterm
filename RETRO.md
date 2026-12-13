@@ -1,5 +1,17 @@
 ## 2026-12-12 — A check that guards one door guards only that door
 
+## 2026-12-13 — Test process death and release sequencing, not only exceptions
+
+The two-app packaging PR passed its gate but made the Lite download alias point
+to Code before the rename and installation instructions were ready. Release
+review also found that killing backup publication between the database link and
+its metadata left startup blocked. Exception-cleanup tests missed process death.
+Keep Lite downloads on Lite until the coordinated rename. Persist a recovery
+record before staging a database copy, verify before completing publication,
+and test actual child-process exits before/after publication plus concurrent
+retries. Do not infer ownership of unrelated files from their names.
+
+
 ## 2026-12-13 — Separate public downloads from installed update identities
 
 The two-app plan needs Code-based DuckTeams and Full-based DuckWorks downloads, while existing Lite, Code and Full installations still need their original signed archives and feeds. Test alias contents as well as filenames, and refuse to stage aliases if installer verification fails. Never repack signed bundles to change a download name.
