@@ -1,3 +1,36 @@
+## 2026-12-12 — A check that guards one door guards only that door
+
+#591's back-pointer check made launch records trustworthy, but two writers
+never consulted it. `git worktree add` ran in whatever repo_path a request
+named, and an owner's --separate-git-dir has no back-pointer to check, so an
+agent's .git naming it was accepted; fork, worktree launch and spotlight then
+wrote branches and a staged deletion into the owner's repository (security on
+a8fb7006). Every path that hands a folder to a writing git command now goes
+through the same check, and --separate-git-dir checkouts aren't reviewed.
+When adding a guard, grep for every caller that writes, not only the one in
+the report.
+
+## 2026-12-09 — A record keyed on one folder leaves every other door open
+
+#591 stopped a second session re-reading a folder's .git by copying the
+first session's launch record, but matched only the exact folder. A launch in
+a subfolder, or a relaunch after the session was deleted (which erased its
+record), read the rewritten .git again, and spotlight wrote into the owner's
+repository (security at f4995d62). Records now match the nearest launched
+folder above, survive deletion marked deleted, and a .git read from disk must
+point back: the repository's own git dir has to name this checkout. When a
+check depends on finding an earlier record, list every way of arriving
+without one.
+
+## 2026-11-29 — Choose where to run, not only what runs
+
+Review hardened every git call against programs a repository's config names
+(#496, #520), but it still chose the repositories from paths agents report: a
+session's cwd and the folders its pushes ran in. Each new git command or
+config key reopened the hole. Decide the place from a record only DuckTerm
+writes (the launch folder), check a path against it before any git runs, and
+derive a launch folder's repository from .git on disk rather than by asking
+git there.
 ## 2026-12-12 — A merged design behind a flag still changed behaviour without it
 
 #627 put the edition switch behind `edition_switch`, but it also made the Full
