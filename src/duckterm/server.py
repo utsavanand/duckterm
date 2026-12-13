@@ -6426,7 +6426,7 @@ class Server:
         await _write_json(writer, 200, {"exchange": exchange, "backend": result.backend})
 
     async def _account_plan(self, writer: asyncio.StreamWriter, *, refresh: bool = False) -> None:
-        # Settings → Plan refreshes on opening, and every 5 s while a checkout is open.
+        # Settings → Plan refreshes on opening; the background loop refreshes every 15 min.
         read = paid_plan.refresh if refresh else paid_plan.current
         plan = await asyncio.to_thread(read, instance.home())
         features = paid_plan.features(plan, self.edition.name)
@@ -6434,7 +6434,10 @@ class Server:
 
     async def _paid_plan_loop(self) -> None:
         while True:
-            await asyncio.to_thread(paid_plan.refresh, instance.home())
+            try:
+                await asyncio.to_thread(paid_plan.refresh, instance.home())
+            except Exception:
+                traceback.print_exc()
             await asyncio.sleep(self._PLAN_REFRESH_S)
 
     _PLAN_REFRESH_S = 15 * 60

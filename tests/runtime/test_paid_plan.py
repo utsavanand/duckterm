@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 from tests.runtime.test_session_api import dispatch
 
 from duckterm.editions import CODE, EditionConfig
@@ -68,6 +69,51 @@ def test_signing_out_or_a_service_without_plans_reads_free(tmp_path):
     call, calls = service({"plan": TEAMS_PAID})
     assert plan.refresh(tmp_path, call=call, now=NOW)["id"] == "free"
     assert calls == [] and not (tmp_path / plan.PLAN_FILE).exists()
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        "not json",
+        json.dumps({"plan": TEAMS_PAID}),
+        json.dumps({"plan": "duckteams_paid", "read_at": NOW}),
+        json.dumps({"plan": {**TEAMS_PAID, "covers": "duckteams"}, "read_at": NOW}),
+    ],
+)
+def test_a_saved_plan_this_module_did_not_write_reads_free(tmp_path, saved):
+    private_write(tmp_path / plan.PLAN_FILE, saved)
+    assert plan.current(tmp_path, NOW)["id"] == "free"
+
+
+def test_a_saved_plan_read_in_the_future_is_not_trusted(tmp_path):
+    private_write(tmp_path / plan.PLAN_FILE, json.dumps({"plan": TEAMS_PAID, "read_at": NOW + 60}))
+    assert plan.current(tmp_path, NOW)["id"] == "free"
+    assert plan.current(tmp_path, NOW + 60)["id"] == "duckteams_paid"
+
+
+@pytest.mark.parametrize(
+    "answer, expected",
+    [
+        ({"plan": {**TEAMS_PAID, "covers": "duckteams"}}, ("free", [])),
+        (
+            {"plan": {**TEAMS_PAID, "features": ["push", "free_money"]}},
+            ("duckteams_paid", ["push"]),
+        ),
+    ],
+)
+def test_the_services_plan_is_checked_before_it_is_kept(tmp_path, answer, expected):
+    signed_in(tmp_path)
+    read = plan.refresh(tmp_path, call=service(answer)[0], now=NOW)
+    assert (read["id"], plan.features(read, "code")) == expected
+
+
+def test_a_non_json_answer_or_a_half_written_account_does_not_raise(tmp_path):
+    signed_in(tmp_path)
+    plan.refresh(tmp_path, call=service({"plan": TEAMS_PAID})[0], now=NOW)
+    garbled = service(ValueError("Expecting value"))[0]
+    assert plan.refresh(tmp_path, call=garbled, now=NOW + 60)["id"] == "duckteams_paid"
+    private_write(tmp_path / ACCOUNT_FILE, json.dumps({"cloud_url": "https://cloud.example"}))
+    assert plan.refresh(tmp_path, call=garbled, now=NOW + 60)["id"] == "free"
 
 
 def _server(tmp_path, monkeypatch, features):
