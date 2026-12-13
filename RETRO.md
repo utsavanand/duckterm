@@ -1,5 +1,11 @@
 ## 2026-12-12 — A check that guards one door guards only that door
 
+## 2026-12-13 — Separate public downloads from installed update identities
+
+The two-app plan needs Code-based DuckTeams and Full-based DuckWorks downloads, while existing Lite, Code and Full installations still need their original signed archives and feeds. Test alias contents as well as filenames, and refuse to stage aliases if installer verification fails. Never repack signed bundles to change a download name.
+
+A rollback copy must include committed WAL records and precede schema changes. Reuse the bounded SQLite backup helper, publish only complete verified copies, and fail before migration when the copy cannot be saved. Retention may remove only verified generated copies; unmarked or modified backups and older rollback files stay untouched.
+
 #591's back-pointer check made launch records trustworthy, but two writers
 never consulted it. `git worktree add` ran in whatever repo_path a request
 named, and an owner's --separate-git-dir has no back-pointer to check, so an

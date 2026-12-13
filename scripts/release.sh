@@ -58,12 +58,24 @@ if [ "$CHANNEL" = prod ]; then
               "$FEED_DIR/appcast-lite-arm64.xml" "$FEED_DIR/appcast-code-arm64.xml" "$FEED_DIR/appcast-full-arm64.xml")
   for edition in Lite Code Full; do
     MAC_ASSETS+=("$MAC_RELEASE_DIR/DuckTerm-$edition-$VERSION-macos-arm64.dmg")
-    # Website/email downloads use DMGs; retain existing ZIP aliases for older links.
+    # Stable download links are for new installs. Lite and Code both download
+    # DuckTeams (Code); installed Lite apps still use their own versioned feed.
+    source_edition="$edition"
+    [ "$edition" = Lite ] && source_edition=Code
     for extension in dmg zip; do
-      cp "$MAC_RELEASE_DIR/DuckTerm-$edition-$VERSION-macos-arm64.$extension" \
+      cp "$MAC_RELEASE_DIR/DuckTerm-$source_edition-$VERSION-macos-arm64.$extension" \
          "$FEED_DIR/DuckTerm-$edition-macos-arm64.$extension"
       MAC_ASSETS+=("$FEED_DIR/DuckTerm-$edition-macos-arm64.$extension")
     done
+  done
+  # Brand aliases copy verified archives without repacking signed app bundles.
+  for extension in dmg zip; do
+    cp "$MAC_RELEASE_DIR/DuckTerm-Code-$VERSION-macos-arm64.$extension" \
+       "$FEED_DIR/DuckTeams-macos-arm64.$extension"
+    cp "$MAC_RELEASE_DIR/DuckTerm-Full-$VERSION-macos-arm64.$extension" \
+       "$FEED_DIR/DuckWorks-macos-arm64.$extension"
+    MAC_ASSETS+=("$FEED_DIR/DuckTeams-macos-arm64.$extension"
+                "$FEED_DIR/DuckWorks-macos-arm64.$extension")
   done
 fi
 
