@@ -504,8 +504,8 @@ def test_repository_discovery_tracks_git_changes_without_restart(tmp_path, chang
         assert api.repositories([str(project)]) == []
     else:
         git("init", "-q", "--separate-git-dir", str(tmp_path / "metadata"))
-        launch(project)  # the launcher records the separate git dir
-        assert api.repositories([str(project)]) == [str(project)]
+        launch(project)  # nothing names this checkout, so no git dir is recorded
+        assert api.repositories([str(project)]) == []
 
 
 def test_repositories_leave_out_folders_duckterm_did_not_launch(tmp_path):

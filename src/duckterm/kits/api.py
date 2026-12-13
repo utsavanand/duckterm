@@ -420,8 +420,9 @@ def repositories(paths: list[str]) -> list[str]:
     (hooks included), and the worktree itself gets the kit at its next
     session start (policy_target). A plain folder, a deleted one or a bare
     repository is left out. Git is asked every time: metadata changes while
-    DuckTerm runs (a `git init`, a removed `.git`), and a Git directory
-    need not be named `.git` (`--separate-git-dir`)."""
+    DuckTerm runs (a `git init`, a removed `.git`). A `--separate-git-dir`
+    checkout is left out too: its launch records no git dir, since nothing
+    there names its checkout (security on #591 at a8fb7006)."""
     from duckterm.review import git as review_git
 
     out: set[str] = set()
