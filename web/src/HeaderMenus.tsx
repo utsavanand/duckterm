@@ -7,7 +7,6 @@ import "./headerMenus.css";
 import { VOICE_LEVELS, VoiceChoice, VoiceLevel } from "./voice";
 import { NaturalVoicePanel, VoicePicker } from "./VoiceControl";
 import { LocalVoiceStatus } from "./api";
-import { canSwitchEdition } from "./desktop";
 import { useEdition } from "./edition";
 
 type Menu = "settings" | "new";
@@ -34,14 +33,14 @@ export function HeaderMenus({ glassControls, theme, onTheme, density, onDensity,
     onRemove: () => void;
   };
   harness?: { present: string[]; value: string | null; effective: string | null; onChange: (value: string | null) => void };
-  onAction: (action: "launch" | "folder" | "team" | "harnesses" | "backup" | "bugreport" | "collaboration" | "checkpointing" | "aimodels" | "appearance" | "agentsetup" | "featureflags" | "editionSettings") => void;
+  onAction: (action: "launch" | "folder" | "team" | "harnesses" | "backup" | "bugreport" | "collaboration" | "checkpointing" | "aimodels" | "appearance" | "agentsetup" | "featureflags") => void;
 }) {
   const [open, setOpen] = useState<Menu | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const notificationsAvailable = "Notification" in window;
-  const { has, id } = useEdition();
+  const { has } = useEdition();
 
   useEffect(() => {
     if (!open) return;
@@ -65,7 +64,7 @@ export function HeaderMenus({ glassControls, theme, onTheme, density, onDensity,
     };
   }, [open]);
 
-  const action = (value: "launch" | "folder" | "team" | "harnesses" | "backup" | "bugreport" | "collaboration" | "checkpointing" | "aimodels" | "appearance" | "agentsetup" | "featureflags" | "editionSettings") => {
+  const action = (value: "launch" | "folder" | "team" | "harnesses" | "backup" | "bugreport" | "collaboration" | "checkpointing" | "aimodels" | "appearance" | "agentsetup" | "featureflags") => {
     setOpen(null);
     onAction(value);
   };
@@ -112,7 +111,6 @@ export function HeaderMenus({ glassControls, theme, onTheme, density, onDensity,
         <button className="rd-header-menu-item" onClick={() => action("bugreport")}>Report a bug <span aria-hidden="true">›</span></button>
         {has("backup") && <button className="rd-header-menu-item" onClick={() => action("backup")}>Back up to remote <span aria-hidden="true">›</span></button>}
         {has("skill_kits") && <button className="rd-header-menu-item" title="A MetaHarness teaches every harness how a team works" onClick={() => action("harnesses")}>MetaHarnesses <span aria-hidden="true">›</span></button>}
-        {has("edition_switch") && canSwitchEdition() && <button className="rd-header-menu-item" onClick={() => action("editionSettings")}>{id === "full" ? "DuckWorks" : "Get DuckWorks"} <span aria-hidden="true">›</span></button>}
         <button className="rd-header-menu-item" onClick={() => action("featureflags")}>Feature flags <span aria-hidden="true">›</span></button>
         <div className="rd-header-menu-divider" /><UpdateDuckTerm />
       </section>}

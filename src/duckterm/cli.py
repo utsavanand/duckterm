@@ -524,9 +524,7 @@ def _restart_identity_matches(host: str, port: int) -> bool:
             profile = instance.configured_profile()
             return (
                 payload.get("id") in editions.PRESETS
-                and (
-                    profile is None or instance.profile_accepts_edition(profile, payload.get("id"))
-                )
+                and (profile is None or payload.get("id") == profile["edition"])
                 and instance.instance_id() is None
                 and instance.home().resolve() == (Path.home() / ".duckterm").resolve()
                 and port == 4300
@@ -534,7 +532,7 @@ def _restart_identity_matches(host: str, port: int) -> bool:
         expected = instance.description()
         profile = instance.configured_profile()
         if profile is not None and (
-            not instance.profile_accepts_edition(profile, payload.get("id"))
+            payload.get("id") != profile["edition"]
             or not isinstance(identity, dict)
             or identity.get("profile_id")
             not in ({"full", None} if profile["profile_id"] == "full" else {profile["profile_id"]})
