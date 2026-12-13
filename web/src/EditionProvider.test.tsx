@@ -94,14 +94,14 @@ it("refreshes display names independently of identity and capabilities", async (
     .mockResolvedValueOnce({ id: "code", display_name: "Example Edition", features: CODE });
   render(<EditionProvider><NameProbe /></EditionProvider>);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-  expect(screen.getByText("DuckTerm Code (code) oracle:false")).toBeVisible();
+  expect(screen.getByText("DuckTeams (code) oracle:false")).toBeVisible();
   await act(async () => { window.dispatchEvent(new Event("focus")); await vi.advanceTimersByTimeAsync(0); });
   expect(screen.getByText("Example Edition (code) oracle:false")).toBeVisible();
 });
 
-it.each([undefined, null, 12, "", "   "])("keeps older labels for invalid display name %s", async display_name => {
+it.each([undefined, null, 12, "", "   "])("uses current fallback labels for invalid display name %s", async display_name => {
   vi.spyOn(api, "edition").mockResolvedValue({ id: "lite", display_name, features: LITE } as never);
   render(<EditionProvider><NameProbe /></EditionProvider>);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-  expect(screen.getByText("DuckTerm Lite (lite) oracle:false")).toBeVisible();
+  expect(screen.getByText("DuckTeams (lite) oracle:false")).toBeVisible();
 });

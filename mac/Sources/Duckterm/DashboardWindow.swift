@@ -511,7 +511,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             win.tabbingMode = .disallowed
             win.tabbingIdentifier = "floatingAgent." + key
             win.collectionBehavior.insert(.fullScreenAuxiliary)
-            win.title = "Agent — DuckTerm"
+            win.title = "Agent — \(AppIdentity.name)"
             win.minSize = NSSize(width: 480, height: 360)
             win.setFrameAutosaveName("floatingAgent." + key)
             win.level = UserDefaults.standard.bool(forKey: "floatingPinned." + key) ? .floating : .normal
@@ -521,7 +521,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         window = win
         if floatingSession != nil {
             titleObservation = web.observe(\.title, options: [.new]) { [weak self] view, _ in
-                self?.window?.title = String((view.title ?? "Agent — DuckTerm").prefix(200))
+                self?.window?.title = String((view.title ?? "Agent — \(AppIdentity.name)").prefix(200))
             }
         }
         win.makeKeyAndOrderFront(nil)

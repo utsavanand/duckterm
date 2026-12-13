@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { SessionView, viewFromPersisted } from "./types";
-import { CODE, FULL, LITE } from "./test/editions";
+import { CODE, CORE_ONLY, FULL, LITE } from "./test/editions";
 import { DEVELOPMENT } from "./test/editionFeatures";
 
 const probe = vi.hoisted(() => ({
@@ -53,8 +53,8 @@ async function mount(features: string[] | null, id: "lite" | "code" | "full" = "
 }
 const tab = (name: string) => screen.queryByRole("button", { name: new RegExp(`^${name}(?:$| [0-9])`) });
 
-it("Lite exposes continuity, inbox, artifacts and folder overview without coding or Oracle requests", async () => {
-  await mount(LITE, "lite");
+it("A reduced profile exposes continuity without coding or Oracle requests", async () => {
+  await mount(CORE_ONLY, "lite");
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 3100)); });
   for (const name of ["Terminal", "Messages", "Timeline", "Inbox", "Artifacts", "Overview", "AGENTS.md"]) expect(tab(name)).toBeInTheDocument();
   for (const name of ["Code explorer", "PRs", "Oracle"]) expect(tab(name)).not.toBeInTheDocument();
@@ -75,8 +75,8 @@ it("Lite exposes continuity, inbox, artifacts and folder overview without coding
   expect(probe.requests.filter(path => LITE_UNAVAILABLE.some(pattern => pattern.test(path)))).toEqual([]);
 }, 10_000);
 
-it("Code separates explorer files and saved artifacts, with pull requests and no Oracle", async () => {
-  await mount(CODE, "code");
+it.each([["lite", LITE], ["code", CODE]] as const)("%s offers coding without Oracle", async (id, features) => {
+  await mount(features, id);
   for (const name of ["Terminal", "Messages", "Timeline", "Inbox", "Code explorer", "Artifacts", "Overview", "PRs", "AGENTS.md"]) expect(tab(name)).toBeInTheDocument();
   expect(tab("Oracle")).not.toBeInTheDocument();
   expect(screen.getByRole("tab", { name: "Connectors" })).toBeInTheDocument();
@@ -109,7 +109,7 @@ it("keeps only the core when the edition is unavailable, rather than assuming Fu
 
 it("returns to a remembered advanced view when the edition provides it again", async () => {
   localStorage.setItem("rd.contextView", "connectors");
-  await mount(LITE, "lite");
+  await mount(CORE_ONLY, "lite");
   expect(screen.getByRole("tab", { name: "Session" })).toHaveAttribute("aria-selected", "true");
   cleanup();
   await mount(CODE, "code");

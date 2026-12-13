@@ -23,18 +23,12 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 # Display names are independent of profile IDs, paths, sockets and updater assets.
-# Keep today's names until the separately reviewed brand switch.
-APP_NAME = "DuckTerm"
-EDITION_NAMES = {
-    "lite": f"{APP_NAME} Lite",
-    "code": f"{APP_NAME} Code",
-    "full": f"{APP_NAME} Full",
-}
+APP_NAME = "DuckTeams"
+EDITION_NAMES = {"lite": APP_NAME, "code": APP_NAME, "full": "DuckWorks"}
 
-# Installation identities are stable even when display branding changes.
-# Build paths and uninstall plans consume these names; a later packaging rename
-# must be an explicit migration, not a side effect of changing a UI label.
-_INSTALLATION_APP_NAMES = {"full": "DuckTerm", "lite": "DuckTerm Lite", "code": "DuckTerm Code"}
+# Names for newly built bundles. Sparkle preserves an installed bundle's path;
+# profile IDs, bundle IDs, homes, ports and updater archives stay unchanged.
+_INSTALLATION_APP_NAMES = dict(EDITION_NAMES)
 
 _DEFAULT_PORT = 4300
 # Ports for derived instances live above the default so they don't collide with

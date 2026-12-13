@@ -114,9 +114,9 @@ def test_display_names_preserve_full_profile_identity(monkeypatch, edition, test
     from duckterm import editions
 
     before = instance.desktop_profile(edition, test=test)
-    assert before["app_name"] == (
-        "DuckTerm" if edition == "full" else f"DuckTerm {edition.title()}"
-    ) + (" Test" if test else "")
+    assert before["app_name"] == ("DuckWorks" if edition == "full" else "DuckTeams") + (
+        " Test" if test else ""
+    )
     original = getattr(editions, edition.upper()).description()
     monkeypatch.setattr(instance, "APP_NAME", "Example App")
     monkeypatch.setitem(instance.EDITION_NAMES, edition, "Example Edition")

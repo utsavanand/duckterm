@@ -31,16 +31,16 @@ replace the agent's sign-in.
 
 ### Editions
 
-Three editions. Each Mac app runs one edition. Features are cumulative.
+Two separate apps, each with its own workspace. No in-app edition switch.
 
-| Edition | Includes |
+| App | Includes |
 |---|---|
-| **Lite** (public download) | Workspaces and workstreams, coding-agent sessions, terminals, Shell, Messages view, forks, session status (busy / waiting / idle), session inbox, checkpoints and summaries, context usage, handoff, artifacts, control tower overview |
-| **Code** | Everything in Lite, plus file explorer and file editing, Git changes, workspace (folder) chat, connectors, PR review, AGENTS.md rule suggestions |
-| **Full** | Everything in Code, plus Oracle (Ask Oracle, idle-inbox reminders, voice) and remote workspaces |
+| **DuckTeams** | Coding-agent sessions, terminals, messages, session inbox, saved memory, handoff, artifacts, file editing, Git changes, folder chat, connectors and PR review |
+| **DuckWorks** | Everything in DuckTeams, plus Oracle and remote workspaces |
 
-Lite is downloaded from GitHub Releases. Code and Full are available through
-the edition download forms on the DuckTerm website.
+Both downloads are available on the website. Existing Lite and Code apps become
+DuckTeams; Full becomes DuckWorks. Update from the existing app to preserve its
+workspace. Old installed filenames can remain; this does not mean the update failed.
 
 Some features are switched off in every edition until turned on locally; see
 section 4.13 (feature flags). The live diagnostics list which features this
@@ -59,9 +59,9 @@ installation has enabled; trust that list over this table.
 
 ### Install the Mac app
 
-1. Download `DuckTerm-Lite-macos-arm64.dmg` from
+1. Download `DuckTeams-macos-arm64.dmg` from
    https://github.com/utsavanand/duckterm/releases/latest
-2. Open the DMG and drag **DuckTerm Lite.app** to **Applications**.
+2. Open the DMG and drag **DuckTeams.app** to **Applications**.
 3. Open the app **from Applications** (not from the DMG or Downloads).
 
 The app starts its backend automatically, or connects to an already running
@@ -96,10 +96,10 @@ http://127.0.0.1:4300. Leave the terminal open.
 The app ships its own CLI. Use the full path in place of `duckterm`:
 
 ```sh
-"/Applications/DuckTerm Lite.app/Contents/Resources/bin/duckterm" doctor
+"/Applications/DuckTeams.app/Contents/Resources/bin/duckterm" doctor
 ```
 
-For Code or Full, replace `DuckTerm Lite.app` with that app's name. Inside
+For DuckWorks or an older installed filename, use that app's actual path. Inside
 terminals that DuckTerm launches, `duckterm` is already on PATH. The app's CLI
 does not replace a separately installed pipx CLI, and the two are updated
 separately.
@@ -212,9 +212,9 @@ your sessions, history and settings gone.
 
 | Install | Data directory (DuckTerm home) | Dashboard port |
 |---|---|---|
-| DuckTerm Lite app | `~/.duckterm-lite` | 4519 |
-| DuckTerm Code app | `~/.duckterm-code` | 4800 |
-| DuckTerm (Full) app | `~/.duckterm` | 4300 |
+| DuckTeams, upgraded from Lite | `~/.duckterm-lite` | 4519 |
+| DuckTeams, new or upgraded from Code | `~/.duckterm-code` | 4800 |
+| DuckWorks, new or upgraded from Full | `~/.duckterm` | 4300 |
 | `duckterm serve` (CLI) | `~/.duckterm` | 4300 |
 
 - `DUCKTERM_HOME` overrides the data directory; `DUCKTERM_PORT` the port.
@@ -657,7 +657,7 @@ see Codex's trust state. Exit code is 1 if any check fails.
 ### "duckterm: command not found"
 
 - App-only install: use
-  `"/Applications/DuckTerm Lite.app/Contents/Resources/bin/duckterm"`.
+  `"/Applications/DuckTeams.app/Contents/Resources/bin/duckterm"`.
 - pipx: run `pipx ensurepath` and open a new terminal.
 
 ### "Open this edition's app before using workspace commands"
@@ -677,12 +677,12 @@ directory that matches this version. Do not delete the database.
 `flags.json` in the home is malformed. It must be `{"enabled": ["name", ...]}`.
 Fix or remove the file, then start again.
 
-### A feature is missing or returns "disabled by its feature flag" / "unavailable in Duckterm Lite"
+### A feature is missing or returns "disabled by its feature flag" / "unavailable in DuckTeams"
 
 - "… is disabled by its feature flag (X)": add `"X": true` to
   `feature-flags.json` (section 4.13) and restart.
 - "… is still in development": add it to `flags.json` and restart.
-- "… is unavailable in Duckterm Lite/Code": that feature needs a different
+- "… is unavailable in DuckTeams": that feature needs a different
   edition (section 1).
 
 ### Ask Oracle: "no summarizer backend — install claude/codex/copilot or set DUCKTERM_SUMMARIZER_CMD"

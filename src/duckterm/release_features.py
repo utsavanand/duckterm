@@ -65,7 +65,7 @@ def unavailable_message(feature: str, edition: EditionConfig) -> str:
     if feature in editions.DEVELOPMENT:
         return f"{feature} is still in development; see docs/feature-flags.md"
     # Preserve this existing sentence casing until the reviewed brand flip.
-    name = instance.EDITION_NAMES[edition.name].replace("DuckTerm ", "Duckterm ", 1)
+    name = instance.EDITION_NAMES[edition.name]
     return f"{feature} is unavailable in {name}"
 
 

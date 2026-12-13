@@ -112,7 +112,7 @@ export function ForkMergeDialog({ service, onClose, onSaved, sourceKey }: {
           {preview.child.branch && <div className="rd-merge-worktree"><code>{preview.child.branch}{preview.child.commit && ` · ${preview.child.commit}`}</code><p>Code changes go through git or a pull request. This action does not merge code.</p></div>}
           {preview.parent && <MergeMemoryDisclosure source={preview.child.name} target={preview.parent.name} />}
           <p>After its current turn finishes and its input is empty, the child closes. Its history remains readable.</p>
-          {!preview.memory && <p role="alert">Update DuckTerm on this computer to merge with source memory.</p>}
+          {!preview.memory && <p role="alert">Update the app on this computer to merge with source memory.</p>}
           {preview.parent && <p>{!preview.parent.priorityDelivery ? "This parent receives inbox mail only; automatic delivery is unavailable." : preview.parent.state === "busy" ? "The parent finishes its current turn before receiving the note." : "The note can reach an idle parent immediately."}</p>}
           <p>A merge checkpoint is created on the parent only when the note is delivered.</p>
           {!preview.allowed && <p role="alert">{preview.reason || "This fork cannot be merged into its original parent."}</p>}

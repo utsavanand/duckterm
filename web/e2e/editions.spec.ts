@@ -8,9 +8,6 @@ import { CODE, FULL, LITE } from "../src/test/editionFeatures";
 // An unavailable description enables none of these optional requests.
 const ADVANCED = [/\/relay/, /\/session-inbox-counts/, /\/agents-md/, /\/checkpoints?\b/, /\/artifacts/, /\/prs\b/, /\/connectors/,
   /\/oracle/, /\/layouts/, /\/tasks/, /\/timeline/, /\/digest/, /\/diff\b/, /\/branches/, /\/folders\/.+\/(chat|stats)/, /\/folder-interactions/, /\/control-tower/, /\/files\b/];
-// The shared factual widget layout is /layouts/oracle; only Oracle API routes
-// are forbidden in passive editions.
-const LITE_UNAVAILABLE = [/^\/relay/, /^\/oracle/, /\/agents-md/, /\/prs\b/, /\/connectors/, /\/diff\b/, /\/files\b/, /\/file-content\b/, /\/folders\/.+\/chat/, /\/fleet\/ask/];
 
 function recordRequests(page: Page): string[] {
   const paths: string[] = [];
@@ -44,60 +41,6 @@ async function open(page: Page, folder: string, name: string) {
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-});
-
-test("Lite runs continuity, saved artifacts and factual overviews without coding or Oracle requests", async ({ page }) => {
-  await forEdition(page, "lite", LITE);
-  const requests = recordRequests(page);
-  await withSession("lite-agent", async folder => {
-    await open(page, folder, "lite-agent");
-    const views = page.locator(".rd-view-toggle");
-    // The e2e server runs with every development flag on, so the flagged Flows tab shows in Lite too.
-    const buttons = views.locator("button:not(.rd-session-back)");
-    await expect(buttons).toHaveCount(7);
-    for (const [index, name] of ["Terminal", "Messages", "Timeline", /^Inbox/, "Artifacts", "Flows", /Shell/].entries()) {
-      await expect(buttons.nth(index)).toHaveAccessibleName(name);
-    }
-    await expect(page.getByRole("button", { name: "Oracle", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "AGENTS.md", exact: true })).toBeVisible();
-    await expect(page.getByRole("tab", { name: "Connectors" })).toHaveCount(0);
-    await expect(workspaceHeader(page, `${folder}`).locator(".rd-group-name")).toBeVisible();
-
-    // Core flows: the shell, messages, the session menu and folder controls.
-    await page.locator("#rd-shell-toggle button").click();
-    await expect(page.getByRole("region", { name: "Session shell" })).toBeVisible();
-    await views.getByRole("button", { name: "Messages" }).click();
-    await views.getByRole("button", { name: "Terminal" }).click();
-    const menu = await sessionMenu(page);
-    await expect(menu.getByRole("menuitem", { name: "Rename" })).toBeVisible();
-    for (const name of ["Checkpoint", "Merge with agent"]) await expect(menu.getByRole("menuitem", { name })).toBeVisible();
-    for (const name of ["Move to remote", "Merge back"]) await expect(menu.getByRole("menuitem", { name })).toHaveCount(0);
-    await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Settings" }).click();
-    for (const name of ["Collaboration", "Checkpointing"]) await expect(page.getByRole("button", { name: new RegExp(`^${name}`) })).toBeVisible();
-    // The e2e server runs with every development flag on, so Lite shows the flagged MetaHarnesses item too.
-    await expect(page.getByRole("button", { name: /^MetaHarnesses/ })).toBeVisible();
-    await expect(page.getByText("Voice announcements")).toHaveCount(0);
-    await page.keyboard.press("Escape");
-
-    await views.getByRole("button", { name: "Artifacts" }).click();
-    await expect(page.getByRole("region", { name: "Session artifacts" })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Code explorer" })).toHaveCount(0);
-    await page.locator(".rd-group-name", { hasText: folder }).click();
-    const folderView = page.getByRole("region", { name: `Workspace ${folder}` });
-    await expect(folderView.getByRole("tab")).toHaveText(["Overview", "Artifacts"]);
-    await expect(folderView.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
-    await expect(folderView.getByRole("complementary", { name: "Workspace overview" })).toBeVisible();
-    await page.getByRole("button", { name: "Overview", exact: true }).click();
-    await expect(page.getByRole("heading", { name: /Control tower/ })).toBeVisible();
-    await expect(page.getByLabel("Message Oracle")).toHaveCount(0);
-    await expect(page.getByRole("article", { name: "Remote sessions", exact: true })).toHaveCount(0);
-    await page.waitForTimeout(3500); // past the inbox and relay poll intervals
-  });
-  expect(requests).toContain("/edition");
-  expect(requests).toContain("/control-tower");
-  expect(requests.some(path => path.endsWith("/artifacts"))).toBe(true);
-  expect(requests.filter(path => LITE_UNAVAILABLE.some(pattern => pattern.test(path)))).toEqual([]);
 });
 
 test("desktop folders without the inbox capability use core HTTP despite a native collaboration bridge", async ({ page }) => {
@@ -211,8 +154,9 @@ test("desktop folders without the inbox capability use core HTTP despite a nativ
   }
 });
 
-test("Code separates explorer and artifacts and offers folder chat without the Oracle", async ({ page }) => {
-  await forEdition(page, "code", CODE);
+for (const [id, features] of [["lite", LITE], ["code", CODE]] as const) {
+test(`${id} offers coding and folder chat without Oracle`, async ({ page }) => {
+  await forEdition(page, id, features);
   const requests = recordRequests(page);
   await withSession("code-agent", async folder => {
     await open(page, folder, "code-agent");
@@ -244,8 +188,10 @@ test("Code separates explorer and artifacts and offers folder chat without the O
   expect(requests.filter(path => /^\/relay|^\/oracle|^\/fleet\/ask/.test(path))).toEqual([]);
 });
 
+}
+
 test("Full keeps every view, including pull request review", async ({ page }) => {
-  await forEdition(page, "full", FULL);
+  await forEdition(page, "full", [...FULL, "autopilot"]);
   await withSession("full-agent", async folder => {
     await open(page, folder, "full-agent");
     const views = page.locator(".rd-view-toggle");
@@ -271,3 +217,17 @@ test("an unavailable edition keeps only the core instead of assuming Full", asyn
   });
   expect(requests.filter(path => ADVANCED.some(pattern => pattern.test(path)))).toEqual([]);
 });
+
+for (const [id, features, name] of [["lite", LITE, "DuckTeams"], ["code", CODE, "DuckTeams"], ["full", FULL, "DuckWorks"]] as const) {
+  test(`${id} shows the reviewed public name and keeps the profile`, async ({ page }, info) => {
+    await forEdition(page, id, features);
+    await withSession("release-review", async folder => {
+      await open(page, folder, "release-review");
+      await expect(page.locator(".rd-brand-name")).toHaveText(name);
+      await expect(page).toHaveTitle(new RegExp(name));
+      await page.getByRole("button", { name: "Settings" }).click();
+      await expect(page.getByRole("heading", { name: `Update ${name}` })).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`${id}-branding.png`), fullPage: true });
+    });
+  });
+}

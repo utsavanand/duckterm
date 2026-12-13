@@ -1,5 +1,15 @@
 ## 2026-12-12 — The Mac's plan copy trusted every file and answer it read
 
+## 2026-12-13 — Two public app names do not mean two update identities
+
+Lite and Code now share the DuckTeams name and features, but changing Lite's
+profile to Code would open another workspace and reject its updater identity.
+Keep all three profile IDs, homes, sockets, bundle IDs and feeds; change public
+names and capability presets separately. Build each profile into its own
+directory so equal bundle names cannot overwrite one another. Tests cover
+Lite/Code feature parity, stable identity fields and profile-specific downloads.
+
+
 Release-dev's review of #640 found that the Mac's copy of its paid plan broke on
 input it didn't expect. A corrupt ducky-plan.json or one without read_at made
 GET /account/plan fail until the next refresh. A 200 whose body wasn't JSON, or an

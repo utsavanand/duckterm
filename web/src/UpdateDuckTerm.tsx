@@ -1,3 +1,4 @@
+import { useEdition } from "./edition";
 import { useEffect, useState } from "react";
 import { authHeaders } from "./api";
 import "./updateDuckTerm.css";
@@ -26,6 +27,7 @@ export function UpdateDuckTerm() {
   return hasAppUpdater() ? <NativeAppUpdate /> : <ManualAppUpdate />;
 }
 function ManualAppUpdate() {
+  const { displayName } = useEdition();
   const [status, setStatus] = useState<UpdateStatus | null>(null), [error, setError] = useState("");
   const [checking, setChecking] = useState(true), [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -41,11 +43,11 @@ function ManualAppUpdate() {
   const operation = status?.operation;
   const verified = operation?.outcome === "succeeded" && operation.verified && status?.installed_version === operation.target_version;
   const link = status?.release_url.startsWith("https://github.com/utsavanand/duckterm/releases/") ? status.release_url : "https://github.com/utsavanand/duckterm/releases";
-  return <section className="rd-update-control" aria-label="Update DuckTerm">
-    <h3>Update DuckTerm</h3>
+  return <section className="rd-update-control" aria-label={`Update ${displayName}`}>
+    <h3>Update {displayName}</h3>
     {checking ? <p role="status">Checking GitHub…</p> : status && <p className="rd-update-version">Installed {status.installed_version}{status.check_status === "checked" && <span>{status.update_available === true ? `${status.latest_version} available` : status.update_available === false ? "Up to date" : `Latest ${status.latest_version}`}</span>}</p>}
     {!checking && (error || status?.check_status === "failed") && <p role="alert">Couldn’t check for updates. {error || status?.check_error}</p>}
-    <p>Open DuckTerm on this Mac to update the complete app, or download it here.</p>
+    <p>Open {displayName} on this Mac to update the complete app, or download it here.</p>
     <div className="rd-update-actions"><a className="rd-btn rd-btn-sm rd-btn-primary" href={link} target="_blank" rel="noreferrer">Download update</a><button className="rd-btn rd-btn-sm" disabled={checking} onClick={() => setAttempt(n => n + 1)}>Check again</button></div>
     {operation && <div className="rd-update-progress" role="status">
       <strong>{verified ? `Updated to ${operation.target_version}` : operation.outcome === "failed" ? "Update failed" : operation.outcome === "succeeded" ? "Awaiting version verification" : `Updating to ${operation.target_version}`}</strong>

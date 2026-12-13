@@ -18,7 +18,7 @@ export type EditionState =
 
 const RETRY_MS = 5000;
 // Compatibility for pre-display_name servers only; current names come from Python.
-const LEGACY_NAMES = { lite: "DuckTerm Lite", code: "DuckTerm Code", full: "DuckTerm Full" };
+const LEGACY_NAMES = { lite: "DuckTeams", code: "DuckTeams", full: "DuckWorks" };
 export function editionDisplayName(description: EditionDescription): string {
   return typeof description.display_name === "string" && description.display_name.trim()
     ? description.display_name : LEGACY_NAMES[description.id];
@@ -81,7 +81,7 @@ export function useEdition() {
   const { state, refresh } = useContext(EditionContext);
   const has = useCallback((feature: Feature) =>
     state.status === "ready" && state.description.features.includes(feature), [state]);
-  return { state, has, refresh, displayName: state.status === "ready" ? editionDisplayName(state.description) : "DuckTerm", id: state.status === "ready" ? state.description.id : null };
+  return { state, has, refresh, displayName: state.status === "ready" ? editionDisplayName(state.description) : "DuckTeams", id: state.status === "ready" ? state.description.id : null };
 }
 
 export function useFeature(feature: Feature): boolean {

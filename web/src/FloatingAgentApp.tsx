@@ -28,7 +28,7 @@ export function FloatingAgentApp({ sessionKey }: { sessionKey: string }) {
   const [closing, setClosing] = useState(false), [pinned, setPinned] = useState(desktop()?.floatingPinned ?? false), [draft, setDraft] = useState(() => { try { return localStorage.getItem(`rd.floatingDraft.${sessionKey}`) ?? ""; } catch { return ""; } }), [sending, setSending] = useState(false);
   const deleted = useRef(false);
   useEffect(() => { try { localStorage.setItem(`rd.floatingDraft.${sessionKey}`, draft); } catch { /* The live draft remains usable. */ } }, [draft, sessionKey]);
-  useEffect(() => { document.title = `${session?.label || "Agent"} — DuckTerm`; }, [session?.label]);
+  useEffect(() => { document.title = session?.label || "Agent"; }, [session?.label]);
   useEffect(() => {
     const close = () => flushSync(() => setClosing(true));
     const reopen = (event: Event) => { setClosing(false); toast((event as CustomEvent).detail.error, "err"); };

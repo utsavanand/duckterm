@@ -1,4 +1,4 @@
-# Install DuckTerm
+# Install DuckTeams or DuckWorks
 
 DuckTerm runs locally. The Apple Silicon Mac app includes its own Python,
 backend, dashboard, tmux and hook tools. You only install and sign in to the
@@ -11,19 +11,19 @@ is needed only for source development and tools or connectors that use it.
 ## Install and launch
 
 Follow the [README quick start](../README.md#install) for the current release
-Mac app download. For the app, move **DuckTerm Lite.app**
+Mac app download. For the app, move **DuckTeams.app** or **DuckWorks.app**
 to Applications and open it; there is no separate backend installation.
 For browser-only use, follow the [CLI setup below](#browser-and-cli-installation). The command is `duckterm`;
-the product is DuckTerm.
+the two desktop apps are DuckTeams and DuckWorks.
 
-Open **DuckTerm Lite.app** to start the Lite server and dashboard automatically.
+Open the installed app to start its server and dashboard automatically.
 The app finds tools installed in the standard Homebrew and `~/.local/bin`
 directories and reuses an existing Lite server if one is running. If another
 edition is active, the app explains how to switch; it does not stop that server
 automatically. No Terminal command is needed for an ordinary app launch.
 
 The commands below use `duckterm`. In an app-only installation, replace it with
-`"/Applications/DuckTerm Lite.app/Contents/Resources/bin/duckterm"`. For Code or
+`"/Applications/DuckTeams.app/Contents/Resources/bin/duckterm"`. For Code or
 Full, use the corresponding app name. This CLI is also on PATH inside newly
 launched DuckTerm agent terminals; installing the app does not replace an
 existing global CLI.
@@ -106,15 +106,17 @@ terminal, then copy its home folder:
 cp -Rp ~/.duckterm ~/duckterm-backup-$(date +%Y%m%d)
 ```
 
-Lite keeps its data in `~/.duckterm-lite` and Code in `~/.duckterm-code`.
-`duckterm backup` makes a smaller archive, but only once the `backup` feature
-flag is on; see [backup and restore](backups.md).
+New DuckTeams installations keep data in `~/.duckterm-code`; DuckWorks uses
+`~/.duckterm`. Existing Lite installations retain `~/.duckterm-lite` when they
+update to DuckTeams. Bundle IDs, local ports, sessions and update feeds remain
+unchanged. An existing installed app can retain its original filename.
 
-For the native app, quit it, replace the app in Applications with the new
-release, and reopen it. The backend and private runtimes update together.
-If you also have a separately started `duckterm serve` terminal, stop that
-server with Ctrl-C before reopening the app. Keep the same edition unless
-you intend to switch.
+Use **Settings → Update & restart** in the existing native app. This updates
+the complete app and bundled runtime while retaining its workspace. Do not
+replace an existing Lite installation with the fresh Code-profile download:
+that opens a separate workspace. There is no automatic cross-app data migration.
+
+`duckterm backup` requires the `backup` feature flag; see [backup and restore](backups.md).
 
 For browser-only installations, download the desired `.whl` from
 [Releases](https://github.com/utsavanand/duckterm/releases), then update pipx:

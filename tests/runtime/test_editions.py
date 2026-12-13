@@ -18,6 +18,21 @@ from duckterm.server import Server
 
 __all__ = ["memory_rig"]
 
+# Explicitly reduced capabilities still fail closed, independently of branding.
+RESTRICTED = EditionConfig(
+    "lite",
+    LITE.features
+    - {
+        "explorer",
+        "file_editing",
+        "git_changes",
+        "folder_chat",
+        "connectors",
+        "pr_review",
+        "rule_suggestions",
+    },
+)
+
 
 def status(server, method, headers, body=b"", *, path="/edition"):
     writer = Writer()
@@ -30,39 +45,12 @@ def status(server, method, headers, body=b"", *, path="/edition"):
 
 
 def test_editions_keep_the_agreed_core_and_separate_the_full_additions():
-    assert LITE.features == {
-        "folders",
-        "workstreams",
-        "harnesses",
-        "terminal",
-        "shell",
-        "messages",
-        "forks",
-        "session_status",
-        "inbox",
-        "checkpoints",
-        "summaries",
-        "context",
-        "handoff",
-        "artifacts",
-        "overview",
-    }
-    assert LITE.features < CODE.features
-    assert LITE.features < FULL.features
+    assert LITE.name == "lite" and CODE.name == "code"
+    assert LITE.features == CODE.features
     assert CODE.features < FULL.features
     assert FULL.features - CODE.features == {"oracle", "remote_workspaces"}
-    assert CODE.features - LITE.features == {
-        "explorer",
-        "file_editing",
-        "git_changes",
-        "folder_chat",
-        "connectors",
-        "pr_review",
-        "rule_suggestions",
-    }
     for feature in ("explorer", "folder_chat", "connectors", "rule_suggestions", "pr_review"):
-        assert CODE.includes(feature)
-        assert not LITE.includes(feature)
+        assert CODE.includes(feature) and LITE.includes(feature)
     for feature in ("checks", "ducky", "unknown"):
         assert not FULL.includes(feature)
     assert CURRENT_EDITION is FULL
@@ -153,8 +141,8 @@ def edition_rig(tmp_path, monkeypatch):
         ("GET", "/folders/Tests?x=/chat", b""),
     ],
 )
-def test_lite_rejects_optional_work_before_handlers(edition_rig, method, path, body):
-    server, owner, _ = edition_rig(LITE)
+def test_removed_capabilities_reject_work_before_handlers(edition_rig, method, path, body):
+    server, owner, _ = edition_rig(RESTRICTED)
     before = server.history._conn.total_changes
     code, response = dispatch(server, method, path, owner, body)
     assert code == 403
@@ -177,7 +165,7 @@ def test_restricted_editions_reject_full_features(edition_rig, edition, method, 
     assert dispatch(server, method, path, owner, b"{}")[0] == 403
 
 
-@pytest.mark.parametrize("edition", [LITE, CODE, FULL])
+@pytest.mark.parametrize("edition", [RESTRICTED, LITE, CODE, FULL])
 def test_lite_refuses_pr_review_before_review_or_github_work(edition_rig, monkeypatch, edition):
     server, owner, _ = edition_rig(edition)
     review = AsyncMock()
@@ -195,15 +183,15 @@ def test_lite_refuses_pr_review_before_review_or_github_work(edition_rig, monkey
         ]:
             writer = Writer()
             await server._dispatch(method, path, asyncio.StreamReader(), writer, owner, b"{}")
-            if edition is LITE:
+            if edition is RESTRICTED:
                 assert b"403" in writer.data.split(b"\r\n", 1)[0]
 
     asyncio.run(run())
-    assert review.await_count == (0 if edition is LITE else 3)
-    assert lists.await_count == (0 if edition is LITE else 2)
+    assert review.await_count == (0 if edition is RESTRICTED else 3)
+    assert lists.await_count == (0 if edition is RESTRICTED else 2)
 
 
-@pytest.mark.parametrize("edition", [LITE, CODE, FULL])
+@pytest.mark.parametrize("edition", [RESTRICTED, LITE, CODE, FULL])
 def test_folder_answers_persist_in_code_and_full_but_global_oracle_stays_full(
     edition_rig, monkeypatch, edition
 ):
@@ -228,7 +216,7 @@ def test_folder_answers_persist_in_code_and_full_but_global_oracle_stays_full(
     assert dispatch(server, "POST", path, {}, body)[0] == 401
     assert dispatch(server, "POST", path, {"authorization": "Bearer agent"}, body)[0] == 403
     code, response = dispatch(server, "POST", path, owner, body)
-    if edition is LITE:
+    if edition is RESTRICTED:
         assert code == 403 and response["feature"] == "folder_chat"
         model.assert_not_called()
         assert dispatch(server, "GET", "/folders/Tests/chat", owner)[0] == 403
@@ -246,7 +234,7 @@ def test_folder_answers_persist_in_code_and_full_but_global_oracle_stays_full(
         assert model.call_count == 2
     else:
         assert code == 403 and response["feature"] == "oracle"
-        assert model.call_count == (1 if edition is CODE else 0)
+        assert model.call_count == (0 if edition is RESTRICTED else 1)
 
 
 def test_explorer_still_works_when_artifacts_are_explicitly_disabled(edition_rig, monkeypatch):
@@ -464,7 +452,7 @@ def test_oracle_relay_notes_and_answers_remain_full_only(edition_rig, edition):
         assert server.approvals.decision_of(approval.id) == "approve"
 
 
-@pytest.mark.parametrize("edition", [LITE, CODE, FULL])
+@pytest.mark.parametrize("edition", [RESTRICTED, LITE, CODE, FULL])
 def test_rule_suggestions_have_their_own_capability_and_never_write_rules(
     edition_rig, monkeypatch, edition
 ):
@@ -479,7 +467,7 @@ def test_rule_suggestions_have_their_own_capability_and_never_write_rules(
     assert dispatch(server, "POST", path, {}, body)[0] == 401
     assert dispatch(server, "POST", path, {"authorization": "Bearer agent"}, body)[0] == 403
     code, response = dispatch(server, "POST", path, owner, body)
-    if edition is LITE:
+    if edition is RESTRICTED:
         assert code == 403 and response["feature"] == "rule_suggestions"
         model.assert_not_called()
     else:
@@ -609,8 +597,8 @@ def test_lite_stop_revokes_old_grants_without_reenrolling(edition_rig):
 @pytest.mark.parametrize(
     ("edition", "path", "missing"),
     [
-        (LITE, "/folders/Tests/artifacts?x=/chat", "folder_chat"),
-        (LITE, "/sessions/agent/digest?x=/files", "explorer"),
+        (RESTRICTED, "/folders/Tests/artifacts?x=/chat", "folder_chat"),
+        (RESTRICTED, "/sessions/agent/digest?x=/files", "explorer"),
     ],
 )
 def test_allowed_parsed_path_cannot_hide_a_restricted_raw_route(

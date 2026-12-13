@@ -28,7 +28,7 @@ export function mergeClosure(closed?: boolean, state?: string | null): string {
   if (closed) return "Source closed. Its summaries and evidence remain readable.";
   if (state === "draft_not_empty") return "Waiting to close: the source has a typed draft. It has been preserved.";
   if (state === "memory_unavailable") return "Source closure is pending because its memory link could not be verified.";
-  if (state === "terminal_unavailable" || state === "terminal_not_owned") return "Source closure is pending: DuckTerm could not verify its terminal can be stopped.";
+  if (state === "terminal_unavailable" || state === "terminal_not_owned") return "Source closure is pending: the app could not verify its terminal can be stopped.";
   if (state === "source_deleted") return "The source has been deleted; its memory is unavailable.";
   return "Waiting to close the source after its turn finishes and its input is empty. Its history is preserved.";
 }

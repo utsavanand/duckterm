@@ -83,7 +83,7 @@ export function AiModelsModal({ onClose }: { onClose: () => void }) {
       {!settings && !error && <p role="status">Loading AI settings…</p>}
       {settings && state && <form onSubmit={e => { e.preventDefault(); void save(); }}>
         <fieldset disabled={busy}>
-          <legend>Run DuckTerm's AI on</legend>
+          <legend>Run the app's AI on</legend>
           <label className={`rd-ai-option${settings.backend === "harness" ? " is-on" : ""}`}>
             <input type="radio" name="ai-backend" checked={settings.backend === "harness"} onChange={() => change({ backend: "harness" })} />
             <span><b>Your {harness ?? "Claude Code"} login {harness ? <span className="rd-ai-chip is-ok">detected</span> : <span className="rd-ai-chip">not installed</span>}</b>
@@ -96,8 +96,8 @@ export function AiModelsModal({ onClose }: { onClose: () => void }) {
           </label>}
           <label className="rd-ai-option is-off">
             <input type="radio" name="ai-backend" disabled checked={settings.backend === "duckterm"} />
-            <span><b>DuckTerm models <span className="rd-ai-chip">coming soon</span></b>
-              <small>Pay with DuckTerm credits; no key needed.</small></span>
+            <span><b>App models <span className="rd-ai-chip">coming soon</span></b>
+              <small>Pay with app credits; no key needed.</small></span>
           </label>
 
           {!byok && settings.backend === "api" && <p role="alert">The saved API backend is disabled on this installation. Select your harness login to change it.</p>}
@@ -131,7 +131,7 @@ export function AiModelsModal({ onClose }: { onClose: () => void }) {
             </>}
             <label htmlFor="ai-key">API key</label>
             {keyInfo?.source === "env"
-              ? <small>Using {provider.env} from DuckTerm's environment.</small>
+              ? <small>Using {provider.env} from the app's environment.</small>
               : <div className="rd-ai-key">
                 <input id="ai-key" style={inputStyle} type="password" autoComplete="off" placeholder={keyInfo?.saved ? "Saved — paste a new key to replace it" : "Paste your key"} value={key} onChange={e => setKey(e.target.value)} />
                 <button type="button" className="rd-btn" disabled={!key.trim()} onClick={() => void verify()}>Verify and save</button>
@@ -145,7 +145,7 @@ export function AiModelsModal({ onClose }: { onClose: () => void }) {
                 <small>{tier === "fast_model" ? FAST_USE : DEEP_USE}</small>
               </div>)}
             </div>
-            <div className="rd-ai-box">If the key fails (expired, rate-limited, provider down), the call runs on your {harness ?? "harness"} login instead. DuckTerm never switches to anything that bills you without your setting it here.</div>
+            <div className="rd-ai-box">If the key fails (expired, rate-limited, provider down), the call runs on your {harness ?? "harness"} login instead. The app never switches to anything that bills you without your setting it here.</div>
             <div className="rd-ai-box is-warn">PR reviews and Oracle questions send their text to {provider.label === PROVIDERS[3].label ? "your server" : provider.label} under this key. A PR review is about 9 calls of up to 20k tokens each.</div>
           </>}
 

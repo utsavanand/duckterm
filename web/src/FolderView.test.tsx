@@ -3,15 +3,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { FolderView } from "./FolderView";
 import { LEAKY, remoteRefs } from "./test/remoteLoads";
-import { edition, CODE, FULL, LITE } from "./test/editions";
+import { edition, CODE, CORE_ONLY, FULL, LITE } from "./test/editions";
 import { StaticEdition } from "./edition";
 vi.mock("./api", () => ({ api: { folderChat: vi.fn(), fleetAsk: vi.fn(), folderArtifacts: vi.fn(), folderRecipients: vi.fn(), folderDispatch: vi.fn() } }));
 vi.mock("./FolderDetails", () => ({ FolderDetails: ({ presentation }: { presentation?: string }) => <aside>{presentation === "overview" ? "Workspace overview" : "Workspace details"}</aside> }));
 vi.mock("./ArtifactsView", () => ({ ArtifactsView: ({ folder }: { folder: string }) => <p>Files from {folder}</p> }));
 beforeEach(() => { vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }))); });
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
-it("opens Lite on Overview without mounting or requesting folder chat", async () => {
-  render(<FolderView folder="Website" />, { wrapper: edition(LITE, "lite") });
+it("opens a reduced capability profile on Overview without mounting or requesting folder chat", async () => {
+  render(<FolderView folder="Website" />, { wrapper: edition(CORE_ONLY, "lite") });
   await act(async () => {});
   expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("tabpanel", { name: "Overview" })).toHaveTextContent("Workspace overview");
@@ -25,7 +25,7 @@ it("opens Lite on Overview without mounting or requesting folder chat", async ()
   expect(api.fleetAsk).not.toHaveBeenCalled();
   expect(api.folderRecipients).not.toHaveBeenCalled();
 });
-it.each([["code", CODE], ["full", FULL]])("%s keeps Chat as default and preserves a draft through Overview", async (_id, features) => {
+it.each([["lite", LITE], ["code", CODE], ["full", FULL]])("%s keeps Chat as default and preserves a draft through Overview", async (_id, features) => {
   vi.mocked(api.folderChat).mockResolvedValue({ messages: [] });
   render(<FolderView folder="Website" />, { wrapper: edition(features as string[]) });
   await act(async () => {});
@@ -44,7 +44,7 @@ it("hides a mounted chat and chooses an available tab after edition capabilities
   vi.mocked(api.folderChat).mockResolvedValue({ messages: [] });
   const view = render(<StaticEdition features={FULL}><FolderView folder="Website" /></StaticEdition>);
   await act(async () => {});
-  view.rerender(<StaticEdition features={LITE} id="lite"><FolderView folder="Website" /></StaticEdition>);
+  view.rerender(<StaticEdition features={CORE_ONLY} id="lite"><FolderView folder="Website" /></StaticEdition>);
   expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
   expect(screen.queryByLabelText("Ask this workspace")).toBeNull();
   expect(api.folderChat).toHaveBeenCalledTimes(1);

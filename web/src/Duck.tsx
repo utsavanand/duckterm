@@ -32,7 +32,7 @@ export function duckPhrase(s: SessionView, state: string): string {
   const ago = agoShort(s.updatedAt);
   switch (state) {
     case "unknown":
-      return "Status unavailable. Check the terminal while DuckTerm reconnects.";
+      return "Status unavailable. Check the terminal while the app reconnects.";
     case "busy":
       return s.lastTool
         ? `Right now: working — running ${s.lastTool}.`

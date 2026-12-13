@@ -5,7 +5,7 @@ import { Button, useToast } from "./ui";
 import { NewTeamModal } from "./NewTeamModal";
 import "./skillKits.css";
 
-// The MetaHarnesses page (Settings › MetaHarnesses): the MetaHarnesses added to DuckTerm,
+// The MetaHarnesses page (Settings › MetaHarnesses): the MetaHarnesses added to this app,
 // what each holds, and the workspaces each is enabled for. Adding is three
 // steps: pick the kit folder, read what it holds, enable it for all
 // workspaces or chosen ones. Enabling installs into every matching
@@ -102,7 +102,7 @@ export function SkillKitsPage({
       return next;
     } catch (e) {
       const message = (e as Error).message;
-      if (/still in development|unavailable in Duckterm/i.test(message)) { setUnavailable(true); return null; }
+      if (/still in development|unavailable in /i.test(message)) { setUnavailable(true); return null; }
       setError(message);
       return null;
     }
@@ -132,7 +132,7 @@ export function SkillKitsPage({
     setBusy(true);
     try {
       await api.kitsUnregister(name, sessionKey);
-      toast(`${name} removed from DuckTerm; its installs stay in their repositories`, "ok");
+      toast(`${name} removed from this app; its installs stay in their repositories`, "ok");
       await refresh();
       setView({ name: "list" });
     } catch (e) {
@@ -335,7 +335,7 @@ function ListView({ catalog, error, busy, onAdd, onOpen, onClose, onCreateTeam }
       <div className="rd-kits-head">
         <div>
           <h1>MetaHarnesses</h1>
-          <p>MetaHarnesses added to DuckTerm and the workspaces they are enabled for. A MetaHarness teaches every harness how a team works: knowledge, skills, agents, hooks, permissions, tools, flows, and sometimes a procedure.</p>
+          <p>MetaHarnesses added to this app and the workspaces they are enabled for. A MetaHarness teaches every harness how a team works: knowledge, skills, agents, hooks, permissions, tools, flows, and sometimes a procedure.</p>
         </div>
         <div className="rd-kits-actions">
           <Button onClick={onAdd}>Add MetaHarness…</Button>
@@ -463,7 +463,7 @@ function KitView({ kit, busy, fromAdd, onEnable, onDisable, onRemove, onVerify, 
         <div className="rd-kits-actions">
           {!fromAdd && <Button onClick={onEnable} disabled={!canEnable}>{kit.policy ? "Change workspaces…" : "Enable for workspaces…"}</Button>}
           {!fromAdd && kit.policy && <Button variant="ghost" onClick={onDisable} disabled={busy}>Disable</Button>}
-          {!fromAdd && (!confirmRemove ? <Button variant="ghost" onClick={() => setConfirmRemove(true)}>Remove from DuckTerm…</Button> : <Button variant="danger" onClick={onRemove} disabled={busy}>Confirm remove</Button>)}
+          {!fromAdd && (!confirmRemove ? <Button variant="ghost" onClick={() => setConfirmRemove(true)}>Remove from this app…</Button> : <Button variant="danger" onClick={onRemove} disabled={busy}>Confirm remove</Button>)}
         </div>
       </div>
       {confirmRemove && <div className="rd-kits-note">Forgets the MetaHarness here. Repositories it is installed in keep their files; uninstall those first if you want them gone.</div>}
@@ -718,7 +718,7 @@ function ReviewView({ kit, view, busy, onBack, onFix, onEnable }: {
       </div>
 
       <div className="rd-kits-footer">
-        <span>No MetaHarness script runs during review or install. {hooks} hook script{hooks === 1 ? "" : "s"} run later, inside the harness, through DuckTerm's shim.</span>
+        <span>No MetaHarness script runs during review or install. {hooks} hook script{hooks === 1 ? "" : "s"} run later, inside the harness, through the app's shim.</span>
         <div className="rd-kits-actions">
           <Button variant="ghost" onClick={onBack}>Back</Button>
           <Button onClick={onEnable} disabled={busy || hard.length > 0 || errors.length > 0}>Enable</Button>

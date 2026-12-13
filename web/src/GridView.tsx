@@ -207,7 +207,7 @@ export function GridView({
             {focus && (["stopped", "archived", "terminated", "interrupted"].includes(s.state) || !s.ptyOwned) ? (
               <p className="rd-focus-at-rest">{["stopped", "archived", "terminated", "interrupted"].includes(s.state)
                 ? `${s.label} is ${sessionStateLabel(s.state)}. Its pin is saved.`
-                : "This session has no terminal in DuckTerm."}</p>
+                : "This session has no terminal in this app."}</p>
             ) : <Terminal sessionKey={node.key} folder={s.group} theme={themeFor(s)} active={(!focused && visibleKeys.includes(node.key)) || focused === node.key} focusRequest={focused === node.key ? focusTarget?.revision ?? 0 : 0} />}
           </div>
         </div>

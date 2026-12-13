@@ -441,7 +441,7 @@ function Tokens({ data, range }: { data: TokenAnalytics; range: Range }) {
           Available local history: {data.earliest_day ?? "none yet"}.
         </strong>{" "}
         Claude Code and Codex transcripts on this Mac only. Unmapped or
-        ambiguous transcripts remain “Outside DuckTerm.” Missing model IDs
+        ambiguous transcripts remain “Outside this app.” Missing model IDs
         appear as “Model not reported.” Remote transcripts are excluded.
       </p>
     </>
