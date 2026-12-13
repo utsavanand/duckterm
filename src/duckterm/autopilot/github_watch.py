@@ -141,7 +141,7 @@ def check_access(get: Get, repo: str, issue_repo: str) -> None:
         raise ValueError(f"The GitHub token can't reach {repo}")
     if not (code.get("permissions") or {}).get("push"):
         raise ValueError(f"The GitHub token can't push to {repo}")
-    check_cloneable(get, repo, issue_repo)
+    _check_branch(get, repo, code, issue_repo)
     if issue_repo != repo:
         issues = get(f"/repos/{issue_repo}")
         if not issues:
@@ -159,10 +159,15 @@ def check_access(get: Get, repo: str, issue_repo: str) -> None:
 def check_cloneable(get: Get, repo: str, issue_repo: str) -> None:
     """Raises ValueError when repo has no commits on its default branch. An
     empty repository passes every other check and only fails at clone, so
-    this runs on save, on turning an autopilot on and on starting a run."""
+    this runs on save, on turning an autopilot on, on starting a run and
+    before each scheduled pass starts issues."""
     code = get(f"/repos/{repo}")
     if not code:
         raise ValueError(f"The GitHub token can't reach {repo}")
+    _check_branch(get, repo, code, issue_repo)
+
+
+def _check_branch(get: Get, repo: str, code: dict[str, Any], issue_repo: str) -> None:
     branch = code.get("default_branch")
     if not isinstance(branch, str) or not branch:
         raise ValueError(f"GitHub names no default branch for {repo}, so a run can't clone it")
