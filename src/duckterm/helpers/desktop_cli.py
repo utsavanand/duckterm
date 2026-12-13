@@ -59,10 +59,8 @@ def apply_app_profile() -> None:
                 DUCKTERM_PORT=str(profile["port"]),
                 DUCKTERM_URL=f"http://127.0.0.1:{profile['port']}",
             )
-            # Full reads its saved selection; legacy/test profiles stay fixed.
-            # An explicit environment override is still validated by editions.
-            if profile["profile_id"] != "full":
-                os.environ.setdefault("DUCKTERM_EDITION", edition)
+            # An explicit edition is validated against the fixed app profile.
+            os.environ.setdefault("DUCKTERM_EDITION", edition)
             return
     raise ValueError(f"Unknown app profile: {default!r}")
 

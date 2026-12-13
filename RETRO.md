@@ -1,3 +1,13 @@
+## 2026-12-12 — A merged design behind a flag still changed behaviour without it
+
+#627 put the edition switch behind `edition_switch`, but it also made the Full
+profile choose its edition from `edition.json`, and that part had no flag. When
+the owner dropped the one-app design for two apps, main was already carrying
+that change: a Full home with a missing, malformed or `lite` edition.json would
+have started as DuckTeams without Oracle. When a design sits behind a flag,
+list every behaviour it changes for flag-off users in the PR, and make that list
+empty or name each item.
+
 ## 2026-12-12 — A website redirect cannot migrate a no-redirect sender
 
 The subscription sender deliberately refuses redirects. Changing the website
