@@ -1,4 +1,4 @@
-"""Desktop startup refreshes connector paths without changing hosted or Lite behavior."""
+"""Desktop startup refreshes connector paths while respecting disabled capabilities and hosted configuration."""
 
 import asyncio
 import os
@@ -58,8 +58,18 @@ def startup(tmp_path, monkeypatch):
     return start
 
 
-@pytest.mark.parametrize("edition", [editions.LITE, editions.CODE, editions.FULL])
-def test_only_connector_editions_refresh_before_reconciliation(startup, monkeypatch, edition):
+@pytest.mark.parametrize(
+    "edition,refreshes",
+    [
+        (editions.LITE, True),
+        (editions.CODE, True),
+        (editions.FULL, True),
+        (editions.EditionConfig("lite", editions.LITE.features - {"connectors"}), False),
+    ],
+)
+def test_only_connector_editions_refresh_before_reconciliation(
+    startup, monkeypatch, edition, refreshes
+):
     events = []
     refresh = Mock(side_effect=lambda: events.append("refresh"))
     monkeypatch.setattr(connectors, "refresh_runtime_registration", refresh)
@@ -72,10 +82,8 @@ def test_only_connector_editions_refresh_before_reconciliation(startup, monkeypa
     monkeypatch.setattr(server.asyncio, "start_server", bind)
     app = startup(edition, events)
     app.orchestrator.reconcile.assert_awaited_once()
-    assert events == (
-        ["bound", "reconcile"] if edition is editions.LITE else ["bound", "refresh", "reconcile"]
-    )
-    assert refresh.call_count == (0 if edition is editions.LITE else 1)
+    assert events == (["bound", "refresh", "reconcile"] if refreshes else ["bound", "reconcile"])
+    assert refresh.call_count == int(refreshes)
 
 
 @pytest.mark.parametrize(
