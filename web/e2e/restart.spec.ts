@@ -178,7 +178,7 @@ test("working session offers an explicit immediate switch with truthful pending 
     await expect(checkbox).not.toBeChecked();
     await checkbox.check();
     expect(submitted).toHaveLength(0);
-    await expect(dialog.getByText(/DuckTerm rechecks the handoff before stopping/)).toBeVisible();
+    await expect(dialog.getByText(/the app rechecks the handoff before stopping/)).toBeVisible();
     await dialog.getByRole("combobox", { name: "Model", exact: true }).selectOption("gpt-6-astra");
     await expect(checkbox).not.toBeChecked();
     await checkbox.check();
