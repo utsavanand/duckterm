@@ -1,3 +1,17 @@
+## 2026-12-12 — The Mac's plan copy trusted every file and answer it read
+
+Release-dev's review of #640 found that the Mac's copy of its paid plan broke on
+input it didn't expect. A corrupt ducky-plan.json or one without read_at made
+GET /account/plan fail until the next refresh. A 200 whose body wasn't JSON, or an
+account file without a session token, raised inside the 15-minute refresh loop and
+ended it until restart. A read_at in the future was trusted forever. A "covers"
+string was split into letters. Now an unreadable file reads free, a future read_at
+reads free, the loop logs and carries on, and only list-shaped plans with known
+feature names are kept.
+
+Lesson: a file on disk and a reply from a server are both input. Check their shape
+where they're read, and keep a background loop alive past one bad pass.
+
 ## 2026-12-12 — A check that guards one door guards only that door
 
 ## 2026-12-13 — Separate public downloads from installed update identities
