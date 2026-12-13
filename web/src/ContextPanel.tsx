@@ -128,7 +128,7 @@ export function ContextPanel({ session, active = true, onMemory, onCheckpointMem
         <SavedMemoryTable key={session.key} sessionKey={session.key} active={active} onMemory={onMemory} />
         {attempt && <CheckpointProgress sessionKey={session.key} compact onDetails={onCheckpointMemory} />}
         {!attempt && lastCheckpoint && (checkpointAttemptFailed(lastCheckpoint) || checkpointCanRetry(lastCheckpoint)) && <p className="rd-session-save-status">
-          {onCheckpointMemory ? <button className="rd-timeline-link" onClick={() => onCheckpointMemory(lastCheckpoint.id)}>Latest checkpoint · {checkpointStatus(lastCheckpoint).label} ↗</button>
+          {onCheckpointMemory ? <button className="rd-timeline-link" onClick={() => onCheckpointMemory(lastCheckpoint.id)}>Latest checkpoint · {checkpointStatus(lastCheckpoint).label}</button>
             : checkpointStatus(lastCheckpoint).label}
         </p>}
         <div className="rd-section-actions rd-memory-actions"><button className="rd-btn rd-btn-sm rd-btn-ghost" disabled={!!checkpointRunning || !!session.hostOffline} onClick={checkpoint}>{lastCheckpoint && checkpointCanRetry(lastCheckpoint) ? "Retry checkpoint" : "Checkpoint"}</button></div>

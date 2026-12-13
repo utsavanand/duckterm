@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { apiDelete, apiPost, base, expandFolder, seedSession } from "./helpers";
+import { workspaceAction, workspaceHeader, apiDelete, apiPost, base, expandFolder, seedSession } from "./helpers";
 
 test("folder phone survives collapse and reload and shows answered exchanges", async ({ page }) => {
   await seedSession("folder-phone-a", { name: "Folder sender", group: "Phone review/backend" });
@@ -21,9 +21,9 @@ test("folder phone survives collapse and reload and shows answered exchanges", a
     });
     expect(reply.status).toBe(200);
     await page.goto("/");
-    const phone = page.getByRole("button", { name: "View interactions in Phone review", exact: true });
+    const phone = workspaceHeader(page, 'Phone review').locator(".rd-group-name");
     await expect(phone).toBeVisible();
-    await phone.click();
+    await workspaceAction(page, "Phone review", "Interactions");
     await expect(page.getByRole("heading", { name: "Phone review · Interactions" })).toBeVisible();
     await expect(page.locator(".rd-inbox-message")).toHaveCount(1);
     await expect(page.locator(".rd-inbox-message strong")).toHaveText("Folder sender");
@@ -35,7 +35,7 @@ test("folder phone survives collapse and reload and shows answered exchanges", a
     await page.reload();
     await expect(phone).toBeVisible();
     await expandFolder(page, "Phone review");
-    await page.getByRole("button", { name: "View interactions in Phone review/backend", exact: true }).click();
+    await workspaceAction(page, 'Phone review/backend', "Interactions");
     await expect(page.locator(".rd-inbox-message")).toHaveCount(1); // outgoing from this child
   } finally {
     await apiDelete("/sessions/folder-phone-a");
@@ -48,7 +48,7 @@ test("new session lists empty and nested sidebar folders and sends the selected 
   await apiPost("/folders", { name: "Launch review/Child" });
   try {
     await page.goto("/");
-    await expect(page.getByRole("button", { name: "View interactions in Launch review", exact: true })).toBeVisible();
+    await expect(workspaceHeader(page, 'Launch review').locator(".rd-group-name")).toBeVisible();
     await page.getByRole("button", { name: "New", exact: true }).click();
     await page.getByRole("button", { name: "New session", exact: true }).click();
     const select = page.getByLabel("Sidebar workspace", { exact: true });
@@ -71,6 +71,7 @@ test("new session lists empty and nested sidebar folders and sends the selected 
     await expandFolder(page, "Launch review/Child");
     const child = page.locator(".rd-group").filter({ has: page.locator('.rd-group-name', { hasText: /^Child$/ }) }).last();
     await expect(child).toContainText("Folder launch");
+    await child.locator(".rd-group-name").focus();
     await child.getByTitle("New session in this workspace", { exact: true }).click();
     await expect(select).toHaveValue("Launch review/Child");
     await select.selectOption("");
@@ -87,7 +88,7 @@ test("owner reviews folder recipients, sends once, and sees unread Owner notices
   try {
     await apiPost("/sessions/broadcast-ui-a/collaboration", { root: "Message review" });
     await page.goto("/");
-    await page.getByRole("button", { name: "View interactions in Message review", exact: true }).click();
+    await workspaceAction(page, 'Message review', "Interactions");
     await page.getByRole("button", { name: "Message workspace", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Message Message review", exact: true })).toBeVisible();
     await expect(page.getByRole("region", { name: "Message workspace", exact: true }).getByText("Eligible recipient", { exact: true })).toBeVisible();

@@ -29,6 +29,7 @@ const NODE_W = 158, NODE_H = 58, NODE_X = (c: number) => 22 + c * 178, NODE_Y = 
 
 export function MapDiagram({ design, untested, onFiles }: { design: DesignData; untested: Set<string>; onFiles: (filter: FileFilter) => void }) {
   const [lit, setLit] = useState<number | null>(null);
+  const mapped = design.changes.map((change, i) => ({ change, i })).filter(({ change }) => change.category !== "Supporting files" && change.components.length > 0);
   const row = rows(design.components);
   const byId = new Map(design.components.map(c => [c.id, c]));
   const hl = lit === null ? null : new Set(design.changes[lit].components);
@@ -74,9 +75,11 @@ export function MapDiagram({ design, untested, onFiles }: { design: DesignData; 
       </svg>
       <div className="rv2-legend"><span><i className="a" />lines added</span><span><i className="d" />lines removed</span><span><i className="n" />new file</span><span><i className="u" />unchanged, shown for context</span><span>No test = no test reaches it</span></div>
     </div>
-    {design.changes.length > 0 && <div>
+    {/* Only changes with a place on the map: supporting files and changes
+        with no component would light nothing. */}
+    {mapped.length > 0 && <div>
       <h3 className="rv2-lbl">Show a change on the map</h3>
-      <div className="rv2-chips">{design.changes.map((change, i) => <button key={i} title={change.solution} aria-pressed={lit === i} onClick={() => setLit(lit === i ? null : i)}>{changeLabel(change)}</button>)}</div>
+      <div className="rv2-chips">{mapped.map(({ change, i }) => <button key={i} title={change.solution} aria-pressed={lit === i} onClick={() => setLit(lit === i ? null : i)}>{changeLabel(change)}</button>)}</div>
     </div>}
   </>;
 }

@@ -1,3 +1,5 @@
+import { FloatingPlaceholder, useFloatedAway } from "./floatingAgents";
+import type { ComponentProps } from "react";
 import { useTerminalStyling, resolveStyling } from "./terminalStyling";
 import "./terminalStyling.css";
 import { terminalPalette } from "./terminalPalette";
@@ -22,12 +24,13 @@ import { DEFAULT_TERM_THEME, TERM_THEMES } from "./termThemes";
 //
 // The WS is a GET, so it rides the same 127.0.0.1 loopback gate as the rest of
 // the GET API — no token needed (only state-changing POSTs are token-gated).
-export const Terminal = memo(function Terminal({
+const LiveTerminal = memo(function LiveTerminal({
   sessionKey,
   folder,
   active = true,
   focusRequest = 0,
   kind = "agent",
+  shellId,
   onConnection,
   theme = DEFAULT_TERM_THEME,
 }: {
@@ -36,6 +39,7 @@ export const Terminal = memo(function Terminal({
   active?: boolean;
   focusRequest?: number;
   kind?: "agent" | "shell";
+  shellId?: string;
   onConnection?: (connected: boolean) => void;
   theme?: string;
 }) {
@@ -214,7 +218,7 @@ export const Terminal = memo(function Terminal({
       snapshotSizing = false;
       cancelAttachScroll();
       pendingOpenScroll = visible;
-      ws = terminalSocket(sessionKey, kind);
+      ws = terminalSocket(sessionKey, kind, shellId);
       ws.binaryType = "arraybuffer";
       ws.onopen = () => {
         connectionRef.current?.(true);
@@ -353,7 +357,7 @@ export const Terminal = memo(function Terminal({
     // live terminal in place — re-running this one would tear down the WS and
     // rebuild the terminal on every theme switch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionKey, kind]);
+  }, [sessionKey, kind, shellId]);
 
   // Live theme switch (e.g. toggling the app light/dark): set the new palette
   // and force a full repaint so already-rendered rows recolor immediately,
@@ -395,3 +399,9 @@ export const Terminal = memo(function Terminal({
     />
   );
 });
+
+// Every dashboard/grid/cache renderer obeys the same native-window ownership.
+export function Terminal(props: ComponentProps<typeof LiveTerminal>) {
+  const away = useFloatedAway(props.sessionKey);
+  return away ? props.kind === "shell" ? null : <FloatingPlaceholder sessionKey={props.sessionKey} /> : <LiveTerminal {...props} />;
+}

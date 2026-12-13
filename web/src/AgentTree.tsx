@@ -1,9 +1,10 @@
+import { FloatingMarker } from "./floatingAgents";
 import { sameSiblings, useSidebarOrder } from "./sidebarOrder";
 import { useSidebarDrag, type SidebarDrag } from "./useSidebarDrag";
 import "./sidebarOrder.css";
 import { sessionStateLabel } from "./sessions";
 import { sidebarFolders } from "./sidebarFolders";
-import { openSessionActions } from "./SessionActionMenu";
+import { SessionActionMenu, type SessionActionAnchor, openSessionActions } from "./SessionActionMenu";
 import { AgentNameSearch, HighlightName, matchesAgentName } from "./AgentNameSearch";
 import { SidebarFilters } from "./SidebarFilters";
 import { hasFilters, matchesFilters, sidebarSessions, SidebarFilterControls } from "./sidebarFilterState";
@@ -386,11 +387,14 @@ function GroupHeader({
   pointerOver?: boolean;
 }) {
   const [over, setOver] = useState(false);
+  const [menu, setMenu] = useState<SessionActionAnchor | null>(null);
+  const closeMenu = () => { setMenu(null); menu?.trigger.focus({ preventScroll: true }); };
+  const run = (action: () => void) => { closeMenu(); action(); };
   const leaf = name.split("/").pop();
   return (
     <div className={`rd-group${over || pointerOver ? " drop-over" : ""}`}>
       <div
-        className={`rd-group-head${selected ? " selected" : ""}`}
+        className={`rd-group-head${selected ? " selected" : ""}${menu ? " actions-open" : ""}`}
         data-session-drop-group={name}
         style={{ paddingLeft: 14 + depth * 16 }}
         draggable
@@ -440,87 +444,25 @@ function GroupHeader({
         </button>
         <span className="rd-group-count">{count}</span>
         <div className="rd-workspace-actions" role="group" aria-label={`Actions for ${name}`}>
-        {onOpenInbox && <button
-          className="rd-group-phone"
-          title={desktop() ? "View this workspace’s interactions on This Mac" : "View workspace interactions"}
-          aria-label={`View interactions in ${name}`}
-          onClick={(e) => { e.stopPropagation(); onOpenInbox(); }}
-        >
-          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-            <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6 19.8 19.8 0 0 1-3.1-8.7A2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .3 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.5c.9.4 1.8.6 2.8.7a2 2 0 0 1 1.8 2.1z" />
-          </svg>
-        </button>}
-        <button className={`rd-group-theme-wrap${theme ? " set" : ""}`} aria-label={`Terminal colors for ${name}`} title={`Terminal colors for ${name}`} onClick={onOpenAppearance}>
-          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M8 4H4v16h16v-4" />
-            <rect x="8" y="4" width="12" height="12" rx="1" />
-            <path d="M8 16 20 4" />
-          </svg>
-        </button>
-        <button
-          className="rd-group-grid"
-          title="Open this workspace's terminals in a grid"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenGrid();
-          }}
-        >
-          ⛶
-        </button>
-        {onUnnest && (
-          <button
-            className="rd-group-unnest"
-            title="Move this workspace to the top level"
-            onClick={(e) => {
-              e.stopPropagation();
-              onUnnest();
-            }}
-          >
-            ⬆
-          </button>
-        )}
-        <button
-          className="rd-group-rename"
-          title="Rename this workspace (double-clicking the name works too)"
-          onClick={(e) => {
-            e.stopPropagation();
-            onRename();
-          }}
-        >
-          ✎
-        </button>
-        <button
-          className="rd-group-add"
-          title="New session in this workspace"
-          onClick={(e) => {
-            e.stopPropagation();
-            onNewSession();
-          }}
-        >
-          +
-        </button>
-        <button
-          className="rd-group-subfolder"
-          title="New workspace inside this one"
-          onClick={(e) => {
-            e.stopPropagation();
-            onNewSubfolder();
-          }}
-        >
-          ⊞
-        </button>
-        <button
-          className="rd-group-del"
-          title="Delete workspace and its nested workspaces (sessions return to Ungrouped)"
-          onClick={(e) => {
-            e.stopPropagation();
-            onDelete();
-          }}
-        >
-          ✕
-        </button>
+          <button className="rd-group-add" title="New session in this workspace" aria-label={`New session in ${name}`} onClick={onNewSession}>+</button>
+          <button className="rd-group-more" title="Workspace actions" aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={menu !== null}
+            onClick={e => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              setMenu({ key: name, x: rect.right - 248, y: rect.bottom + 4, trigger: e.currentTarget });
+            }}>⋯</button>
         </div>
       </div>
+      {menu && <SessionActionMenu anchor={menu} label={name} expanded={false} onClose={closeMenu}>
+        {onOpenInbox && <button role="menuitem" onClick={() => run(onOpenInbox)}>Interactions</button>}
+        <button role="menuitem" onClick={() => run(onOpenGrid)}>Open terminals in grid</button>
+        <hr />
+        <button role="menuitem" title={theme ? `Terminal colors: ${theme}` : "Terminal colors"} onClick={() => run(onOpenAppearance)}>Appearance</button>
+        <button role="menuitem" onClick={() => run(onRename)}>Rename workspace</button>
+        <button role="menuitem" onClick={() => run(onNewSubfolder)}>New nested workspace</button>
+        {onUnnest && <button role="menuitem" onClick={() => run(onUnnest)}>Move to top level</button>}
+        <hr />
+        <button role="menuitem" className="rd-btn-danger" onClick={() => run(onDelete)}>Delete workspace…</button>
+      </SessionActionMenu>}
       {!collapsed && <div className="rd-group-body">{children}</div>}
     </div>
   );
@@ -699,6 +641,7 @@ function TreeRow({
               </span>
             )}
             <span className="rd-row-name"><HighlightName name={s.label} query={nameQuery} /></span>
+            <FloatingMarker sessionKey={s.key} />
             <span className={`rd-state st-${effState}`} title={stateLabel} aria-label={stateLabel}>{stateLabel}</span>
             {!!s.inboxPending && (
               <button

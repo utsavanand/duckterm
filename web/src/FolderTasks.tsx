@@ -41,7 +41,7 @@ export function FolderTasks({ folder, onOpen }: { folder?: string; onOpen: (key:
     {!tasks && !error && <p role="status">Loading tasks…</p>}
     {tasks && !ordered.length && <p>No tasks in this view. Tasks start with an explicit assignment or <code>task start</code>.</p>}
     <div className="rd-task-list">{ordered.map(task => <article key={task.id}>
-      <h4>{task.title}</h4><div className="rd-task-owner">{task.owner_deleted ? <span>Session deleted</span> : <button onClick={() => onOpen(task.owner_session)}>{task.owner_name || task.owner_session} ↗</button>}{!folder && <small>{task.folder}</small>}</div>
+      <h4>{task.title}</h4><div className="rd-task-owner">{task.owner_deleted ? <span>Session deleted</span> : <button onClick={() => onOpen(task.owner_session)}>{task.owner_name || task.owner_session}</button>}{!folder && <small>{task.folder}</small>}</div>
       <p className="rd-task-doing"><small>Doing now</small>{task.activity || "No activity reported"}</p>
       {task.note && <p>{task.note}</p>}
       <footer><span className={`rd-task-status ${task.status}`}>{task.status.replace("_", " ")}</span><time dateTime={new Date(task.created_at).toISOString()} title={new Date(task.created_at).toLocaleString()}>{age(task.created_at)}</time></footer>

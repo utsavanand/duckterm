@@ -9,7 +9,15 @@ from pathlib import Path
 from typing import Any
 
 from duckterm import github_projects
-from duckterm.autopilot import catalog, github_ci, github_push, github_watch, runs, store
+from duckterm.autopilot import (
+    catalog,
+    github_ci,
+    github_push,
+    github_watch,
+    repo_check,
+    runs,
+    store,
+)
 
 POLL_SECONDS = 120
 # Per autopilot: when the GitHub watcher last looked, and what went wrong.
@@ -39,6 +47,7 @@ def overview(workspace: str | None = None) -> dict[str, Any]:
         "runs": [r for r in runs.list_runs() if in_workspace(r, workspace)][:200],
         "summary": runs.summary(),
         "problems": runs.readiness(),
+        "defaults": {"path_rules": list(store.DEFAULT_PATH_RULES)},
     }
 
 
@@ -60,6 +69,9 @@ def update(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
     proposed = store.validated({**entry, **body}, entry)
     if "repo" in body or "issue_repo" in body:
         github_watch.check_access(_github(), proposed["repo"], store.issue_repo(proposed))
+    elif body.get("on") and not entry.get("on"):
+        # saved before the check existed, an empty repository failed at clone
+        github_watch.check_cloneable(_github(), proposed["repo"], store.issue_repo(proposed))
     if "repo" in body or "triggers" in body:
         _check_workflows(_github(), proposed)
     answer = str(body.get("backlog")) if body.get("backlog") in BACKLOG_ANSWERS else "new"
@@ -119,6 +131,7 @@ def run_once(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
     """Start a run for one issue now, whatever its labels; or, for a CI
     autopilot, for the failure on its branch's newest commit."""
     entry = store.get(autopilot_id)
+    github_watch.check_cloneable(_github(), entry["repo"], store.issue_repo(entry))
     if "github-ci" in entry["triggers"]:
         with _CI_START:
             if _fixing(entry["id"]):
@@ -287,6 +300,24 @@ def _fixing(autopilot_id: str) -> bool:
 
 def _checks(repo: str, token: str) -> github_ci.Checks:
     return lambda sha: github_push.checks(repo, sha, token)
+
+
+def check_repo(body: dict[str, Any]) -> dict[str, Any]:
+    """Test commands the code repository's own CI and project files run,
+    for the setup's Check repo button."""
+    repo = github_projects.repository_name(str(body.get("repo") or ""))
+    github_watch.check_access(_github(), repo, repo)
+    found = repo_check.check(_github(), repo)
+    note = "" if found else f"No test command found in {repo}'s CI workflows or project files."
+    return {"candidates": found, "note": note}
+
+
+def handoffs() -> list[dict[str, Any]]:
+    return runs.handoffs()
+
+
+def handed(run_id: str, message_id: str | None, error: str = "") -> None:
+    runs.handed(run_id, message_id, error)
 
 
 def repositories() -> list[str]:

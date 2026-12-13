@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { apiDelete, apiPatch, apiPost, base, expandFolder } from "./helpers";
+import { workspaceAction, workspaceHeader, apiDelete, apiPatch, apiPost, base, expandFolder } from "./helpers";
 
 test("folder chat and artifacts preserve terminals and follow folder renames", async ({ page }) => {
   test.setTimeout(60_000);
@@ -21,7 +21,7 @@ test("folder chat and artifacts preserve terminals and follow folder renames", a
     const response = await fetch(`${base()}/api/v1/session/artifacts`, { method: "POST", headers: { Authorization: `Bearer ${enrollment.body.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ source_path: join(cwd, "review.md"), title: "Navigation review", kind: "report", content_base64: Buffer.from("# Navigation review\n\nReady for review.").toString("base64") }) });
     expect(response.status).toBe(200);
     await page.goto(base());
-    const header = page.locator(".rd-group-head").filter({ has: page.getByRole("button", { name: `View interactions in ${folder}`, exact: true }) });
+    const header = workspaceHeader(page, `${folder}`);
     await header.locator(".rd-group-name").click();
     await expect(header.locator(".rd-group-caret")).toHaveAttribute("aria-expanded", "false");
     await expect(page.getByRole("region", { name: `Workspace ${folder}`, exact: true })).toBeVisible();
@@ -51,7 +51,7 @@ test("folder chat and artifacts preserve terminals and follow folder renames", a
     await header.locator(".rd-group-name").click();
     await expect(page.locator(".rd-folder-answer")).toContainText("Use rg");
     page.once("dialog", dialog => dialog.accept("Renamed website"));
-    await header.getByTitle("Rename this workspace (double-clicking the name works too)").click();
+    await workspaceAction(page, folder, "Rename workspace");
     current = "Renamed website";
     await expect(page.locator(".rd-folder-heading h1")).toHaveText(current);
     await expect(page.locator(".rd-folder-answer")).toContainText("Use rg");

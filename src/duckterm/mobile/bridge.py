@@ -31,7 +31,7 @@ from duckterm.mobile.conversation import (
 )
 from duckterm.mobile.grants import ClaimGone, Denied, Grants
 from duckterm.mobile.message_store import MessageError
-from duckterm.mobile.messages import Messages, validate_text
+from duckterm.mobile.messages import Messages, local_command, validate_text
 from duckterm.mobile.sealed import decode_key
 from duckterm.mobile.snapshot import snapshot
 from duckterm.transport.httpio import parse_request_line, read_body, read_headers, write_response
@@ -550,6 +550,8 @@ class Bridge:
             ):
                 raise ValueError("Expected session, text and request id")
             text = validate_text(request["text"])
+            if local_command(text):
+                raise MessageError(400, "local_command_unavailable")
             # Its own namespace: a phone's key can't match a dashboard send's.
             request_key = f"ducky:{device['id']}:{request['request_id'].replace('-', '')}"
             row = self.server.history.session(request["session_id"])

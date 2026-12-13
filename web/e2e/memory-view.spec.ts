@@ -28,7 +28,7 @@ test("saved Memory opens from the session panel and reads original evidence with
     const folder = page.locator(".rd-group-head", { hasText: "Memory QA" });
     if (await folder.locator(".rd-group-caret").textContent() === "▸") await folder.locator(".rd-group-caret").click();
     await page.locator(".rd-row", { hasText: "Memory acceptance" }).locator(".rd-row-click").click();
-    await page.getByRole("button", { name: "View memory ↗" }).click();
+    await page.getByRole("button", { name: "View memory" }).click();
     const memory = page.getByRole("region", { name: "Session memory" });
     await expect(memory.getByText("Keep checkpoints manual.")).toBeVisible();
     await expect(memory.getByText("Last checkpointed 3d ago")).toBeVisible();

@@ -141,6 +141,7 @@ def check_access(get: Get, repo: str, issue_repo: str) -> None:
         raise ValueError(f"The GitHub token can't reach {repo}")
     if not (code.get("permissions") or {}).get("push"):
         raise ValueError(f"The GitHub token can't push to {repo}")
+    check_cloneable(get, repo, issue_repo)
     if issue_repo != repo:
         issues = get(f"/repos/{issue_repo}")
         if not issues:
@@ -153,6 +154,25 @@ def check_access(get: Get, repo: str, issue_repo: str) -> None:
     # token can have Contents without Issues, and then nothing would ever start
     if not isinstance(get(f"/repos/{issue_repo}/issues?state=open&per_page=1"), list):
         raise ValueError(f"The GitHub token can't read the issues in {issue_repo}")
+
+
+def check_cloneable(get: Get, repo: str, issue_repo: str) -> None:
+    """Raises ValueError when repo has no commits on its default branch. An
+    empty repository passes every other check and only fails at clone, so
+    this runs on save, on turning an autopilot on and on starting a run."""
+    code = get(f"/repos/{repo}")
+    if not code:
+        raise ValueError(f"The GitHub token can't reach {repo}")
+    branch = code.get("default_branch")
+    if not isinstance(branch, str) or not branch:
+        raise ValueError(f"GitHub names no default branch for {repo}, so a run can't clone it")
+    # a name like "a#b" or "café" must be encoded, or it reads as empty
+    if not get(f"/repos/{repo}/branches/{urllib.parse.quote(branch, safe='/')}"):
+        swapped = " — are the code repository and the issue repository swapped?"
+        raise ValueError(
+            f"{repo} has no commits on its default branch, so a run has nothing to clone. "
+            f"It looks like an issues-only repository{swapped if issue_repo != repo else '.'}"
+        )
 
 
 def labelled(get: Get, repo: str, labels: list[str]) -> set[int] | None:

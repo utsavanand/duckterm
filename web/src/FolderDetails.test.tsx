@@ -28,7 +28,7 @@ it.each([["Lite", LITE], ["Code", CODE], ["Full", FULL]] as const)("%s puts the 
   expect(screen.queryByRole("button", { name: "Close workspace details" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "7 days" }));
   expect(screen.getByText("500")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Review session ↗" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review session" }));
   expect(open).toHaveBeenCalledExactlyOnceWith("waiting");
   fireEvent.click(screen.getByRole("button", { name: "Message workspace" }));
   expect(message).toHaveBeenCalledOnce();

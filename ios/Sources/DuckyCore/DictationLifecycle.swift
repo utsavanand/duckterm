@@ -86,11 +86,22 @@ public final class DictationLifecycle: ObservableObject {
                 // Each result revises the current phrase, however much it changes; only the
                 // recognizer's own mark (phraseEnded) closes a phrase. Guessing a boundary from
                 // the words kept both versions of a correction.
-                phrase = text
+                phrase = Self.dropRepeat(of: said, from: text)
                 update(prefix + said + phrase)
             }
             if phraseEnded, !phrase.isEmpty { said += phrase + " "; phrase = "" }
             if final { self.stop() }
         }
+    }
+
+    /// Some recognizers report the phrase after a pause with the earlier phrases still in
+    /// front of it; keeping both would double them. Only a strict word-boundary prefix is
+    /// dropped, so a phrase that merely equals the earlier words is kept.
+    static func dropRepeat(of said: String, from text: String) -> String {
+        let earlier = said.trimmingCharacters(in: .whitespaces)
+        guard !earlier.isEmpty, text.count > earlier.count, text.hasPrefix(earlier),
+              text[text.index(text.startIndex, offsetBy: earlier.count)].isWhitespace
+        else { return text }
+        return String(text.dropFirst(earlier.count)).trimmingCharacters(in: .whitespaces)
     }
 }

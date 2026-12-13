@@ -53,7 +53,7 @@ test("checkpoint progress opens the Session panel immediately and survives navig
     release();
     await expect(progress.getByRole("status")).toHaveText("Summary update failed");
     await expect(progress.getByRole("progressbar")).toHaveCount(0);
-    await expect(progress.getByRole("button", { name: "Details ↗" })).toBeVisible();
+    await expect(progress.getByRole("button", { name: "Details" })).toBeVisible();
     const records = await checkpoints(key);
     expect(records).toHaveLength(2);
     expect(records.find(cp => cp.id === earlier.id)).toEqual(earlier);
@@ -91,7 +91,7 @@ test("a saved partial checkpoint reports incomplete failure instead of success",
     const progress = page.getByRole("region", { name: "Checkpoint progress" });
     await expect(progress.getByRole("status")).toHaveText("Checkpoint failed · summary incomplete");
     await expect(progress).toHaveClass(/rd-checkpoint-progress-failure/);
-    await expect(progress.getByRole("button", { name: "Details ↗" })).toBeVisible();
+    await expect(progress.getByRole("button", { name: "Details" })).toBeVisible();
     await expect(progress.getByRole("progressbar")).toHaveCount(0);
     for (const colorScheme of ["dark", "light"] as const) {
       await page.emulateMedia({ colorScheme });

@@ -173,14 +173,17 @@
 .rd-workspace-panes .rd-messages-wrap { background:var(--bg); }
 
 .rd-workspace-panes :is(.rd-oracle-row,.rd-autopilot-row,.rd-support-row) { padding:10px 14px; gap:10px; font-size:.8125rem; }
-/* Hover actions must wrap instead of moving over the workspace-name target. */
-.rd-workspace-panes .rd-group-head { flex-wrap:wrap; gap:6px; }
-.rd-workspace-panes .rd-group-name { flex:1 0 120px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* Reserve two compact actions; names and counts never shift on hover. */
+.rd-workspace-panes .rd-group-head { flex-wrap:nowrap; gap:4px; min-height:42px; }
+.rd-workspace-panes .rd-group-name { flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rd-workspace-panes .rd-group-caret, .rd-workspace-panes .rd-group-count { flex:none; }
 .rd-workspace-panes .rd-side-collapsed > .rd-panel-head { padding:6px 4px; justify-content:center; }
-/* A stable action row prevents hover from moving names or session targets. */
-.rd-workspace-panes .rd-workspace-actions { display:flex; flex:1 0 100%; align-items:center; justify-content:flex-end; gap:4px; min-width:0; flex-wrap:wrap; }
-.rd-workspace-panes .rd-workspace-actions > button { display:inline-flex; align-items:center; justify-content:center; opacity:1; color:var(--muted); min-width:22px; height:22px; padding:2px; margin:0; }
+.rd-workspace-panes .rd-workspace-actions { display:flex; flex:0 0 52px; align-items:center; gap:2px; visibility:hidden; }
+.rd-workspace-panes .rd-workspace-actions > button { display:inline-flex; align-items:center; justify-content:center; opacity:1; color:var(--muted); width:25px; height:26px; padding:2px; margin:0; border:0; background:transparent; cursor:pointer; font:inherit; font-size:18px; }
+.rd-workspace-panes .rd-group-head:is(:hover,:focus-within,.actions-open) .rd-workspace-actions { visibility:visible; }
 .rd-workspace-panes .rd-workspace-actions > button:hover { color:var(--fg); background:var(--panel); }
+.rd-workspace-panes .rd-workspace-actions > button:focus-visible { outline:2px solid var(--fg); outline-offset:-2px; }
+@media(hover:none) { .rd-workspace-panes .rd-workspace-actions { visibility:visible; } }
 
 /* Preserve the existing one-line navigation in short desktop windows. */
 @media (max-height: 820px) {

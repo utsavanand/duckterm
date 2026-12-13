@@ -107,16 +107,6 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     }
     @MainActor private static var waitingToOpen: String?
 
-    /// Reply needs the phone unlocked, so the device credential is readable. There is no
-    /// Approve here: a permission request is answered on the Mac.
-    static let categories: Set<UNNotificationCategory> = {
-        let open = UNNotificationAction(identifier: "open", title: "Open", options: [.foreground])
-        let reply = UNTextInputNotificationAction(identifier: "reply", title: "Reply", options: [.authenticationRequired],
-                                                  textInputButtonTitle: "Send", textInputPlaceholder: "Message agent")
-        return [UNNotificationCategory(identifier: PushContent.replyCategory, actions: [reply, open], intentIdentifiers: []),
-                UNNotificationCategory(identifier: PushContent.openCategory, actions: [open], intentIdentifiers: [])]
-    }()
-
     /// Registers for pushes when allowed; `asking` shows iOS's permission prompt if it never has.
     @MainActor static func register(asking: Bool) async {
         let center = UNUserNotificationCenter.current()
@@ -132,7 +122,8 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        UNUserNotificationCenter.current().setNotificationCategories(Self.categories)
+        // Keeps the answer categories the extension registered for notifications still shown.
+        Task { await PushCategories.install() }
         return true
     }
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
@@ -146,6 +137,11 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         if let reply = response as? UNTextInputNotificationResponse {
             guard push.reply else { return }
             await Self.send(reply.userText, to: session, name: push.name)
+            return
+        }
+        if let index = response.actionIdentifier.split(separator: ".").last.flatMap({ Int($0) }),
+           response.actionIdentifier.hasPrefix("choice."), push.answers.indices.contains(index) {
+            await Self.send(push.answers[index], to: session, name: push.name)
             return
         }
         await MainActor.run {

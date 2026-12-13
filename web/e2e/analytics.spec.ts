@@ -133,7 +133,7 @@ test("Analytics displays loading errors and retries without leaking stale data",
   );
   await page.goto(base());
   await page.locator(".rd-topbar").getByRole("button", { name: /^Oracle/ }).click();
-  await page.getByRole("button", { name: /Analytics ↗/ }).click();
+  await page.getByRole("button", { name: /Analytics/ }).click();
   await expect(page.getByRole("alert")).toContainText(
     "Temporary analytics failure",
   );

@@ -30,8 +30,8 @@ beforeEach(() => {
     const body = path === "/edition" ? probe.edition
       : path.startsWith("/session-inbox-counts") ? { counts: {} }
       : path === "/relay/count" ? { open: 0 }
-      : path === "/api/autopilot/summary" ? { available: true, active: 3, waiting_gate: 2, done_today: 0, failed_today: 0 }
-      : path === "/api/autopilot" ? { flows: [], triggers: {}, autopilots: [], runs: [], summary: { available: true, active: 3, waiting_gate: 2, done_today: 0, failed_today: 0 }, problems: [] }
+      : path === "/api/autopilot/summary" ? { available: true, active: 3, waiting_gate: 2, done_today: 0, merged_today: 0, failed_today: 0, tokens_today: 0 }
+      : path === "/api/autopilot" ? { flows: [], triggers: {}, autopilots: [], runs: [], summary: { available: true, active: 3, waiting_gate: 2, done_today: 0, merged_today: 0, failed_today: 0, tokens_today: 0 }, problems: [] }
       : path === "/relay" ? { notes: [], rules: [], open: 0 }
       : path === "/control-tower" ? { tokens: { days: 7, by_agent: {} }, mail: { sent: 0, answered: 0, nudges: 0 }, backup: {}, remote: { available: false, count: 0 } }
       : path.startsWith("/layouts/") ? { revision: "default", instances: [] }

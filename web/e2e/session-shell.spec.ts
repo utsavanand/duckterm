@@ -1,6 +1,16 @@
 import { expect, test } from "@playwright/test";
 import { apiPost, apiDelete, base, seedSession } from "./helpers";
 
+test.beforeEach(async ({ page }) => {
+  // Keep the legacy one-shell surface covered while the new feature is opt-in.
+  await page.route("**/edition", async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.features = data.features.filter((feature: string) => feature !== "multiple_shells");
+    await route.fulfill({ response, json: data });
+  });
+});
+
 test("shell collapse preserves its process and draft, close preserves the agent", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.emulateMedia({ colorScheme: "dark" });
