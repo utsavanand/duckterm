@@ -28,7 +28,7 @@ it("defaults to the detected harness login and saves tier models apart from the 
   render(<StaticEdition features={["byok"]}><AiModelsModal onClose={() => {}} /></StaticEdition>);
   expect(await screen.findByText("detected")).toBeVisible();
   expect(screen.getByRole("radio", { name: /Your Claude Code login/ })).toBeChecked();
-  expect(screen.getByRole("radio", { name: /DuckTerm models/ })).toBeDisabled();
+  expect(screen.getByRole("radio", { name: /App models/ })).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Deep model"), { target: { value: "opus" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByText("Settings saved")).toBeVisible();

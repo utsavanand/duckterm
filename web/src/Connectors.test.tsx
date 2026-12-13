@@ -23,7 +23,7 @@ const live: Connector = {
   agents_off_by_choice: false, ready: true,
 };
 
-it("says Duckterm still uses the credential when agents are turned off", async () => {
+it("says the app still uses the credential when agents are turned off", async () => {
   const off: Connector = { ...live, enabled: false, agents_use: false, agents_off_by_choice: true };
   vi.mocked(api.connectors).mockResolvedValue({ connectors: [off] });
   render(<Connectors />);
@@ -32,7 +32,7 @@ it("says Duckterm still uses the credential when agents are turned off", async (
   // carries the agents door -- off -- and says Duckterm's is still open.
   const share = await screen.findByRole("switch", { name: /Share GitHub with agents/ });
   expect(share).toHaveAttribute("aria-checked", "false");
-  expect(screen.getByText(/Duckterm still uses this credential/)).toBeVisible();
+  expect(screen.getByText(/the app still uses this credential/)).toBeVisible();
 });
 
 it("distinguishes a lost harness entry from the owner turning agents off", async () => {
@@ -90,7 +90,7 @@ it("withdraws from agents without deleting the credential", async () => {
   expect(api.forgetConnector).not.toHaveBeenCalled();
   await waitFor(() => expect(screen.getByRole("switch", { name: /Share GitHub with agents/ }))
     .toHaveAttribute("aria-checked", "false"));
-  expect(screen.getByText(/Duckterm still uses this credential/)).toBeVisible();
+  expect(screen.getByText(/the app still uses this credential/)).toBeVisible();
 });
 
 it("does not expose secret administration on the hosted agent dashboard", async () => {
@@ -237,5 +237,5 @@ it("shows the share switch on when only a harness entry is missing", async () =>
   expect(await screen.findByRole("switch", { name: /Share GitHub with agents/ }))
     .toHaveAttribute("aria-checked", "true");
   expect(screen.getByText(/On, but Codex cannot reach it/)).toBeVisible();
-  expect(screen.queryByText(/Duckterm still uses this credential/)).toBeNull();
+  expect(screen.queryByText(/the app still uses this credential/)).toBeNull();
 });

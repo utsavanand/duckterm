@@ -51,7 +51,7 @@ it("opens Teams from its tile and counts sessions by state across folders", asyn
   fireEvent.click(teams);
   expect(onTeams).toHaveBeenCalledOnce();
   expect(within(screen.getByRole("article", { name: "Autopilot" })).getByText("Not available yet")).toBeVisible();
-  expect(screen.getByRole("textbox", { name: "Ask DuckTerm" })).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Ask about your work" })).toBeVisible();
 });
 
 it("opens Autopilot from its tile, leading with runs waiting on the owner, and shows no counts when the summary failed", async () => {
@@ -70,7 +70,7 @@ it("opens Autopilot from its tile, leading with runs waiting on the owner, and s
 
 it("leaves out the chat and pull requests when the edition lacks Oracle and PR review", async () => {
   await show([...CODE.filter(f => f !== "pr_review"), "home"]);
-  expect(screen.queryByRole("article", { name: "Ask DuckTerm" })).toBeNull();
+  expect(screen.queryByRole("article", { name: "Ask about your work" })).toBeNull();
   expect(screen.queryByRole("article", { name: "Pull requests" })).toBeNull();
   expect(screen.getByRole("article", { name: "Teams" })).toBeVisible();
 });
@@ -115,9 +115,9 @@ it("sums up the fleet in the header, with the need-you count in amber only when 
   expect(within(solo).getByText("0 need you")).not.toHaveClass("wait");
 });
 
-it("focuses Ask DuckTerm on /, but not while the owner types elsewhere", async () => {
+it("focuses Ask about your work on /, but not while the owner types elsewhere", async () => {
   await show();
-  const box = screen.getByRole("textbox", { name: "Ask DuckTerm" });
+  const box = screen.getByRole("textbox", { name: "Ask about your work" });
   const other = document.body.appendChild(document.createElement("textarea"));
   other.focus();
   fireEvent.keyDown(other, { key: "/" });
@@ -179,7 +179,7 @@ it("removes and adds widgets, and the layout request carries the latest revision
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Remove Spend" })); });
   expect(saved.instances.map(item => item.type)).not.toContain("spend");
   fireEvent.click(screen.getByRole("button", { name: "+ Add widget" }));
-  expect(screen.getByRole("button", { name: /^Ask DuckTerm · on page/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /^Ask about your work · on page/ })).toBeDisabled();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Agent mail · 24h/ })); });
   const put = vi.mocked(fetch).mock.calls.filter(call => call[1]?.method === "PUT").at(-1)!;
   expect(JSON.parse(put[1]!.body as string).revision).toBe("r0");
@@ -191,8 +191,8 @@ it("asks one session with @: the picker fills its name, Oracle sends it, and the
   const sent = { q: "@b ship it?", a: "Sent to **b**", at: 2, key: "m1", to: "b", reply: { status: "queued", answer: null, answered_at: null } };
   vi.mocked(api.messageSession).mockResolvedValue({ delivered: "inbox", exchange: sent } as never);
   await show([...FULL, "home", "oracle_messages"]);
-  const chat = within(screen.getByRole("article", { name: "Ask DuckTerm" }));
-  const box = chat.getByRole("textbox", { name: "Ask DuckTerm" });
+  const chat = within(screen.getByRole("article", { name: "Ask about your work" }));
+  const box = chat.getByRole("textbox", { name: "Ask about your work" });
   fireEvent.change(box, { target: { value: "@b" } });
   const picker = chat.getByRole("listbox", { name: "Ask a session" });
   expect(within(picker).getAllByRole("option").map(o => o.textContent)).toEqual(["b Duckterm · busy"]);
@@ -213,17 +213,17 @@ it("asks one session with @: the picker fills its name, Oracle sends it, and the
 it("sends nothing to an @ name that is no session, and treats @ as text without Oracle messages", async () => {
   vi.mocked(api.fleetAsk).mockResolvedValue({ exchange: { q: "@b hi", a: "Hello.", at: 1 } } as never);
   await show([...FULL, "home", "oracle_messages"]);
-  let chat = within(screen.getByRole("article", { name: "Ask DuckTerm" }));
-  fireEvent.change(chat.getByRole("textbox", { name: "Ask DuckTerm" }), { target: { value: "@nobody hi" } });
+  let chat = within(screen.getByRole("article", { name: "Ask about your work" }));
+  fireEvent.change(chat.getByRole("textbox", { name: "Ask about your work" }), { target: { value: "@nobody hi" } });
   await act(async () => { fireEvent.click(chat.getByRole("button", { name: "Ask" })); });
   expect(chat.getByRole("alert")).toHaveTextContent('No session is named "nobody"');
   expect(api.messageSession).not.toHaveBeenCalled();
   cleanup();
   await show();
-  chat = within(screen.getByRole("article", { name: "Ask DuckTerm" }));
-  fireEvent.change(chat.getByRole("textbox", { name: "Ask DuckTerm" }), { target: { value: "@b" } });
+  chat = within(screen.getByRole("article", { name: "Ask about your work" }));
+  fireEvent.change(chat.getByRole("textbox", { name: "Ask about your work" }), { target: { value: "@b" } });
   expect(chat.queryByRole("listbox")).toBeNull();
-  fireEvent.change(chat.getByRole("textbox", { name: "Ask DuckTerm" }), { target: { value: "@b hi" } });
+  fireEvent.change(chat.getByRole("textbox", { name: "Ask about your work" }), { target: { value: "@b hi" } });
   await act(async () => { fireEvent.click(chat.getByRole("button", { name: "Ask" })); });
   expect(api.fleetAsk).toHaveBeenCalledWith("@b hi", undefined, undefined, expect.any(AbortSignal), expect.stringMatching(/^[a-f0-9]{32}$/));
   expect(api.messageSession).not.toHaveBeenCalled();
@@ -232,8 +232,8 @@ it("sends nothing to an @ name that is no session, and treats @ as text without 
 it("leaves ended sessions out of the @ list, since they would never answer", async () => {
   const ended = ["terminated", "stopped", "interrupted", "archived", "merged"].map(state => agent({ key: `old-${state}`, label: `dev ${state}`, shownState: state as TowerAgent["shownState"] }));
   await show([...FULL, "home", "oracle_messages"], { agents: [agent({ key: "live", label: "dev live" }), ...ended] });
-  const chat = within(screen.getByRole("article", { name: "Ask DuckTerm" }));
-  fireEvent.change(chat.getByRole("textbox", { name: "Ask DuckTerm" }), { target: { value: "@dev" } });
+  const chat = within(screen.getByRole("article", { name: "Ask about your work" }));
+  fireEvent.change(chat.getByRole("textbox", { name: "Ask about your work" }), { target: { value: "@dev" } });
   expect(within(chat.getByRole("listbox", { name: "Ask a session" })).getAllByRole("option").map(o => o.textContent)).toEqual(["dev live Duckterm · idle"]);
 });
 
@@ -242,9 +242,9 @@ it("answers in the Home chat from the shared fleet conversation, without the age
   vi.mocked(api.fleetAsk).mockResolvedValue({ exchange: { q: "Who is stuck?", a: "Nobody is stuck.", at: 1 } } as never);
   const onOpenTerminal = vi.fn();
   await show(undefined, { onOpenTerminal });
-  const chat = screen.getByRole("article", { name: "Ask DuckTerm" });
+  const chat = screen.getByRole("article", { name: "Ask about your work" });
   expect(within(chat).queryByText(/Deploy now/)).toBeNull();
-  fireEvent.change(within(chat).getByRole("textbox", { name: "Ask DuckTerm" }), { target: { value: "Who is stuck?" } });
+  fireEvent.change(within(chat).getByRole("textbox", { name: "Ask about your work" }), { target: { value: "Who is stuck?" } });
   await act(async () => { fireEvent.click(within(chat).getByRole("button", { name: "Ask" })); });
   expect(api.fleetAsk).toHaveBeenCalledWith("Who is stuck?", undefined, undefined, expect.any(AbortSignal), expect.stringMatching(/^[a-f0-9]{32}$/));
   expect(within(chat).getByText("Nobody is stuck.")).toBeVisible();
@@ -287,7 +287,7 @@ it("turns a session named in an answer into a chip that opens it", async () => {
   vi.mocked(api.oracleChat).mockResolvedValue({ messages: [{ q: "Who is stuck?", a: "**b** is busy; **nobody** else.", at: 2 }] } as never);
   const onOpenTerminal = vi.fn();
   await show(undefined, { onOpenTerminal });
-  const chat = screen.getByRole("article", { name: "Ask DuckTerm" });
+  const chat = screen.getByRole("article", { name: "Ask about your work" });
   fireEvent.click(within(chat).getByRole("button", { name: "b" }));
   expect(onOpenTerminal).toHaveBeenCalledWith("b");
   expect(within(chat).queryByRole("button", { name: "nobody" })).toBeNull();

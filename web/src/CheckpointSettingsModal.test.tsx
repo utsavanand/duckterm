@@ -71,7 +71,7 @@ it("rejects invalid limits and does not claim success after a lost response", as
 
 it.each([
   [aiState("api"), "Checkpoints use your fast API model, anthropic/claude-haiku-5-5. This setting applies when Claude Code runs them."],
-  [aiState("duckterm"), "Checkpoints use DuckTerm's fast model. This setting applies when Claude Code runs them."],
+  [aiState("duckterm"), "Checkpoints use the app's fast model. This setting applies when Claude Code runs them."],
   [aiState("harness", "codex"), "Codex runs checkpoints with its own default model. This setting applies when Claude Code runs them."],
 ])("says which model runs checkpoints when Claude Code does not %#", async (ai, note) => {
   vi.mocked(api.checkpointSettings).mockResolvedValue(defaults);

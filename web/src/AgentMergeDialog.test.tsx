@@ -281,5 +281,5 @@ it("opens the exact source revision and returns without sending again", async ()
 it("requires an updated backend instead of silently keeping the source open", async () => {
   const { service } = fixture(); vi.mocked(service.preview).mockResolvedValue({ ...preview, memory: undefined }); await choose();
   expect(screen.getByRole("button", { name: "Review merge" })).toBeDisabled();
-  expect(screen.getByText(/Update DuckTerm on this computer/)).toBeVisible();
+  expect(screen.getByText(/Update the app on this computer/)).toBeVisible();
 });
