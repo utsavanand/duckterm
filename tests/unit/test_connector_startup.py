@@ -1,4 +1,4 @@
-"""Desktop startup refreshes connector paths while respecting disabled capabilities and hosted configuration."""
+"""Refresh connector paths without bypassing disabled or hosted configuration."""
 
 import asyncio
 import os
