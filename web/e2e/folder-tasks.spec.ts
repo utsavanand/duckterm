@@ -26,7 +26,7 @@ test("explicit assignment creates a visible task and ordinary messages do not", 
     await page.setViewportSize({ width: 900, height: 900 });
     await page.getByRole("button", { name: "Details", exact: true }).click();
     await expect(widget).toBeInViewport(); await page.screenshot({ path: "/tmp/duckterm-folder-tasks-narrow.png" });
-    await widget.getByRole("button", { name: "Design agent ↗" }).click();
+    await widget.getByRole("button", { name: "Design agent" }).click();
     await expect(page.getByRole("region", { name: "Session controls" })).toBeVisible();
   } finally { await apiDelete(`/sessions/${key}`); await apiDelete(`/folders/${encodeURIComponent(folder)}`); }
 });

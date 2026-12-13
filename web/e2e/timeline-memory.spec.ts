@@ -44,7 +44,7 @@ test("Timeline opens an exact historical revision; the session panel opens a dat
     await page.locator(".rd-row", { hasText: "Timeline memory acceptance" }).locator(".rd-row-click").click();
     await page.getByRole("button", { name: "Timeline", exact: true }).click();
     await page.getByText("Earlier saved checkpoint", { exact: true }).click();
-    await page.getByRole("button", { name: "Read saved summary and evidence ↗" }).click();
+    await page.getByRole("button", { name: "Read saved summary and evidence" }).click();
     const memory = page.getByRole("region", { name: "Session memory" });
     await expect(memory.getByText("Historical summary from the clicked checkpoint.")).toBeVisible();
     await expect(memory.getByRole("combobox")).toHaveValue("older-revision");
@@ -55,17 +55,17 @@ test("Timeline opens an exact historical revision; the session panel opens a dat
     await page.screenshot({ path: "/tmp/timeline-memory-implemented.png" });
     await memory.getByRole("button", { name: "← Timeline" }).click();
     await expect(page.getByRole("region", { name: "Session timeline" })).toBeVisible();
-    await page.getByRole("button", { name: "View memory ↗", exact: true }).click();
+    await page.getByRole("button", { name: "View memory", exact: true }).click();
     await expect(memory.getByText("Newer current summary.")).toBeVisible();
     await expect(memory.getByRole("combobox")).toHaveValue("newer-revision");
     expect(reads).toEqual(["older-revision", "newer-revision"]);
     await page.getByRole("button", { name: "Timeline", exact: true }).click();
     await page.getByText("Earlier saved checkpoint", { exact: true }).click();
-    await page.getByRole("button", { name: "Read checkpoint result ↗" }).first().click();
+    await page.getByRole("button", { name: "Read checkpoint result" }).first().click();
     await expect(memory.getByText("Saved batch from the failed checkpoint.")).toBeVisible();
     await expect(memory.getByText("Checkpoint failed", { exact: true })).toBeVisible();
     await page.screenshot({ path: "/tmp/whole-checkpoint-implemented.png" });
-    await memory.getByRole("button", { name: "Open summary older-re ↗" }).click();
+    await memory.getByRole("button", { name: "Open summary older-re" }).click();
     await expect(memory.getByText("Historical summary from the clicked checkpoint.")).toBeVisible();
     expect(checkpoints).toBe(0);
   } finally { await apiDelete(`/sessions/${key}`); }

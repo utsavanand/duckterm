@@ -126,6 +126,7 @@ from duckterm.llm.suggest import Correction, suggest_rules
 from duckterm.llm.summarizer import summarize as summarize
 from duckterm.memory import Memory
 from duckterm.memory_preparation import MemoryPreparation
+from duckterm.mobile import plan as paid_plan
 from duckterm.persistence import backup_sync, mail_analytics, opencode_launch
 from duckterm.persistence.artifacts import MAX_REQUEST_BYTES as MAX_ARTIFACT_REQUEST_BYTES
 from duckterm.persistence.artifacts import ArtifactError
@@ -412,6 +413,12 @@ _ROUTES: list[Route] = [
     Route("GET", "/oracle/chat", lambda s, r, w, h, b, seg: s._oracle_chat(w)),
     Route("POST", "/support/ask", lambda s, r, w, h, b, seg: s._support_ask(w, b)),
     Route("GET", "/support/chat", lambda s, r, w, h, b, seg: s._support_chat(w)),
+    Route("GET", "/account/plan", lambda s, r, w, h, b, seg: s._account_plan(w)),
+    Route(
+        "POST",
+        "/account/plan/refresh",
+        lambda s, r, w, h, b, seg: s._account_plan(w, refresh=True),
+    ),
     Route("DELETE", "/support/chat", lambda s, r, w, h, b, seg: s._support_chat(w, clear=True)),
     Route("GET", "/control-tower", lambda s, r, w, h, b, seg: s._control_tower(w)),
     Route("GET", "/fleet/pulse", lambda s, r, w, h, b, seg: s._fleet_pulse(w)),
@@ -6418,6 +6425,20 @@ class Server:
         exchange = oracle.append_chat(chat_path, question, result.text, int(time.time() * 1000))
         await _write_json(writer, 200, {"exchange": exchange, "backend": result.backend})
 
+    async def _account_plan(self, writer: asyncio.StreamWriter, *, refresh: bool = False) -> None:
+        # Settings → Plan refreshes on opening, and every 5 s while a checkout is open.
+        read = paid_plan.refresh if refresh else paid_plan.current
+        plan = await asyncio.to_thread(read, instance.home())
+        features = paid_plan.features(plan, self.edition.name)
+        await _write_json(writer, 200, {"plan": plan, "features": features})
+
+    async def _paid_plan_loop(self) -> None:
+        while True:
+            await asyncio.to_thread(paid_plan.refresh, instance.home())
+            await asyncio.sleep(self._PLAN_REFRESH_S)
+
+    _PLAN_REFRESH_S = 15 * 60
+
     async def _support_chat(self, writer: asyncio.StreamWriter, *, clear: bool = False) -> None:
         path = paths.home() / "support-chat.json"
         if clear:
@@ -8406,6 +8427,11 @@ class Server:
                 if self.edition.includes("cross_computer_collaboration")
                 else None
             )
+            plan_worker = (
+                asyncio.create_task(self._paid_plan_loop())
+                if self.edition.includes("paid_plans")
+                else None
+            )
             async with server:
                 from duckterm.mobile.manager import Manager as MobileManager
 
@@ -8428,6 +8454,8 @@ class Server:
                         workers.append(autopilot_worker)
                     if collaboration_worker is not None:
                         workers.append(collaboration_worker)
+                    if plan_worker is not None:
+                        workers.append(plan_worker)
                     for worker in workers:
                         worker.cancel()
                     from duckterm.agents.tmux_stream import close_viewers

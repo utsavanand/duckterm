@@ -120,6 +120,6 @@ it("keeps compact progress measured and its final outcome honest", async () => {
   await act(async () => { finish(result("partial")); await work; });
   expect(screen.getByRole("status")).toHaveTextContent("Checkpoint failed · summary incomplete");
   expect(screen.queryByRole("progressbar")).toBeNull();
-  screen.getByRole("button", { name: "Details ↗" }).click();
+  screen.getByRole("button", { name: "Details" }).click();
   expect(details).toHaveBeenCalledWith("cp");
 });

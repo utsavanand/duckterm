@@ -1,3 +1,129 @@
+## 2026-12-12 — A merged design behind a flag still changed behaviour without it
+
+#627 put the edition switch behind `edition_switch`, but it also made the Full
+profile choose its edition from `edition.json`, and that part had no flag. When
+the owner dropped the one-app design for two apps, main was already carrying
+that change: a Full home with a missing, malformed or `lite` edition.json would
+have started as DuckTeams without Oracle. When a design sits behind a flag,
+list every behaviour it changes for flag-off users in the PR, and make that list
+empty or name each item.
+
+## 2026-12-12 — A website redirect cannot migrate a no-redirect sender
+
+The subscription sender deliberately refuses redirects. Changing the website
+while keeping its old POST destination would leave email preferences unconfirmed.
+Share the website base across release links and the subscription endpoint, update
+the privacy destination, and test the actual request URL. Keep relay and signed
+update-feed identities separate. Hold the domain change until the site is ready.
+
+## 2026-12-12 — Keep additive flags when reconciling the edition stack
+
+A newer main added companion shells, floating agents and paid plans while the
+edition stack added edition switching. Merge the inventories as a union in
+Python, TypeScript and fixtures; choosing one side drops unrelated capabilities.
+Keep superseded migration packaging out of the new branch ancestry entirely.
+
+## 2026-12-12 — Display labels must not determine installed app filenames
+
+The name-map refactor preserved paths today but let a future label change alter
+`desktop_profile.app_name`, which build and uninstall code use as an installation
+identity. Keep a fixed installation-name table. Test that changing both the app
+and edition labels leaves the complete profile unchanged for every production
+and test edition. A distribution rename needs its own reviewed packaging path.
+
+## 2026-12-09 — A display-name refactor must preserve authorization
+
+The naming change also removed client-side edition checks. New tests endorsed
+that change while existing native pairing tests correctly rejected it. Restore
+the original predicates and run the full native suite alongside the web/Python
+gate; a selected native subset cannot establish that the whole app is green.
+Keep internal design artifacts outside public source branches and inspect the
+complete publication diff, including documents, before pushing.
+
+## 2026-12-07 — Check new Settings CSS against the shared tokens
+
+A local input radius passed the component checks but failed the repository's
+visual-vocabulary guard in the full gate. Use `var(--radius)` for new controls
+and include the theme-token test with focused UI checks. A narrow screenshot
+alone does not establish consistency with the app's design system.
+
+## 2026-12-07 — Keep an optional signup out of the edition action
+
+A separate signup request can still block an upgrade if both buttons share a
+busy state. Keep the edition action enabled while email submission is pending;
+the saved subscription status handles a lost response after restart. A UI test
+now holds the email response open and verifies Turn on remains available.
+
+## 2026-12-07 — A saved preference is not a completed action
+
+An edition switch must confirm the restarted server's identity and selected
+edition. Reusing a detached CLI restart would lose the Mac app's server
+ownership and break subsequent update checks. Keep the app in charge of its
+child process, reject external ownership before writing, and report save,
+restart and confirmation failures distinctly. Likewise, retain an unconfirmed
+unsubscribe through bounded retries; deleting its local record early loses the
+only evidence that delivery is still owed. Tests cover these failures without
+restarting the owner's app or contacting the subscription service.
+
+## 2026-12-07 — Follow an edition selection through every launcher
+
+Reading edition.json alone cannot make an in-app switch stick. The native
+launcher, its environment and the bundled CLI previously forced the install
+profile's edition, while restart checks rejected a valid lower-capability
+selection. Keep install identity fixed, let only the canonical Full profile
+select Code or Full, and test all launch paths with stale environment values.
+Changing capabilities must never relax home, socket, port or process ownership.
+
+## 2026-12-07 — Separate product labels from installation identity
+
+Edition labels were derived from internal IDs in several clients and release
+scripts. Centralize display names without using them for home directories,
+ports, sockets, bundle IDs or signed update asset names. Test a changed label
+against unchanged identity fields and update URLs, and keep fallbacks for
+older servers. Existing authorization checks on internal edition IDs remain
+independent of display labels; a naming refactor must preserve them.
+
+## 2026-12-12 — The empty-repository check ran only where the repository was typed
+
+#636 refused an empty code repository at save time. Release-dev's review found three
+gaps. A saved autopilot that already pointed at an empty repository still failed at
+clone when it was turned on or run. The default branch went into the URL unencoded,
+so a branch named "a#b" read as empty and a non-ASCII name crashed the request. A
+missing default branch asked GitHub for /branches/None. The check now runs on save,
+on turning an autopilot on and on starting a run. The branch is encoded, and a
+missing default branch gets its own message.
+
+Lesson: a check added at save time protects only new records. Run it everywhere the
+saved value is used, and encode any name from an API before putting it in a URL.
+
+## 2026-12-12 — A lock screen needs stricter redaction than memory
+
+Release-dev's re-review of #633 found one-line commands still showing AWS keys,
+mysql -p passwords, curl -u user:pass, X-Api-Key and Cookie headers, glpat and npm
+tokens, and answer buttons that the send path refuses (" /clear" with leading
+whitespace, blank or invisible labels) or that crash the push (a lone surrogate).
+Notifications now add their own credential patterns on top of the shared memory
+redaction, and a button must be visible text with no unsafe characters after
+stripping. A permission_prompt notice about AskUserQuestion is a Question.
+
+Lesson: a filter that tests the first character must test the first character the
+receiver sees, after the receiver's own stripping.
+
+## 2026-12-13 — Focus forgot the owner's arrangement every time they left it
+
+The owner arranged sessions in Focus, went back to the Teams page, and came back to the
+default order. In October, Focus stopped saving its layout, because an old saved grid with
+eight panes reopened eight live terminals. That fix threw away every arrangement along
+with the bad one.
+
+Now Focus saves its arrangement under a new key (`rd.grid.focus.v2`), so pre-October
+layouts are ignored. Sessions new to a saved layout open as panes only while fewer than
+three are visible; the rest go to the dock. The arrangement survives leaving Focus and
+reloading, and a long pin list still can't reopen every terminal.
+
+When a fix removes persistence to stop a bad saved state, bound the state instead, or
+version the key. Dropping it discards what the owner did on purpose.
+
 ## 2026-12-11 — The security review read the kit's own rules as part of the fix
 
 The first autopilot run on duckterm-reports#2 built a correct four-file fix, but the

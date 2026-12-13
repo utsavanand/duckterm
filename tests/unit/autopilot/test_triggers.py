@@ -3,6 +3,7 @@ the GitHub issues trigger decides which issues start a run."""
 
 import base64
 import json
+import urllib.parse
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -119,8 +120,11 @@ class FakeGitHub:
         self.issues: dict[int, dict[str, Any]] = {}
         self.labeled_by: dict[int, str] = {}
         self.writers = {"maintainer"}
-        self.repos: dict[str, Any] = {"/repos/o/r": {"permissions": {"push": True}}}
+        self.repos: dict[str, Any] = {
+            "/repos/o/r": {"permissions": {"push": True}, "default_branch": "main"}
+        }
         self.issues_hidden: set[str] = set()  # repositories whose issues the token can't read
+        self.empty: set[str] = set()  # repositories with no commits
 
     def add(self, number: int, labels: list[str], by: str = "maintainer", pr: bool = False) -> None:
         item: dict[str, Any] = {
@@ -155,6 +159,12 @@ class FakeGitHub:
                 {"event": "labeled", "label": lb, "actor": {"login": self.labeled_by[n]}}
                 for lb in self.issues[n]["labels"]
             ]
+        if "/branches/" in path:
+            repo, branch = path.removeprefix("/repos/").split("/branches/")
+            # GitHub cuts a raw "#" and rejects raw non-ASCII
+            if repo in self.empty or "#" in branch or not branch.isascii():
+                return None
+            return {"name": urllib.parse.unquote(branch)}
         if "/contents/.github/workflows" in path:  # no workflows in these repositories
             return []
         if "/collaborators/" in path:
@@ -250,10 +260,13 @@ def test_watching_another_issue_repository_starts_over_from_what_is_there(
     ("repos", "error"),
     [
         ({"/repos/o/r": {"permissions": {"push": False}}}, "can't push to o/r"),
-        ({"/repos/o/r": {"permissions": {"push": True}}}, "can't reach o/reports"),
+        (
+            {"/repos/o/r": {"permissions": {"push": True}, "default_branch": "main"}},
+            "can't reach o/reports",
+        ),
         (
             {
-                "/repos/o/r": {"permissions": {"push": True}},
+                "/repos/o/r": {"permissions": {"push": True}, "default_branch": "main"},
                 "/repos/o/reports": {"permissions": {}},
             },
             "can't push to o/reports",
@@ -273,7 +286,7 @@ def test_a_setup_the_token_cannot_carry_out_is_refused(
         api.create(_body(issue_repo="o/reports"))
     assert store.load() == []
     gh.repos = {
-        "/repos/o/r": {"permissions": {"push": True}},
+        "/repos/o/r": {"permissions": {"push": True}, "default_branch": "main"},
         "/repos/o/reports": {"permissions": {"push": True}},
     }
     entry = api.create(_body(issue_repo="o/reports"))
@@ -303,6 +316,60 @@ def test_a_token_that_can_push_but_not_read_issues_is_refused(
     gh.issues_hidden = {issue_repo}
     with pytest.raises(ValueError, match=f"can't read the issues in {issue_repo}"):
         api.update(entry["id"], {"repo": "o/r"})
+
+
+@pytest.mark.parametrize("issue_repo", ["o/r", "o/reports"])
+def test_an_empty_code_repository_is_refused(
+    home: Path, monkeypatch: pytest.MonkeyPatch, issue_repo: str
+) -> None:
+    from duckterm.autopilot import api
+
+    gh = FakeGitHub()
+    gh.repos["/repos/o/reports"] = {"permissions": {"push": True}, "default_branch": "main"}
+    gh.empty = {"o/r"}
+    monkeypatch.setattr(api, "_github", lambda: gh)
+    with pytest.raises(ValueError, match="o/r has no commits") as refused:
+        api.create(_body(issue_repo=issue_repo))
+    assert ("swapped" in str(refused.value)) == (issue_repo != "o/r")
+    assert store.load() == []
+    gh.empty = set()
+    entry = api.create(_body(issue_repo=issue_repo))
+    gh.empty = {"o/r"}
+    with pytest.raises(ValueError, match="o/r has no commits"):
+        api.update(entry["id"], {"repo": "o/r"})
+    assert store.load() == [entry]
+
+
+def test_a_saved_autopilot_on_an_empty_repository_is_refused_on_turning_on_and_running(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # saved before the check existed, it failed only at clone
+    from duckterm.autopilot import api
+
+    gh = FakeGitHub()
+    monkeypatch.setattr(api, "_github", lambda: gh)
+    entry = api.create(_body())
+    api.update(entry["id"], {"on": False})
+    gh.empty = {"o/r"}
+    with pytest.raises(ValueError, match="o/r has no commits"):
+        api.update(entry["id"], {"on": True})
+    assert store.get(entry["id"])["on"] is False
+    with pytest.raises(ValueError, match="o/r has no commits"):
+        api.run_once(entry["id"], {"issue": 1})
+
+
+@pytest.mark.parametrize("branch", ["a#b", "café", "release/1.x"])
+def test_a_default_branch_name_is_encoded_before_it_is_looked_up(branch: str) -> None:
+    gh = FakeGitHub()
+    gh.repos["/repos/o/r"]["default_branch"] = branch
+    github_watch.check_access(gh, "o/r", "o/r")
+
+
+def test_no_default_branch_is_named_as_such() -> None:
+    gh = FakeGitHub()
+    del gh.repos["/repos/o/r"]["default_branch"]
+    with pytest.raises(ValueError, match="GitHub names no default branch for o/r"):
+        github_watch.check_access(gh, "o/r", "o/r")
 
 
 def test_a_repository_name_in_other_letter_case_is_the_same_record(tmp_path: Path) -> None:
@@ -357,11 +424,66 @@ def test_an_unreadable_issue_list_cancels_nothing(
     entry = store.create(_body(triggers={"github-issue": {"labels": ["autopilot"]}}))
     cancelled: list[Any] = []
     monkeypatch.setattr(github_projects, "local_token", lambda: ("t", {}))
-    monkeypatch.setattr(github_watch, "api", lambda token: lambda path: None)
+    gh = FakeGitHub()  # the repository is still there; only its issue list is not
+
+    def get(path: str) -> Any:
+        return gh(path) if path == "/repos/o/r" or "/branches/" in path else None
+
+    monkeypatch.setattr(github_watch, "api", lambda token: get)
     monkeypatch.setattr(runs, "cancel_unlabelled", lambda *a: cancelled.append(a))
     api.tick()
     assert cancelled == []
     assert "Could not read the open issues in o/r" in api._watch[entry["id"]]["error"]
+
+
+def test_an_autopilot_already_on_an_empty_repository_uses_up_no_issues(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # on before the empty-repository check existed: each pass started an issue
+    # that failed at clone, and marked it started so it never ran again
+    from duckterm import github_projects
+    from duckterm.autopilot import api, runs
+
+    entry = store.create(_body(triggers={"github-issue": {"labels": ["autopilot"]}}))
+    gh = FakeGitHub()
+    started: list[Any] = []
+    monkeypatch.setattr(github_projects, "local_token", lambda: ("t", {}))
+    monkeypatch.setattr(github_watch, "api", lambda token: gh)
+    monkeypatch.setattr(runs, "start", lambda e, trigger, item: started.append(item["number"]))
+    api.tick()  # the first pass only notes what is already labelled
+    gh.add(1, ["autopilot"])
+    gh.empty = {"o/r"}
+    api.tick()
+    assert started == []
+    assert "o/r has no commits" in api._watch[entry["id"]]["error"]
+    gh.empty = set()
+    api.tick()
+    assert started == [1]
+
+
+def test_a_github_read_that_times_out_is_a_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    from duckterm import github_projects
+    from duckterm.autopilot import api
+
+    def get(path: str) -> Any:
+        raise TimeoutError("The read operation timed out")
+
+    monkeypatch.setattr(github_projects, "local_token", lambda: ("t", {}))
+    monkeypatch.setattr(github_watch, "api", lambda token: get)
+    with pytest.raises(ValueError, match="Couldn't reach GitHub: The read operation timed out"):
+        api._github()("/repos/o/r")
+
+
+def test_saving_reads_the_code_repository_once() -> None:
+    gh = FakeGitHub()
+    asked: list[str] = []
+
+    def get(path: str) -> Any:
+        asked.append(path)
+        return gh(path)
+
+    github_watch.check_access(get, "o/r", "o/r")
+    assert asked.count("/repos/o/r") == 1
 
 
 def test_too_many_labelled_issues_to_read_cancels_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -674,7 +796,7 @@ def test_a_ci_autopilot_on_a_branch_whose_workflows_would_leak_secrets_is_refuse
 
     def github(path: str) -> Any:  # the token can push to and read issues in o/r
         if path == "/repos/o/r":
-            return {"permissions": {"push": True}}
+            return {"permissions": {"push": True}, "default_branch": "main"}
         return [] if path.startswith("/repos/o/r/issues?") else gh(path)
 
     monkeypatch.setattr(api, "_github", lambda: github)

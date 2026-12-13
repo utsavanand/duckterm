@@ -28,7 +28,7 @@ export function CheckpointFailureCoverage({ checkpoint, onMemory }: { checkpoint
     {coverage && coverage.revision_ids.length > 0 && <details>
       <summary>Saved revisions ({coverage.revision_ids.length})</summary>
       <div className="rd-checkpoint-revision-links">{coverage.revision_ids.map((id, index) => onMemory
-        ? <button key={id} className="rd-timeline-link" title={id} onClick={() => onMemory(id)}>Summary {index + 1} · {id.slice(0, 8)} ↗</button>
+        ? <button key={id} className="rd-timeline-link" title={id} onClick={() => onMemory(id)}>Summary {index + 1} · {id.slice(0, 8)}</button>
         : <span key={id} title={id}>Summary {index + 1} · {id.slice(0, 8)}</span>)}</div>
     </details>}
     <p>{coverage ? checkpointMemoryAfterFailure(checkpoint) : "Read saved memory to inspect its current state."}</p>

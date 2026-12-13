@@ -27,3 +27,10 @@ it("retains an entirely docked arrangement", () => {
   saveGrid("rd.grid.focus", {tree:null, docked:["b", "a"]});
   expect(loadGrid("rd.grid.focus", ["a", "b"])).toEqual({tree:null,docked:["b", "a"]});
 });
+it("docks new Focus pins once three panes are visible, keeping the saved arrangement", () => {
+  const saved = { tree: evenColumns(["c", "a", "b"], 1), docked: [] };
+  const result = reconcileGrid(saved, ["a", "b", "c", "d", "e"], 3);
+  expect(leaves(result.tree!)).toEqual(["c", "a", "b"]);
+  expect(result.docked).toEqual(["d", "e"]);
+  expect(leaves(reconcileGrid({ tree: evenColumns(["a"], 1), docked: [] }, ["a", "b", "c", "d"], 3).tree!)).toEqual(["a", "b", "c"]);
+});

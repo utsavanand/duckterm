@@ -417,6 +417,14 @@ def test_agents_finishing_together_make_one_quiet_push_and_one_that_needs_you_is
         (["#tag", "No"], None),
         (["Yes\nno", "No"], None),
         (["Yes", "\u202eon"], None),
+        # Whitespace before a command still reaches the harness as a command.
+        ([" /clear", "No"], None),
+        (["\u00a0/clear", "No"], None),
+        (["\u3000!rm -rf ~", "No"], None),
+        # Blank-looking, or a lone surrogate that would fail the whole push.
+        (["   ", "No"], None),
+        (["\u3164", "No"], None),
+        (["Yes\ud800", "No"], None),
     ],
 )
 def test_a_question_with_a_few_short_choices_offers_them_as_answers(app, options, choices):
@@ -482,6 +490,21 @@ def test_claudes_ask_user_question_is_a_question_not_an_approval(app):
     assert "choices" not in content
 
 
+def test_claudes_permission_prompt_for_a_question_is_not_an_approval(app):
+    server, directory = app
+    give_key(server, directory)
+    event = {
+        "event_type": events.NOTIFICATION,
+        "session_key": "agent",
+        "notification_type": "permission_prompt",
+        "message": "Claude needs your permission to use AskUserQuestion",
+    }
+    run_notifier(server, directory, [(event, 0)], [1.0])
+    content = opened(server.sealed_messages[0])[0]
+    assert content["title"] == "Question · main-qa-2"
+    assert content["level"] == "active" and content["reply"] is False
+
+
 def test_a_batch_emptied_by_attention_sends_nothing_more(app, capsys):
     server, directory = app
     give_key(server, directory)
@@ -532,6 +555,38 @@ def test_a_batch_emptied_by_attention_sends_nothing_more(app, capsys):
             {"command": "API_TOKEN=s3cr3tvalue make deploy"},
             "Run API_TOKEN=<redacted> make deploy",
         ),
+        ("Bash", {"command": "aws s3 ls AKIAIOSFODNN7EXAMPLE"}, "Run aws s3 ls <redacted>"),
+        (
+            "Bash",
+            {"command": "aws configure set aws_secret_access_key wJalrXUtnFEMI"},
+            "Run aws configure set aws_secret_access_key <redacted>",
+        ),
+        ("Bash", {"command": "mysql -u root -pHunter22 db"}, "Run mysql -u root -p<redacted> db"),
+        (
+            "Bash",
+            {"command": "curl -u bob:hunter2 https://x.io"},
+            "Run curl -u bob:<redacted> https://x.io",
+        ),
+        ("Bash", {"command": "sshpass -p hunter2 ssh host"}, "Run sshpass -p <redacted> ssh host"),
+        ("Bash", {"command": "tool --pass hunter2"}, "Run tool --pass <redacted>"),
+        (
+            "Bash",
+            {"command": "curl -H 'X-Api-Key: abc123' x.io"},
+            "Run curl -H 'X-Api-Key: <redacted>' x.io",
+        ),
+        (
+            "Bash",
+            {"command": "curl -H 'Cookie: sid=abc' x.io"},
+            "Run curl -H 'Cookie: <redacted>' x.io",
+        ),
+        (
+            "Bash",
+            {"command": "npm config set //r.npmjs.org/:_authToken npm_abcdefghijklmnop12"},
+            "Run npm config set //r.npmjs.org/:_authToken <redacted>",
+        ),
+        ("Bash", {"command": "git clone glpat-abcdefghijklmnop1234"}, "Run git clone <redacted>"),
+        # Words that only look like secrets stay.
+        ("Bash", {"command": "gh auth token --hostname x.io"}, "Run gh auth token --hostname x.io"),
     ],
 )
 def test_an_approval_says_what_it_allows_in_one_short_line(app, tool, tool_input, reason):

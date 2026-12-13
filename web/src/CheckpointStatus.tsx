@@ -66,8 +66,8 @@ export function CheckpointDetails({ checkpoint: cp, open = false, onRetry, retry
     <summary><span className="rd-timeline-cp-heading"><strong>{title}</strong><span className={`rd-checkpoint-status ${status.ready ? "ready" : ""}`}>{status.label}</span></span>
       {cp.summary && <span className="rd-timeline-excerpt">{cp.summary}</span>}</summary>
     {r?.gap ? <p className="rd-checkpoint-gap">{gapText(r.gap)}</p> : <CheckpointFacts checkpoint={cp} onMemory={onMemory} />}
-    {onCheckpointMemory && !r?.gap && <button className="rd-timeline-link" onClick={() => onCheckpointMemory(cp.id)}>Read checkpoint result ↗</button>}
-    {onMemory && typeof r?.summary_ref === "string" && r.summary_ref.trim() && <button className="rd-timeline-link" onClick={() => onMemory(r.summary_ref!)}>Read saved summary and evidence ↗</button>}
+    {onCheckpointMemory && !r?.gap && <button className="rd-timeline-link" onClick={() => onCheckpointMemory(cp.id)}>Read checkpoint result</button>}
+    {onMemory && typeof r?.summary_ref === "string" && r.summary_ref.trim() && <button className="rd-timeline-link" onClick={() => onMemory(r.summary_ref!)}>Read saved summary and evidence</button>}
     {onRetry && checkpointCanRetry(cp) && <button className="rd-btn rd-btn-sm rd-btn-ghost rd-checkpoint-retry" disabled={retrying} onClick={onRetry}>{retrying ? "Updating summary…" : "Retry summary update"}</button>}
     {r && <div className="rd-checkpoint-coverage">
       {r.intention && <p>{r.intention}</p>}

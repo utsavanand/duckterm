@@ -31,6 +31,7 @@ from duckterm.cloud import tickets
 from duckterm.cloud.apns import TEXT, APNs
 from duckterm.cloud.apple import Apple, AppleError
 from duckterm.cloud.github import GitHub, GitHubError
+from duckterm.cloud.plans import Plans
 from duckterm.cloud.relay import Relay
 from duckterm.cloud.store import Store, TooManyDevices
 from duckterm.transport.httpio import parse_request_line, read_body, read_headers, write_response
@@ -130,8 +131,10 @@ class AccountService:
         public_url: str,
         apns: APNs | None = None,
         apple: Apple | None = None,
+        plans: Plans | None = None,
     ) -> None:
         self.store = store
+        self.plans = plans or Plans()
         self.github = github
         self.apns = apns
         self.apple = apple
@@ -403,6 +406,7 @@ class AccountService:
                     "account_id": account,
                     "login": device["login"],
                     "device": {key: device[key] for key in ("id", "kind", "name")},
+                    "plan": self.plans.current(self.store.plan(account), int(time.time())),
                 },
                 {},
             )
