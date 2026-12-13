@@ -26,6 +26,11 @@ final class LaunchDestination: NSObject, URLSessionTaskDelegate {
             throw Failure.message("Invalid destination")
         }
         var paths = ["browse": "/browse", "branches": "/branches", "themes": "/zsh-themes", "launch": "/sessions/launch", "opencode-options": "/runtimes/opencode/launch-options", "edition": "/edition"]
+        paths["edition-selection"] = "/edition/selection"
+        if operation == "edition-selection" {
+            guard Set(params.keys) == ["id"], let id = params["id"] as? String,
+                  ["code", "full"].contains(id) else { throw Failure.message("Invalid edition selection") }
+        }
         if operation == "edition" && !params.isEmpty { throw Failure.message("Invalid edition parameters") }
         if operation == "opencode-options" && !params.isEmpty { throw Failure.message("Invalid OpenCode options parameters") }
         let transfers = ["mkdir", "repositories", "preview", "prepare", "chunk", "begin", "receive", "finish", "clone", "launch", "status", "preflight", "link", "continue"]
@@ -39,6 +44,11 @@ final class LaunchDestination: NSObject, URLSessionTaskDelegate {
         }
         var request = URLRequest(url: components.url!)
         request.timeoutInterval = operation == "edition" ? 2 : 30
+        if operation == "edition-selection" {
+            request.httpMethod = "POST"
+            request.httpBody = try JSONSerialization.data(withJSONObject: params)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
         if operation.hasPrefix("transfer-") {
             request.timeoutInterval = 240
             request.httpMethod = "POST"

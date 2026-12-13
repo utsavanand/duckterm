@@ -33,6 +33,7 @@ import { FloatingSessionShortcuts } from "./FloatingSessionShortcuts";
 import { orderShortcuts, useShortcutPreferences } from "./shortcutPreferences";
 import { CheckpointSettingsModal } from "./CheckpointSettingsModal";
 import { AiModelsModal } from "./AiModelsModal";
+import { EditionSettings } from "./EditionSettings";
 import { FeatureFlagsModal } from "./FeatureFlagsModal";
 import { RuntimeSetupWizard } from "./RuntimeSetupWizard";
 import { CheckpointDialogHost } from "./CheckpointDialog";
@@ -129,7 +130,7 @@ function Dashboard() {
   const { density, setDensity } = useSidebarDensity();
 
   const [modal, setModal] = useState<
-    "launch" | "agentsmd" | "folder" | "team" | "harnesses" | "backup" | "bugreport" | "collaboration" | "checkpointing" | "aimodels" | "appearance" | "agentsetup" | "featureflags" | null
+    "launch" | "agentsmd" | "folder" | "team" | "harnesses" | "backup" | "bugreport" | "collaboration" | "checkpointing" | "aimodels" | "appearance" | "agentsetup" | "featureflags" | "editionSettings" | null
   >(desktop()?.draft ? "launch" : null);
   const setupState = useRef<Promise<RuntimeSetupState> | null>(null);
   useEffect(() => {
@@ -744,6 +745,7 @@ function Dashboard() {
       {modal === "checkpointing" && has("checkpoints") && <CheckpointSettingsModal onClose={() => setModal(null)}
         onOpenAgent={key => { setModal(null); setSelectedKey(key); setView("history"); }} />}
       {modal === "agentsetup" && has("harness_management") && <RuntimeSetupWizard onClose={() => setModal(null)} />}
+      {modal === "editionSettings" && <EditionSettings onClose={() => setModal(null)} />}
       {modal === "featureflags" && <FeatureFlagsModal onClose={() => setModal(null)} />}
       {modal === "aimodels" && <AiModelsModal onClose={() => setModal(null)} />}
       {modal === "harnesses" && has("skill_kits") && (

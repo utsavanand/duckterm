@@ -9,6 +9,7 @@ from typing import Any
 
 from duckterm import __version__, build_info
 from duckterm.helpers import instance
+from duckterm.website import WEBSITE_URL
 
 RELEASES = "https://github.com/utsavanand/duckterm/releases"
 REASON = "In-app installation is not available yet. Download the release to update manually."
@@ -32,7 +33,7 @@ def status() -> dict[str, Any]:
         result.update(edition=profile["edition"], profile=profile["profile_id"])
         if profile["edition"] in {"code", "full"}:
             result.update(
-                release_url="https://duckterm.utsava.xyz/",
+                release_url=WEBSITE_URL + "/",
                 check_status="unavailable",
                 reason=instance.EDITION_NAMES[profile["edition"]].replace(
                     "DuckTerm ", "Duckterm ", 1
@@ -42,7 +43,7 @@ def status() -> dict[str, Any]:
             )
             return result
         result.update(
-            release_url="https://duckterm.utsava.xyz/",
+            release_url=WEBSITE_URL + "/",
             reason="Download "
             f"{instance.EDITION_NAMES['lite'].replace('DuckTerm ', 'Duckterm ', 1)} "
             "and replace DuckTerm Lite.app. "
@@ -91,9 +92,7 @@ def status() -> dict[str, Any]:
                 isinstance(item, dict) and item.get("name") == asset for item in assets
             )
             result["release_url"] = (
-                RELEASES + "/download/" + tag + "/" + asset
-                if available
-                else "https://duckterm.utsava.xyz/"
+                RELEASES + "/download/" + tag + "/" + asset if available else WEBSITE_URL + "/"
             )
             if not available:
                 result.update(

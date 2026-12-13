@@ -41,7 +41,7 @@ final class ServerProcess {
         let proc = Process()
         proc.executableURL = runtime.python
         proc.arguments = ["-I", "-B", "-m", "duckterm.cli", "serve"]
-        if let edition = AppIdentity.edition {
+        if let edition = AppIdentity.edition, AppIdentity.profile?.isCanonicalFull != true {
             proc.arguments?.append(contentsOf: ["--edition", edition])
         }
         proc.environment = Self.profileEnvironment(inheriting: env, profile: AppIdentity.profile)

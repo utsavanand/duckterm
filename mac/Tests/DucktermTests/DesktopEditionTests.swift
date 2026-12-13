@@ -7,7 +7,7 @@ final class DesktopEditionTests: XCTestCase {
         XCTAssertEqual(named.displayName, "Example Edition")
         XCTAssertEqual(named.id, "code")
         XCTAssertFalse(named.includes("oracle"))
-        XCTAssertThrowsError(try named.validate(edition: "full", profile: full))
+        XCTAssertThrowsError(try named.validate(edition: "lite", profile: lite))
         for value: Any in [NSNull(), 12, "", "   "] {
             let legacy = try DesktopEdition(response: ["id": "code", "display_name": value, "features": ["terminal"]])
             XCTAssertEqual(legacy.displayName, "DuckTerm Code")
@@ -153,6 +153,20 @@ final class DesktopEditionTests: XCTestCase {
                 "home": home ?? profile.home.path, "tmux_socket": socket ?? profile.tmuxSocket, "port": port ?? profile.port,
             ] as [String: Any],
         ])
+    }
+
+    func testFullProfileAcceptsCodeButStillChecksEveryOwnershipFacet() throws {
+        XCTAssertNoThrow(try server("code", full).validate(edition: "full", profile: full))
+        for other in [
+            try server("code", full, profileID: "code"),
+            try server("code", full, instance: "code"),
+            try server("code", full, home: "/tmp/other"),
+            try server("code", full, socket: "other"),
+            try server("code", full, port: 4800),
+            try server("lite", full),
+        ] { XCTAssertThrowsError(try other.validate(edition: "full", profile: full)) }
+        XCTAssertThrowsError(try server("code", lite).validate(edition: "lite", profile: lite))
+        XCTAssertThrowsError(try server("lite", lite).validate(edition: "full", profile: lite))
     }
 
     func testNamedAppCannotReuseAnotherEditionServer() throws {

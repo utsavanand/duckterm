@@ -44,6 +44,8 @@ final class AppUpdater: NSObject, SPUUserDriver, SPUUpdaterDelegate {
         }
     }
 
+    var blocksEditionSwitch: Bool { preflighting || installRequested }
+
     var state: [String: Any] {
         var result: [String: Any] = ["phase": phase, "installed_version": installed,
                                     "can_cancel": cancel != nil || choose != nil]
