@@ -51,14 +51,15 @@ def blobs(repo: str, rev: str, files: list[str]) -> dict[str, str]:
         return {}
     request = "".join(f"{rev}:{path}\n" for path in files).encode()
     try:
+        pinned = git.scope(repo)
         result = subprocess.run(
-            ["git", "-C", repo, "cat-file", "--batch"],
+            ["git", *git._NO_REPO_PROGRAMS, "-C", repo, "cat-file", "--batch"],
             input=request,
             capture_output=True,
             timeout=120,
-            env=git._env(),
+            env=git._env() | pinned,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired, git.ReviewGitError):
         return {}
     out: dict[str, str] = {}
     data = result.stdout

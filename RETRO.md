@@ -12,6 +12,130 @@ feature names are kept.
 Lesson: a file on disk and a reply from a server are both input. Check their shape
 where they're read, and keep a background loop alive past one bad pass.
 
+## 2026-12-12 — A check that guards one door guards only that door
+
+## 2026-12-13 — Separate public downloads from installed update identities
+
+The two-app plan needs Code-based DuckTeams and Full-based DuckWorks downloads, while existing Lite, Code and Full installations still need their original signed archives and feeds. Test alias contents as well as filenames, and refuse to stage aliases if installer verification fails. Never repack signed bundles to change a download name.
+
+A rollback copy must include committed WAL records and precede schema changes. Reuse the bounded SQLite backup helper, publish only complete verified copies, and fail before migration when the copy cannot be saved. Retention may remove only verified generated copies; unmarked or modified backups and older rollback files stay untouched.
+
+#591's back-pointer check made launch records trustworthy, but two writers
+never consulted it. `git worktree add` ran in whatever repo_path a request
+named, and an owner's --separate-git-dir has no back-pointer to check, so an
+agent's .git naming it was accepted; fork, worktree launch and spotlight then
+wrote branches and a staged deletion into the owner's repository (security on
+a8fb7006). Every path that hands a folder to a writing git command now goes
+through the same check, and --separate-git-dir checkouts aren't reviewed.
+When adding a guard, grep for every caller that writes, not only the one in
+the report.
+
+## 2026-12-09 — A record keyed on one folder leaves every other door open
+
+#591 stopped a second session re-reading a folder's .git by copying the
+first session's launch record, but matched only the exact folder. A launch in
+a subfolder, or a relaunch after the session was deleted (which erased its
+record), read the rewritten .git again, and spotlight wrote into the owner's
+repository (security at f4995d62). Records now match the nearest launched
+folder above, survive deletion marked deleted, and a .git read from disk must
+point back: the repository's own git dir has to name this checkout. When a
+check depends on finding an earlier record, list every way of arriving
+without one.
+
+## 2026-11-29 — Choose where to run, not only what runs
+
+Review hardened every git call against programs a repository's config names
+(#496, #520), but it still chose the repositories from paths agents report: a
+session's cwd and the folders its pushes ran in. Each new git command or
+config key reopened the hole. Decide the place from a record only DuckTerm
+writes (the launch folder), check a path against it before any git runs, and
+derive a launch folder's repository from .git on disk rather than by asking
+git there.
+## 2026-12-12 — A merged design behind a flag still changed behaviour without it
+
+#627 put the edition switch behind `edition_switch`, but it also made the Full
+profile choose its edition from `edition.json`, and that part had no flag. When
+the owner dropped the one-app design for two apps, main was already carrying
+that change: a Full home with a missing, malformed or `lite` edition.json would
+have started as DuckTeams without Oracle. When a design sits behind a flag,
+list every behaviour it changes for flag-off users in the PR, and make that list
+empty or name each item.
+
+## 2026-12-12 — A website redirect cannot migrate a no-redirect sender
+
+The subscription sender deliberately refuses redirects. Changing the website
+while keeping its old POST destination would leave email preferences unconfirmed.
+Share the website base across release links and the subscription endpoint, update
+the privacy destination, and test the actual request URL. Keep relay and signed
+update-feed identities separate. Hold the domain change until the site is ready.
+
+## 2026-12-12 — Keep additive flags when reconciling the edition stack
+
+A newer main added companion shells, floating agents and paid plans while the
+edition stack added edition switching. Merge the inventories as a union in
+Python, TypeScript and fixtures; choosing one side drops unrelated capabilities.
+Keep superseded migration packaging out of the new branch ancestry entirely.
+
+## 2026-12-12 — Display labels must not determine installed app filenames
+
+The name-map refactor preserved paths today but let a future label change alter
+`desktop_profile.app_name`, which build and uninstall code use as an installation
+identity. Keep a fixed installation-name table. Test that changing both the app
+and edition labels leaves the complete profile unchanged for every production
+and test edition. A distribution rename needs its own reviewed packaging path.
+
+## 2026-12-09 — A display-name refactor must preserve authorization
+
+The naming change also removed client-side edition checks. New tests endorsed
+that change while existing native pairing tests correctly rejected it. Restore
+the original predicates and run the full native suite alongside the web/Python
+gate; a selected native subset cannot establish that the whole app is green.
+Keep internal design artifacts outside public source branches and inspect the
+complete publication diff, including documents, before pushing.
+
+## 2026-12-07 — Check new Settings CSS against the shared tokens
+
+A local input radius passed the component checks but failed the repository's
+visual-vocabulary guard in the full gate. Use `var(--radius)` for new controls
+and include the theme-token test with focused UI checks. A narrow screenshot
+alone does not establish consistency with the app's design system.
+
+## 2026-12-07 — Keep an optional signup out of the edition action
+
+A separate signup request can still block an upgrade if both buttons share a
+busy state. Keep the edition action enabled while email submission is pending;
+the saved subscription status handles a lost response after restart. A UI test
+now holds the email response open and verifies Turn on remains available.
+
+## 2026-12-07 — A saved preference is not a completed action
+
+An edition switch must confirm the restarted server's identity and selected
+edition. Reusing a detached CLI restart would lose the Mac app's server
+ownership and break subsequent update checks. Keep the app in charge of its
+child process, reject external ownership before writing, and report save,
+restart and confirmation failures distinctly. Likewise, retain an unconfirmed
+unsubscribe through bounded retries; deleting its local record early loses the
+only evidence that delivery is still owed. Tests cover these failures without
+restarting the owner's app or contacting the subscription service.
+
+## 2026-12-07 — Follow an edition selection through every launcher
+
+Reading edition.json alone cannot make an in-app switch stick. The native
+launcher, its environment and the bundled CLI previously forced the install
+profile's edition, while restart checks rejected a valid lower-capability
+selection. Keep install identity fixed, let only the canonical Full profile
+select Code or Full, and test all launch paths with stale environment values.
+Changing capabilities must never relax home, socket, port or process ownership.
+
+## 2026-12-07 — Separate product labels from installation identity
+
+Edition labels were derived from internal IDs in several clients and release
+scripts. Centralize display names without using them for home directories,
+ports, sockets, bundle IDs or signed update asset names. Test a changed label
+against unchanged identity fields and update URLs, and keep fallbacks for
+older servers. Existing authorization checks on internal edition IDs remain
+independent of display labels; a naming refactor must preserve them.
+
 ## 2026-12-12 — The empty-repository check ran only where the repository was typed
 
 #636 refused an empty code repository at save time. Release-dev's review found three
@@ -52,6 +176,42 @@ reloading, and a long pin list still can't reopen every terminal.
 
 When a fix removes persistence to stop a bad saved state, bound the state instead, or
 version the key. Dropping it discards what the owner did on purpose.
+
+## 2026-12-11 — The security review read the kit's own rules as part of the fix
+
+The first autopilot run on duckterm-reports#2 built a correct four-file fix, but the
+security review asked for a revision three times and the run ended at its loop limit.
+The diff it reviewed also held AGENTS.md and .duckterm-rules.json: the autopilot kit
+installs its rules into those files, and the DuckTerm repository already tracks both.
+The run hides changed tracked files with skip-worktree in the clone's index, which kept
+them out of every commit. The reviewed diff is built through a temporary index, which
+has no such mark. Kaho never showed this because it tracks neither file.
+
+The reviewed diff now leaves out a kit file only while it holds exactly what the
+install wrote, as checked against the executor's record outside the sandbox. A first
+line names what was left out. Recomputed on the failed run's clone, it lists the same
+four files as the commit. The first version trusted every skip-worktree path instead.
+Release-dev's security review replaced AGENTS.md with a directory holding evil.py: the
+exclude pathspec matched the directory, so the diff came out empty while the next
+commit shipped evil.py.
+
+Lesson: when two views of the same change are built two ways (the commit through the
+real index, the review through a temporary one), every rule that shapes one has to
+shape the other, or the review judges something that never ships. Test a flow on a
+repository that already has the files the kit writes, not only on one that doesn't.
+The second version opened a worse hole, and the re-review found it. A step copied
+.claude elsewhere and replaced it with a link to the copy. O_NOFOLLOW covers only the
+last path component, so the kit file read as unchanged. git add then failed on the
+exclude pathspec, and nothing checked its exit code: the reviewed diff was empty while
+the step's commit took everything. Now every component is opened without following
+links, and any git failure while building the diff fails the run. Left-out paths are
+reset to the base in the temporary index rather than excluded, because git add exits 1
+whenever an exclude pathspec names an ignored folder such as .duckterm/runs.
+
+When a fix makes the review show less, decide what is hidden from a record the agent
+cannot write, and compare contents, not names: a path names a file, a directory or a link.
+Check every exit code on the path that builds what a reviewer sees, because an empty
+result looks the same as "nothing changed".
 
 ## 2026-12-10 — Ducky notifications said everything and helped decide nothing
 

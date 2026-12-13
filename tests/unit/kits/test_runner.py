@@ -751,6 +751,31 @@ def test_a_forged_base_is_never_handed_to_git(tmp_path, forged):
     assert "+changed" in diff and tree
 
 
+def test_the_diff_leaves_out_what_the_executor_says_it_installed(tmp_path):
+    # only the executor's own answer counts, never the project's index
+    project = _git_project(tmp_path, FEATURE, "feature")
+    git = ["git", "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"]
+    (project / "AGENTS [kit].md").write_text("repo rules\n")
+    subprocess.run([*git, "add", "-A", "--", ".", ":(exclude).duckterm"], cwd=project, check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "rules"], cwd=project, check=True)
+
+    class Installs(Fake):
+        def unchanged_install(self):
+            return frozenset({"AGENTS [kit].md"})
+
+    fake = Installs({"spec": [(0, {"status": "done", "_files": {"spec.md": "# s"}})]})
+    run = runner.start(
+        project, "flowkit/feature", harness="claude-code", inputs={"topic": "x"}, executor=fake
+    )
+    (project / "AGENTS [kit].md").write_text("repo rules\nkit rules\n")
+    (project / "README.md").write_text("hello\nchanged\n")
+    diff, tree = runner._workspace(run, run.dir)
+    assert "+changed" in diff and tree
+    assert "kit rules" not in diff
+    run.executor = runner.Executor()
+    assert "+kit rules" in runner._workspace(run, run.dir)[0]
+
+
 def test_a_run_outside_git_records_no_base(tmp_path):
     project = _project(tmp_path, FEATURE, "feature")
     fake = Fake({"spec": [(0, {"status": "done", "_files": {"spec.md": "# s"}})]})

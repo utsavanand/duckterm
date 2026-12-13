@@ -45,6 +45,13 @@ def test_codex_worktree_fork_preserves_parent_identity(
                     "test": True,
                 }
             )
+        # DuckTerm launched the parent there; a fork takes its repository
+        # from that record, not the hook-updated row.
+        from duckterm.kits import api as kits_api
+        from duckterm.review import git as review_git
+
+        kits_api.forget_launch("parent")  # records outlive a test; the first one wins
+        kits_api.remember_launch("parent", str(git_repo), *review_git.launch_facts(git_repo))
         before = store.session("parent")
         server = Server(history=store)
         launches = []

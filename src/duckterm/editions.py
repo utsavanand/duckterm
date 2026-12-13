@@ -23,7 +23,11 @@ class EditionConfig:
         return feature in self.features
 
     def description(self) -> dict[str, object]:
-        return {"id": self.name, "features": sorted(self.features)}
+        return {
+            "id": self.name,
+            "display_name": instance.EDITION_NAMES[self.name],
+            "features": sorted(self.features),
+        }
 
 
 LITE = EditionConfig(

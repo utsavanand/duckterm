@@ -12,6 +12,7 @@ struct DesktopEdition: Equatable {
     }
 
     let id: String
+    let displayName: String
     let features: Set<String>
     let instance: Instance?
 
@@ -21,6 +22,9 @@ struct DesktopEdition: Equatable {
               let id = object["id"] as? String, ["lite", "code", "full"].contains(id),
               let features = object["features"] as? [String] else { throw invalid }
         self.id = id
+        self.displayName = (object["display_name"] as? String).flatMap {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+        } ?? EditionDisplayNames.name(id)
         self.features = Set(features)
         guard let raw = object["instance"] else {
             instance = nil
@@ -41,8 +45,8 @@ struct DesktopEdition: Equatable {
     /// another port or stops a server that belongs to a different profile.
     func validate(edition expected: String?, profile: AppProfile?) throws {
         guard let expected else { return } // Older, unlabelled app bundles.
-        let running = instance?.profile.map { "DuckTerm \(id.capitalized)\($0.hasPrefix("test") ? " Test" : "")" }
-            ?? "an earlier or command-line DuckTerm \(id.capitalized)"
+        let running = instance?.profile.map { "\(displayName)\($0.hasPrefix("test") ? " Test" : "")" }
+            ?? "an earlier or command-line \(displayName)"
         let port = profile?.port ?? instance?.port ?? 4300
         let conflict = LaunchDestination.Failure.message(
             "Port \(port) is in use by \(running). Quit that app or stop its server, then reopen this app. Your sessions and settings are retained.")

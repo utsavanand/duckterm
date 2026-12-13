@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { api, apiPost, postEvent, seedSession } from "./helpers";
+import { api, apiDelete, apiPost, postEvent, seedSession } from "./helpers";
 
 // MetaHarnesses end to end: add one by path on the MetaHarnesses page, install it
 // into a workspace from the dry run, and read what a skill does on the kit's
@@ -39,41 +39,58 @@ test("add a MetaHarness, install it into a workspace and read a skill; the kit's
   writeFileSync(join(kit, "install.sh"), "#!/bin/sh\ntouch installed.marker\n", {
     mode: 0o755,
   });
-  // A workspace is installable once a session has run in a repository.
+  // A workspace is installable once DuckTerm has launched a session in a
+  // repository; a hook-only session's folder doesn't count (security on #591).
   const workspace = `kit-ws-${stamp}`;
-  await seedSession(`kit-session-${stamp}`, { name: "kit agent", group: workspace, cwd: project });
+  const key = `kit-session-${stamp}`;
+  const launched = await apiPost("/sessions/launch", {
+    command: "sh -c 'exec cat'",
+    cwd: project,
+    runtime: "generic",
+    session_key: key,
+    in_terminal: false,
+    test: true,
+  });
+  expect(launched.status).toBe(200);
+  // Its harness's hooks then report in.
+  await seedSession(key, { name: "kit agent", group: workspace, cwd: project, test: true });
 
-  await page.goto("/");
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("button", { name: "MetaHarnesses" }).click();
-  await page.getByRole("button", { name: "Add MetaHarness…" }).click();
-  await page.getByLabel("MetaHarness folder").fill(kit);
-  await page.getByRole("button", { name: "Add", exact: true }).click();
+  try {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("button", { name: "MetaHarnesses" }).click();
+    await page.getByRole("button", { name: "Add MetaHarness…" }).click();
+    await page.getByLabel("MetaHarness folder").fill(kit);
+    await page.getByRole("button", { name: "Add", exact: true }).click();
 
-  await expect(page.getByRole("heading", { name: `kit-${stamp}` })).toBeVisible();
-  await expect(page.getByText(/Step 2 of 3/)).toBeVisible();
-  await page.getByRole("button", { name: "Next: choose workspaces" }).click();
-  await page.getByLabel("These workspaces").check();
-  await page.getByLabel(workspace, { exact: true }).check();
-  await page.getByRole("button", { name: "Review what will change" }).click();
+    await expect(page.getByRole("heading", { name: `kit-${stamp}` })).toBeVisible();
+    await expect(page.getByText(/Step 2 of 3/)).toBeVisible();
+    await page.getByRole("button", { name: "Next: choose workspaces" }).click();
+    await page.getByLabel("These workspaces").check();
+    await page.getByLabel(workspace, { exact: true }).check();
+    await page.getByRole("button", { name: "Review what will change" }).click();
 
-  await expect(page.getByText(/nothing is installed until you press Enable/)).toBeVisible();
-  await expect(page.getByText("every harness takes everything")).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("review-1280.png"), fullPage: true });
-  expect(existsSync(join(project, ".claude", "skills", "ship-it", "SKILL.md"))).toBe(false);
-  await page.getByRole("button", { name: "Enable", exact: true }).click();
+    await expect(page.getByText(/nothing is installed until you press Enable/)).toBeVisible();
+    await expect(page.getByText("every harness takes everything")).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("review-1280.png"), fullPage: true });
+    expect(existsSync(join(project, ".claude", "skills", "ship-it", "SKILL.md"))).toBe(false);
+    await page.getByRole("button", { name: "Enable", exact: true }).click();
 
-  await expect(page.getByRole("heading", { name: `kit-${stamp} is enabled` })).toBeVisible();
-  await page.getByRole("button", { name: `Open kit-${stamp}` }).click();
-  await expect(page.getByRole("heading", { name: `kit-${stamp}` })).toBeVisible();
-  await expect(page.locator(".rd-kits-row", { hasText: workspace })).toContainText("claude-code");
-  await page.locator(".rd-kits-group > summary", { hasText: "Skills" }).click();
-  await page.locator(".rd-kits-skill > summary", { hasText: "/ship-it" }).click();
-  await expect(page.getByText("Reviews, tests, then ships.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: `kit-${stamp} is enabled` })).toBeVisible();
+    await page.getByRole("button", { name: `Open kit-${stamp}` }).click();
+    await expect(page.getByRole("heading", { name: `kit-${stamp}` })).toBeVisible();
+    await expect(page.locator(".rd-kits-row", { hasText: workspace })).toContainText("claude-code");
+    await page.locator(".rd-kits-group > summary", { hasText: "Skills" }).click();
+    await page.locator(".rd-kits-skill > summary", { hasText: "/ship-it" }).click();
+    await expect(page.getByText("Reviews, tests, then ships.")).toBeVisible();
 
-  expect(existsSync(join(project, ".claude", "skills", "ship-it", "SKILL.md"))).toBe(true);
-  expect(existsSync(join(kit, "installed.marker"))).toBe(false);
-  expect(existsSync(join(project, "installed.marker"))).toBe(false);
+    expect(existsSync(join(project, ".claude", "skills", "ship-it", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(kit, "installed.marker"))).toBe(false);
+    expect(existsSync(join(project, "installed.marker"))).toBe(false);
+  } finally {
+    await apiPost(`/sessions/${key}/stop`);
+    await apiDelete(`/sessions/${key}`);
+  }
 });
 
 // At phone width the dry-run matrix keeps a readable first column and scrolls

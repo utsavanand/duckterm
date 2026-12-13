@@ -32,7 +32,7 @@ def git(repo, *args):
 
 
 @pytest.fixture
-def repo(tmp_path):
+def repo(tmp_path, launch):
     path = tmp_path / "duckterm"
     path.mkdir()
     git(path, "init", "-q", "-b", "main")
@@ -53,7 +53,7 @@ def repo(tmp_path):
     )
     git(path, "commit", "-q", "--allow-empty", "-m", "not a PR merge")
     git(path, "tag", "-a", "v0.4.218", "-m", "Release v0.4.218")
-    return path
+    return launch(path)
 
 
 def session(repo, **kw):
@@ -77,9 +77,10 @@ def test_merged_pr_names_the_session_whose_branch_it_was(repo) -> None:
     assert {e["kind"] for e in events} == {"pr", "release"}
 
 
-def test_two_worktrees_of_one_repo_are_read_once(repo, tmp_path) -> None:
+def test_two_worktrees_of_one_repo_are_read_once(repo, tmp_path, launch) -> None:
     other = tmp_path / "wt"
     git(repo, "worktree", "add", "-q", str(other), "-b", "other")
+    launch(other)  # a worktree DuckTerm made for a session
     rows = [session(repo), session(other, session_key="s2", branch="other")]
     assert len(fleet_pulse.clones(rows, 0)) == 1
     events = fleet_pulse.collect(rows, [], int(time.time() * 1000))
@@ -154,8 +155,8 @@ def test_a_branch_named_like_an_option_is_never_an_option(repo, tmp_path) -> Non
     assert [e["title"] for e in events if e["kind"] == "pr"] == ["#470 Needs you counts match"]
 
 
-def test_work_per_refresh_is_bounded(repo, tmp_path, monkeypatch) -> None:
-    other = tmp_path / "other"
+def test_work_per_refresh_is_bounded(repo, tmp_path, monkeypatch, launch) -> None:
+    other = launch(tmp_path / "other")
     subprocess.run(["cp", "-R", str(repo), str(other)], check=True)
     rows = [session(repo), session(other, session_key="s2")]
     assert len(fleet_pulse.clones(rows, 0)) == 2
