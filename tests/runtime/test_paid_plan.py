@@ -125,8 +125,16 @@ def test_a_corrupt_account_file_keeps_the_last_plan(tmp_path):
     assert calls == []
 
 
-def test_an_account_file_that_is_not_an_object_reads_as_signed_out(tmp_path):
-    private_write(tmp_path / ACCOUNT_FILE, "[]")
+@pytest.mark.parametrize(
+    "account",
+    [
+        [1],
+        {"cloud_url": 1, "session_token": "tok"},
+        {"cloud_url": "https://cloud.example", "session_token": ["tok"]},
+    ],
+)
+def test_an_account_file_without_a_text_url_and_token_reads_as_signed_out(tmp_path, account):
+    private_write(tmp_path / ACCOUNT_FILE, json.dumps(account))
     call, calls = service({"plan": TEAMS_PAID})
     assert plan.refresh(tmp_path, call=call, now=NOW)["id"] == "free"
     assert calls == []

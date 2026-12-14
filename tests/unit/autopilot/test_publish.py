@@ -252,7 +252,7 @@ def test_a_push_is_refused_when_the_base_branch_gained_a_leaky_workflow_since(
     runs.check_workflows(repo, {"repo": "o/r"}, base, "tok")
 
 
-def test_an_ordinary_push_failure_is_recorded_and_the_run_stays_succeeded(
+def test_an_ordinary_push_failure_is_recorded_and_fails_the_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo, base = _repo_with_change(tmp_path, "src/fix.py")
@@ -264,10 +264,13 @@ def test_an_ordinary_push_failure_is_recorded_and_the_run_stays_succeeded(
 
     monkeypatch.setattr(github_push, "push", fail)
     root = tmp_path / "run"
-    runs._write_meta(root, {"id": "r1", "state": "succeeded"})
-    runs._publish(root, {"id": "r1", "repo": "o/r", "branch": BRANCH, "item": {}}, repo, base, {})
+    runs._write_meta(root, {"id": "r1", "state": "running"})
+    with pytest.raises(RuntimeError, match="could not open the pull request.*network"):
+        runs._publish(
+            root, {"id": "r1", "repo": "o/r", "branch": BRANCH, "item": {}}, repo, base, {}
+        )
     meta = json.loads((root / "autopilot.json").read_text())
-    assert meta["state"] == "succeeded" and "network" in meta["pr_error"]
+    assert "network" in meta["pr_error"]
 
 
 @pytest.mark.parametrize("linked", [".github/workflows", ".circleci", ".gitlab/ci", "src/tools"])
