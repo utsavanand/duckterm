@@ -158,6 +158,8 @@ final class LegacyWorkspaceNoticeTests: XCTestCase {
         let lite = LegacyWorkspaceNotice(edition: "lite")
         XCTAssertEqual(lite.downloadURL?.lastPathComponent, "DuckTerm-Lite-macos-arm64.zip")
         XCTAssertTrue(lite.downloadURL?.path.contains("/v0.4.178/") == true)
+        XCTAssertTrue(lite.paragraphs[2].hasPrefix("To go back to that work, open your earlier DuckTerm Lite app."))
+        XCTAssertEqual(lite.title, "Start a separate DuckTeams workspace?")
         XCTAssertTrue(lite.paragraphs[2].contains("keep it under a different name"))
         let code = LegacyWorkspaceNotice(edition: "code")
         XCTAssertNil(code.downloadURL)

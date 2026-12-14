@@ -43,11 +43,12 @@ struct LegacyWorkspaceNotice: Equatable {
     }
     // Historical release name stays fixed even if current editions are renamed.
     var legacyDownloadLabel: String { "download DuckTerm Lite 0.4.178" }
+    var legacyAppName: String { "DuckTerm \(edition.capitalized)" }
     var paragraphs: [String] {
         [
             "This version of \(name) keeps its sessions in a new workspace, \(home).",
             "Your earlier \(edition.capitalized) workspace in ~/.duckterm is not moved or changed. Agents still running there keep running.",
-            "To go back to that work, open your earlier \(name) app." + (edition == "lite"
+            "To go back to that work, open your earlier \(legacyAppName) app." + (edition == "lite"
                 ? " If this download replaced it, \(legacyDownloadLabel) again and keep it under a different name. That version runs with the DuckTerm command-line tool you already installed." : ""),
         ]
     }

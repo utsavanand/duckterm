@@ -1,3 +1,11 @@
+## 2026-12-13 — Historical app names must not follow current branding
+
+The legacy-workspace notice reused the current display name when telling users
+which earlier app opens their old workspace. Renaming the current app made that
+instruction ambiguous. Keep historical app names fixed while current titles use
+the new brand. The existing Swift assertion caught this; run the full native
+suite for cross-platform branding changes, not only selected updater tests.
+
 ## 2026-12-13 — Upgrade advice must preserve the installation profile
 
 A profile-specific updater was correct, but its fallback text told existing Lite
