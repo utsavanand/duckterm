@@ -5,7 +5,8 @@ used the display name. That would orphan the existing Secure Enclave key and
 make Lite and Code share one location. Resolve the original directory from the
 stable edition and test identity instead, without copying or rebinding keys.
 Tests cover all six existing key locations and the unlabelled Full fallback.
-Audit filesystem consumers whenever changing a branding constant.
+Audit filesystem consumers whenever changing a branding constant. Preserve old
+download aliases too: their profile identity matters more than the new name.
 
 ## 2026-12-13 — Historical app names must not follow current branding
 

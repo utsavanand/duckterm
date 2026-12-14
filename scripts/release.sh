@@ -58,10 +58,9 @@ if [ "$CHANNEL" = prod ]; then
               "$FEED_DIR/appcast-lite-arm64.xml" "$FEED_DIR/appcast-code-arm64.xml" "$FEED_DIR/appcast-full-arm64.xml")
   for edition in Lite Code Full; do
     MAC_ASSETS+=("$MAC_RELEASE_DIR/DuckTerm-$edition-$VERSION-macos-arm64.dmg")
-    # Fresh downloads use the new Teams profile. Existing Lite installations
-    # must update from their own versioned archive/feed to retain their data.
+    # Legacy links retain their profile; only the new DuckTeams alias uses Code.
+    # An old Lite download link must never open a different workspace.
     source_edition="$edition"
-    [ "$edition" = Lite ] && source_edition=Code
     for extension in dmg zip; do
       cp "$MAC_RELEASE_DIR/DuckTerm-$source_edition-$VERSION-macos-arm64.$extension" \
          "$FEED_DIR/DuckTerm-$edition-macos-arm64.$extension"
