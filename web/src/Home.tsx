@@ -30,7 +30,7 @@ const CATALOG: Record<string, { group: string; description: string }> = {
   teams: { group: "Navigate", description: "Your sessions and folders. Opens the current dashboard." },
   autopilot: { group: "Navigate", description: "Your software factory. Opens the factory view." },
   chat: { group: "Core", description: "Ask about anything your teams or factory are doing." },
-  prs: { group: "Pulse", description: "Open pull requests with a risk level, GitHub and DuckTerm review links, and Merge for safe ones." },
+  prs: { group: "Pulse", description: "Open pull requests with a risk level, GitHub and app review links, and Merge for safe ones." },
   spend: { group: "Pulse", description: "Today, the last 7 days, and the split between Teams and Autopilot." },
   "needs-you": { group: "Pulse", description: "Approvals and questions waiting on you." },
   pulse: { group: "Pulse", description: "What your teams merged, released and made in the last 7 days." },
@@ -43,8 +43,8 @@ const CATALOG: Record<string, { group: string; description: string }> = {
 };
 // Shown so the owner can see where it is going; nothing here works yet.
 const CREATE_SOON = [
-  ["New view", "Describe a page; DuckTerm builds it and adds it next to Teams and Autopilot."],
-  ["New widget", "Describe what to watch; DuckTerm builds the widget for this page."],
+  ["New view", "Describe a page; the app builds it and adds it next to Teams and Autopilot."],
+  ["New widget", "Describe what to watch; the app builds the widget for this page."],
   ["New shortcut", "A button that runs something: a release, a checkpoint, a prompt to a session."],
 ];
 // Widgets whose header carries no title: the tile itself names the destination.
@@ -87,7 +87,7 @@ function homeWidgets({ oracle, remote, prs, onAnalytics }: { oracle: boolean; re
     { type: "teams", title: "Teams", slots: ["home"], streams: ["sessions"], render: ({ streams }) => <TeamsTile agents={streams.sessions.status === "ready" ? streams.sessions.value as TowerAgent[] : []} /> },
     { type: "autopilot", title: "Autopilot", slots: ["home"], streams: [], render: AutopilotTile },
     ...(oracle ? [
-      { type: "chat", title: "Ask DuckTerm", slots: ["home" as const], streams: [], render: ChatWidget },
+      { type: "chat", title: "Ask about your work", slots: ["home" as const], streams: [], render: ChatWidget },
       { type: "needs-you", title: "Needs you", slots: ["home" as const], streams: [], render: NeedsYouList },
       { type: "pulse", title: "Pulse · 7 days", slots: ["home" as const], streams: [], render: PulseWidget },
     ] : []),
@@ -328,7 +328,7 @@ function SpendWidget() {
 function ShortcutsWidget() {
   return <div className="rd-home-shortcuts">
     {["Checkpoint all sessions", "Run the gate on main", "Ship the next release"].map(name => <button key={name} disabled>{name}</button>)}
-    <p className="rd-home-empty">Examples. Coming soon: ask DuckTerm to make a shortcut and it appears here.</p>
+    <p className="rd-home-empty">Examples. Coming soon: ask the app to make a shortcut and it appears here.</p>
   </div>;
 }
 
@@ -586,7 +586,7 @@ function HomeGrid({ registry, source }: { registry: WidgetType[]; source: Widget
     <header className="rd-home-bar">
       <Summary />
       {editing && <button className="rd-btn rd-btn-ghost rd-btn-sm" disabled={loading} onClick={() => commit(defaults)}>Reset layout</button>}
-      <button className="rd-btn rd-btn-ghost rd-btn-sm" disabled title="Coming soon: ask DuckTerm to build a view, widget or shortcut">Create <span className="rd-home-soon">Soon</span></button>
+      <button className="rd-btn rd-btn-ghost rd-btn-sm" disabled title="Coming soon: ask the app to build a view, widget or shortcut">Create <span className="rd-home-soon">Soon</span></button>
       <>
         <span className="rd-home-add">
           <button className="rd-btn rd-btn-ghost rd-btn-sm" aria-expanded={adding} disabled={loading} onClick={() => setAdding(!adding)}>+ Add widget</button>
@@ -600,7 +600,7 @@ function HomeGrid({ registry, source }: { registry: WidgetType[]; source: Widget
                 </button>;
               })}</span>;
           })}
-            <span className="rd-home-catalog-group"><span className="rd-home-catalog-name">Create with DuckTerm <span className="rd-home-soon">Soon</span></span>
+            <span className="rd-home-catalog-group"><span className="rd-home-catalog-name">Create with AI <span className="rd-home-soon">Soon</span></span>
               {CREATE_SOON.map(([name, description]) => <button key={name} disabled>{name}<small>{description}</small></button>)}</span>
           </span>}
         </span>

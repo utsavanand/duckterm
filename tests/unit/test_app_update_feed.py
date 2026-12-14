@@ -72,7 +72,7 @@ def test_display_name_changes_do_not_move_signed_update_assets(monkeypatch):
     monkeypatch.setitem(names["EDITION_NAMES"], "full", "Example Edition")
     root = ET.fromstring(feed["feed_xml"]("full", "0.4.210", 1234, SIG, "13.0"))
     assert root.findtext("./channel/title") == "Example Edition"
-    assert root.findtext("./channel/item/title") == "Example App 0.4.210"
+    assert root.findtext("./channel/item/title") == "Example Edition 0.4.210"
     assert root.find("./channel/item/enclosure").attrib["url"] == (
         "https://github.com/utsavanand/duckterm/releases/download/v0.4.210/"
         "DuckTerm-Full-0.4.210-macos-arm64.zip"

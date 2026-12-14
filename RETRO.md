@@ -1,3 +1,29 @@
+## 2026-12-13 — Display names must never locate approval keys
+
+The rename changed ApprovalSigner’s Application Support directory because it
+used the display name. That would orphan the existing Secure Enclave key and
+make Lite and Code share one location. Resolve the original directory from the
+stable edition and test identity instead, without copying or rebinding keys.
+Tests cover all six existing key locations and the unlabelled Full fallback.
+Audit filesystem consumers whenever changing a branding constant. Preserve old
+download aliases too: their profile identity matters more than the new name.
+
+## 2026-12-13 — Historical app names must not follow current branding
+
+The legacy-workspace notice reused the current display name when telling users
+which earlier app opens their old workspace. Renaming the current app made that
+instruction ambiguous. Keep historical app names fixed while current titles use
+the new brand. The existing Swift assertion caught this; run the full native
+suite for cross-platform branding changes, not only selected updater tests.
+
+## 2026-12-13 — Upgrade advice must preserve the installation profile
+
+A profile-specific updater was correct, but its fallback text told existing Lite
+users to download DuckTeams. The fresh download uses Code's home, so following
+that advice would make existing sessions appear missing. Existing installations
+must use Update & restart; fresh downloads are not an upgrade substitute.
+Regression coverage checks Lite guidance with available, missing, offline and
+disabled release checks. Review instructions alongside the paths they recommend.
 ## 2026-12-13 — Valid JSON can still be an invalid transcript record
 
 A decoded JSON value may be null, a list or a scalar. Calling .get on it
@@ -15,6 +41,16 @@ a cached uncommitted identity. Test both allocation and invalidation, rather
 than treating an unchanged session key as proof the conversation is unchanged.
 
 ## 2026-12-12 — The Mac's plan copy trusted every file and answer it read
+
+## 2026-12-13 — Two public app names do not mean two update identities
+
+Lite and Code now share the DuckTeams name and features, but changing Lite's
+profile to Code would open another workspace and reject its updater identity.
+Keep all three profile IDs, homes, sockets, bundle IDs and feeds; change public
+names and capability presets separately. Build each profile into its own
+directory so equal bundle names cannot overwrite one another. Tests cover
+Lite/Code feature parity, stable identity fields and profile-specific downloads.
+
 
 Release-dev's review of #640 found that the Mac's copy of its paid plan broke on
 input it didn't expect. A corrupt ducky-plan.json or one without read_at made

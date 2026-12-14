@@ -17,8 +17,8 @@ test("Autopilot, Oracle and Support share one strip of icons, and Support fills 
     expect(box.height).toBeLessThan(44);
   }
   // The label stays for screen readers but takes one pixel.
-  expect((await page.locator(".rd-sidebar-tops").getByText("How DuckTerm works").boundingBox())!.width).toBeLessThanOrEqual(1);
-  await expect(page.getByRole("button", { name: "Support", exact: true })).toHaveAttribute("title", "Support · how DuckTerm works");
+  expect((await page.locator(".rd-sidebar-tops").getByText("How DuckWorks works").boundingBox())!.width).toBeLessThanOrEqual(1);
+  await expect(page.getByRole("button", { name: "Support", exact: true })).toHaveAttribute("title", "Support · how DuckWorks works");
 
   await page.getByRole("button", { name: "Support", exact: true }).click();
   const chat = (await page.getByRole("complementary", { name: "Support chat" }).boundingBox())!;

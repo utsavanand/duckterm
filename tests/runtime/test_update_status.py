@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 
+import pytest
 from tests.runtime.test_session_api import Writer, dispatch
 
 from duckterm import __version__, update_status
@@ -69,16 +70,19 @@ def test_owner_only_endpoint_and_no_install_route(tmp_path, monkeypatch):
         history.close()
 
 
-def test_display_name_changes_do_not_change_update_asset_identity(monkeypatch):
+@pytest.mark.parametrize("edition", ["lite", "code", "full"])
+def test_display_name_changes_do_not_change_update_asset_identity(monkeypatch, edition):
     monkeypatch.setattr(
         update_status.instance,
         "configured_profile",
-        lambda: {"edition": "lite", "profile_id": "lite"},
+        lambda: {"edition": edition, "profile_id": edition},
     )
-    monkeypatch.setitem(update_status.instance.EDITION_NAMES, "lite", "Example Edition")
+    monkeypatch.setitem(update_status.instance.EDITION_NAMES, edition, "Example Edition")
     monkeypatch.setenv("DUCKTERM_RELEASE_CHECK", "off")
     status = update_status.status()
-    assert "Download Example Edition and replace DuckTerm Lite.app." in status["reason"]
+    assert status["reason"] == (
+        "Use Update & restart in the installed app to retain its workspace."
+    )
     assert status["release_url"] == "https://duckteams.utsava.dev/"
     monkeypatch.delenv("DUCKTERM_RELEASE_CHECK")
     assets = []
@@ -91,5 +95,35 @@ def test_display_name_changes_do_not_change_update_asset_identity(monkeypatch):
     )
     assert "A matching Example Edition app" in update_status.status()["reason"]
     assert update_status.status()["release_url"] == "https://duckteams.utsava.dev/"
-    assets.append({"name": "DuckTerm-Lite-0.4.999-macos-arm64.zip"})
-    assert update_status.status()["release_url"].endswith("/DuckTerm-Lite-0.4.999-macos-arm64.zip")
+    assets.append({"name": f"DuckTerm-{edition.capitalize()}-0.4.999-macos-arm64.zip"})
+    assert update_status.status()["release_url"].endswith(
+        f"/DuckTerm-{edition.capitalize()}-0.4.999-macos-arm64.zip"
+    )
+
+
+@pytest.mark.parametrize("release_state", ["disabled", "offline", "missing", "available"])
+def test_lite_upgrade_guidance_never_directs_users_to_fresh_download(monkeypatch, release_state):
+    monkeypatch.setattr(
+        update_status.instance,
+        "configured_profile",
+        lambda: {"edition": "lite", "profile_id": "lite"},
+    )
+    monkeypatch.delenv("DUCKTERM_RELEASE_CHECK", raising=False)
+    if release_state == "disabled":
+        monkeypatch.setenv("DUCKTERM_RELEASE_CHECK", "off")
+
+    def response(*args, **kwargs):
+        if release_state == "offline":
+            raise OSError("offline")
+        assets = (
+            [{"name": "DuckTerm-Lite-0.4.999-macos-arm64.zip"}]
+            if release_state == "available"
+            else []
+        )
+        return io.BytesIO(json.dumps({"tag_name": "v0.4.999", "assets": assets}).encode())
+
+    monkeypatch.setattr(update_status.urllib.request, "urlopen", response)
+    reason = update_status.status()["reason"]
+    assert "Use Update & restart in the installed app to retain its workspace." in reason
+    assert "download" not in reason.lower()
+    assert "replace" not in reason.lower()

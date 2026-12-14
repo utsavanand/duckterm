@@ -11,7 +11,7 @@ Build and open the test application from the feature worktree:
 mac/build.sh --test --run
 ```
 
-The result is `mac/build/DuckTerm Test.app`, with a purple duck and **TEST**
+The result is `mac/build/full/DuckWorks Test.app`, with a purple duck and **TEST**
 badge. Its Dock name, app menu, and window titles identify it as DuckTerm Test.
 Add `--edition=lite` or `--edition=code` for DuckTerm Lite Test or Code Test.
 Every edition and its Test build has its own bundle ID, home, tmux socket and
@@ -122,12 +122,12 @@ Tools). From the repository root:
 
 ```sh
 ./mac/build.sh
-open mac/build/DuckTerm.app
+open mac/build/full/DuckWorks.app
 ```
 
 The build targets arm64 macOS 13 and reads its version from
 `src/duckterm/__init__.py`. It produces an ad-hoc-signed app at
-`mac/build/DuckTerm.app`. Use `--edition=lite` or `--edition=code` for the other
+`mac/build/full/DuckWorks.app`. Use `--edition=lite` or `--edition=code` for the other
 named bundles. Intel users can use the browser-only Python installation.
 
 If the SDK reports duplicate `SwiftBridging` modules, select a compatible Xcode
@@ -187,3 +187,11 @@ Run `python3 mac/Tests/installer-bundle.py` on a Mac with Finder to exercise the
 real disk-image pipeline using an ad-hoc-signed disposable Test app. It never
 installs or launches that app. CI's headless unit tests cover rejection and
 mount cleanup; the release Mac must run the real Finder test as well.
+
+### Two-app packaging
+
+New bundles are built under `mac/build/<edition>/`: `DuckWorks.app` for Full,
+`DuckTeams.app` for Code and the compatibility Lite profile. Build directories
+are separate even when bundle names match. Lite keeps its bundle ID, home and
+feed, and receives Code capabilities. Use the Code profile for new DuckTeams
+downloads. Existing installation filenames are preserved during updates.

@@ -147,7 +147,7 @@ function SessionRestartControls({ children, session, showActions = true, menu = 
     </div>}
     {status?.status === "failed" && <p className="rd-restart-message" role="alert">{status.error}{status.memory && <><br />{status.process_state === "source_stopped" ? "The previous harness is stopped. Its recovery context is preserved; it has not been restarted automatically." : status.process_state === "source_running" ? "The previous harness is still running." : "The process state could not be verified. Check the terminal before trying again."}</>}</p>}
     {status?.status === "completed" && <p className="rd-restart-message" role="status">{status.context === "seeded_new_conversation"
-      ? `Switched to ${harnessName(status.requested_harness || session.runtime || "the selected harness")}. This DuckTerm session continues with its prepared context.`
+      ? `Switched to ${harnessName(status.requested_harness || session.runtime || "the selected harness")}. This session continues with its prepared context.`
       : "Restarted — conversation continued."}<br />CLI: {status.previous_cli_version || "Not reported"} → {status.cli_version || "Not reported"}{status.configured_model ? `. Model requested: ${status.configured_model}.` : ""}</p>}
     {open && createPortal(<div className="rd-restart-backdrop" onClick={close}>
       <div ref={dialog} tabIndex={-1} className="rd-restart-dialog" role="dialog" aria-modal="true" aria-labelledby="restart-title" onClick={e => e.stopPropagation()} onKeyDown={e => {

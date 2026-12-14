@@ -123,7 +123,7 @@ export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
   async function change(c: Connector, action: "enable" | "disable" | "forget", chosen?: string[]) {
     const epoch = lifetime.current;
     const current = () => lifetime.current === epoch && currentHost.current === host;
-    if (action === "forget" && !window.confirm(`Sign out of ${c.title} and delete the token Duckterm stored? Your GitHub CLI login and the authorization on github.com are untouched.`)) return;
+    if (action === "forget" && !window.confirm(`Sign out of ${c.title} and delete the token this app stored? Your GitHub CLI login and the authorization on github.com are untouched.`)) return;
     setBusy(c.name);
     try {
       const next = action === "enable"
@@ -139,7 +139,7 @@ export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
       toast(action === "enable"
         ? `${c.title} shared with ${harnessList(next.harnesses ?? HARNESS_ORDER)}`
         : action === "forget" ? `Signed out of ${c.title} — stored token deleted`
-        : `${c.title} withdrawn from agents — Duckterm still uses it`);
+        : `${c.title} withdrawn from agents — the app still uses it`);
     } catch (e) {
       if (!current()) return;
       setToken(""); // Clear submitted secrets even when validation fails.
@@ -160,7 +160,7 @@ export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
       const badge = !connected ? { cls: "off", text: "Off" }
         : lost.length > 0 ? { cls: "warn", text: "Needs attention" }
         : c.agents_use ? { cls: "on", text: "Connected" }
-        : { cls: "warn", text: "Duckterm only" };
+        : { cls: "warn", text: "App only" };
       // A card's footer only exists if something would sit in it.
       const hasFooter = connected && !c.managed && !editingThis;
       return <div key={c.name} className={`rd-ccard${hasFooter ? " has-footer" : ""}`}>
@@ -211,7 +211,7 @@ export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
                     {c.agents_use
                       ? `${agentReachLabel(c)} can use it.`
                       : c.agents_off_by_choice
-                        ? "Off. Duckterm still uses this credential."
+                        ? "Off. The app still uses this credential."
                         : `On, but ${harnessList(lost)} cannot reach it.`}
                   </div>
                 </div>

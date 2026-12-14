@@ -107,7 +107,7 @@ the final signed and notarized Lite, Code and Full ZIPs and DMGs to
 | --- | --- |
 | `DuckTeams-macos-arm64.zip` and `.dmg` | Code |
 | `DuckWorks-macos-arm64.zip` and `.dmg` | Full |
-| Existing unversioned `DuckTerm-Lite-*` aliases | Lite, until the rename ships |
+| Existing unversioned `DuckTerm-Lite-*` aliases | Lite, for compatibility |
 | Existing unversioned `DuckTerm-Code-*` aliases | Code |
 | Existing unversioned `DuckTerm-Full-*` aliases | Full |
 
@@ -116,14 +116,13 @@ three Sparkle feeds keep their original profile. In particular, an installed
 Lite app still updates from the Lite archive, preserving its workspace.
 Aliases copy verified bytes; they do not rename or repack signed bundles.
 
-This plumbing does not itself change the app names inside those archives. Hold
-the transition release and website deployment until the separate branding
-change and signed updater acceptance pass: existing installations from
+New bundles are named DuckTeams.app (Lite/Code) and DuckWorks.app (Full). Build
+them under separate `mac/build/<edition>/` directories. Keep the release and
+website deployment on hold until signed updater acceptance passes: existing installations from
 0.4.209 and the preceding release must update in a spare user or VM, and fresh
 DuckTeams and DuckWorks must run side by side with separate workspaces.
 Verify both new DMG assets before publishing the website download links.
 
-Keep the Lite download alias on Lite until the rename and revised installation
-instructions ship together. The packaging preparation must not change where an
-existing user lands after reinstalling. Change that mapping only in the rename
-release after its signed upgrade acceptance passes.
+Keep the legacy Lite alias on Lite after the rename as well. Old links must not
+change which workspace an installation opens. Fresh website downloads use only
+the DuckTeams and DuckWorks aliases; existing users should use Update & restart.

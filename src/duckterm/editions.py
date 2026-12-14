@@ -30,7 +30,7 @@ class EditionConfig:
         }
 
 
-LITE = EditionConfig(
+_CORE = EditionConfig(
     "lite",
     frozenset(
         {
@@ -63,7 +63,10 @@ SHARED_CODING = frozenset(
         "rule_suggestions",
     }
 )
-CODE = EditionConfig("code", LITE.features | SHARED_CODING)
+CODE = EditionConfig("code", _CORE.features | SHARED_CODING)
+# Existing Lite installations receive Teams capabilities without changing their
+# workspace identity or subscribing to the Code updater feed.
+LITE = EditionConfig("lite", CODE.features)
 FULL = EditionConfig("full", CODE.features | {"oracle", "remote_workspaces"})
 
 # Existing installations keep Full unless explicitly configured otherwise.

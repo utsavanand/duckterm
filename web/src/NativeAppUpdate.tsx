@@ -1,3 +1,4 @@
+import { useEdition } from "./edition";
 import { useCallback, useEffect, useState } from "react";
 import "./updateDuckTerm.css";
 export type AppUpdateState = {
@@ -12,6 +13,7 @@ async function request(operation: string): Promise<AppUpdateState> {
   return await window.webkit!.messageHandlers!.appUpdate!.postMessage({ operation }) as AppUpdateState;
 }
 export function NativeAppUpdate() {
+  const { displayName } = useEdition();
   const [state, setState] = useState<AppUpdateState | null>(null), [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   useEffect(() => {
@@ -36,9 +38,9 @@ export function NativeAppUpdate() {
   }, []);
   const phase = state?.phase ?? "checking";
   const busy = ["checking", "downloading", "verifying", "restarting"].includes(phase);
-  const label = phase === "checking" ? "Checking for updates…" : phase === "downloading" ? "Downloading update…" : phase === "verifying" ? "Verifying and preparing update…" : "Restarting DuckTerm…";
-  return <section className="rd-update-control" aria-label="Update DuckTerm">
-    <h3>Update DuckTerm</h3>
+  const label = phase === "checking" ? "Checking for updates…" : phase === "downloading" ? "Downloading update…" : phase === "verifying" ? "Verifying and preparing update…" : `Restarting ${displayName}…`;
+  return <section className="rd-update-control" aria-label={`Update ${displayName}`}>
+    <h3>Update {displayName}</h3>
     {state && !busy && <p className="rd-update-version">Installed {state.installed_version}
       {phase === "available" && <span>{state.latest_version} available</span>}
       {phase === "current" && <span>Up to date</span>}

@@ -42,7 +42,7 @@ export function useOpenCodeOptions(enabled: boolean, target: string) {
         || !options.models.every(item => item && typeof item.id === "string" && validOpenCodeModel(item.id) && item.id !== "" && typeof item.label === "string" && typeof item.configured === "boolean")
         || !Array.isArray(options.capabilities) || options.capabilities.length > 32
         || !options.capabilities.every(item => item && typeof item.id === "string" && typeof item.label === "string" && typeof item.available === "boolean" && (item.reason === undefined || typeof item.reason === "string"))) {
-        throw new Error("This computer did not report OpenCode support. Update DuckTerm and retry.");
+        throw new Error("This computer did not report OpenCode support. Update the app and retry.");
       }
       if (current) setState({ query, options });
     }).catch((error: unknown) => {
@@ -83,7 +83,7 @@ export function OpenCodeSupport({ options, error, retry }: {
       <p style={{ color: "var(--text-soft)" }}>Sessions stay in this window alongside your other agents. Model choices use the selected computer’s OpenCode providers.</p>
       {options && <ul style={{ paddingLeft: 20, color: "var(--text-soft)" }}>{options.capabilities.map(item =>
         <li key={item.id} style={{ margin: "8px 0" }}><strong>{item.label}: {item.available ? "Available" : "Unavailable"}.</strong>{item.reason ? " " + item.reason : ""}</li>)}</ul>}
-      <p style={{ color: "var(--text-soft)" }}>Questions and approvals use the OpenCode terminal until answering from DuckTerm is supported.</p>
+      <p style={{ color: "var(--text-soft)" }}>Questions and approvals use the OpenCode terminal until answering from this app is supported.</p>
     </details>
   </div>;
 }

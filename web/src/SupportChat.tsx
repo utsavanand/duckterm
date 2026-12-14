@@ -7,7 +7,7 @@ import "./support.css";
 const SUGGESTIONS = [
   "My session isn't showing in the sidebar. What do I check?",
   "How do agents message each other?",
-  "How do I update DuckTerm?",
+  "How do I update the app?",
   "What does Oracle do when an agent is idle?",
 ];
 
@@ -86,8 +86,8 @@ export function SupportChat() {
           {loaded && log.length === 0 && pending === null && (
             <div className="rd-oracle-empty">
               <p>
-                Ask how to use DuckTerm or how to fix something. Support answers
-                from the DuckTerm guide and checks this Mac's install (hooks,
+                Ask how to use the app or how to fix something. Support answers
+                from the app guide and checks this Mac's install (hooks,
                 jq, curl, sign-in token) with each question.
               </p>
               <div className="rd-oracle-suggestions">

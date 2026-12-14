@@ -262,3 +262,11 @@ it("an overlap with another MetaHarness is called out on the review and does not
   fireEvent.click(screen.getByRole("button", { name: "Enable" }));
   await waitFor(() => expect(api.kitsEnable).toHaveBeenCalledWith({ kit: "sample-kit", scope: "workspaces", workspaces: ["payments"], options: {}, fallbacks: [], replace: false }, ""));
 });
+
+
+it("does not hide catalog failures that happen to mention unavailable in", async () => {
+  vi.mocked(api.kitsCatalog).mockRejectedValue(new Error("Repository unavailable in this checkout"));
+  render(<SkillKitsPage onClose={() => {}} fallback={<div>legacy</div>} />);
+  expect(await screen.findByText("Repository unavailable in this checkout")).toBeVisible();
+  expect(screen.queryByText("legacy")).toBeNull();
+});

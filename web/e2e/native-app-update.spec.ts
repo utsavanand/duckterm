@@ -14,7 +14,7 @@ test("complete Mac update card uses native progress and stays compact", async ({
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  const card = page.getByRole("region", { name: "Update DuckTerm" });
+  const card = page.getByRole("region", { name: /^Update Duck(Teams|Works)$/  });
   await card.scrollIntoViewIfNeeded();
   await expect(card).toContainText("0.4.210 available");
   await page.screenshot({ path: "/tmp/duckterm-native-update-available.png" });

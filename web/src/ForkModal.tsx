@@ -47,7 +47,7 @@ export function ForkModal({
         const r = await api.forkConversation(session.key);
         // A fresh session has no conversation to carry — the server forks a
         // sibling session instead and says so; surface that, not a failure.
-        toast(r.note ?? "Forked conversation running in Duckterm");
+        toast(r.note ?? "Forked conversation running in this app");
       } else if (hasBranch) {
         // True fork: branch off the parent's branch, open a new agent.
         const r = await api.fork(session.key, {
@@ -120,7 +120,7 @@ export function ForkModal({
           />
           <span>
             <strong>Conversation only</strong> — continue the agent's
-            conversation in a new Duckterm terminal, no git branch
+            conversation in a new terminal, no git branch
             {!canConversationFork && " (Claude Code sessions only)"}
           </span>
         </label>

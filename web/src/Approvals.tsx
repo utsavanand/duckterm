@@ -62,7 +62,7 @@ export function Approvals({
         toast(decision === "approve" ? "Approved" : "Denied");
       } else {
         toast(
-          "Couldn't reach the agent — only Duckterm-launched sessions can be answered",
+          "Couldn't reach the agent — only sessions launched by this app can be answered",
           "err",
         );
       }
@@ -160,7 +160,7 @@ export function Approvals({
             // answer. Just say "watched"; the tooltip explains where to answer.
             <span
               className="rd-origin watched"
-              title="Watched session — answer this in its own terminal; Duckterm can only answer sessions it launched."
+              title="Watched session — answer this in its own terminal; the app can only answer sessions it launched."
             >
               watched
             </span>

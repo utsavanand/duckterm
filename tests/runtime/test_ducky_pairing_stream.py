@@ -230,7 +230,7 @@ def test_analysis_approval_intersects_verified_selected_edition(
             )
 
     ceremony.on_emit = react
-    allowed = edition == "full" or (edition == "code" and scopes == ["analysis:folder"])
+    allowed = edition == "full" or (edition in {"lite", "code"} and scopes == ["analysis:folder"])
     assert stream.pair_json(ceremony.root) == (0 if allowed else 1)
     if allowed:
         assert ceremony.events[-1]["device"]["capabilities"] == sorted(["status:read", *scopes])
@@ -278,7 +278,7 @@ def test_edition_is_rechecked_at_approval_and_corrupt_or_symlink_file_fails_clos
                     {
                         "action": "approve",
                         "device_id": ceremony.phone["id"],
-                        "capabilities": ["analysis:folder"],
+                        "capabilities": ["analysis:oracle"],
                     }
                 ).encode()
                 + b"\n"

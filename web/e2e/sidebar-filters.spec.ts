@@ -70,8 +70,8 @@ test("filters across folders, persists choices, and restores expansion and selec
     await expect(waiting).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".rd-row-name", { hasText: "filter-waiting" })).toBeVisible();
     await expect(page.locator(".rd-pin-strip")).toHaveCount(0);
-    await expect(page.locator(".rd-brand-name")).toHaveText("DuckTerm");
-    await expect(page.locator(".rd-brand-term")).toHaveCSS("color", await page.locator(".rd-brand-name").evaluate(el => getComputedStyle(el).color));
+    await expect(page.locator(".rd-brand-name")).toHaveText(/^Duck(Teams|Works)$/);
+    await expect(page.locator(".rd-brand-name")).toHaveCSS("color", await page.locator(".rd-brand").evaluate(el => getComputedStyle(el).color));
     await page.screenshot({ path: "/tmp/sidebar-filters-implemented-dark.png" });
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("combobox", { name: "Sidebar density" }).selectOption("compact");

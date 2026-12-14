@@ -210,7 +210,7 @@ def test_disabled_errors_distinguish_flags_from_edition(isolated, edition):
         expected = (
             "disabled by its feature flag"
             if edition == editions.FULL
-            else "unavailable in Duckterm"
+            else "unavailable in DuckTeams"
         )
         with pytest.raises(APIError, match=expected):
             server.require_feature("remote_workspaces")

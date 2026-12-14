@@ -56,7 +56,7 @@ export function FileReader({ session, savedKey, selection, back: backToList, sav
           const result = await api.artifact(savedKey, selection.file.id);
           if (live) setContent(result.artifact);
         } else {
-          if (selection.file.type !== "file") { setError(selection.file.type === "symlink" ? "Symbolic link — not followed. DuckTerm does not browse or download its target." : "Only regular files can be previewed or downloaded."); return; }
+          if (selection.file.type !== "file") { setError(selection.file.type === "symlink" ? "Symbolic link — not followed. The app does not browse or download its target." : "Only regular files can be previewed or downloaded."); return; }
           if (!selection.file.browsable) { setError("This file exceeds the 5 MiB preview and download limit."); return; }
           const result = await sessionFiles.content(fileSession, selection.file.path, controller.signal);
           if (live) { if (result.available) setContent(result); else setError(fileReason(result.reason)); }

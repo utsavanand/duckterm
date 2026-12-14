@@ -44,7 +44,7 @@ export function AgentMergeDialog({ service, sourceKey, sourceName, onClose }: { 
   useEffect(() => {
     let live = true;
     setLoading(true); setError("");
-    void service.targets().then(value => { if (live) { setTargets(value.destinations); setLoading(false); } }).catch(e => { if (live) { setError(`Could not load agents: ${e.message}. If this is a remote session, update DuckTerm on both computers.`); setLoading(false); } });
+    void service.targets().then(value => { if (live) { setTargets(value.destinations); setLoading(false); } }).catch(e => { if (live) { setError(`Could not load agents: ${e.message}. If this is a remote session, update the app on both computers.`); setLoading(false); } });
     void service.history().then(value => { if (live) { setHistory(value.merges); setHistoryError(""); } }).catch(e => { if (live) setHistoryError(`Could not load recent merges: ${e.message}`); });
     return () => { live = false; };
   }, [service, retry]);
@@ -110,7 +110,7 @@ export function AgentMergeDialog({ service, sourceKey, sourceName, onClose }: { 
     }
   }
   const emptyContext = includeContext && !context.trim(), emptyNotes = includeNotes && !notes.trim();
-  const validation = !preview?.memory ? "Update DuckTerm on this computer to merge with source memory."
+  const validation = !preview?.memory ? "Update the app on this computer to merge with source memory."
     : emptyContext || emptyNotes ? "Add text to each selected section, or deselect the empty sections." : "";
   const valid = !!target && preview?.target.key === target && !!preview?.target.allowed && !!preview.memory && (!includeContext || !!context.trim()) && (!includeNotes || !!notes.trim()) && (!code || preview.git.allowed);
   async function send() {

@@ -52,6 +52,31 @@ final class ApprovalSignerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("nowhere").path))
     }
 
+    func testExistingApprovalKeysKeepTheirHistoricalStorageAcrossTheRename() throws {
+        let support = FileManager.default.temporaryDirectory.appendingPathComponent("approval-paths-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: support) }
+        var paths = Set<URL>()
+        for (edition, oldName) in [("full", "DuckTerm"), ("lite", "DuckTerm Lite"), ("code", "DuckTerm Code")] {
+            for isTest in [false, true] {
+                let original = support.appendingPathComponent(oldName + (isTest ? " Test" : ""))
+                    .appendingPathComponent("approval-key.se")
+                let bytes = Data("existing-\(edition)-\(isTest)".utf8)
+                try FileManager.default.createDirectory(at: original.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try bytes.write(to: original)
+                let resolved = ApprovalSigner.keyURL(support: support, edition: edition, isTest: isTest)
+                XCTAssertEqual(resolved, original)
+                XCTAssertEqual(try Data(contentsOf: resolved), bytes)
+                paths.insert(resolved)
+            }
+        }
+        XCTAssertEqual(paths.count, 6, "Renamed apps and test profiles must not share approval keys")
+        XCTAssertEqual(ApprovalSigner.keyURL(support: support, edition: nil, isTest: false),
+                       support.appendingPathComponent("DuckTerm/approval-key.se"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: support.appendingPathComponent("DuckTeams").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: support.appendingPathComponent("DuckWorks").path))
+    }
+
     func testFingerprintMatchesTheServerFormat() {
         // Python: hashlib.sha256(bytes([7]) * 91).hexdigest()[:16], grouped by four.
         XCTAssertEqual(ApprovalSigner.fingerprint(Data(repeating: 7, count: 91)), "8293 b476 f1dc e10e")

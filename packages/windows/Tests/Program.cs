@@ -26,7 +26,7 @@ var tests = new List<(string, Action)>
     ("status never requires or prints a credential", () =>
     {
         var state = Workspace.Parse("{\"protocol\":1,\"ok\":true,\"state\":\"running\",\"url\":\"http://127.0.0.1:4317\"}");
-        Equal("DuckTerm Lite: running", state.ToString());
+        Equal("DuckTeams: running", state.ToString());
         Reject(() => state.LoginToken());
     }),
     ("login uses only the fixed origin", () =>

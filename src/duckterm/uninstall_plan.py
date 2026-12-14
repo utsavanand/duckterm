@@ -156,7 +156,8 @@ def inventory(data_root: Path, projects: list[Path]) -> dict[str, Any]:
     manual_steps = ["pipx uninstall duckterm", "Move DuckTerm.app to Trash"]
     if profile is not None:
         manual_steps = [
-            f"Quit {profile['app_name']} and move only {profile['app_name']}.app to Trash",
+            f"Quit {profile['app_name']} and move only its installed app to Trash "
+            "(an updated app may still have its original filename)",
             f"Keep {data_root} unless you explicitly choose to delete this workspace",
             "Keep the shared CLI, shared hook dispatcher, and other editions' apps and data",
         ]

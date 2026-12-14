@@ -31,23 +31,9 @@ def status() -> dict[str, Any]:
     }
     if profile is not None:
         result.update(edition=profile["edition"], profile=profile["profile_id"])
-        if profile["edition"] in {"code", "full"}:
-            result.update(
-                release_url=WEBSITE_URL + "/",
-                check_status="unavailable",
-                reason=instance.EDITION_NAMES[profile["edition"]].replace(
-                    "DuckTerm ", "Duckterm ", 1
-                )
-                + " updates use your invite-only "
-                "download. Replace only this edition's app; its workspace stays in place.",
-            )
-            return result
         result.update(
             release_url=WEBSITE_URL + "/",
-            reason="Download "
-            f"{instance.EDITION_NAMES['lite'].replace('DuckTerm ', 'Duckterm ', 1)} "
-            "and replace DuckTerm Lite.app. "
-            "Its workspace stays in place; other editions keep their own apps and data.",
+            reason="Use Update & restart in the installed app to retain its workspace.",
         )
     if os.environ.get("DUCKTERM_RELEASE_CHECK") == "off":
         result["check_error"] = "Release checks are disabled in this test instance."
@@ -86,7 +72,8 @@ def status() -> dict[str, Any]:
         )
         if profile is not None:
             # A new source wheel doesn't prove a matching native app exists.
-            asset = f"DuckTerm-Lite-{tag.removeprefix('v')}-macos-arm64.zip"
+            prefix = f"DuckTerm-{profile['edition'].capitalize()}"
+            asset = f"{prefix}-{tag.removeprefix('v')}-macos-arm64.zip"
             assets = release.get("assets", [])
             available = isinstance(assets, list) and any(
                 isinstance(item, dict) and item.get("name") == asset for item in assets
@@ -99,9 +86,9 @@ def status() -> dict[str, Any]:
                     latest_version=None,
                     update_available=None,
                     reason="A matching "
-                    f"{instance.EDITION_NAMES['lite'].replace('DuckTerm ', 'Duckterm ', 1)} "
+                    f"{instance.EDITION_NAMES[profile['edition']]} "
                     "app is not available in the latest release. "
-                    "Use the verified Lite download on the website.",
+                    "Use Update & restart in the installed app to retain its workspace.",
                 )
     except (OSError, ValueError, urllib.error.URLError) as exc:
         result["check_error"] = str(exc)

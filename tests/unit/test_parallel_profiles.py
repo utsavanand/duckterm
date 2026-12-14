@@ -280,18 +280,27 @@ def test_session_callback_uses_own_home_token_and_socket(monkeypatch):
 
 
 @pytest.mark.parametrize("name", ["code", "full"])
-def test_private_native_update_does_not_offer_public_lite(monkeypatch, name):
+def test_native_update_does_not_offer_another_profile_asset(monkeypatch, name):
     from duckterm import update_status
 
     select(monkeypatch, name)
     monkeypatch.setattr(
-        update_status.urllib.request, "urlopen", lambda *a, **k: pytest.fail("public fetch")
+        update_status.urllib.request,
+        "urlopen",
+        lambda *a, **k: io.BytesIO(
+            json.dumps(
+                {
+                    "tag_name": "v99.0.1",
+                    "assets": [{"name": "DuckTerm-Lite-99.0.1-macos-arm64.zip"}],
+                }
+            ).encode()
+        ),
     )
     result = update_status.status()
     assert result["latest_version"] is None
     assert result["update_available"] is None
     assert result["install_available"] is False
-    assert "invite-only" in result["reason"]
+    assert "not available" in result["reason"]
     assert "github.com" not in result["release_url"]
 
 
@@ -322,7 +331,8 @@ def test_native_uninstall_keeps_shared_cli_and_other_editions(monkeypatch):
     monkeypatch.setattr(uninstall_plan, "installable_agents", lambda: [])
     result = uninstall_plan.inventory(instance.home(), [])
     steps = result["remaining_manual_steps_after_cleanup"]
-    assert "DuckTerm Lite.app" in steps[0]
+    assert "DuckTeams" in steps[0]
+    assert "original filename" in steps[0]
     assert not any("pipx uninstall" in step for step in steps)
     assert result["data"]["action"] == "keep"
     assert not instance.home().exists()

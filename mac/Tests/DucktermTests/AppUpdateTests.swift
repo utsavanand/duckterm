@@ -11,7 +11,7 @@ final class AppUpdateTests: XCTestCase {
     @MainActor func testInstallLocationErrorsExplainRecovery() {
         for code in [1003, 1005] {
             let message = AppUpdater.recoveryMessage(for: NSError(domain: SUSparkleErrorDomain, code: code))
-            XCTAssertTrue(message.contains("Quit DuckTerm"))
+            XCTAssertTrue(message.contains("Quit \(AppIdentity.name)"))
             XCTAssertTrue(message.contains("Applications"))
             XCTAssertFalse(message.contains("not been confirmed"))
         }

@@ -333,7 +333,7 @@ function MergeActions({ run, onAnswered, onChanges }: {
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(() => autopilotApi.answer(run.id, gate.step, "reject"))}>Reject</Button>
       {signer
         ? <Button size="sm" disabled={busy} onClick={() => void approve()}>Approve with Touch ID</Button>
-        : <span className="ap-muted ap-small">Approve with Touch ID in the DuckTerm app</span>}
+        : <span className="ap-muted ap-small">Approve with Touch ID in the Mac app</span>}
       {minutes != null && <span className="ap-age">waiting {minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`}</span>}
     </div>
   </>;
@@ -839,7 +839,7 @@ function StepsTab({ run, rows }: { run: AutopilotRunDetail; rows: StepRow[] }) {
           <span className="ap-att-main">
             <span className="ap-att-name">{name}
               {r.kind === "attempt" && r.attempt.attempt > 1 ? <span className="ap-att-n">attempt {r.attempt.attempt}</span> : null}
-              <span className="ap-att-kind">{r.kind === "attempt" ? kindLabel(r.attempt) : r.step === "merge-gate" ? "your approval" : r.kind === "stage" ? "DuckTerm" : ""}</span></span>
+              <span className="ap-att-kind">{r.kind === "attempt" ? kindLabel(r.attempt) : r.step === "merge-gate" ? "your approval" : r.kind === "stage" ? "App" : ""}</span></span>
             {r.kind === "attempt" && <span className={`ap-att-out${r.attempt.exit ? " ap-att-bad" : ""}`}>{firstLine(r.attempt)}</span>}
             {r.kind === "stage" && <span className={`ap-att-out${r.status === "fail" ? " ap-att-bad" : ""}`}>{stageLine(run, r.step)}</span>}
           </span>
@@ -902,12 +902,12 @@ function StagePanel({ run, step, at }: { run: AutopilotRunDetail; step: string; 
     ["Pull request", run.pr ? <a href={run.pr.url} target="_blank" rel="noreferrer">#{run.pr.number}</a> : run.pr_error ?? "not opened"],
     ["Into", run.pr?.base ?? "—"],
     ["Body", "built from the run: the spec, classification, approvals and review findings"],
-    ["Opened by", "DuckTerm, outside the sandbox; the sandbox never held a GitHub token"]]);
+    ["Opened by", "The app, outside the sandbox; the sandbox never held a GitHub token"]]);
   if (step === "ci") body = <>
     {kv([
       ["Result", stageLine(run, "ci")],
       ["Commit", run.ci_head ? <code>{run.ci_head.slice(0, 7)}</code> : "—"],
-      ["While waiting", "the sandbox is stopped; DuckTerm reads the checks on the pull request's head"]])}
+      ["While waiting", "the sandbox is stopped; the app reads the checks on the pull request's head"]])}
     {(run.ci_checks ?? []).length > 0 && <div className="ap-table-wrap ap-checks"><table className="ap-table">
       <thead><tr><th>Check</th><th>Result</th></tr></thead>
       <tbody>{run.ci_checks!.map((c, i) => <tr key={i}>
@@ -933,7 +933,7 @@ function StagePanel({ run, step, at }: { run: AutopilotRunDetail; step: string; 
     ["Result", run.handoff?.sent_at ? "in the agent's inbox; it reviews and merges the pull request" : "being sent"]]);
   return <section className="ap-panel">
     <h3>{STEP_TITLE[step] ?? stepName(step)}</h3>
-    <div className="ap-meta">{step === "merge-gate" ? "your approval" : "DuckTerm"}{at ? ` · ${new Date(at).toLocaleTimeString()}` : ""}</div>
+    <div className="ap-meta">{step === "merge-gate" ? "your approval" : "App"}{at ? ` · ${new Date(at).toLocaleTimeString()}` : ""}</div>
     {body}
   </section>;
 }
@@ -971,8 +971,8 @@ function IssueActivity({ run }: { run: AutopilotRunDetail }) {
       ? <ul className="ap-events">{activity.map((e, i) => <li key={i}>
         <span>{clock(e.at)}</span>
         <span>{run.item.url && run.comments?.[e.kind]
-          ? <a href={`${run.item.url}#issuecomment-${run.comments[e.kind]}`} target="_blank" rel="noreferrer"><b>DuckTerm autopilot</b> commented</a>
-          : <b>DuckTerm autopilot</b>}: {e.text}</span>
+          ? <a href={`${run.item.url}#issuecomment-${run.comments[e.kind]}`} target="_blank" rel="noreferrer"><b>Autopilot</b> commented</a>
+          : <b>Autopilot</b>}: {e.text}</span>
       </li>)}</ul>
       : posted.length > 0
         ? <ul className="ap-posted">{posted.map(([kind, cid]) => <li key={kind}>
@@ -1600,7 +1600,7 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
         <label className="ap-opt"><input type="checkbox" checked={draft.auto_merge === "on"} disabled={!signer && draft.auto_merge !== "on"}
           onChange={e => setDraft({ ...draft, auto_merge: e.target.checked ? "on" : "off" })} />Auto-approve low-risk merges</label>
         <p className="ap-muted ap-small ap-lead">Low risk: small, routine, every CI check green, no CI fix, and nothing in auth, schema, release, dependencies, CI config or your path rules. Anything else still asks.
-          {editing?.auto_merge !== "on" && (signer ? " Turning it on asks for Touch ID." : " Turn it on in the DuckTerm app, with Touch ID.")}
+          {editing?.auto_merge !== "on" && (signer ? " Turning it on asks for Touch ID." : " Turn it on in the Mac app, with Touch ID.")}
           {" "}It turns off when you reject a merge or change the repository or path rules.</p>
       </>}
 

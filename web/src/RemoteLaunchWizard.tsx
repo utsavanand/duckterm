@@ -54,7 +54,7 @@ export function RemoteLaunchWizard({ target, onTarget, onOtherProject, onClose, 
     running.current = true; setBusy(true); setError(""); setProgress("Checking remote workspace and agent…");
     try {
       const checked = await destinationRequest<Preflight>(target, "project-preflight", { id: project.id, url: project.url, branch: project.branch, destination: "", auto_workspace: true, command });
-      if (!checked.auto_workspace || !checked.destination) throw new Error("Update DuckTerm on this remote computer to use automatic workspaces.");
+      if (!checked.auto_workspace || !checked.destination) throw new Error("Update the app on this remote computer to use automatic workspaces.");
       if (mounted.current) { setPreflight(checked); setStep(2); }
     } catch (e) { if (mounted.current) setError((e as Error).message); }
     finally { running.current = false; if (mounted.current) { setBusy(false); setProgress(""); } }
@@ -101,7 +101,7 @@ export function RemoteLaunchWizard({ target, onTarget, onOtherProject, onClose, 
         <Field label="Run on"><select aria-label="Run on" style={inputStyle} value={target} onChange={e => onTarget(e.target.value)}>{desktop()?.targets.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>
         <div style={{ marginBottom: 12 }}><p style={{ fontSize: ".8125rem", marginBottom: 4 }}>GitHub repository</p><Button variant="ghost" onClick={() => setPicker(true)}>{project.repository || "Choose from GitHub…"}</Button></div>
         {picker && <GitHubRepoPicker target={target} onCancel={() => setPicker(false)} onPick={repo => { changeProject({ repository: repo.full_name, url: `https://github.com/${repo.full_name}.git`, branch: repo.default_branch }); setPicker(false); }} />}
-        <p style={{ color: "var(--muted)", fontSize: ".875rem" }}>DuckTerm creates a separate workspace automatically. No folder selection needed.</p>
+        <p style={{ color: "var(--muted)", fontSize: ".875rem" }}>The app creates a separate workspace automatically. No folder selection needed.</p>
         <details><summary>Other project options</summary>
           <Field label="Repository URL"><input aria-label="Repository URL" style={inputStyle} value={project.url} onChange={e => changeProject({ url: e.target.value, repository: "", branch: "" })} placeholder="https://github.com/owner/project.git" /></Field>
           <Button variant="ghost" onClick={onOtherProject}>Copy a local project or use an existing folder</Button>

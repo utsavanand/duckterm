@@ -58,8 +58,8 @@ if [ "$CHANNEL" = prod ]; then
               "$FEED_DIR/appcast-lite-arm64.xml" "$FEED_DIR/appcast-code-arm64.xml" "$FEED_DIR/appcast-full-arm64.xml")
   for edition in Lite Code Full; do
     MAC_ASSETS+=("$MAC_RELEASE_DIR/DuckTerm-$edition-$VERSION-macos-arm64.dmg")
-    # Keep existing download identities until the rename and its installation
-    # instructions ship together. A Lite reinstall must still open Lite data.
+    # Legacy links retain their profile; only the new DuckTeams alias uses Code.
+    # An old Lite download link must never open a different workspace.
     source_edition="$edition"
     for extension in dmg zip; do
       cp "$MAC_RELEASE_DIR/DuckTerm-$source_edition-$VERSION-macos-arm64.$extension" \
