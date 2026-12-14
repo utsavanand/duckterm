@@ -325,6 +325,7 @@ class HistoryStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(path), check_same_thread=True)
         self._conn.row_factory = sqlite3.Row
+        self._native_identities = native_identity.IdentityCache(self._conn)
         # All access belongs to the creating thread; workers receive snapshots.
         # WAL and busy_timeout handle contention with independent connections,
         # not concurrent use of this connection by background workers.
@@ -706,13 +707,7 @@ class HistoryStore:
 
     def native_identity(self, key: str) -> dict[str, Any]:
         """Identity evidence only; a recorded ID does not prove a transcript exists."""
-        row = self.session(key)
-        if row is None:
-            return {"native_id": None, "source": "none", "status": "missing"}
-        identity = native_identity.info(row)
-        if identity["status"] == "missing":
-            return native_identity.info(row, native_identity.legacy(self._conn, key))
-        return identity
+        return self._native_identities.read(key)
 
     def add_checkpoint(
         self,
