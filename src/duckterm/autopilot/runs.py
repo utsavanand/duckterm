@@ -351,13 +351,19 @@ def _in_sandbox(
         run = drive(AutopilotExecutor(box, dirs, token, meta["branch"]))
         if not main:
             return run
-        _update(root, state=run.state["state"], runner_run=run.id)
         triaged = _triage(run.state)
+        if publish and not triaged and run.state["state"] == "succeeded":
+            # not done until the pull request is open
+            _update(root, state="running", stage="publishing", runner_run=run.id)
+        else:
+            _update(root, state=run.state["state"], runner_run=run.id)
         if triaged:
             # the issue cannot be fixed as written: nothing was built to publish
             _update(root, state=triaged[0], outcome=triaged[1])
         elif publish and run.state["state"] == "succeeded":
             _publish(root, meta, dirs.project, meta["base_sha"], run.state)
+            if not json.loads((root / "autopilot.json").read_text()).get("pr"):
+                _update(root, state="succeeded", stage=None)
         return run
     finally:
         if token:
@@ -493,8 +499,8 @@ def _publish(
     root: Path, meta: dict[str, Any], project: Path, base_sha: str, state: dict[str, Any]
 ) -> None:
     """Push the run branch and open a pull request for it. A run that
-    changed nothing opens nothing. A failure here is recorded on the run; the
-    branch stays on this Mac either way."""
+    changed nothing opens nothing. A failure here is recorded on the run and
+    ends it; the branch stays on this Mac either way."""
     if _git_out(project, "rev-list", "--count", f"{base_sha}..HEAD") == "0":
         _update(root, pr_skipped="the run changed no files")
         return
@@ -515,8 +521,9 @@ def _publish(
         _announce(root, "pr")
     except github_push.PushRefused as exc:
         _update(root, pushed=False, pr_skipped=str(exc))
-    except Exception as exc:  # noqa: BLE001 — the run succeeded; record why publishing did not
+    except Exception as exc:  # noqa: BLE001 — record why publishing failed, then end the run
         _update(root, pr_error=str(exc)[:300])
+        raise RuntimeError(f"could not open the pull request: {exc}") from exc
 
 
 def check_workflows(project: Path, meta: dict[str, Any], base_sha: str, token: str) -> None:
