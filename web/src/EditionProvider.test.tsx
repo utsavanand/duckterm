@@ -105,3 +105,13 @@ it.each([undefined, null, 12, "", "   "])("uses current fallback labels for inva
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   expect(screen.getByText("DuckTeams (lite) oracle:false")).toBeVisible();
 });
+
+
+it("does not guess a brand before the edition arrives", async () => {
+  let resolve!: (value: { id: "full"; features: string[] }) => void;
+  vi.spyOn(api, "edition").mockReturnValue(new Promise(r => { resolve = r; }));
+  const view = renderHook(() => useEdition(), { wrapper: EditionProvider });
+  expect(view.result.current.displayName).toBe("the app");
+  await act(async () => { resolve({ id: "full", features: FULL }); });
+  expect(view.result.current.displayName).toBe("DuckWorks");
+});

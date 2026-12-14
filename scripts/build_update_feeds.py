@@ -61,7 +61,7 @@ def feed_xml(edition, version, length, signature, minimum_os):
     channel = ET.SubElement(root, "channel")
     ET.SubElement(channel, "title").text = _NAMES["EDITION_NAMES"][edition]
     item = ET.SubElement(channel, "item")
-    ET.SubElement(item, "title").text = f"{_NAMES['APP_NAME']} {version}"
+    ET.SubElement(item, "title").text = f"{_NAMES['EDITION_NAMES'][edition]} {version}"
     ET.SubElement(item, f"{{{SPARKLE}}}version").text = version
     ET.SubElement(item, f"{{{SPARKLE}}}shortVersionString").text = version
     ET.SubElement(item, f"{{{SPARKLE}}}minimumSystemVersion").text = minimum_os

@@ -81,7 +81,7 @@ export function useEdition() {
   const { state, refresh } = useContext(EditionContext);
   const has = useCallback((feature: Feature) =>
     state.status === "ready" && state.description.features.includes(feature), [state]);
-  return { state, has, refresh, displayName: state.status === "ready" ? editionDisplayName(state.description) : "DuckTeams", id: state.status === "ready" ? state.description.id : null };
+  return { state, has, refresh, displayName: state.status === "ready" ? editionDisplayName(state.description) : "the app", id: state.status === "ready" ? state.description.id : null };
 }
 
 export function useFeature(feature: Feature): boolean {

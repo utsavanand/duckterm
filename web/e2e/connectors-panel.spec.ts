@@ -104,7 +104,7 @@ test("the two doors report independently when agents are turned off", async ({ p
     // The agents door is the switch, off; Duckterm's is stated beside it.
     await expect(row.getByRole("switch", { name: /Share GitHub with agents/ }))
       .toHaveAttribute("aria-checked", "false");
-    await expect(row.getByText(/the app still uses this credential/)).toBeVisible();
+    await expect(row.getByText(/The app still uses this credential/)).toBeVisible();
     // Sharing is the reversible half; the credential survives it, so the
     // card still offers Sign out rather than having signed out for you.
     await expect(row.getByRole("button", { name: "Sign out" })).toBeVisible();

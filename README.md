@@ -165,19 +165,20 @@ certificate. See [shared connector setup and enrollment](docs/shared-connectors.
 
 ## Mac app
 
-On **Apple Silicon Macs running macOS 13+**, download
-[DuckTerm-Lite-macos-arm64.dmg](https://github.com/utsavanand/duckterm/releases/latest/download/DuckTerm-Lite-macos-arm64.dmg),
-open the installer, and drag **DuckTerm Lite.app** to **Applications**. Open the app
-from Applications after copying. Its private Python,
-backend, tmux and hook tools are packaged together and updated with the app.
+For a **new installation** on an Apple Silicon Mac running macOS 13+, download
+[DuckTeams](https://github.com/utsavanand/duckterm/releases/latest/download/DuckTeams-macos-arm64.dmg)
+or [DuckWorks](https://github.com/utsavanand/duckterm/releases/latest/download/DuckWorks-macos-arm64.dmg).
+Open the installer and drag the app to Applications, then open it there. Its
+Python, backend, tmux and hook tools are packaged together and updated with it.
 Your installed Python and project virtual environments are unchanged.
 
+**Existing users: use Settings → Update & restart in your installed app.**
+Existing Lite users must not reinstall from the website: that fresh DuckTeams
+build opens a separate, empty workspace. The updater preserves the existing
+workspace, profile and update feed. The two apps remain separate installations.
+
 The app opens the dashboard in a native window with a Dock icon and notifications.
-It starts Lite when needed, or connects to an existing Lite server. If another
-edition is running, the app explains how to switch while retaining sessions and
-settings. Existing installations keep their selected edition until you switch.
-It is signed with a Developer ID and notarized by Apple, so it opens without a
-security override.
+Signed and notarized release apps open without a security override.
 For Intel Mac, Linux, or Windows setup, see the [installation documentation](docs/installation.md#browser-and-cli-installation).
 See [native build instructions](mac/README.md) for development.
 

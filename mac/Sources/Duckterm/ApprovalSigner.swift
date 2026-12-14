@@ -121,7 +121,21 @@ enum ApprovalSigner {
 
     static var keyURL: URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return support.appendingPathComponent(AppIdentity.name).appendingPathComponent("approval-key.se")
+        return keyURL(support: support, edition: AppIdentity.edition, isTest: AppIdentity.isTest)
+    }
+
+    /// Storage identities predate the public names. Keep the original directory
+    /// for both existing and fresh installs: no key migration, copying or rebinding.
+    /// Lite and Code must remain distinct even though both display DuckTeams.
+    static func keyURL(support: URL, edition: String?, isTest: Bool) -> URL {
+        let directory: String
+        switch edition {
+        case "lite": directory = "DuckTerm Lite"
+        case "code": directory = "DuckTerm Code"
+        default: directory = "DuckTerm"
+        }
+        return support.appendingPathComponent(directory + (isTest ? " Test" : ""))
+            .appendingPathComponent("approval-key.se")
     }
 
     private static func loadOrCreate(context: LAContext? = nil) throws -> SecureEnclave.P256.Signing.PrivateKey {

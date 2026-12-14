@@ -211,7 +211,7 @@ export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
                     {c.agents_use
                       ? `${agentReachLabel(c)} can use it.`
                       : c.agents_off_by_choice
-                        ? "Off. the app still uses this credential."
+                        ? "Off. The app still uses this credential."
                         : `On, but ${harnessList(lost)} cannot reach it.`}
                   </div>
                 </div>

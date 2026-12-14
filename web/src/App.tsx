@@ -356,8 +356,8 @@ function Dashboard() {
     waiting: s.state === "waiting" })), [sessions]);
   const notifications = useDesktopNotifications(notificationSessions, loadedHosts);
   useEffect(() => {
-    document.title = waiting.length ? `(${waiting.length}) ${displayName}` : displayName;
-  }, [waiting.length, displayName]);
+    document.title = waiting.length ? `(${waiting.length}) ${(editionId ? displayName : "Loading workspace…")}` : (editionId ? displayName : "Loading workspace…");
+  }, [waiting.length, displayName, editionId]);
 
   const selected = sessions.find((s) => s.key === selectedKey) ?? null;
   useAttended(selected?.key ?? null, !!selected?.attentionSince);
@@ -427,7 +427,7 @@ function Dashboard() {
             width={22}
             height={22}
           />
-          <span className="rd-brand-name">{displayName}</span>
+          <span className="rd-brand-name">{editionId ? displayName : ""}</span>
         </span>
         <span className="rd-live">
           <span className={`dot ${connected ? "on" : "off"}`} />

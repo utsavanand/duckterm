@@ -624,8 +624,9 @@ see Codex's trust state. Exit code is 1 if any check fails.
    it explicitly, start it with `duckterm run --name NAME AGENT`.
 5. The `generic` harness never reports busy/waiting state.
 6. Check you are looking at the right edition: each edition has its own data
-   directory and sessions (section 2). Sessions in DuckTerm Lite do not appear
-   in DuckTerm Code or Full.
+   directory and sessions (section 2). DuckTeams and DuckWorks keep separate
+   workspaces. An upgraded Lite installation also retains its original workspace;
+   use Update & restart instead of reinstalling from the website.
 
 ### Dashboard won't load / port not responding
 

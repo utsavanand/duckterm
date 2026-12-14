@@ -102,7 +102,7 @@ export function SkillKitsPage({
       return next;
     } catch (e) {
       const message = (e as Error).message;
-      if (/still in development|unavailable in /i.test(message)) { setUnavailable(true); return null; }
+      if (/^skill_kits is (?:still in development(?:; see docs\/feature-flags\.md)?|unavailable in (?:DuckTeams|DuckWorks|DuckTerm(?: Lite| Code| Full)?|Duckterm(?: Lite| Code| Full)?)[.!]?$)/i.test(message)) { setUnavailable(true); return null; }
       setError(message);
       return null;
     }
