@@ -401,13 +401,9 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private func openBrowserDashboard(_ destination: URL) {
         guard let window else { return }
         window.makeKeyAndOrderFront(nil)
-        // Only this active dashboard may receive its authenticated request.
-        // Other instance origins use their own native windows instead.
-        if BrowserPanePolicy.isDashboard(destination, dashboards: [url]),
-           var parts = URLComponents(url: destination, resolvingAgainstBaseURL: false) {
-            parts.scheme = url.scheme; parts.host = url.host; parts.port = url.port
-            if let target = parts.url { web?.load(URLRequest(url: target)) }
-        }
+        guard let target = BrowserPanePolicy.dashboardDestination(destination, dashboard: url) else { return }
+        if web?.url != target { web?.load(URLRequest(url: target)) }
+        window.makeFirstResponder(web)
     }
 
     private func applyWindowAppearance() {

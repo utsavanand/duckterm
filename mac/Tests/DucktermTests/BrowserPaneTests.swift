@@ -22,6 +22,14 @@ final class BrowserPaneTests: XCTestCase {
         XCTAssertFalse(BrowserPanePolicy.isDashboard(URL(string:"http://localhost:3000")!, dashboards:[dashboard]))
         XCTAssertFalse(BrowserPanePolicy.isDashboard(URL(string:"https://example.com")!, dashboards:[dashboard]))
     }
+    func testWebsitesCanReturnOnlyToTheDashboardSPA() {
+        let base = URL(string: "http://127.0.0.1:4366")!
+        XCTAssertEqual(BrowserPanePolicy.dashboardDestination(URL(string: "http://localhost:4366/#sessions")!, dashboard: base)?.absoluteString, "http://127.0.0.1:4366/#sessions")
+        for raw in ["http://localhost:4366/login?token=foreign", "http://127.0.0.1:4366/api/action?command=foreign#payload", "http://localhost:4366/?token=foreign"] {
+            XCTAssertEqual(BrowserPanePolicy.dashboardDestination(URL(string: raw)!, dashboard: base)?.absoluteString, "http://127.0.0.1:4366/")
+        }
+        XCTAssertNil(BrowserPanePolicy.dashboardDestination(URL(string: "https://example.com")!, dashboard: base))
+    }
     func testDedupeBlankTabsCloseAndRestore() throws {
         var state = BrowserPaneState()
         let url = URL(string:"http://localhost:3000/#preview")!

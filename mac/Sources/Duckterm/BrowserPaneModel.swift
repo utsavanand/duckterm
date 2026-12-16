@@ -18,6 +18,15 @@ enum BrowserPanePolicy {
             return port(candidate) == port(source) && (a == b || (loopback.contains(a) && loopback.contains(b)))
         }
     }
+    /// A website may return to the SPA, never navigate the authenticated view
+    /// to an arbitrary API, login or download route supplied by that website.
+    static func dashboardDestination(_ candidate: URL, dashboard: URL) -> URL? {
+        guard isDashboard(candidate, dashboards: [dashboard]),
+              var parts = URLComponents(url: dashboard, resolvingAgainstBaseURL: false) else { return nil }
+        parts.path = "/"; parts.query = nil
+        parts.fragment = candidate.path.isEmpty || candidate.path == "/" ? candidate.fragment : nil
+        return parts.url
+    }
     static func storeIdentifier(profile: String) -> UUID {
         let bytes = Array(SHA256.hash(data: Data(("duckterm.browser-pane.v1." + profile).utf8)).prefix(16))
         return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))

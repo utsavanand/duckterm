@@ -11,7 +11,8 @@ Never rebuild assets under a running test server; rerun the gate on stable files
 
 A browser beside an authenticated agent dashboard must not reuse the dashboard
 WebView configuration. Give it a separate data store, no scripts or message
-handlers, and route dashboard-origin navigation back to the dashboard. Retained
+handlers, and route dashboard-origin navigation back to the dashboard SPA only. Never
+forward a website-supplied API path or query into the authenticated view. Retained
 sign-ins also mean clearing data must stop pages in every floating window first.
 Copy and Paste must follow browser focus instead of the terminal clipboard bridge.
 Keep the pop-out title synchronized when the source agent changes or is renamed.
