@@ -420,12 +420,12 @@ duckterm session artifact get ARTIFACT_ID --output /path/that/does/not/exist
   artifact returns an error and keeps your comment.
 - Agents register cooperatively; DuckTerm does not scan for files.
 
-### 4.8 Skill kits (feature flag `skill_kits`)
+### 4.8 MetaHarnesses (feature flag `skill_kits`)
 
-A skill kit is a folder with a `skill-kit.toml` manifest listing skills,
+A MetaHarness is a folder with a `flock.toml` manifest listing skills,
 hooks, sub-agents, knowledge, permissions, MCP tools and flows.
 
-- **Settings → Skill kits**: **Add** a kit folder, review what it contains,
+- **Settings → MetaHarnesses**: **Add** a MetaHarness folder, review what it contains,
   then enable it for all workspaces or chosen ones. Enabling shows a dry-run
   plan per harness first, and names components a harness does not support.
 - CLI (works without a server):

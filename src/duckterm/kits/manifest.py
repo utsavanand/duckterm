@@ -1,4 +1,5 @@
-"""`metaharness.toml` → Kit (`skill-kit.toml`, the name until 2026-11-25, is still read).
+"""`flock.toml` → Kit (`metaharness.toml` and `skill-kit.toml`, the names until
+2026-12-15 and 2026-11-25, are still read).
 Parsing only; see validate.py for the authoring rules."""
 
 from __future__ import annotations
@@ -10,8 +11,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-MANIFEST = "metaharness.toml"
-OLD_MANIFEST = "skill-kit.toml"  # the name until 2026-11-25; still read, validate asks for a rename
+MANIFEST = "flock.toml"
+# the names until 2026-12-15 and 2026-11-25; still read, validate asks for a rename
+OLD_MANIFESTS = ("metaharness.toml", "skill-kit.toml")
 LEGACY_MANIFEST = "duckterm-harness.json"
 KINDS = ("knowledge", "tool", "skill", "agent", "hook", "permission", "flow", "settings")
 HARNESSES = ("claude-code", "codex", "copilot", "opencode")
@@ -78,7 +80,7 @@ class Kit:
     teams: list[str] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
     legacy: bool = False
-    old_manifest: bool = False  # read from skill-kit.toml
+    old_manifest: str | None = None  # the old file name it was read from, if any
 
     def component_id(self, component: Component) -> str:
         return f"{self.name}/{component.kind}/{component.name}"
@@ -117,13 +119,13 @@ def component_name(kind: str, fields: dict[str, Any]) -> str:
 
 
 def has_manifest(root: Path) -> bool:
-    """Does this folder hold a manifest, under the current name or the old one?"""
-    return (root / MANIFEST).is_file() or (root / OLD_MANIFEST).is_file()
+    """Does this folder hold a manifest, under the current name or an old one?"""
+    return any((root / name).is_file() for name in (MANIFEST, *OLD_MANIFESTS))
 
 
 def load(root: Path) -> Kit:
     """Read a kit from its directory, or from a manifest file named directly
-    (`uv-suite/skill-kit.fast.toml`: one repository, several kits sharing its
+    (`uv-suite/flock.fast.toml`: one repository, several kits sharing its
     files; the kit root is the file's folder). A legacy `duckterm-harness.json`
     is accepted with `legacy=True` so callers can warn; it carries no
     components."""
@@ -131,15 +133,15 @@ def load(root: Path) -> Kit:
     manifest = root / MANIFEST
     if root.is_file() and root.suffix == ".toml":
         manifest, root = root, root.parent
-    elif not manifest.is_file() and (root / OLD_MANIFEST).is_file():
-        manifest = root / OLD_MANIFEST
+    elif not manifest.is_file():
+        manifest = next((root / n for n in OLD_MANIFESTS if (root / n).is_file()), manifest)
     if manifest.is_file():
         try:
             raw = tomllib.loads(manifest.read_text())
         except tomllib.TOMLDecodeError as exc:
             raise ManifestError(f"{manifest}: {exc}") from exc
         kit = _from_raw(raw, root)
-        kit.old_manifest = manifest.name == OLD_MANIFEST
+        kit.old_manifest = manifest.name if manifest.name in OLD_MANIFESTS else None
         return kit
     legacy = root / LEGACY_MANIFEST
     if legacy.is_file():
