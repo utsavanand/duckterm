@@ -1392,7 +1392,7 @@ def planned_steps(meta: dict[str, Any], merge_by: str) -> list[str]:
         try:
             flow = catalog.find(flow_id)
             kit = kit_manifest.load(flow.kit_path)
-            for component in kit.by_kind("flow"):
+            for component in kit.by_kind("automation"):
                 data = json.loads((kit.root / str(component.path)).read_text())
                 if str(data.get("name") or component.name) == flow.name:
                     steps = data.get("steps") or []

@@ -25,12 +25,12 @@ def test_built_in_flow_lists_the_triggers_it_declares() -> None:
     assert catalog.find("autopilot/fix-failing-ci").triggers == {"github-ci": "failure"}
 
 
-def _kit(tmp_path: Path, flow: dict[str, Any]) -> Path:
+def _kit(tmp_path: Path, flow: dict[str, Any], kind: str = "automation") -> Path:
     kit = tmp_path / "kits" / "k"
     (kit / "flows").mkdir(parents=True)
     (kit / "skill-kit.toml").write_text(
         'manifest_version = 1\nname = "k"\ndescription = "d"\nversion = "1"\n'
-        '[[components]]\nkind = "flow"\npath = "flows/f.json"\n'
+        f'[[components]]\nkind = "{kind}"\npath = "flows/f.json"\n'
     )
     (kit / "flows" / "f.json").write_text(json.dumps({"name": "f", "steps": [], **flow}))
     return tmp_path / "kits"
@@ -50,8 +50,9 @@ def test_bad_trigger_declarations_are_refused(
         catalog.flows(_kit(tmp_path, flow))
 
 
-def test_a_flow_without_triggers_runs_only_by_hand(tmp_path: Path) -> None:
-    assert catalog.flows(_kit(tmp_path, {})) == []
+def test_only_automations_reach_autopilot_and_a_flow_runs_only_by_hand(tmp_path: Path) -> None:
+    triggers = {"triggers": [{"type": "github-issue"}]}
+    assert catalog.flows(_kit(tmp_path, triggers, kind="flow")) == []
 
 
 @pytest.fixture
