@@ -431,16 +431,27 @@ export function OracleChat({
   );
 }
 
-const words = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+const spaced = (s: string) => s.replace(/\s+/g, " ").trim();
+// "tell <someone> to" or "tell <someone>:". The card names the recipient, so who the
+// owner addressed doesn't matter here, only whether the rest is the text verbatim.
+const ADDRESSED = /^(?:tell|ask) \S+(?: to|:) /i;
+
+// The text is the owner's only when it is exactly what they typed, or exactly what
+// follows ADDRESSED. Any shorter piece can drop a "don't" or a condition, or start
+// mid-word (security review of #658).
+function ownWords(question: string, text: string): boolean {
+  const said = spaced(question), sent = spaced(text);
+  if (!sent) return false;
+  return said === sent || (ADDRESSED.test(said) && said.replace(ADDRESSED, "") === sent);
+}
 
 function SendCard({ local, onSend, onCancel }: { local: Extract<Local, { kind: "send" }>; onSend: (l: Extract<Local, { kind: "send" }>) => void; onCancel: () => void }) {
   const { agent, text, state, error, records, question } = local;
   if (state === "logged") return null;
   // Unless the owner picked the agent with @, the model wrote this text, and agents'
-  // own self-descriptions reach that model (security review of #544). Only a message
-  // that ends the owner's words counts as theirs: "not to merge yet" -> "merge" doesn't.
+  // own self-descriptions reach that model (security review of #544).
   const picked = question === `@${agent.name} ${text}`;
-  const reworded = !picked && !words(question).endsWith(words(text));
+  const reworded = !picked && !ownWords(question, text);
   return (
     <>
       {!picked && <div className="rd-oracle-q">{question}</div>}

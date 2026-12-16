@@ -70,15 +70,21 @@ const MARK = "Oracle's wording, not yours. Check it before sending.";
 // Agents' self-descriptions reach the model that writes the text (security review of #544).
 it.each([
   ["get release-dev to hold 470", "Please hold PR #470.", true],
-  // Words lifted from the middle can flip the meaning.
+  // Any shorter piece can drop a negation or a condition, or start mid-word (security review of #658).
   ["tell release-dev not to merge 470 yet", "merge 470", true],
+  ["tell release-dev don't merge 470", "merge 470", true],
+  ["tell release-dev to wait for QA then merge 470", "merge 470", true],
+  ["tell release-dev to unmerge 470", "merge 470", true],
+  ["tell release-dev to hold 470", "HOLD 470", true],
+  ["tell release-dev to hold 470", "   ", true],
   ["Tell release-dev to hold #470", "hold #470", false],
-  ["tell release-dev NOT to merge yet", "not to merge yet", false],
+  ["tell release-dev: hold #470", "hold  #470", false],
+  ["hold #470", "hold #470", false],
 ])("keeps %j above the Send card and marks text that isn't the owner's (%j)", async (said, text, marked) => {
   routed({ plan: { ...AGENTS[0], text } });
   type(chat(), said);
   const card = await screen.findByRole("group", { name: "Message to release-dev" });
-  expect(screen.getByText(said)).toBeVisible();
+  expect(screen.getByText(said, { selector: ".rd-oracle-q" })).toBeVisible();
   if (marked) expect(within(card).getByText(MARK)).toBeVisible();
   else expect(within(card).queryByText(MARK)).toBeNull();
 });

@@ -5,11 +5,16 @@ fleet roster, including text agents write about themselves, so an agent could st
 the wording of a message the owner then sends. The Send card already waited for the
 owner's click, but it looked the same whether it held their words or the model's,
 and what they had typed vanished when it appeared. The card now keeps the owner's
-words above it and marks text that doesn't end their words: "Oracle's wording, not
-yours." A fragment from the middle ("not to merge yet" → "merge") counts as reworded.
+words above it and marks every text that isn't exactly theirs: "Oracle's wording,
+not yours." The first version accepted any text that ended the owner's words, and
+security's review of #658 showed that "don't merge 470", "wait for QA then merge
+470" and "unmerge 470" all passed as "merge 470". Now only the whole message, or
+the exact rest after "tell <someone> to" or "tell <someone>:", counts, compared
+case-sensitively with only spacing normalised; empty text is always marked.
 
 Lesson: a confirmation step only protects the owner if it shows what they are
-confirming against. Show both sides, and compare in a way a lifted fragment can't pass.
+confirming against. Compare for equality: any looser match (suffix, substring,
+case-folded) lets a shortened phrase reverse the meaning.
 
 ## 2026-12-13 — Display names must never locate approval keys
 
