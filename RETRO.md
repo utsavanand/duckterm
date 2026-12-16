@@ -1,3 +1,14 @@
+## 2026-12-15 — The Fleet monitor's Analytics tab only linked to the analytics
+
+The Analytics tab showed the summary tiles and a "Full analytics" button that left
+the monitor for a separate page, so the tab never showed analytics itself. The tab
+now renders the full Tokens and Agent Mail page under the tiles, and a tokens or mail
+tile switches the category in place. The page takes an optional onBack: without it,
+it drops its back button, title and Escape handler, since the tower owns those.
+
+The first attempt was lost: the uncommitted worktree lived under /private/tmp and
+macOS cleaned it before the commit. Commit work before waiting on an approval.
+
 ## 2026-12-15 — Reading a secret file cancelled every Oracle answer on the phone
 
 Ducky's Ask DuckTerm answered "DuckTerm changed while answering: a session moved or
