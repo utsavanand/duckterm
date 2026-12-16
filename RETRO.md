@@ -43,6 +43,19 @@ The merge itself checks the same thing first, for an approval that races an outs
 Lesson: a run that waits on a person also waits on the world. Whatever it waits to do
 can happen without it, so each wait needs a check that the thing is still undone.
 
+## 2026-12-15 — A declined run showed seven tabs, and the answer was in the second
+
+A run that ends at triage builds nothing, but its page still showed all seven tabs.
+Changes and Why these gates had nothing in them, and Sandbox showed the setup of a sandbox
+only triage used. The page opened on Steps, which listed one step, while the reason no
+fix was made sat behind the Cause tab, styled like the empty ones.
+
+Now a tab shows only once it has something: Changes once files changed, Spec or Cause once
+it is written, Why these gates once the spec is classified (always on a CI fix). A run that
+ended at triage hides Changes, Why these gates and Sandbox, and opens on Cause or Spec.
+
+Lesson: lay out a run page for how it ends, not only for the run that goes all the way.
+
 ## 2026-12-15 — The Fleet monitor's Analytics tab only linked to the analytics
 
 The Analytics tab showed the summary tiles and a "Full analytics" button that left

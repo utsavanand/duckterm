@@ -635,7 +635,7 @@ function RunDetail({ id, tab: firstTab, back, onBack, onOpenTerminal }: {
 }) {
   const [run, setRun] = useState<AutopilotRunDetail | null>(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<RunTab>(firstTab ?? "steps");
+  const [picked, setTab] = useState<RunTab | null>(firstTab ?? null);
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -664,6 +664,14 @@ function RunDetail({ id, tab: firstTab, back, onBack, onOpenTerminal }: {
   const isCi = run.trigger === "github-ci";
   const rows = stepRows(run);
   const activity = run.activity ?? [];
+  // A tab shows once it has something. A run that ended at triage built
+  // nothing, so it opens on what triage said.
+  const atTriage = ["declined", "needs_info"].includes(run.state);
+  const shown: Record<RunTab, boolean> = {
+    steps: true, spec: !!run.spec, changes: files.length > 0,
+    gates: !atTriage && (isCi || !!run.spec_class), calls: true, sandbox: !atTriage, issue: true,
+  };
+  const tab: RunTab = picked && shown[picked] ? picked : atTriage && run.spec ? "spec" : "steps";
 
   return <div className="ap-run">
     {crumb}
@@ -697,7 +705,7 @@ function RunDetail({ id, tab: firstTab, back, onBack, onOpenTerminal }: {
         ["changes", "Changes", files.length ? `${files.length} files` : null], ["gates", "Why these gates", null],
         ["calls", "Model calls", run.calls_total || null], ["sandbox", "Sandbox", null],
         ["issue", isCi ? "Failure" : "Issue activity", isCi ? null : activity.length || null]] as const)
-        .map(([key, label, count]) => <button key={key} type="button" role="tab" aria-selected={tab === key}
+        .filter(([key]) => shown[key]).map(([key, label, count]) => <button key={key} type="button" role="tab" aria-selected={tab === key}
           className={tab === key ? "ap-tab-on" : ""} onClick={() => setTab(key)}>
           {label}{count ? <span className="ap-tab-count">{count}</span> : null}
         </button>)}
