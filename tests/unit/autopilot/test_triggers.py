@@ -61,6 +61,59 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+def _added_kit(home: Path, name: str = "mine") -> Path:
+    """A MetaHarness the owner added, with one automation, reviewed and enabled."""
+    from duckterm.kits import api as kits_api
+    from duckterm.kits import plan as kit_plan
+
+    root = home / "added" / name
+    (root / "automations").mkdir(parents=True)
+    (root / "metaharness.toml").write_text(
+        f'manifest_version = 1\nname = "{name}"\ndescription = "d"\nversion = "1.0.0"\n'
+        '[[components]]\nkind = "automation"\npath = "automations/triage.json"\n'
+    )
+    triage = {"name": "triage", "inputs": {"issue": {}}, "steps": [{"id": "w", "wait": 1}]}
+    triage["triggers"] = [{"type": "github-issue", "input": "issue"}]
+    (root / "automations" / "triage.json").write_text(json.dumps(triage))
+    kits_api._save_policies({name: {"scope": "all", "digest": kit_plan.kit_digest(root)}})
+    return root
+
+
+def test_automations_come_from_every_added_metaharness_as_reviewed(home: Path) -> None:
+    root = _added_kit(home)
+    broken = home / "added" / "broken"
+    broken.mkdir()
+    (broken / "metaharness.toml").write_text("not toml [")
+    catalog.set_added(
+        [
+            {"name": "mine", "path": str(root)},
+            {"name": "broken", "path": str(broken)},  # hides only itself
+            {"name": "suite", "path": str(home)},  # a suite: no manifest
+            {"name": "autopilot", "path": str(root)},  # the bundled name stays bundled
+        ]
+    )
+    try:
+        found = {f.id: f for f in catalog.flows()}
+        assert found["mine/triage"].public()["source"] == "added"
+        assert found["mine/triage"].reviewed and found["autopilot/issue-to-merge"].reviewed
+        assert sorted(found) == [
+            "autopilot/fix-failing-ci",
+            "autopilot/issue-to-merge",
+            "mine/triage",
+        ]
+        entry = store.create(_body(flow="mine/triage"))
+        assert entry["flow"] == "mine/triage"
+        # an edit after review: shown, but it can't be set up or run until reviewed again
+        (root / "automations" / "triage.json").write_text(
+            (root / "automations" / "triage.json").read_text().replace('"w"', '"x"')
+        )
+        assert not catalog.find("mine/triage").reviewed
+        with pytest.raises(ValueError, match="changed since you reviewed it"):
+            store.create(_body(flow="mine/triage"))
+    finally:
+        catalog.set_added([])
+
+
 def _body(**over: Any) -> dict[str, Any]:
     return {
         "flow": FLOW,
@@ -90,7 +143,7 @@ def test_issues_come_from_the_code_repository_unless_another_is_given(home: Path
 @pytest.mark.parametrize(
     ("over", "error"),
     [
-        ({"flow": "autopilot/nope"}, "Choose a flow"),
+        ({"flow": "autopilot/nope"}, "Choose an automation"),
         ({"repo": "not a repo"}, "owner/name"),
         ({"triggers": {}}, "at least one trigger"),
         ({"triggers": {"github-pr": {}}}, "cannot be started by github-pr"),
