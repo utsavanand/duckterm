@@ -8,6 +8,24 @@ the #591 merge). Each check now makes a fresh bare repository in a private
 temp folder and deletes it. When moving work somewhere "we own", make sure
 "we" are the only ones who can write it, or make it new each time.
 
+## 2026-12-16 — Triggered flows get their own kind: automation
+
+The owner couldn't tell which flows would appear on the Autopilot page. A flow there was
+any flow whose file declared `triggers`, so nothing on the MetaHarness page or in the
+manifest said so. The owner named them: flows that start on a trigger are automations
+(2026-12-15).
+
+`automation` is now a component kind, in an `automations/` folder. It installs and runs
+like a flow, and only automations reach Autopilot's catalog. Validation refuses a flow
+with triggers and an automation without them, so the manifest says plainly which one a
+file is. The bundled issue-to-merge and fix-failing-ci moved over. Packaging would have
+dropped the new folder from the wheel: the package-data list names each kit folder, so
+it gained `automations/*.json`.
+
+Lesson: when a behaviour hangs off one optional field, give it a name the reader can
+see. Moving files inside the package also means checking that the package data still
+lists them.
+
 ## 2026-12-15 — A merge gate kept asking about a pull request that had already merged
 
 The autopilot run for duckterm-reports#3 opened #636 and waited for the owner's Touch ID

@@ -38,8 +38,9 @@ folder has installed.
 default"), at `src/duckterm/autopilot/kits/autopilot`: two knowledge files
 (working rules always on, danger zones on demand), seven skills (`spec`,
 `plan`, `implement`, `test`, `review`, `qa`, `ship`), the permission rules a
-coding session needs, four flows (`issue-to-merge` with its GitHub, Jira and
-Slack triggers, `pr-review`, `build`, `ship`) and the `feature-team`
+coding session needs, two automations (`issue-to-merge` with its GitHub, Jira and
+Slack triggers, and `fix-failing-ci`), four flows (`pr-review`, `build`, `ship`, and
+`fix-ci`, which `fix-failing-ci` uses) and the `feature-team`
 procedure (architect, dev, qa, release; only release pushes), and one optional
 tool, the GitHub CLI (`spec` reads issues and `review` reads pull requests with
 it; the plan shows it checked or missing and the install goes ahead either
@@ -83,8 +84,12 @@ command = "hooks/block-destructive.sh"
 blocking = true
 ```
 
-Seven component kinds: `knowledge`, `tool`, `skill`, `agent`, `hook`,
-`permission`, `flow`, plus `settings` as the per-harness escape hatch. A
+Eight component kinds: `knowledge`, `tool`, `skill`, `agent`, `hook`,
+`permission`, `flow`, `automation`, plus `settings` as the per-harness escape
+hatch. A flow is started by a person (`/flow` in a session, or `duckterm kit
+run`). An automation is a flow that declares `triggers` and is set up on the
+Autopilot page; it lives under `automations/` and installs and runs like a flow.
+Validation refuses a flow with `triggers` and an automation without them. A
 legacy `duckterm-harness.json` loads (name, description, `detect`) but lists
 no components, so the MetaHarnesses page refuses to add it and the CLI warns
 about the retired name. A knowledge `load.paths` that names every file
@@ -253,8 +258,8 @@ conflicts with keep or replace, the files. A conflict is hard (`conflicts-with`,
 placed by hand (`file-exists`: keep or replace), or an **overlap**: another
 MetaHarness installed in the same repository does the same job under another
 name, judged from its manifest at the recorded source: two skills that produce
-the same named output (`spec`, `plan`, `verdict`) or two flows started by the
-same trigger. Both install; the plan, the CLI and the review page say so and
+the same named output (`spec`, `plan`, `verdict`) or two automations started by
+the same trigger. Both install; the plan, the CLI and the review page say so and
 suggest enabling one of them there. Install, verify and uninstall call
 the engine; Run starts a flow in a server thread and the page watches the run
 file. **The page starts from MetaHarnesses, not repositories.** Add MetaHarness takes a
