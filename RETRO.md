@@ -1,3 +1,14 @@
+## 2026-12-15 — A push the phone turned off still started the quiet window
+
+With Actionable set Off, an agent's "Needs you" was dropped as asked, but the 30 s
+per-agent window had already started, so its approval a few seconds later was held
+back too: the agent waited with nothing on the phone. The window now starts only when
+a push goes out. A form the agent is stopped on (elicitation_dialog) is gating, not
+actionable, and settings hand-edited into the grants file fall back to the defaults.
+
+Lesson: a rate limit belongs after the filter that can drop the thing it limits.
+Count what was sent, not what was attempted.
+
 ## 2026-12-15 — A Send card didn't say whose words it held
 
 Security's review of #544 noted that the model writing an Oracle message reads the
@@ -230,6 +241,20 @@ missing default branch gets its own message.
 
 Lesson: a check added at save time protects only new records. Run it everywhere the
 saved value is used, and encode any name from an API before putting it in a URL.
+
+## 2026-12-12 — Every notification arrived the same way, wanted or not
+
+The owner sorts notifications into three kinds: gating (an agent is stopped until
+they act), actionable (something to do, nothing stuck) and informational (for their
+information), and wanted to choose how each arrives. Ducky had no settings, so a
+finished turn got the same treatment as a stopped agent unless the code said otherwise.
+
+Ducky's Settings now has On, Quiet or Off for each kind, saved on the iPhone and sent
+to the Mac with the push key. The Mac skips a kind that's Off and sends a Quiet one
+passive; gating can't be Off. A Mac from before this refuses the settings, so the
+phone resends the key alone.
+
+Lesson: a setting that filters notifications has to live where they're sent. iOS can't
 
 ## 2026-12-12 — A lock screen needs stricter redaction than memory
 

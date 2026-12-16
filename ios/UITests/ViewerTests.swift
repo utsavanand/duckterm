@@ -891,6 +891,24 @@ final class AccountUITests: XCTestCase {
         XCTAssertTrue(element("account-sign-in-apple").waitForExistence(timeout: 5))
         capture("account-deleted")
     }
+    @MainActor func testNotificationSettingsLetGatingGoQuietButNeverOff() {
+        app.launchArguments = ["--ducky-account-ui-fixture", "--ducky-account-mode=apple"]
+        app.launch()
+        app.buttons["Settings"].firstMatch.tap()
+        let gatingOff = element("notify-gating-off"), actionableQuiet = element("notify-actionable-quiet")
+        for _ in 0..<4 where !actionableQuiet.isHittable { app.swipeUp() }
+        XCTAssertTrue(actionableQuiet.waitForExistence(timeout: 5))
+        XCTAssertFalse(gatingOff.isEnabled)
+        XCTAssertTrue(element("notify-informational-quiet").isSelected, "Informational starts Quiet")
+        actionableQuiet.tap()
+        XCTAssertTrue(actionableQuiet.isSelected)
+        XCTAssertTrue(app.staticTexts["No sound · waits in Notification Center"].exists)
+        // Past the tap's pressed highlight, so the shot shows the settled selection.
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "settle")], timeout: 1)
+        capture("notification-settings")
+        element("notify-actionable-on").tap()
+        XCTAssertTrue(element("notify-actionable-on").isSelected)
+    }
 }
 
 /// The joined journey: the production app against a real account service, Mac and relay
