@@ -110,30 +110,51 @@ final class BrowserPaneTests: XCTestCase {
         let pane = BrowserPaneController(dashboard: dashboard, profile: profile, scope: "test", defaults: defaults,
             dashboards: { [dashboardURL] }, openDashboard: { routed = $0 }, allowed: {})
         let window = NSWindow(contentRect: dashboard.frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false; window.contentView = pane.split
+        window.isReleasedWhenClosed = false; window.contentView = pane.root
         window.title = "Browser pane layout test"; window.center(); window.makeKeyAndOrderFront(nil)
         pane.applyTheme("dark")
         pane.open(URL(string: "http://127.0.0.1:1/preview")!, key: "ui-agent", label: "UI agent")
         func descendants(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(descendants) }
-        let page = try XCTUnwrap(descendants(pane.split).compactMap { $0 as? WKWebView }.first)
-        page.loadHTMLString("<html><style>body{background:#141414;color:#eee;font:15px -apple-system;padding:24px}h1{font-size:24px}a{color:#93b8eb}</style><h1>Project preview</h1><p>This page runs beside your agent.</p><p><a href='https://example.com'>Example link</a></p></html>", baseURL: URL(string: "https://browser-test.invalid"))
+        let page = try XCTUnwrap(descendants(pane.root).compactMap { $0 as? WKWebView }.first)
+        page.loadHTMLString("<html><style>body{background:#141414;color:#eee;font:15px -apple-system;padding:24px}h1{font-size:24px}a{color:#93b8eb}</style><h1>Project preview</h1><p>This page fills the window; your session stays in place.</p><p><a href='https://example.com'>Example link</a></p></html>", baseURL: URL(string: "https://browser-test.invalid"))
         var loaded = false
         for _ in 0..<50 {
             if let body = try? await page.evaluateJavaScript("document.body?.innerText") as? String,
                body.contains("Project preview") { loaded = true; break }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        pane.split.layoutSubtreeIfNeeded()
+        pane.root.layoutSubtreeIfNeeded()
         XCTAssertTrue(loaded, "Local HTML must finish rendering before layout assertions")
-        XCTAssertGreaterThan(page.frame.width, 250)
+        XCTAssertEqual(page.frame.width, 1200, accuracy: 2)
+        XCTAssertEqual(dashboard.frame.width, 1200, accuracy: 2)
+        XCTAssertTrue(dashboard.isHidden)
         XCTAssertGreaterThan(page.frame.height, 600)
-        let address = try XCTUnwrap(descendants(pane.split).compactMap { $0 as? NSTextField }.first { $0.placeholderString == "https://…" })
-        XCTAssertGreaterThan(address.frame.width, 80)
-        XCTAssertFalse(page.convert(page.bounds, to: pane.split).intersects(address.convert(address.bounds, to: pane.split)))
+        let address = try XCTUnwrap(descendants(pane.root).compactMap { $0 as? NSTextField }.first { $0.placeholderString == "https://…" })
+        XCTAssertGreaterThan(address.frame.width, 700)
+        let addressBox = try XCTUnwrap(descendants(pane.root).compactMap { $0 as? NSBox }.first)
+        XCTAssertEqual(addressBox.frame.height, 38, accuracy: 1)
+        try await page.evaluateJavaScript("window.reviewDraft = 'keep my place'")
+        let backToSession = try XCTUnwrap(descendants(pane.root).compactMap { $0 as? NSButton }.first { $0.title == "Back to session" })
+        backToSession.performClick(nil)
+        XCTAssertFalse(dashboard.isHidden)
+        XCTAssertEqual(dashboard.frame.width, 1200, accuracy: 2)
+        pane.toggle()
+        XCTAssertTrue(dashboard.isHidden)
+        XCTAssertTrue(descendants(pane.root).contains { $0 === page })
+        let draft = try await page.evaluateJavaScript("window.reviewDraft") as? String
+        XCTAssertEqual(draft, "keep my place")
+        window.setContentSize(NSSize(width: 900, height: 760)); pane.root.layoutSubtreeIfNeeded()
+        XCTAssertEqual(dashboard.frame.width, 900, accuracy: 2)
+        XCTAssertEqual(page.frame.width, 900, accuracy: 2)
+        XCTAssertGreaterThan(address.frame.width, 400)
+        window.setContentSize(NSSize(width: 1200, height: 760)); pane.root.layoutSubtreeIfNeeded()
+        XCTAssertFalse(page.convert(page.bounds, to: pane.root).intersects(address.convert(address.bounds, to: pane.root)))
         let alias = URL(string: "http://localhost:4366/#session=other")!
         pane.open(alias, key: "ui-agent", label: "UI agent")
         XCTAssertEqual(routed, alias)
         XCTAssertNotEqual(page.url?.port, 4366)
+        XCTAssertFalse(dashboard.isHidden)
+        pane.toggle(); pane.root.layoutSubtreeIfNeeded()
         if let path = ProcessInfo.processInfo.environment["DUCKTERM_BROWSER_CAPTURE"] {
             // AppKit caching omits WebKit's out-of-process layer. Composite its
             // own snapshot into the native view capture; no desktop capture.
@@ -141,26 +162,31 @@ final class BrowserPaneTests: XCTestCase {
                 page.takeSnapshot(with: nil) { image, _ in continuation.resume(returning: image) }
             }
             let snapshot = try XCTUnwrap(captured)
-            let bitmap = try XCTUnwrap(pane.split.bitmapImageRepForCachingDisplay(in: pane.split.bounds))
-            pane.split.cacheDisplay(in: pane.split.bounds, to: bitmap)
-            let image = NSImage(size: pane.split.bounds.size)
+            let bitmap = try XCTUnwrap(pane.root.bitmapImageRepForCachingDisplay(in: pane.root.bounds))
+            pane.root.cacheDisplay(in: pane.root.bounds, to: bitmap)
+            let image = NSImage(size: pane.root.bounds.size)
             image.lockFocus()
-            bitmap.draw(in: pane.split.bounds)
-            var pageRect = page.convert(page.bounds, to: pane.split)
-            if pane.split.isFlipped { pageRect.origin.y = pane.split.bounds.height - pageRect.maxY }
+            bitmap.draw(in: pane.root.bounds)
+            var pageRect = page.convert(page.bounds, to: pane.root)
+            if pane.root.isFlipped { pageRect.origin.y = pane.root.bounds.height - pageRect.maxY }
             snapshot.draw(in: pageRect)
             image.unlockFocus()
             let png = NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation))?.representation(using: .png, properties: [:])
             try png?.write(to: URL(fileURLWithPath: path))
         }
-        let popOut = try XCTUnwrap(descendants(pane.split).compactMap { $0 as? NSButton }.first { $0.toolTip == "Pop out or dock browser" })
+        let popOut = try XCTUnwrap(descendants(pane.root).compactMap { $0 as? NSButton }.first { $0.toolTip == "Pop out or dock browser" })
         popOut.performClick(nil)
         XCTAssertFalse(page.window === window)
+        XCTAssertFalse(dashboard.isHidden)
+        XCTAssertEqual(dashboard.frame.width, 1200, accuracy: 2)
         XCTAssertEqual(page.window?.tabbingMode, .disallowed)
         pane.select(key: "ui-agent", label: "Renamed agent")
         XCTAssertEqual(page.window?.title, "Browser — Renamed agent")
         popOut.performClick(nil)
         XCTAssertTrue(page.window === window)
+        XCTAssertTrue(dashboard.isHidden)
+        backToSession.performClick(nil)
+        XCTAssertFalse(dashboard.isHidden)
         pane.disable(); window.close()
         if #available(macOS 14.0, *) { try? await WKWebsiteDataStore.remove(forIdentifier: BrowserPanePolicy.storeIdentifier(profile: profile)) }
     }

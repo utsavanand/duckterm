@@ -52,7 +52,7 @@ export function BrowserPaneButton({ sessionKey = "" }: { sessionKey?: string }) 
   if (!has("browser_pane") || !canBrowseInApp()) return null;
   return <button type="button" className="rd-btn rd-btn-sm rd-btn-ghost" title="Browser (⌘⇧B)" aria-label="Toggle browser pane"
     onClick={() => void browserPaneRequest("toggle", sessionKey).catch(error => toast(String(error)))}>
-    <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="2" y="3" width="16" height="14" /><path d="M2 7h16M12 7v10" /></svg>
+    <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="2" y="3" width="16" height="14" /><path d="M2 7h16" /></svg>
   </button>;
 }
 

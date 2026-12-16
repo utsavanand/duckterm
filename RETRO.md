@@ -1,3 +1,12 @@
+## 2026-12-16 — A native split can trigger the dashboard’s compact layout
+
+Putting the whole dashboard beside a wide browser shrank its viewport enough
+that the sidebar, terminal and context stacked. The browser worked, but the
+agent workspace became congested. The approved replacement uses the full window
+and a dedicated Back to session control. Keep the dashboard mounted at full size,
+retain page instances and tabs on return, and test at actual window widths. A
+native split that fits is not proof that the web layout inside it stays usable.
+
 ## 2026-12-15 — Review metadata is not diff readiness
 
 The full browser gate timed out while the PR review loaded metadata and then

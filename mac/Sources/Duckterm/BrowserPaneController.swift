@@ -1,9 +1,17 @@
 import AppKit
 import WebKit
 
-/// A sibling of the dashboard, never a child frame of its authenticated document.
-@MainActor final class BrowserPaneController: NSObject, NSSplitViewDelegate, NSTextFieldDelegate, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
-    let split = NSSplitView()
+/// Clicking anywhere in the enlarged address field starts editing the URL.
+@MainActor private final class BrowserAddressBox: NSBox {
+    weak var address: NSTextField?
+    override func mouseDown(with event: NSEvent) { address?.selectText(nil) }
+}
+
+/// A full-window native browser, independent of the authenticated dashboard.
+@MainActor final class BrowserPaneController: NSObject, NSTextFieldDelegate, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
+    let root = NSView()
+    private let dashboard: NSView
+    private let source = NSTextField(labelWithString: "")
     private let panel = NSView()
     private var dark = true
     private let tabs = NSStackView()
@@ -24,9 +32,9 @@ import WebKit
     private var observations: [String: [NSKeyValueObservation]] = [:]
     private var popup: NSWindow?
     private var monitor: Any?
-    private var layingOut = false
     private var enabled = true
     private var didSelect = false
+    private weak var dashboardResponder: NSResponder?
     private static let controllers = NSHashTable<BrowserPaneController>.weakObjects()
     private var storageKey: String { "browserPane.v1.\(profile).\(scope).\(key)" }
     static var handlesEditMenu: Bool {
@@ -41,16 +49,18 @@ import WebKit
     init(dashboard: NSView, profile: String, scope: String, defaults: UserDefaults = .standard,
          dashboards: @escaping () -> [URL], openDashboard: @escaping (URL) -> Void,
          allowed: @escaping () async throws -> Void) {
+        self.dashboard = dashboard
         self.profile = profile; self.scope = scope; self.defaults = defaults
         self.dashboards = dashboards; self.openDashboard = openDashboard; self.allowed = allowed
         super.init()
         Self.controllers.add(self)
-        split.frame = dashboard.frame; split.autoresizingMask = [.width, .height]
-        split.isVertical = true; split.dividerStyle = .thin; split.delegate = self
-        split.addArrangedSubview(dashboard); split.addArrangedSubview(panel)
+        root.frame = dashboard.frame; root.autoresizingMask = [.width, .height]
+        dashboard.frame = root.bounds; dashboard.autoresizingMask = [.width, .height]
+        panel.frame = root.bounds; panel.autoresizingMask = [.width, .height]
+        root.addSubview(dashboard); root.addSubview(panel)
         buildPanel(); panel.isHidden = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.enabled, event.window === self.split.window || event.window === self.popup,
+            guard let self, self.enabled, event.window === self.root.window || event.window === self.popup,
                   event.modifierFlags.contains(.command) else { return event }
             let char = event.charactersIgnoringModifiers?.lowercased()
             if char == "b", event.modifierFlags.contains(.shift) { self.authorize { self.toggle() }; return nil }
@@ -80,31 +90,55 @@ import WebKit
         scroller.hasHorizontalScroller = true; scroller.autohidesScrollers = true; scroller.drawsBackground = false
         tabs.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([tabs.leadingAnchor.constraint(equalTo: scroller.contentView.leadingAnchor), tabs.topAnchor.constraint(equalTo: scroller.contentView.topAnchor), tabs.heightAnchor.constraint(equalToConstant: 32)])
-        let bar = NSStackView(); bar.orientation = .horizontal; bar.spacing = 3
-        bar.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
+        source.font = .systemFont(ofSize: 12); source.textColor = .secondaryLabelColor
+        source.lineBreakMode = .byTruncatingTail
+        source.setContentHuggingPriority(.required, for: .horizontal)
+        let tabRow = NSStackView(views: [scroller, source]); tabRow.orientation = .horizontal
+        tabRow.spacing = 12; tabRow.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 16)
+        source.widthAnchor.constraint(lessThanOrEqualToConstant: 160).isActive = true
+        let bar = NSStackView(); bar.orientation = .horizontal; bar.spacing = 6
+        bar.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
+        let returnButton = NSButton(title: "Back to session", target: self, action: #selector(returnToSession))
+        returnButton.image = NSImage(systemSymbolName: "arrow.left", accessibilityDescription: nil)
+        returnButton.imagePosition = .imageLeading; returnButton.isBordered = false
+        returnButton.font = .systemFont(ofSize: 12); returnButton.toolTip = "Back to session (⌘⇧B)"
+        returnButton.setAccessibilityLabel("Back to session")
+        returnButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        bar.addArrangedSubview(returnButton)
         for (b, symbol, title, action) in [(back,"chevron.left","Back",#selector(goBack)),(forward,"chevron.right","Forward",#selector(goForward)),(reload,"arrow.clockwise","Reload",#selector(refresh))] {
             b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title); b.isBordered = false
             b.target = self; b.action = action; b.toolTip = title; b.setAccessibilityLabel(title)
             b.widthAnchor.constraint(equalToConstant: 24).isActive = true; bar.addArrangedSubview(b)
         }
         local.font = .monospacedSystemFont(ofSize: 9, weight: .medium); local.textColor = .secondaryLabelColor
-        local.setContentHuggingPriority(.required, for: .horizontal); bar.addArrangedSubview(local)
-        address.isBezeled = false; address.drawsBackground = true; address.backgroundColor = .controlBackgroundColor
+        local.setContentHuggingPriority(.required, for: .horizontal)
+        address.isBezeled = false; address.drawsBackground = false
         address.textColor = .labelColor; address.focusRingType = .none
-        address.font = .monospacedSystemFont(ofSize: 11, weight: .regular); address.placeholderString = "https://…"
+        address.font = .monospacedSystemFont(ofSize: 13, weight: .regular); address.placeholderString = "https://…"
         address.delegate = self; address.target = self; address.action = #selector(navigateAddress)
         address.setAccessibilityLabel("Browser address"); address.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        address.lineBreakMode = .byTruncatingMiddle; bar.addArrangedSubview(address)
+        address.lineBreakMode = .byTruncatingMiddle
+        let field = BrowserAddressBox(); field.address = address; field.boxType = .custom; field.borderType = .lineBorder
+        field.borderColor = .separatorColor; field.fillColor = .controlBackgroundColor
+        field.contentViewMargins = NSSize(width: 10, height: 0)
+        let fieldContent = NSStackView(views: [local, address]); fieldContent.orientation = .horizontal; fieldContent.spacing = 8
+        field.contentView?.addSubview(fieldContent); fieldContent.translatesAutoresizingMaskIntoConstraints = false
+        if let interior = field.contentView {
+            NSLayoutConstraint.activate([fieldContent.leadingAnchor.constraint(equalTo: interior.leadingAnchor),
+                fieldContent.trailingAnchor.constraint(equalTo: interior.trailingAnchor), fieldContent.centerYAnchor.constraint(equalTo: interior.centerYAnchor)])
+        }
+        field.heightAnchor.constraint(equalToConstant: 38).isActive = true
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        bar.addArrangedSubview(field)
         bar.addArrangedSubview(icon("arrow.up.forward.square", "Open in default browser (⌘Return)", #selector(external)))
         bar.addArrangedSubview(icon("macwindow.on.rectangle", "Pop out or dock browser", #selector(popOut)))
-        bar.addArrangedSubview(icon("xmark", "Hide browser (⌘⇧B)", #selector(hide)))
         blank.font = .systemFont(ofSize: 13); blank.textColor = .secondaryLabelColor
         content.addSubview(blank); blank.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([blank.centerXAnchor.constraint(equalTo: content.centerXAnchor), blank.centerYAnchor.constraint(equalTo: content.centerYAnchor)])
         status.font = .systemFont(ofSize: 11); status.textColor = .secondaryLabelColor; status.lineBreakMode = .byTruncatingTail
-        let stack = NSStackView(views: [scroller, bar, content, status]); stack.orientation = .vertical; stack.spacing = 0; stack.alignment = .width
+        let stack = NSStackView(views: [bar, tabRow, content, status]); stack.orientation = .vertical; stack.spacing = 0; stack.alignment = .width
         panel.addSubview(stack); stack.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: panel.leadingAnchor),stack.trailingAnchor.constraint(equalTo: panel.trailingAnchor),stack.topAnchor.constraint(equalTo: panel.topAnchor),stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor),scroller.heightAnchor.constraint(equalToConstant: 36),bar.heightAnchor.constraint(equalToConstant: 36),status.heightAnchor.constraint(equalToConstant: 22)])
+        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: panel.leadingAnchor),stack.trailingAnchor.constraint(equalTo: panel.trailingAnchor),stack.topAnchor.constraint(equalTo: panel.topAnchor),stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor),tabRow.heightAnchor.constraint(equalToConstant: 42),bar.heightAnchor.constraint(equalToConstant: 58),status.heightAnchor.constraint(equalToConstant: 22)])
     }
     func applyTheme(_ theme: String) {
         dark = theme == "dark"
@@ -129,14 +163,18 @@ import WebKit
     }
     func open(_ url: URL, key: String, label: String) {
         select(key: key, label: label)
-        if BrowserPanePolicy.isDashboard(url, dashboards: dashboards()) { openDashboard(url); return }
+        if BrowserPanePolicy.isDashboard(url, dashboards: dashboards()) { returnToSession(); openDashboard(url); return }
         state.open(url); render(); save()
     }
-    func toggle() { enabled = true; state.visible.toggle(); if state.visible && state.tabs.isEmpty { state.open(nil) }; render(); save() }
+    func toggle() {
+        if state.visible || popup != nil { returnToSession(); return }
+        enabled = true; state.visible = true
+        if state.tabs.isEmpty { state.open(nil) }; render(); save()
+    }
     func disable() {
         enabled = false; popup?.close(); popup = nil; panel.isHidden = true
         views.values.forEach { $0.stopLoading(); $0.removeFromSuperview() }; views.removeAll(); observations.removeAll()
-        split.adjustSubviews()
+        dashboard.isHidden = false
     }
     func clearData() async {
         // Stop all pages first so a running page cannot immediately recreate cookies.
@@ -158,14 +196,19 @@ import WebKit
     }
     private func render() {
         popup?.title = "Browser — \(label)"
-        layingOut = true
-        panel.isHidden = popup == nil && !state.visible
-        if popup == nil { split.adjustSubviews(); if state.visible { split.setPosition(max(320, split.bounds.width - CGFloat(min(900, max(280, state.width)))), ofDividerAt: 0) } }
-        layingOut = false
+        source.stringValue = label; source.toolTip = "Tabs opened by " + label
+        let showingBrowser = enabled && state.visible && popup == nil
+        if showingBrowser && !dashboard.isHidden { dashboardResponder = root.window?.firstResponder }
+        dashboard.isHidden = showingBrowser
+        panel.isHidden = popup == nil && (!enabled || !state.visible)
+        if popup == nil { panel.frame = root.bounds }
         tabs.arrangedSubviews.forEach { tabs.removeArrangedSubview($0); $0.removeFromSuperview() }
         for (index, tab) in state.tabs.enumerated() {
-            let button = NSButton(title: String(tab.title.prefix(28)) + " · " + String(label.prefix(16)), target: self, action: #selector(selectTab(_:)))
-            button.tag = index; button.isBordered = false; button.font = .systemFont(ofSize: 11)
+            let button = NSButton(title: String(tab.title.prefix(40)), target: self, action: #selector(selectTab(_:)))
+            button.tag = index; button.isBordered = false; button.font = .systemFont(ofSize: 12)
+            button.cell?.lineBreakMode = .byTruncatingTail
+            NSLayoutConstraint.activate([button.heightAnchor.constraint(equalToConstant: 32),
+                button.widthAnchor.constraint(greaterThanOrEqualToConstant: 140), button.widthAnchor.constraint(lessThanOrEqualToConstant: 260)])
             button.contentTintColor = tab.id == state.selected ? .labelColor : .secondaryLabelColor
             button.wantsLayer = true
             button.layer?.backgroundColor = tab.id == state.selected ? NSColor(calibratedWhite: dark ? 0.16 : 0.88, alpha: 1).cgColor : NSColor.clear.cgColor
@@ -204,13 +247,14 @@ import WebKit
         if let url = view.url, BrowserPanePolicy.webURL(url.absoluteString) != nil, !BrowserPanePolicy.isDashboard(url, dashboards: dashboards()) { state.tabs[index].url = url.absoluteString }
         if let title = view.title, !title.isEmpty { state.tabs[index].title = String(title.prefix(200)) }
         // Update only labels; reattaching a page here would steal focus during navigation.
-        if let button = tabs.arrangedSubviews.dropFirst(index * 2).first as? NSButton { button.title = String(state.tabs[index].title.prefix(28)) + " · " + String(label.prefix(16)) }
+        if let button = tabs.arrangedSubviews.dropFirst(index * 2).first as? NSButton { button.title = String(state.tabs[index].title.prefix(40)) }
         updateBar(); save()
     }
     private func updateBar() {
         back.isEnabled = current?.canGoBack ?? false; forward.isEnabled = current?.canGoForward ?? false
         if address.currentEditor() == nil { address.stringValue = current?.url?.absoluteString ?? state.tabs.first(where: { $0.id == state.selected })?.url ?? "" }
-        local.stringValue = ["localhost", "127.0.0.1", "::1", "[::1]"].contains(current?.url?.host ?? "") ? "LOCAL" : ""
+        local.stringValue = "LOCAL"
+        local.isHidden = !["localhost", "127.0.0.1", "::1", "[::1]"].contains(current?.url?.host ?? "")
         status.stringValue = ""
         if #unavailable(macOS 14.0) { status.stringValue = "Sign-ins last until this app quits on macOS 13" }
     }
@@ -219,7 +263,11 @@ import WebKit
     private func closeSelected() { if let id = state.selected { close(id) } }
     private func close(_ id: String) { views[id]?.stopLoading(); views.removeValue(forKey: id); observations.removeValue(forKey: id); state.close(id); render(); save() }
     @objc private func newTab() { state.open(nil); render(); save() }
-    @objc private func hide() { if let popup { popup.close() } else { state.visible = false; render(); save() } }
+    @objc func returnToSession() {
+        popup?.close(); state.visible = false; render(); save()
+        root.window?.makeKeyAndOrderFront(nil)
+        root.window?.makeFirstResponder(dashboardResponder ?? dashboard)
+    }
     @objc private func goBack() { current?.goBack() }
     @objc private func goForward() { current?.goForward() }
     @objc private func refresh() { current?.reload() }
@@ -227,7 +275,7 @@ import WebKit
     @objc private func navigateAddress() {
         let raw = address.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = BrowserPanePolicy.webURL(raw.contains("://") ? raw : "https://" + raw) else { status.stringValue = "Enter an http or https address"; return }
-        if BrowserPanePolicy.isDashboard(url, dashboards: dashboards()) { openDashboard(url); return }
+        if BrowserPanePolicy.isDashboard(url, dashboards: dashboards()) { returnToSession(); openDashboard(url); return }
         authorize { [self] in
             if let existing = state.tabs.first(where: { $0.url == url.absoluteString }) { state.selected = existing.id; render() }
             else if let index = state.tabs.firstIndex(where: { $0.id == state.selected }) {
@@ -240,25 +288,25 @@ import WebKit
     @objc private func popOut() {
         if let popup { popup.close(); return }
         panel.removeFromSuperview()
-        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: max(480, state.width), height: 700), styleMask: [.titled,.closable,.miniaturizable,.resizable], backing: .buffered, defer: false)
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: max(720, state.width), height: 700), styleMask: [.titled,.closable,.miniaturizable,.resizable], backing: .buffered, defer: false)
         win.appearance = panel.appearance
         win.title = "Browser — \(label)"; win.tabbingMode = .disallowed; win.isReleasedWhenClosed = false
-        win.minSize = NSSize(width: 360, height: 300); win.delegate = self; win.contentView = panel
-        panel.isHidden = false; popup = win; split.adjustSubviews(); win.center(); win.makeKeyAndOrderFront(nil)
+        win.minSize = NSSize(width: 640, height: 300); win.delegate = self; win.contentView = panel
+        panel.isHidden = false; popup = win; dashboard.isHidden = false; win.center(); win.makeKeyAndOrderFront(nil)
     }
     func windowWillClose(_ notification: Notification) {
         guard notification.object as? NSWindow === popup else { return }
-        popup?.contentView = nil; popup = nil; split.addArrangedSubview(panel); state.visible = enabled; render(); save()
+        popup?.contentView = nil; popup = nil; root.addSubview(panel); panel.autoresizingMask = [.width, .height]; state.visible = enabled; render(); save()
     }
-    func splitViewDidResizeSubviews(_ notification: Notification) { if !layingOut && !panel.isHidden && popup == nil { state.width = Double(panel.frame.width); save() } }
-    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { min(400, splitView.bounds.width * 0.5) }
-    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { max(320, splitView.bounds.width - 280) }
+    func windowDidResize(_ notification: Notification) {
+        if notification.object as? NSWindow === popup { state.width = Double(panel.frame.width); save() }
+    }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard enabled, let url = action.request.url else { decisionHandler(.cancel); return }
         if url.absoluteString == "about:blank" { decisionHandler(.allow); return }
         guard BrowserPanePolicy.webURL(url.absoluteString) != nil else { decisionHandler(.cancel); return }
         if BrowserPanePolicy.isDashboard(url, dashboards: dashboards()) {
-            decisionHandler(.cancel); if action.targetFrame?.isMainFrame != false { openDashboard(url) }; return
+            decisionHandler(.cancel); if action.targetFrame?.isMainFrame != false { returnToSession(); openDashboard(url) }; return
         }
         if action.modifierFlags.contains(.command), action.navigationType == .linkActivated { NSWorkspace.shared.open(url); decisionHandler(.cancel); return }
         decisionHandler(action.shouldPerformDownload ? .download : .allow)
@@ -266,7 +314,7 @@ import WebKit
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard enabled, webView === current, state.tabs.count < 32,
               let url = action.request.url, url.absoluteString == "about:blank" || BrowserPanePolicy.webURL(url.absoluteString) != nil else { return nil }
-        if BrowserPanePolicy.isDashboard(url, dashboards: dashboards()) { openDashboard(url); return nil }
+        if BrowserPanePolicy.isDashboard(url, dashboards: dashboards()) { returnToSession(); openDashboard(url); return nil }
         // WebKit's configuration preserves window.opener for sign-in flows. The
         // source is one of our isolated pages; never copy a dashboard config.
         configuration.userContentController = WKUserContentController()

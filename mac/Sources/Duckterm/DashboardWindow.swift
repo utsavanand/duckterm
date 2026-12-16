@@ -395,7 +395,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 guard let check = self?.onBrowserAllowed else { throw LaunchDestination.Failure.message("Browser unavailable") }; try await check()
             })
         pane.applyTheme(glassTheme)
-        browserPane = pane; window.contentView = pane.split
+        browserPane = pane; window.contentView = pane.root
         return pane
     }
     private func openBrowserDashboard(_ destination: URL) {
