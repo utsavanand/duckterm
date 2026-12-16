@@ -431,28 +431,50 @@ export function OracleChat({
   );
 }
 
+const spaced = (s: string) => s.replace(/\s+/g, " ").trim();
+// "tell <someone> to" or "tell <someone>:". The card names the recipient, so who the
+// owner addressed doesn't matter here, only whether the rest is the text verbatim.
+const ADDRESSED = /^(?:tell|ask) \S+(?: to|:) /i;
+
+// The text is the owner's only when it is exactly what they typed, or exactly what
+// follows ADDRESSED. Any shorter piece can drop a "don't" or a condition, or start
+// mid-word (security review of #658).
+function ownWords(question: string, text: string): boolean {
+  const said = spaced(question), sent = spaced(text);
+  if (!sent) return false;
+  return said === sent || (ADDRESSED.test(said) && said.replace(ADDRESSED, "") === sent);
+}
+
 function SendCard({ local, onSend, onCancel }: { local: Extract<Local, { kind: "send" }>; onSend: (l: Extract<Local, { kind: "send" }>) => void; onCancel: () => void }) {
-  const { agent, text, state, error, records } = local;
+  const { agent, text, state, error, records, question } = local;
   if (state === "logged") return null;
+  // Unless the owner picked the agent with @, the model wrote this text, and agents'
+  // own self-descriptions reach that model (security review of #544).
+  const picked = question === `@${agent.name} ${text}`;
+  const reworded = !picked && !ownWords(question, text);
   return (
-    <div className={`rd-relay-note rd-oracle-send${state === "open" ? " open" : ""}`} role="group" aria-label={`Message to ${agent.name}`}>
-      {records && (
-        <div className="rd-oracle-records">
-          <span className="rd-relay-meta">The records may already answer this</span>
-          <div className="rd-msg-text" dangerouslySetInnerHTML={{ __html: modelHtml(records) }} />
-        </div>
-      )}
-      <span className="rd-relay-meta">{state === "cancelled" ? "Not sent to" : "Send to"} <b>{agent.name}</b>{agent.folder ? ` · ${agent.folder}` : ""}</span>
-      <blockquote className="rd-relay-quote">{text}</blockquote>
-      {state === "sending" && <SendingProgress />}
-      {(state === "open" || state === "sending") && (
-        <div className="rd-relay-actions">
-          <button className="rd-btn rd-btn-primary rd-btn-sm" disabled={state === "sending"} onClick={() => onSend(local)}>{records ? "Ask anyway" : "Send"}</button>
-          <button className="rd-btn rd-btn-ghost rd-btn-sm" disabled={state === "sending"} onClick={onCancel}>Cancel</button>
-        </div>
-      )}
-      {error && <span className="rd-oracle-error" role="alert">{error}</span>}
-    </div>
+    <>
+      {!picked && <div className="rd-oracle-q">{question}</div>}
+      <div className={`rd-relay-note rd-oracle-send${state === "open" ? " open" : ""}`} role="group" aria-label={`Message to ${agent.name}`}>
+        {records && (
+          <div className="rd-oracle-records">
+            <span className="rd-relay-meta">The records may already answer this</span>
+            <div className="rd-msg-text" dangerouslySetInnerHTML={{ __html: modelHtml(records) }} />
+          </div>
+        )}
+        <span className="rd-relay-meta">{state === "cancelled" ? "Not sent to" : "Send to"} <b>{agent.name}</b>{agent.folder ? ` · ${agent.folder}` : ""}</span>
+        <blockquote className="rd-relay-quote">{text}</blockquote>
+        {reworded && <span className="rd-relay-meta rd-oracle-reworded">Oracle's wording, not yours. Check it before sending.</span>}
+        {state === "sending" && <SendingProgress />}
+        {(state === "open" || state === "sending") && (
+          <div className="rd-relay-actions">
+            <button className="rd-btn rd-btn-primary rd-btn-sm" disabled={state === "sending"} onClick={() => onSend(local)}>{records ? "Ask anyway" : "Send"}</button>
+            <button className="rd-btn rd-btn-ghost rd-btn-sm" disabled={state === "sending"} onClick={onCancel}>Cancel</button>
+          </div>
+        )}
+        {error && <span className="rd-oracle-error" role="alert">{error}</span>}
+      </div>
+    </>
   );
 }
 
