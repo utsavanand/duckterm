@@ -1,3 +1,30 @@
+## 2026-12-15 — A scratch repository that lasts is a repository someone else can configure
+
+#591 moved review's merge check out of the session's repository so its merge
+drivers couldn't run, into a bare repository kept under the DuckTerm home.
+That one kept its own config and info/attributes, so anything able to write
+there could name a driver, and every conflict check ran it (security after
+the #591 merge). Each check now makes a fresh bare repository in a private
+temp folder and deletes it. When moving work somewhere "we own", make sure
+"we" are the only ones who can write it, or make it new each time.
+
+## 2026-12-15 — A merge gate kept asking about a pull request that had already merged
+
+The autopilot run for duckterm-reports#3 opened #636 and waited for the owner's Touch ID
+to merge it. Release-dev merged #636 through the usual review, and the run kept asking
+"Merge pull request #636?" for four days. When the owner approved it anyway, the run
+called GitHub's merge on a merged pull request, recorded the existing merge commit as
+its own, and posted "Merged the pull request" on the issue. The gate read GitHub only
+at the moment of merging, and only for the head commit.
+
+Now the GitHub watch looks at every run waiting to merge, even when its autopilot is
+off. A pull request merged on GitHub ends the run as merged with "merged on GitHub,
+outside this run" and says so on the issue; one closed without merging cancels the run.
+The merge itself checks the same thing first, for an approval that races an outside merge.
+
+Lesson: a run that waits on a person also waits on the world. Whatever it waits to do
+can happen without it, so each wait needs a check that the thing is still undone.
+
 ## 2026-12-15 — A declined run showed seven tabs, and the answer was in the second
 
 A run that ends at triage builds nothing, but its page still showed all seven tabs.
