@@ -9,6 +9,42 @@ history hash, counts and handoff indices exact while retaining only the prompt
 tail. When adding a bound, find every reader of the same resource, not just the
 one that carries the cap.
 
+## 2026-12-15 — Reading a secret file cancelled every Oracle answer on the phone
+
+Ducky's Ask DuckTerm answered "DuckTerm changed while answering: a session moved or
+ended" to almost every question. private_read() chmods each secret file to 0600 before
+reading it, even when it already is, and a chmod moves the file's ctime. DuckTerm reads
+ducky-bridge.json about every 2 s, and the Oracle's configuration signature includes
+that file's ctime, so the signature changed every 2 s and each change cancelled every
+open question. private_read() now chmods only a file whose mode is wrong.
+
+The first diagnosis blamed the session fingerprint's busy flag, from reading the code.
+A test written for it passed without the fix, and sampling the owner's database showed
+no fingerprint field changing in 150 s. Watching the file's stat found the real cause
+in 90 s: 43 ctime changes, same inode, same size, same mtime.
+
+Lesson: a "changed" check is only as quiet as every write that touches its inputs,
+including metadata-only ones. Before blaming the input that looks volatile, watch the
+inputs on the live machine and see which one moves.
+
+## 2026-12-15 — A Send card didn't say whose words it held
+
+Security's review of #544 noted that the model writing an Oracle message reads the
+fleet roster, including text agents write about themselves, so an agent could steer
+the wording of a message the owner then sends. The Send card already waited for the
+owner's click, but it looked the same whether it held their words or the model's,
+and what they had typed vanished when it appeared. The card now keeps the owner's
+words above it and marks every text that isn't exactly theirs: "Oracle's wording,
+not yours." The first version accepted any text that ended the owner's words, and
+security's review of #658 showed that "don't merge 470", "wait for QA then merge
+470" and "unmerge 470" all passed as "merge 470". Now only the whole message, or
+the exact rest after "tell <someone> to" or "tell <someone>:", counts, compared
+case-sensitively with only spacing normalised; empty text is always marked.
+
+Lesson: a confirmation step only protects the owner if it shows what they are
+confirming against. Compare for equality: any looser match (suffix, substring,
+case-folded) lets a shortened phrase reverse the meaning.
+
 ## 2026-12-13 — Display names must never locate approval keys
 
 The rename changed ApprovalSigner’s Application Support directory because it

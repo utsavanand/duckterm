@@ -14,6 +14,7 @@ from tests.runtime.test_ducky import visible_session_fixture
 
 from duckterm.core import fleet_questions as fleet
 from duckterm.editions import CODE, FULL, LITE
+from duckterm.helpers.private_files import private_read
 from duckterm.llm.summarizer import Summary
 from duckterm.mobile import analysis as module
 from duckterm.mobile.analysis import Analysis, AnalysisError
@@ -700,5 +701,33 @@ def test_idle_journal_is_pruned_without_another_phone_request(app, monkeypatch):
         assert app.service.sweeper is not None
         await app.service.close()
         assert app.service.sweeper.done()
+
+    run(app, scenario)
+
+
+def test_the_macs_own_reads_of_its_bridge_file_never_cancel_an_answer(app, monkeypatch):
+    session(app)
+    device = phone(app)
+    entered, release = threading.Event(), threading.Event()
+
+    def provider(*args, **kwargs):
+        entered.set()
+        assert release.wait(4)
+        return Summary("Two agents are working.", "fixture")
+
+    monkeypatch.setattr(fleet, "summarize", provider)
+    # Private, as DuckTerm writes it.
+    (app.root / "ducky-bridge.json").chmod(0o600)
+
+    async def scenario():
+        try:
+            payload, _ = await ask(app, device)
+            assert await asyncio.to_thread(entered.wait, 2)
+            # DuckTerm reads the bridge file every couple of seconds while it runs.
+            private_read(app.root / "ducky-bridge.json")
+        finally:
+            release.set()
+        await settled(app.service)
+        assert raw(app, device, payload)["status"] == "complete"
 
     run(app, scenario)

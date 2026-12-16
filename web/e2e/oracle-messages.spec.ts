@@ -39,6 +39,27 @@ test("Ask Oracle sends to one agent after the owner confirms, and asks when unsu
 });
 
 
+// Agents' self-descriptions reach the model that writes the text (security review of #544).
+test("a Send card keeps the owner's words above it and marks text Oracle reworded", async ({ page }) => {
+  const agent = { id: "rel", name: "release-dev", folder: "Duckterm/leadership" };
+  await page.route("**/fleet/ask", route => route.fulfill({ json: { plan: { ...agent, text: "Please hold PR #470 until QA has passed, and don't merge it yet." } } }));
+  await page.goto(base());
+  await page.locator(".rd-topbar").getByRole("button", { name: /^Oracle/ }).click();
+  const box = page.getByLabel("Message Oracle");
+  await box.fill("get release-dev to hold 470");
+  await box.press("Enter");
+  const card = page.getByRole("group", { name: "Message to release-dev" });
+  await expect(card.getByText("Oracle's wording, not yours. Check it before sending.")).toBeVisible();
+  await expect(page.locator(".rd-oracle-q").filter({ hasText: "get release-dev to hold 470" })).toBeVisible();
+  if (process.env.SEND_CARD_SHOTS) {
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.waitForTimeout(300);
+      await page.locator(".rd-oracle").screenshot({ path: `${process.env.SEND_CARD_SHOTS}/real-${scheme}.png` });
+    }
+  }
+});
+
 test("Oracle inbox replies render literally without fetching embedded images", async ({ page }) => {
   const imageURL = "https://example.invalid/oracle-inbox-image-probe";
   const answer = `<img src="${imageURL}">\n**literal reply**`;

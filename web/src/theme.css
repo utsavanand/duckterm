@@ -3275,6 +3275,8 @@ select {
 /* What the records already say, above an "Ask anyway" send (ask_intents). */
 .rd-oracle-records { display: grid; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .rd-oracle-records .rd-msg-text { font-size: inherit; line-height: 1.45; }
+/* Send card text the model wrote rather than the owner (#544 L1). */
+.rd-oracle-reworded { color: var(--amber-text); }
 
 /* Accepted opt-in Glass material overrides canonical tokens so every alias agrees. */
 :root[data-glass="true"] {
