@@ -63,7 +63,7 @@ The format is the MetaHarness Specification (`docs/specs/skill-kit-protocol-spec
 on the spec branch); `examples/metaharnesses/sample-kit` holds one of every
 component kind and is the MetaHarness the installer is tried on.
 
-The manifest is `metaharness.toml` at the root (`skill-kit.toml`, the name until 2026-11-25, is still read and validate asks for the rename; a direct path to any `*.toml` also works, as `metaharness.fast.toml` beside the main one):
+The manifest is `flock.toml` at the root (`metaharness.toml` and `skill-kit.toml`, the names until 2026-12-15 and 2026-11-25, are still read and validate asks for the rename; a direct path to any `*.toml` also works, as `flock.fast.toml` beside the main one):
 
 ```toml
 manifest_version = 1

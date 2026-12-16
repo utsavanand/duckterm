@@ -31,7 +31,7 @@ def _statuses(p: plan.Plan, component: str) -> dict[str, str]:
 def _tiny_kit(tmp_path: Path, manifest_toml: str, files: dict[str, str]) -> manifest.Kit:
     root = tmp_path / "kit"
     root.mkdir()
-    (root / "metaharness.toml").write_text(manifest_toml)
+    (root / "flock.toml").write_text(manifest_toml)
     for rel, text in files.items():
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -108,50 +108,52 @@ path = "flows/loop.json"
     assert any("edge back to 'a' needs `max_loops`" in m for m in messages)
 
 
-def test_the_old_manifest_name_still_loads_and_asks_for_the_rename(tmp_path):
-    """skill-kit.toml was the manifest until 2026-11-25; MetaHarnesses in the
-    wild (uv-suite) keep it until their authors rename, and still work."""
+@pytest.mark.parametrize("old_name", ["metaharness.toml", "skill-kit.toml"])
+def test_the_old_manifest_names_still_load_and_ask_for_the_rename(tmp_path, old_name):
+    """metaharness.toml was the manifest until 2026-12-15 and skill-kit.toml
+    until 2026-11-25; MetaHarnesses in the wild keep them until their authors
+    rename, and still work."""
     kit = _tiny_kit(
         tmp_path,
         'manifest_version = 1\nname = "k"\nversion = "1.0.0"\ndescription = "d"\n'
         '[[components]]\nkind = "skill"\npath = "skills/s"\n',
         {"skills/s/SKILL.md": "---\nname: s\ndescription: d\n---\n"},
     )
-    assert kit.old_manifest is False
+    assert kit.old_manifest is None
     messages = [str(f) for f in validate.validate(kit)]
     assert not any("old name" in m for m in messages)
     root = tmp_path / "kit"
-    (root / "skill-kit.toml").write_text((root / "metaharness.toml").read_text())
-    (root / "metaharness.toml").unlink()
+    (root / old_name).write_text((root / "flock.toml").read_text())
+    (root / "flock.toml").unlink()
     old = manifest.load(root)
-    assert old.old_manifest and old.name == "k" and len(old.components) == 1
+    assert old.old_manifest == old_name and old.name == "k" and len(old.components) == 1
     assert any(
-        "skill-kit.toml is the old name; rename it to metaharness.toml" in str(f)
+        f"{old_name} is the old name; rename it to flock.toml" in str(f)
         for f in validate.validate(old)
     )
     # the new name wins when both are present
-    (root / "metaharness.toml").write_text(
-        (root / "skill-kit.toml").read_text().replace('name = "k"', 'name = "new"')
+    (root / "flock.toml").write_text(
+        (root / old_name).read_text().replace('name = "k"', 'name = "new"')
     )
     assert manifest.load(root).name == "new"
 
 
-def test_browse_marks_both_manifest_names_and_lists_the_new_one_first(tmp_path):
+def test_browse_marks_every_manifest_name_and_lists_the_newest_first(tmp_path):
     from duckterm.helpers import browse
 
     root = tmp_path / "kits"
     (root / "a").mkdir(parents=True)
-    (root / "a" / "skill-kit.toml").write_text(
-        'manifest_version = 1\nname = "a"\nversion = "1.0.0"\ndescription = "d"\n'
-    )
-    (root / "a" / "metaharness.toml").write_text(
-        'manifest_version = 1\nname = "a-new"\nversion = "1.0.0"\ndescription = "d"\n'
-    )
-    (root / "a" / "skill-kit.fast.toml").write_text(
-        'manifest_version = 1\nname = "a-fast"\nversion = "1.0.0"\ndescription = "d"\n'
-    )
+    for name, kit_name in (
+        ("skill-kit.toml", "a"),
+        ("metaharness.toml", "a-2025"),
+        ("flock.toml", "a-new"),
+        ("skill-kit.fast.toml", "a-fast"),
+    ):
+        (root / "a" / name).write_text(
+            f'manifest_version = 1\nname = "{kit_name}"\nversion = "1.0.0"\ndescription = "d"\n'
+        )
     names = [m.name for m in browse._manifests(root / "a")]
-    assert names == ["metaharness.toml", "skill-kit.toml", "skill-kit.fast.toml"]
+    assert names == ["flock.toml", "metaharness.toml", "skill-kit.toml", "skill-kit.fast.toml"]
 
 
 def test_legacy_manifest_loads_with_no_components_and_a_rename_warning(tmp_path):

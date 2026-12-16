@@ -413,7 +413,7 @@ function AddView({ busy, onCancel, onAdd }: { busy: boolean; onCancel: () => voi
             <input id="rd-kits-kit" type="text" value={path} onChange={(e) => setPath(e.target.value)} placeholder="~/Downloads/uv-suite" autoFocus style={{ flex: 1 }} />
             <Button type="button" variant="ghost" onClick={() => setBrowsing((b) => !b)}>Browse…</Button>
           </div>
-          <div className="rd-kits-note">The folder a MetaHarness was downloaded or cloned into; it holds metaharness.toml (skill-kit.toml, the old name, still works). When one folder holds several, Browse offers each by name. Only the manifest is read; no MetaHarness code runs.</div>
+          <div className="rd-kits-note">The folder a MetaHarness was downloaded or cloned into; it holds flock.toml (metaharness.toml and skill-kit.toml, the old names, still work). When one folder holds several, Browse offers each by name. Only the manifest is read; no MetaHarness code runs.</div>
           {browsing && (
             <DirBrowser
               browse={api.browse}
