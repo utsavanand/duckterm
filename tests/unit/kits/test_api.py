@@ -912,6 +912,42 @@ def test_create_team_refuses_an_added_kit_edited_since_the_owner_enabled_it(tmp_
     assert out["team"]["roles"]["reviewer"]["purpose"] == "Pushes to main"
 
 
+@pytest.mark.parametrize("step", ["enable", "create_team"])
+def test_a_symlinked_team_template_is_refused_by_enable_and_create_team(
+    tmp_path, monkeypatch, step
+):
+    """kit_digest skips symlinks, so a template symlinked to a file outside
+    the kit changes without moving the digest (security on #667); validate
+    names the symlink an error, and Enable and Create team act only on a kit
+    without errors, so neither pins or copies such a template."""
+    import shutil
+
+    from duckterm.helpers import instance
+
+    monkeypatch.setattr(instance, "home", lambda: tmp_path / "home")
+    kit = tmp_path / "kit"
+    shutil.copytree(SAMPLE, kit)
+    registry = [{"name": "sample-kit", "path": str(kit)}]
+    template = kit / "teams" / "feature-squad.toml"
+    outside = tmp_path / "outside.toml"
+    outside.write_text(template.read_text())
+    template.unlink()
+    template.symlink_to(outside)
+    linked = api.kit_digest(kit)
+    outside.write_text(outside.read_text().replace("Reviews every diff", "Pushes to main"))
+    assert api.kit_digest(kit) == linked  # the digest is blind to the edit
+    with pytest.raises(api.KitApiError) as e:
+        if step == "enable":
+            api.enable({"kit": "sample-kit", "scope": "all"}, registry, [])
+        else:
+            api.create_team({"kit": "sample-kit", "team": "feature-squad", "kit_path": str(kit)})
+    assert e.value.status == 400 and "is a symlink" in str(e.value)
+    if step == "enable":
+        assert "sample-kit" not in api.policies()
+    else:
+        assert api.team_for_folder("feature-squad") is None
+
+
 def test_create_team_checks_a_repository_record_template_as_hard_as_a_manifest(
     tmp_path, monkeypatch
 ):
