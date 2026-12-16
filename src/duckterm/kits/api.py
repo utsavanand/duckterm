@@ -1045,7 +1045,10 @@ def forget_launch(session_key: str) -> None:
 
 def _read_launch(path: Path) -> dict[str, str] | None:
     """A launch record, read without following a symlink: records sit under
-    the DuckTerm home, which agents can write to."""
+    the DuckTerm home, which agents can write to. Records aren't signed: a
+    process that can write a forged one here can also read the owner token
+    beside it and ask POST /sessions/launch for a real record of any folder
+    (security LOW on #591 after merge, kept)."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd) as f:
