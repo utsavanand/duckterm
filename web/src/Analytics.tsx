@@ -702,7 +702,9 @@ export function Analytics({
 }: {
   initialTab: AnalyticsTab;
   sessions: SessionView[];
-  onBack: () => void;
+  // Absent when the page sits inside another one (the Fleet monitor's
+  // Analytics tab), which has its own way back.
+  onBack?: () => void;
 }) {
   const [tab, setTab] = useState(initialTab),
     [range, setRange] = useState<Range>(() => {
@@ -722,6 +724,7 @@ export function Analytics({
     [loading, setLoading] = useState(true),
     [refresh, setRefresh] = useState(0);
   useEffect(() => {
+    if (!onBack) return;
     const listener = (e: KeyboardEvent) => {
       if (
         e.key === "Escape" &&
@@ -767,18 +770,22 @@ export function Analytics({
     localStorage.setItem("duckterm.analytics.range", value);
   }
   return (
-    <div className="rd-analytics">
+    <div className={`rd-analytics${onBack ? "" : " an-embedded"}`}>
       <div className="an-body">
-        <button className="an-back" onClick={onBack}>
-          ← Oracle
-        </button>
-        <div className="an-title">
-          <div>
-            <h1>Analytics</h1>
-            <p>See how your agents work over time.</p>
-          </div>
-          <span>Local activity · this Mac</span>
-        </div>
+        {onBack && (
+          <>
+            <button className="an-back" onClick={onBack}>
+              ← Oracle
+            </button>
+            <div className="an-title">
+              <div>
+                <h1>Analytics</h1>
+                <p>See how your agents work over time.</p>
+              </div>
+              <span>Local activity · this Mac</span>
+            </div>
+          </>
+        )}
         <div className="an-toolbar">
           <div
             className="an-tabs"

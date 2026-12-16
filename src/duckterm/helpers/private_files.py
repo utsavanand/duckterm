@@ -32,6 +32,8 @@ def private_read(path: Path) -> str | None:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
             raise ValueError("secret must be a regular file owned by the current user")
-        # Secure legacy files before reading them.
-        os.fchmod(stream.fileno(), 0o600)
+        # Secure legacy files before reading them. Only when needed: a chmod moves
+        # ctime, which Ducky's Oracle reads as its configuration changing.
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            os.fchmod(stream.fileno(), 0o600)
         return stream.read()

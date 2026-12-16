@@ -1,3 +1,77 @@
+## 2026-12-15 — A scratch repository that lasts is a repository someone else can configure
+
+#591 moved review's merge check out of the session's repository so its merge
+drivers couldn't run, into a bare repository kept under the DuckTerm home.
+That one kept its own config and info/attributes, so anything able to write
+there could name a driver, and every conflict check ran it (security after
+the #591 merge). Each check now makes a fresh bare repository in a private
+temp folder and deletes it. When moving work somewhere "we own", make sure
+"we" are the only ones who can write it, or make it new each time.
+
+## 2026-12-15 — A merge gate kept asking about a pull request that had already merged
+
+The autopilot run for duckterm-reports#3 opened #636 and waited for the owner's Touch ID
+to merge it. Release-dev merged #636 through the usual review, and the run kept asking
+"Merge pull request #636?" for four days. When the owner approved it anyway, the run
+called GitHub's merge on a merged pull request, recorded the existing merge commit as
+its own, and posted "Merged the pull request" on the issue. The gate read GitHub only
+at the moment of merging, and only for the head commit.
+
+Now the GitHub watch looks at every run waiting to merge, even when its autopilot is
+off. A pull request merged on GitHub ends the run as merged with "merged on GitHub,
+outside this run" and says so on the issue; one closed without merging cancels the run.
+The merge itself checks the same thing first, for an approval that races an outside merge.
+
+Lesson: a run that waits on a person also waits on the world. Whatever it waits to do
+can happen without it, so each wait needs a check that the thing is still undone.
+
+## 2026-12-15 — The Fleet monitor's Analytics tab only linked to the analytics
+
+The Analytics tab showed the summary tiles and a "Full analytics" button that left
+the monitor for a separate page, so the tab never showed analytics itself. The tab
+now renders the full Tokens and Agent Mail page under the tiles, and a tokens or mail
+tile switches the category in place. The page takes an optional onBack: without it,
+it drops its back button, title and Escape handler, since the tower owns those.
+
+The first attempt was lost: the uncommitted worktree lived under /private/tmp and
+macOS cleaned it before the commit. Commit work before waiting on an approval.
+
+## 2026-12-15 — Reading a secret file cancelled every Oracle answer on the phone
+
+Ducky's Ask DuckTerm answered "DuckTerm changed while answering: a session moved or
+ended" to almost every question. private_read() chmods each secret file to 0600 before
+reading it, even when it already is, and a chmod moves the file's ctime. DuckTerm reads
+ducky-bridge.json about every 2 s, and the Oracle's configuration signature includes
+that file's ctime, so the signature changed every 2 s and each change cancelled every
+open question. private_read() now chmods only a file whose mode is wrong.
+
+The first diagnosis blamed the session fingerprint's busy flag, from reading the code.
+A test written for it passed without the fix, and sampling the owner's database showed
+no fingerprint field changing in 150 s. Watching the file's stat found the real cause
+in 90 s: 43 ctime changes, same inode, same size, same mtime.
+
+Lesson: a "changed" check is only as quiet as every write that touches its inputs,
+including metadata-only ones. Before blaming the input that looks volatile, watch the
+inputs on the live machine and see which one moves.
+
+## 2026-12-15 — A Send card didn't say whose words it held
+
+Security's review of #544 noted that the model writing an Oracle message reads the
+fleet roster, including text agents write about themselves, so an agent could steer
+the wording of a message the owner then sends. The Send card already waited for the
+owner's click, but it looked the same whether it held their words or the model's,
+and what they had typed vanished when it appeared. The card now keeps the owner's
+words above it and marks every text that isn't exactly theirs: "Oracle's wording,
+not yours." The first version accepted any text that ended the owner's words, and
+security's review of #658 showed that "don't merge 470", "wait for QA then merge
+470" and "unmerge 470" all passed as "merge 470". Now only the whole message, or
+the exact rest after "tell <someone> to" or "tell <someone>:", counts, compared
+case-sensitively with only spacing normalised; empty text is always marked.
+
+Lesson: a confirmation step only protects the owner if it shows what they are
+confirming against. Compare for equality: any looser match (suffix, substring,
+case-folded) lets a shortened phrase reverse the meaning.
+
 ## 2026-12-15 — The workflow check caught !!binary but not a tag a directive defines
 
 The check that stops an autopilot push when a GitHub workflow could leak a secret treats
