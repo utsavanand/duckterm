@@ -109,10 +109,14 @@ final class BrowserPaneTests: XCTestCase {
         func descendants(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(descendants) }
         let page = try XCTUnwrap(descendants(pane.split).compactMap { $0 as? WKWebView }.first)
         page.loadHTMLString("<html><style>body{background:#141414;color:#eee;font:15px -apple-system;padding:24px}h1{font-size:24px}a{color:#93b8eb}</style><h1>Project preview</h1><p>This page runs beside your agent.</p><p><a href='https://example.com'>Example link</a></p></html>", baseURL: URL(string: "https://browser-test.invalid"))
-        try await Task.sleep(nanoseconds: 400_000_000)
+        var loaded = false
+        for _ in 0..<50 {
+            if let body = try? await page.evaluateJavaScript("document.body?.innerText") as? String,
+               body.contains("Project preview") { loaded = true; break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
         pane.split.layoutSubtreeIfNeeded()
-        let body = try await page.evaluateJavaScript("document.body.innerText") as? String
-        XCTAssertTrue(body?.contains("Project preview") == true)
+        XCTAssertTrue(loaded, "Local HTML must finish rendering before layout assertions")
         XCTAssertGreaterThan(page.frame.width, 250)
         XCTAssertGreaterThan(page.frame.height, 600)
         let address = try XCTUnwrap(descendants(pane.split).compactMap { $0 as? NSTextField }.first { $0.placeholderString == "https://…" })
@@ -145,6 +149,8 @@ final class BrowserPaneTests: XCTestCase {
         popOut.performClick(nil)
         XCTAssertFalse(page.window === window)
         XCTAssertEqual(page.window?.tabbingMode, .disallowed)
+        pane.select(key: "ui-agent", label: "Renamed agent")
+        XCTAssertEqual(page.window?.title, "Browser — Renamed agent")
         popOut.performClick(nil)
         XCTAssertTrue(page.window === window)
         pane.disable(); window.close()

@@ -5,6 +5,7 @@ WebView configuration. Give it a separate data store, no scripts or message
 handlers, and route dashboard-origin navigation back to the dashboard. Retained
 sign-ins also mean clearing data must stop pages in every floating window first.
 Copy and Paste must follow browser focus instead of the terminal clipboard bridge.
+Keep the pop-out title synchronized when the source agent changes or is renamed.
 Verify these boundaries with actual WebKit instances, alongside URL policy and
 source-session routing tests; a layout mock cannot verify isolation.
 

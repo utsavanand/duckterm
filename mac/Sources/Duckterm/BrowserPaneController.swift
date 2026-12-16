@@ -157,6 +157,7 @@ import WebKit
         }
     }
     private func render() {
+        popup?.title = "Browser — \(label)"
         layingOut = true
         panel.isHidden = popup == nil && !state.visible
         if popup == nil { split.adjustSubviews(); if state.visible { split.setPosition(max(320, split.bounds.width - CGFloat(min(900, max(280, state.width)))), ofDividerAt: 0) } }
