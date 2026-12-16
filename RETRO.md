@@ -1,3 +1,20 @@
+## 2026-12-15 — A merge gate kept asking about a pull request that had already merged
+
+The autopilot run for duckterm-reports#3 opened #636 and waited for the owner's Touch ID
+to merge it. Release-dev merged #636 through the usual review, and the run kept asking
+"Merge pull request #636?" for four days. When the owner approved it anyway, the run
+called GitHub's merge on a merged pull request, recorded the existing merge commit as
+its own, and posted "Merged the pull request" on the issue. The gate read GitHub only
+at the moment of merging, and only for the head commit.
+
+Now the GitHub watch looks at every run waiting to merge, even when its autopilot is
+off. A pull request merged on GitHub ends the run as merged with "merged on GitHub,
+outside this run" and says so on the issue; one closed without merging cancels the run.
+The merge itself checks the same thing first, for an approval that races an outside merge.
+
+Lesson: a run that waits on a person also waits on the world. Whatever it waits to do
+can happen without it, so each wait needs a check that the thing is still undone.
+
 ## 2026-12-15 — The Fleet monitor's Analytics tab only linked to the analytics
 
 The Analytics tab showed the summary tiles and a "Full analytics" button that left

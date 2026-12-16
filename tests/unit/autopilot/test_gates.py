@@ -506,6 +506,7 @@ class _GitHub:
         self.merged: list[str] = []
         self.moved_to: str | None = None
         self.all_success = True
+        self.pr_state = "open"  # the pull request on GitHub: open, closed or merged
 
 
 @pytest.fixture
@@ -534,8 +535,13 @@ def merging(published: list[str], monkeypatch: pytest.MonkeyPatch) -> _GitHub:
     monkeypatch.setattr(github_push, "push", lambda *a: setattr(gh, "pushed", gh.pushed + 1))
     monkeypatch.setattr(
         github_push,
-        "pull_head",
-        lambda repo, n, token: gh.moved_to or head(runs.runs_root() / published[0]),
+        "pull",
+        lambda repo, n, token: {
+            "head": {"sha": gh.moved_to or head(runs.runs_root() / published[0])},
+            "state": "open" if gh.pr_state == "open" else "closed",
+            "merged": gh.pr_state == "merged",
+            "merge_commit_sha": "m0" if gh.pr_state == "merged" else None,
+        },
     )
     monkeypatch.setattr(
         github_push, "merge", lambda repo, n, sha, title, token: gh.merged.append(sha) or "m1"
@@ -995,6 +1001,46 @@ def test_a_merge_approval_is_bound_to_its_pull_request_and_used_once(
     assert run["state"] == "merged" and "merge_gate" not in run
     with pytest.raises(ValueError, match="not waiting"):
         runs.merge_approve(run_id, {"payload": payload, "signature": "touch-id"})
+
+
+@pytest.mark.parametrize(
+    ("pr_state", "state", "said"),
+    [
+        ("merged", "merged", "Pull request o/r#5 was merged on GitHub."),
+        ("closed", "cancelled", "The run was cancelled (the pull request was closed on GitHub)."),
+    ],
+)
+def test_a_run_waiting_to_merge_ends_when_its_pull_request_ends_on_github(
+    merging: _GitHub, pr_state: str, state: str, said: str
+) -> None:
+    from duckterm.autopilot import api
+
+    entry = _autopilot()
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    store.update(entry["id"], {"on": False})  # the watch still looks at its waiting runs
+    api.tick()
+    assert runs.get(run_id)["state"] == "waiting_gate"
+    merging.pr_state = pr_state
+    api.tick()
+    run = runs.get(run_id)
+    assert (run["state"], run["stage"], run["ended_at"] > 0) == (state, None, True)
+    assert "merge_gate" not in run and merging.merged == []
+    assert _comments[-1][2].split("\n")[0] == said
+    with pytest.raises(ValueError, match="not waiting"):
+        runs.merge_challenge(run_id)
+
+
+def test_approving_a_pull_request_already_merged_on_github_merges_nothing(
+    merging: _GitHub,
+) -> None:
+    entry = _autopilot()
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    merging.pr_state = "merged"
+    _approve(run_id)
+    run = runs.get(run_id)
+    assert (run["state"], run["merged_sha"], merging.merged) == ("merged", "m0", [])
+    assert run["outcome"] == "merged on GitHub, outside this run"
+    assert "was merged on GitHub" in _comments[-1][2]
 
 
 def test_when_the_owner_merges_the_run_ends_at_green_ci_and_says_so_on_the_issue(
