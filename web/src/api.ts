@@ -232,7 +232,7 @@ export interface RelayNote {
 
 export interface RelayRule {
   id?: string;
-  kind: "approval" | "answer";
+  kind: "approval" | "answer" | "order";
   summary?: string;
   tool?: string | null;
   command_pattern?: string | null;
@@ -242,6 +242,11 @@ export interface RelayRule {
   reply?: string;
   mode?: "draft" | "live";
   streak?: number;
+  // Standing orders: the owner's words, and what Oracle did under them.
+  text?: string;
+  hours?: number;
+  expires_at?: number;
+  activity?: { session_key: string; name: string; at: number; escalated: boolean }[];
 }
 
 export interface RelayState {

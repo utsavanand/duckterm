@@ -5966,7 +5966,10 @@ class Server:
                     }
                     for note in older_open + self.relay.notes[-200:]
                 ],
-                "rules": self.relay.rules,
+                "rules": [
+                    {**r, "activity": self._order_activity(r)} if r["kind"] == "order" else r
+                    for r in self.relay.rules
+                ],
                 "open": len(self.relay.needs_you()),
             },
         )
@@ -6076,6 +6079,11 @@ class Server:
         prompt = RULE_PROMPT.replace("{folders}", folders).replace("{text}", text)
         result = await asyncio.to_thread(summarize, prompt, tier="fast")
         raw = parse_rule_reply(result.text)
+        if raw is not None and raw.get("kind") == "order":
+            if not self.edition.includes("standing_orders"):
+                raw = None
+            else:
+                raw["text"] = text
         if raw is None:
             await _write_json(
                 writer,
@@ -6101,6 +6109,9 @@ class Server:
             return
         except ValueError as exc:
             await _write_json(writer, 422, {"error": str(exc)})
+            return
+        if rule["kind"] == "order" and not self.edition.includes("standing_orders"):
+            await _write_json(writer, 422, {"error": "Standing orders aren't turned on."})
             return
         await _write_json(writer, 200, {"rule": self.relay.add_rule(rule, int(time.time() * 1000))})
 
@@ -8772,6 +8783,8 @@ class Server:
             except APIError:
                 continue
             if not mail:
+                if self.edition.includes("standing_orders"):
+                    await self._order_nudge(row, sup, now)
                 continue
             harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
             if not harness.priority_delivery:
@@ -8830,6 +8843,87 @@ class Server:
                     "read_reminder_ids": sorted(nudge.read_ids),
                 }
             )
+
+    async def _order_nudge(self, row: dict[str, Any], sup: Any, now: int) -> None:
+        """Wake an idle agent under one of the owner's standing orders, or tell
+        the owner once when it keeps stopping without doing anything."""
+        key = str(row["session_key"])
+        order = oracle.order_for(self.relay.rules, str(row.get("grp") or ""), now)
+        if order is None:
+            return
+        found = self.history.last_event(key, "OracleOrderNudge")
+        previous = (
+            oracle.OrderNudge(
+                found[1], int(found[0].get("stalls", 0)), bool(found[0].get("escalated"))
+            )
+            if found is not None and found[1] >= int(order.get("created_at") or 0)
+            else None
+        )
+        turn_ended = self.history.last_event_ts(key, events.STOP)
+        tools = (
+            self.history.count_session_events(key, events.PRE_TOOL_USE, previous.at_ms)
+            if previous
+            else 0
+        )
+        screen = await asyncio.to_thread(sup.visible_screen)
+        step = oracle.order_step(
+            state="idle",
+            turn_ended_ms=turn_ended,
+            last_owner_input_ms=sup.last_owner_input_ms,
+            prompt_empty=_build_runtime(
+                row.get("runtime"), str(row.get("command") or "")
+            ).prompt_is_empty(screen),
+            has_mail=False,
+            owner_asked=any(n["session_key"] == key for n in self.relay.open_notes()),
+            previous=previous,
+            tools_since_previous=tools,
+            now_ms=now,
+        )
+        if step is None:
+            return
+        stalls = oracle.next_stalls(previous, turn_ended, tools, sup.last_owner_input_ms)
+        record = {"event_type": "OracleOrderNudge", "session_key": key, "order": order["id"]}
+        if step == "escalate":
+            name = self._relay_session_fields(key)["name"]
+            self.relay.add(
+                {
+                    **self._relay_session_fields(key),
+                    "kind": "question",
+                    "urgency": "blocked",
+                    "created_at": now,
+                    "question": oracle.stall_question(name, order),
+                    "options": [],
+                    "excerpt": "",
+                    "order": order["id"],
+                }
+            )
+            self._mark_question_waiting(key)
+            self.bus.publish({**record, "stalls": stalls, "escalated": True})
+            return
+        text = oracle.order_reminder(order)
+        status = await self._submit_prompt(key, text, source="oracle")
+        self.bus.publish(
+            {**record, "text": text, "stalls": stalls, "submitted": status == "submitted"}
+        )
+
+    def _order_activity(self, order: dict[str, Any]) -> list[dict[str, Any]]:
+        """What Oracle did under a standing order, newest first, for the chat."""
+        names = {
+            str(r["session_key"]): r.get("name") or str(r["session_key"])[:8]
+            for r in self.history.sessions()
+        }
+        return [
+            {
+                "session_key": key,
+                "name": names.get(key, key[:8]),
+                "at": ts,
+                "escalated": bool(event.get("escalated")),
+            }
+            for key, event, ts in self.history.events_of_type(
+                "OracleOrderNudge", int(order.get("created_at") or 0)
+            )
+            if event.get("order") == order["id"]
+        ]
 
     def _last_nudge(self, key: str) -> oracle.Nudge | None:
         """The last nudge as recorded in history, so a server restart doesn't
