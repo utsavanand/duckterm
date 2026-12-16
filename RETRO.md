@@ -1,3 +1,14 @@
+## 2026-12-15 — A push the phone turned off still started the quiet window
+
+With Actionable set Off, an agent's "Needs you" was dropped as asked, but the 30 s
+per-agent window had already started, so its approval a few seconds later was held
+back too: the agent waited with nothing on the phone. The window now starts only when
+a push goes out. A form the agent is stopped on (elicitation_dialog) is gating, not
+actionable, and settings hand-edited into the grants file fall back to the defaults.
+
+Lesson: a rate limit belongs after the filter that can drop the thing it limits.
+Count what was sent, not what was attempted.
+
 ## 2026-12-15 — A Send card didn't say whose words it held
 
 Security's review of #544 noted that the model writing an Oracle message reads the

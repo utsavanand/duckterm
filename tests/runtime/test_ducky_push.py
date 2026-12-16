@@ -80,13 +80,29 @@ def run_notifier(server, directory, published, now):
         server, directory, send=send, clock=lambda: now[0], wall=lambda: WALL, window=0.01
     )
 
+    # Wait for each event to be handled, not a fixed time: delivery makes two thread
+    # hops, which a loaded CI runner can stretch past any sleep.
+    drained = asyncio.Event()
+    kind = notifier.kind
+
+    def watched(event):
+        if event.get("event_type") == "test-drained":
+            drained.set()
+        return kind(event)
+
+    notifier.kind = watched
+
     async def run():
         task = asyncio.create_task(notifier.run())
         await asyncio.sleep(0)
         for event, advance in published:
             now[0] += advance
+            drained.clear()
             server.bus.publish(event)
-            await asyncio.sleep(0.05)
+            server.bus.publish({"event_type": "test-drained"})
+            await asyncio.wait_for(drained.wait(), 5)
+            if notifier.flushing is not None:
+                await notifier.flushing
         task.cancel()
 
     asyncio.run(run())
@@ -425,6 +441,8 @@ def test_agents_finishing_together_make_one_quiet_push_and_one_that_needs_you_is
         (["   ", "No"], None),
         (["\u3164", "No"], None),
         (["Yes\ud800", "No"], None),
+        (["\u0301\u0301", "No"], None),
+        (["\u2800", "No"], None),
     ],
 )
 def test_a_question_with_a_few_short_choices_offers_them_as_answers(app, options, choices):
@@ -548,7 +566,7 @@ def test_a_batch_emptied_by_attention_sends_nothing_more(app, capsys):
         (
             "Bash",
             {"command": "curl -H 'Authorization: Bearer sk-live-abcdef1234567890' https://x.io"},
-            "Run curl -H 'Authorization: Bearer <redacted>' https://x.io",
+            "Run curl -H 'Authorization: <redacted>' https://x.io",
         ),
         (
             "Bash",
@@ -585,6 +603,41 @@ def test_a_batch_emptied_by_attention_sends_nothing_more(app, capsys):
             "Run npm config set //r.npmjs.org/:_authToken <redacted>",
         ),
         ("Bash", {"command": "git clone glpat-abcdefghijklmnop1234"}, "Run git clone <redacted>"),
+        (
+            "Bash",
+            {"command": "http x.io Authorization:'Bearer abc123'"},
+            "Run http x.io Authorization:'<redacted>'",
+        ),
+        ("Bash", {"command": "curl x.io/v1?key=abc123&q=1"}, "Run curl x.io/v1?key=<redacted>&q=1"),
+        ("Bash", {"command": "DB_PASS=hunter2 ./run"}, "Run DB_PASS=<redacted> ./run"),
+        ("Bash", {"command": "redis-cli -a hunter2 ping"}, "Run redis-cli -a <redacted> ping"),
+        (
+            "Bash",
+            {"command": "docker login -u bob -p hunter2 r.io"},
+            "Run docker login -u bob -p <redacted> r.io",
+        ),
+        (
+            "Bash",
+            {"command": "gcloud x AIzaSyA1234567890abcdefghijklmnop"},
+            "Run gcloud x <redacted>",
+        ),
+        ("Bash", {"command": "curl -u :hunter2 x.io"}, "Run curl -u :<redacted> x.io"),
+        (
+            "Bash",
+            {"command": "htpasswd -b .htpasswd bob hunter2"},
+            "Run htpasswd -b .htpasswd <redacted> <redacted>",
+        ),
+        (
+            "Bash",
+            {"command": "curl -H 'X: eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl' x.io"},
+            "Run curl -H 'X: <redacted>' x.io",
+        ),
+        # A multi-line command names its program, never the token set before it.
+        (
+            "Bash",
+            {"command": "GITHUB_TOKEN=ghp_abcdefghijklmnop1234 ./deploy.sh\necho done"},
+            "Run a 2-line deploy.sh command on deploy.sh",
+        ),
         # Words that only look like secrets stay.
         ("Bash", {"command": "gh auth token --hostname x.io"}, "Run gh auth token --hostname x.io"),
     ],
@@ -663,23 +716,7 @@ def test_each_kind_arrives_as_the_phone_set_it(app, notify, event, level):
     server, directory = app
     give_key(server, directory, notify=notify)
     server.relay.add({"session_key": "agent", "kind": "question", "question": "Ship it?"})
-    sent = []
-    server.sealed_messages = []
-
-    def send(_directory, phones, kind, messages):
-        sent.append(phones)
-        server.sealed_messages.append(messages)
-
-    notifier = Notifier(server, directory, send=send, wall=lambda: WALL, window=0.01)
-
-    async def run():
-        task = asyncio.create_task(notifier.run())
-        await asyncio.sleep(0)
-        server.bus.publish(event)
-        await asyncio.sleep(0.1)
-        task.cancel()
-
-    asyncio.run(run())
+    sent = run_notifier(server, directory, [(event, 0)], [1.0])
     if level is None:
         # Off: not sent at all, not even the relay's fixed words.
         assert sent == []
@@ -697,3 +734,46 @@ def test_a_question_the_agent_is_stopped_on_is_gating(app):
     run_notifier(server, directory, [(ASKED, 0)], [1.0])
     content = opened(server.sealed_messages[0])[0]
     assert content["title"] == "Question · main-qa-2"
+
+
+def test_a_kind_set_off_never_holds_back_a_gating_push(app):
+    server, directory = app
+    give_key(server, directory, notify={**NOTIFY, "actionable": "off"})
+    # Dropped as the phone asked, then the same agent stops for an approval.
+    sent = run_notifier(server, directory, [(ASKED, 0), (APPROVE, 5)], [1.0])
+    assert [kind for _, kind in sent] == ["attention"]
+    assert opened(server.sealed_messages[0])[0]["title"] == "Approve · main-qa-2"
+
+
+def test_a_form_the_agent_waits_on_is_gating(app):
+    server, directory = app
+    give_key(server, directory, notify={**NOTIFY, "actionable": "off"})
+    form = {**ASKED, "notification_type": "elicitation_dialog", "message": "Pick a region."}
+    run_notifier(server, directory, [(form, 0)], [1.0])
+    content = opened(server.sealed_messages[0])[0]
+    assert content["title"] == "Question · main-qa-2" and content["reply"] is False
+
+
+@pytest.mark.parametrize("notify", [{"gating": "off"}, "off", {**NOTIFY, "gating": "off"}])
+def test_settings_edited_into_the_grants_file_fall_back_to_the_defaults(app, notify):
+    server, directory = app
+    give_key(server, directory)
+    grants = Grants(directory)
+    state = json.loads(grants.path.read_text())
+    for device in state["devices"].values():
+        if device.get("push_key"):
+            device["notify"] = notify
+    grants.path.write_text(json.dumps(state))
+    sent = run_notifier(server, directory, [(APPROVE, 0)], [1.0])
+    assert [kind for _, kind in sent] == ["attention"]
+    assert opened(server.sealed_messages[0])[0]["level"] == "time-sensitive"
+
+
+def test_a_question_hides_a_credential_it_quotes(app):
+    server, directory = app
+    give_key(server, directory)
+    server.relay.add(
+        {"session_key": "agent", "kind": "question", "question": "Use DB_PASS=hunter2 here?"}
+    )
+    run_notifier(server, directory, [(ASKED, 0)], [1.0])
+    assert opened(server.sealed_messages[0])[0]["reason"] == "Use DB_PASS=<redacted> here?"
