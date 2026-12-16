@@ -1,3 +1,18 @@
+## 2026-12-16 — The map only worked sideways, and answering an agent there meant typing
+
+The owner wanted the Ducky map upright too, and found that tapping an agent in it left
+almost no room to type: the landscape keyboard covered half the screen. The map was an
+animated bubble layout that only fitted a wide screen, and the only way to answer was the
+message box.
+
+The map is now tiles sized by session count, in the Mac app's Mono lab style, upright and
+sideways. Upright, an agent opens in a sheet over the lower part of the screen with a
+large mic; the keyboard opens only from Type, and a dictated message is sent only when
+the owner taps Send after stopping.
+
+Lesson: a layout that only works in one orientation pushes its limits onto everything
+built on top of it. Test a phone screen upright first.
+
 ## 2026-12-15 — Reading a secret file cancelled every Oracle answer on the phone
 
 Ducky's Ask DuckTerm answered "DuckTerm changed while answering: a session moved or
