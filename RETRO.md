@@ -72,6 +72,18 @@ Lesson: a confirmation step only protects the owner if it shows what they are
 confirming against. Compare for equality: any looser match (suffix, substring,
 case-folded) lets a shortened phrase reverse the meaning.
 
+## 2026-12-15 — The workflow check caught !!binary but not a tag a directive defines
+
+The check that stops an autopilot push when a GitHub workflow could leak a secret treats
+any YAML tag as privileged, because `K: !!binary c2VjcmV0cw==` hides the word "secrets".
+It looked only for `!!` and `!<`. A `%TAG !e! tag:yaml.org,2002:` directive makes
+`!e!binary` the same tag, and `%TAG ! tag:yaml.org,2002:` does it for plain `!binary`,
+so both passed. Any line starting with `%` (a directive) now counts as well. Release-dev's
+review then put a byte order mark (U+FEFF) before the directive, which `^%` doesn't see,
+so any BOM counts too.
+
+Lesson: when a check blocks a syntax, block what can define that syntax too.
+
 ## 2026-12-13 — Display names must never locate approval keys
 
 The rename changed ApprovalSigner’s Application Support directory because it
