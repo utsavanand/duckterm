@@ -1,3 +1,24 @@
+## 2026-12-16 — Only the bundled MetaHarness could offer an automation
+
+Autopilot read automations only from the MetaHarness that ships inside DuckTerm. One the
+owner added on the MetaHarnesses page could declare triggers, and the Autopilot page
+never listed it. The owner wants automations from every installed MetaHarness, whichever
+workspaces it is enabled for (2026-12-15).
+
+The catalog now reads each MetaHarness the owner added as well. The server hands it the
+registry, since only the server's thread may read the history store. An added
+MetaHarness runs unattended and can push, so its automations count only as the tree the
+owner reviewed at Enable. If the folder no longer hashes the same, they still show, but
+setting one up and running one are both refused, with a pointer to review it again. The
+run checks again after installing, in case the folder changed mid-install. A broken
+manifest hides only its own automations, and a bundled MetaHarness keeps its name. In
+passing: one unreadable autopilot.json no longer stops the merge watch on every tick
+(release-dev's note on #663).
+
+Lesson: when code that ran only trusted, bundled input starts reading what the owner
+added, decide which version of that input it trusts, and check it where it is used, not
+only where it is listed.
+
 ## 2026-12-16 — Triggered flows get their own kind: automation
 
 The owner couldn't tell which flows would appear on the Autopilot page. A flow there was

@@ -6,14 +6,21 @@ the triggers that can start it, and the input each one fills:
     "triggers": [{"type": "github-issue", "input": "issue"}]
 
 A component of kind "flow" runs only by hand (`/flow`, `duckterm kit run`), so
-it is not listed here. The kits come with DuckTerm, under autopilot/kits.
+it is not listed here. Automations come from the MetaHarnesses bundled with
+DuckTerm (autopilot/kits) and from every MetaHarness the owner added, whichever
+workspaces it is enabled for (owner, 2026-12-15): the autopilot's repository is
+what ties a run to a project. An added one runs only as the tree the owner
+reviewed at Enable; once its folder changes, its automations show but can't
+be set up or run until it is reviewed again.
 """
 
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from duckterm.kits import manifest
+from duckterm.kits import plan as kit_plan
 
 KITS = Path(__file__).parent / "kits"
 
@@ -30,6 +37,16 @@ TRIGGERS = {
 }
 BUILT = frozenset({"github-issue", "github-ci"})
 
+# (name, folder) of each MetaHarness the owner added. The server sets it from
+# its registry, which only its own thread may read, at start and on each add
+# or remove; worker threads read it here.
+_added: list[tuple[str, Path]] = []
+
+
+def set_added(rows: list[dict[str, Any]]) -> None:
+    global _added
+    _added = [(str(r["name"]), Path(str(r["path"]))) for r in rows if r.get("path")]
+
 
 @dataclass(frozen=True)
 class Flow:
@@ -40,6 +57,8 @@ class Flow:
     triggers: dict[str, str]  # trigger type -> the flow input it fills
     gated: bool  # has a gate step, so a person approves something
     inputs: frozenset[str] = frozenset()
+    source: str = "bundled"  # or "added": a MetaHarness the owner added
+    reviewed: bool = True  # an added one: its folder still hashes as reviewed
 
     @property
     def id(self) -> str:
@@ -53,29 +72,64 @@ class Flow:
             "description": self.description,
             "triggers": sorted(self.triggers),
             "gated": self.gated,
+            "source": self.source,
+            "reviewed": self.reviewed,
         }
 
 
-def flows(root: Path = KITS) -> list[Flow]:
-    out = []
-    for path in sorted(p for p in root.iterdir() if manifest.has_manifest(p)):
-        kit = manifest.load(path)
-        for component in kit.by_kind("automation"):
-            data = json.loads((kit.root / str(component.path)).read_text())
-            triggers = _triggers(data, f"{kit.name}/{component.name}")
-            if triggers:
-                out.append(
-                    Flow(
-                        kit=kit.name,
-                        name=str(data.get("name") or component.name),
-                        description=str(data.get("description") or ""),
-                        kit_path=kit.root,
-                        triggers=triggers,
-                        gated=any("gate" in step for step in data.get("steps") or []),
-                        inputs=frozenset(data.get("inputs") or {}),
-                    )
-                )
+def flows(root: Path = KITS, added: list[tuple[str, Path]] | None = None) -> list[Flow]:
+    bundled = [manifest.load(p) for p in sorted(root.iterdir()) if manifest.has_manifest(p)]
+    out = [f for kit in bundled for f in _automations(kit, "bundled", True)]
+    names = {kit.name for kit in bundled}
+    for name, path in _added if added is None else added:
+        if name in names:  # a bundled MetaHarness keeps its name
+            continue
+        try:
+            if not manifest.has_manifest(path):
+                continue  # the registry also holds suites, which have no automations
+            kit = manifest.load(path)
+            out += _automations(kit, "added", _reviewed(kit))
+        except (manifest.ManifestError, OSError, ValueError):
+            continue  # one broken MetaHarness hides only its own automations
+        names.add(kit.name)
     return out
+
+
+def _automations(kit: manifest.Kit, source: str, reviewed: bool) -> list[Flow]:
+    out = []
+    for component in kit.by_kind("automation"):
+        data = json.loads((kit.root / str(component.path)).read_text())
+        triggers = _triggers(data, f"{kit.name}/{component.name}")
+        if triggers:
+            out.append(
+                Flow(
+                    kit=kit.name,
+                    name=str(data.get("name") or component.name),
+                    description=str(data.get("description") or ""),
+                    kit_path=kit.root,
+                    triggers=triggers,
+                    gated=any("gate" in step for step in data.get("steps") or []),
+                    inputs=frozenset(data.get("inputs") or {}),
+                    source=source,
+                    reviewed=reviewed,
+                )
+            )
+    return out
+
+
+def _reviewed(kit: manifest.Kit) -> bool:
+    """Enabled, and its folder still hashes as the tree the owner reviewed."""
+    from duckterm.kits import api as kits_api  # heavy, and only added kits need it
+
+    policy = kits_api.policies().get(kit.name)
+    return bool(policy and policy.get("digest") == kit_plan.kit_digest(kit.root))
+
+
+def changed(flow: Flow) -> str:
+    return (
+        f"The {flow.kit} MetaHarness changed since you reviewed it, or isn't enabled; "
+        "review it on the MetaHarnesses page"
+    )
 
 
 def find(flow_id: str, root: Path = KITS) -> Flow:
