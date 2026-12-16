@@ -1,3 +1,20 @@
+## 2026-12-16 — The Autopilot page listed flows without saying what each needed
+
+The page's Flows section listed every triggered flow the same way, each with a Set up
+button, whether it already ran on three repositories, had a trigger that doesn't exist
+yet, or came from a MetaHarness that had changed since review. The flows a person starts
+by hand weren't mentioned at all, so it wasn't clear where they had gone.
+
+The section is now Automations (owner, 2026-12-15, mock board 3). There is one list per
+MetaHarness, saying whether it comes with DuckTerm or was added. Each automation has a
+status: Needs setup, On · N repos, Off, Can't run yet (only triggers that aren't built),
+or Needs review (an added one whose folder changed since review). It offers Set up or
+New autopilot only when one can be made. A line under each group names that
+MetaHarness's hand-started flows and says where they run.
+
+Lesson: a list of things to act on should say, for each one, what acting on it would do
+now.
+
 ## 2026-12-15 — A scratch repository that lasts is a repository someone else can configure
 
 #591 moved review's merge check out of the session's repository so its merge

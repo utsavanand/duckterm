@@ -31,6 +31,14 @@
 .ap-meta { color: var(--text-soft); font-size: 0.8125rem; overflow-wrap: anywhere; }
 .ap-meta b { color: var(--text); font-weight: 500; }
 .ap-src { font-size: 0.6875rem; font-weight: 400; color: var(--muted); }
+/* Automations: one list per MetaHarness, a status column between the flow and its action. */
+.ap-auto-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 16px; background: var(--bg-soft); }
+.ap-item.ap-auto { grid-template-columns: minmax(0, 1fr) 140px auto; border-top: 1px solid var(--border); }
+.ap-auto-state { font-size: 0.78125rem; color: var(--text-soft); }
+.ap-auto-on { color: var(--brand-green-strong); }
+.ap-auto-warn { color: var(--amber-text); }
+.ap-auto-off { color: var(--muted); }
+.ap-auto-foot { padding: 10px 16px; border-top: 1px solid var(--border); font-size: 0.75rem; color: var(--text-soft); }
 .ap-acts { display: flex; gap: 6px; align-items: center; }
 .ap-link { border: 0; background: none; padding: 5px 8px; border-radius: var(--radius); font: inherit; font-size: 0.78125rem; color: var(--text-soft); cursor: pointer; white-space: nowrap; }
 .ap-link:hover { color: var(--text); background: var(--bg-soft); }
@@ -227,6 +235,7 @@
   .ap-page { padding: 16px; }
   .ap-row2 { grid-template-columns: 1fr; }
   .ap-item { grid-template-columns: 1fr; }
+  .ap-item.ap-auto { grid-template-columns: 1fr; }
   .ap-trig-fields { margin-left: 0; }
 }
 

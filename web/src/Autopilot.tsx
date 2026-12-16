@@ -50,7 +50,7 @@ const STATE_LABEL: Record<AutopilotRun["state"], string> = {
 };
 
 
-const flowTitle = (name: string) => (name.charAt(0).toUpperCase() + name.slice(1).replace(/-/g, " ")).replace(/\bci\b/g, "CI");
+const flowTitle = (name: string) => (name.charAt(0).toUpperCase() + name.slice(1).replace(/-/g, " ")).replace(/\bci\b/g, "CI").replace(/\bpr\b/g, "PR");
 
 function ago(ms: number): string {
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
@@ -147,22 +147,7 @@ export function AutopilotPage({ onOpenTerminal }: { onOpenTerminal?: (key: strin
         : <RunList runs={data.runs} filter={filter} onFilter={setFilter} onOpen={id => setOpenRun({ id })} />}
     </section>}
 
-    <section className="ap-sec">
-      <h2>Flows</h2>
-      {data.flows.length === 0
-        ? <p className="ap-muted">No flows declare triggers yet.</p>
-        : <div className="ap-list">{data.flows.map(flow => <div key={flow.id} className="ap-item">
-          <div className="ap-item-main">
-            <h3>{flowTitle(flow.name)} <span className="ap-src">{flowTitle(flow.kit)} kit</span></h3>
-            {flow.description && <div className="ap-meta">{flow.description}</div>}
-            <div className="ap-chips">{flow.triggers.map(k => <span key={k} className={`ap-chip${data.triggers[k]?.available ? "" : " ap-chip-off"}`}>
-              {TRIGGERS[k].name}{data.triggers[k]?.available ? "" : " · soon"}
-            </span>)}</div>
-          </div>
-          <div className="ap-acts"><Button size="sm" variant="ghost"
-            onClick={() => setSetup({ flow, editing: null })}>Set up</Button></div>
-        </div>)}</div>}
-    </section>
+    <Automations data={data} onSetUp={flow => setSetup({ flow, editing: null })} />
 
     {setup && <SetupDialog overview={data} flow={setup.flow} editing={setup.editing} onClose={() => setSetup(null)}
       onSaved={() => { setSetup(null); void load(); }} />}
@@ -1638,6 +1623,52 @@ function SetupDialog({ overview, flow, editing, onClose, onSaved }: {
       {step === "confirm" && <Button onClick={() => void save()} disabled={busy}>{editing ? "Save" : "Turn on"}</Button>}
     </div>
   </Modal>;
+}
+
+// Automations, grouped by the MetaHarness they come from, each with what it
+// needs next (mock Bjfh9FeDD8y9bJ4LrjRNX9, board 3). Workspace enablement does
+// not apply: the autopilot's repository ties a run to a project. The flows a
+// person starts are one line under each group; they run from a session.
+function Automations({ data, onSetUp }: { data: AutopilotOverview; onSetUp: (flow: AutopilotFlow) => void }) {
+  const kits = [...new Set(data.flows.map(f => f.kit))];
+  const status = (flow: AutopilotFlow): { text: string; tone: string; can: boolean; label: string } => {
+    if (flow.reviewed === false) return { text: "Needs review", tone: " ap-auto-warn", can: false, label: "Set up" };
+    if (!flow.triggers.some(k => data.triggers[k]?.available)) return { text: "Can't run yet", tone: " ap-auto-off", can: false, label: "Set up" };
+    const uses = data.autopilots.filter(a => a.flow === flow.id);
+    if (!uses.length) return { text: "Needs setup", tone: " ap-auto-warn", can: true, label: "Set up" };
+    const repos = new Set(uses.filter(a => a.on).map(a => a.repo)).size;
+    return repos
+      ? { text: `On · ${repos} repo${repos === 1 ? "" : "s"}`, tone: " ap-auto-on", can: true, label: "New autopilot" }
+      : { text: "Off", tone: "", can: true, label: "New autopilot" };
+  };
+  return <section className="ap-sec">
+    <h2>Automations</h2>
+    {kits.length === 0 && <p className="ap-muted">No MetaHarness has automations yet. An automation is a flow with triggers, kept under <code>automations/</code>.</p>}
+    {kits.map(kit => {
+      const flows = data.flows.filter(f => f.kit === kit);
+      const manual = data.manual_flows?.[kit] ?? [];
+      return <div key={kit} className="ap-list" role="group" aria-label={kit}>
+        <div className="ap-auto-head"><span className="ap-mono">{kit}</span>
+          <span className="ap-src">{flows[0].source === "added" ? "added" : "comes with DuckTerm"}</span></div>
+        {flows.map(flow => {
+          const s = status(flow);
+          return <div key={flow.id} className="ap-item ap-auto">
+            <div className="ap-item-main">
+              <h3>{flowTitle(flow.name)}</h3>
+              {flow.description && <div className="ap-meta">{flow.description}</div>}
+              <div className="ap-chips">{flow.triggers.map(k => <span key={k} className={`ap-chip${data.triggers[k]?.available ? "" : " ap-chip-off"}`}>
+                {TRIGGERS[k].name}{data.triggers[k]?.available ? "" : " · soon"}
+              </span>)}</div>
+            </div>
+            <span className={`ap-auto-state${s.tone}`}>{s.text}</span>
+            <div className="ap-acts"><Button size="sm" variant="ghost" disabled={!s.can} onClick={() => onSetUp(flow)}>{s.label}</Button></div>
+          </div>;
+        })}
+        {flows.some(f => f.reviewed === false) && <div className="ap-auto-foot">Review {kit} on the MetaHarnesses page to set these up: it isn't enabled, or it changed since you enabled it.</div>}
+        {manual.length > 0 && <div className="ap-auto-foot">Started by hand, not listed here: <span className="ap-mono">{manual.map(m => `/${m}`).join(" ")}</span> · in sessions of the workspaces where {kit} is enabled</div>}
+      </div>;
+    })}
+  </section>;
 }
 
 // A workspace's Flows tab: the flows on autopilot in this workspace (and its

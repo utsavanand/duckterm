@@ -14,6 +14,10 @@ export interface AutopilotFlow {
   description: string;
   triggers: TriggerType[];
   gated: boolean;
+  // "added": from a MetaHarness the owner added, not one bundled with DuckTerm
+  source?: "bundled" | "added";
+  // an added one whose folder changed since review can't be set up or run
+  reviewed?: boolean;
 }
 
 export interface AutopilotEntry {
@@ -204,6 +208,8 @@ export interface AutopilotSummary {
 
 export interface AutopilotOverview {
   flows: AutopilotFlow[];
+  // per MetaHarness, the flows a person starts with /flow
+  manual_flows?: Record<string, string[]>;
   triggers: Record<TriggerType, { needs: string | null; available: boolean }>;
   autopilots: AutopilotEntry[];
   runs: AutopilotRun[];

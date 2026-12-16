@@ -39,6 +39,7 @@ def overview(workspace: str | None = None) -> dict[str, Any]:
         entry["watch"] = _watch.get(entry["id"], {})
     return {
         "flows": [f.public() for f in catalog.flows()],
+        "manual_flows": catalog.manual(),
         "triggers": {
             kind: {"needs": needs, "available": kind in catalog.BUILT}
             for kind, needs in catalog.TRIGGERS.items()
