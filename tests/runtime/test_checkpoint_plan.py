@@ -157,6 +157,50 @@ def test_receipt_replays_same_selection_but_rejects_changed_count(memory_rig, mo
     asyncio.run(run())
 
 
+def test_receipt_stores_selection_digest_not_plan(memory_rig, monkeypatch):
+    from duckterm.persistence.saved_state import fingerprint
+
+    server, _, _, tmp = memory_rig
+    history(tmp, 3)
+    model_provider(monkeypatch)
+
+    async def run():
+        plan = await checkpoint_plan.preview(server, "agent")
+        await submit(server, plan, 1)
+        stored = server.history.restart_control("agent")["checkpoint_receipts"]["test-plan"]
+        assert "selection" not in stored
+        assert stored["selection_digest"] == fingerprint(
+            {"plan": plan["selection_plan"], "records": 1}
+        )
+
+    asyncio.run(run())
+
+
+def test_legacy_receipt_with_full_selection_still_replays_and_conflicts(memory_rig, monkeypatch):
+    server, _, _, tmp = memory_rig
+    history(tmp, 3)
+    calls, _ = model_provider(monkeypatch)
+
+    async def run():
+        plan = await checkpoint_plan.preview(server, "agent")
+        _, first = await submit(server, plan, 1)
+        control = server.history.restart_control("agent")
+        legacy = dict(control["checkpoint_receipts"]["test-plan"])
+        legacy.pop("selection_digest")
+        legacy["selection"] = {"plan": plan["selection_plan"], "records": 1}
+        server.history.set_restart_control(
+            "agent", {**control, "checkpoint_receipts": {"test-plan": legacy}}
+        )
+        count = len(calls)
+        status, replay = await submit(server, plan, 1)
+        assert status == 200 and replay["id"] == first["id"] and len(calls) == count
+        assert "selection" not in server.checkpoint_requests.receipt("agent", "test-plan")
+        with pytest.raises(APIError, match="different checkpoint options"):
+            await submit(server, plan, 2)
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("count", [0, -1, 1001, True, None, [], "20"])
 def test_invalid_count_rejected_before_receipt(memory_rig, count):
     server, _, _, _ = memory_rig
