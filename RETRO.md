@@ -1,3 +1,12 @@
+## 2026-12-15 — Packaging and browser tests cannot share a rebuilding dashboard
+
+The native packaging command runs Vite and replaces web/dist. Running it beside
+the browser gate in the same checkout briefly served the fallback "dashboard
+isn't built" page and timed out an unrelated terminal test. The trace confirmed
+the missing dashboard before any terminal interaction. Finish packaging before
+the browser gate, or give each process its own worktree and output directory.
+Never rebuild assets under a running test server; rerun the gate on stable files.
+
 ## 2026-12-15 — Browser content needs its own native boundary
 
 A browser beside an authenticated agent dashboard must not reuse the dashboard
