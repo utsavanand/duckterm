@@ -5,11 +5,18 @@ import { defaultLayout } from "./Widgets";
 import { oracleWidgets } from "./OracleWidgets";
 import { ControlTower } from "./ControlTower";
 import { TowerAgent } from "./tower";
+import { AnalyticsTab } from "./analyticsData";
 import { edition, CODE, FULL, LITE } from "./test/editions";
 import { StaticEdition } from "./edition";
 vi.mock("./api", () => ({ authHeaders: () => ({}), api: { controlTower: vi.fn(), messageSession: vi.fn(), oracleChat: vi.fn(), fleetAsk: vi.fn(), clearOracleChat: vi.fn(), relay: vi.fn(), fleetPulse: vi.fn(), fleetMail: vi.fn() } }));
+const MAIL = { enabled_at: 0, daily: [], histogram_upper_bounds_ms: [], top_senders: [], top_recipients: [], top_pairs: [], open_now: { queued: 0, accepted: 0, oldest: [] } };
+
 beforeEach(() => {
-  vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string) => new Response(JSON.stringify(url === "/tasks" ? { tasks: [] } : { revision: "default", instances: defaultLayout("oracle", oracleWidgets(() => {}, { backup: true })) }))));
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string) => new Response(JSON.stringify(
+    url === "/tasks" ? { tasks: [] }
+      : url.startsWith("/analytics/tokens") ? { version: 1, timezone: "UTC", days: 7, today: "2026-11-27", earliest_day: null, rows: [], options: { agents: [], folders: [], sessions: [] } }
+      : url.startsWith("/analytics/mail") ? MAIL
+      : { revision: "default", instances: defaultLayout("oracle", oracleWidgets(() => {}, { backup: true })) }))));
   vi.mocked(api.oracleChat).mockResolvedValue({ messages: [] });
   vi.mocked(api.relay).mockResolvedValue({ notes: [{ id: "n1", session_key: "qa", name: "qa", folder: "Nourish", runtime: "claude-code", kind: "question", status: "open", created_at: NOW - 4 * 86_400_000, question: "Deploy now?" }], rules: [], open: 1 });
 });
@@ -188,12 +195,28 @@ it("starts no polling when its overview capability is unavailable", async () => 
   expect(fetch).not.toHaveBeenCalled();
 });
 
-function fleetMonitor(pulse: PulseEvent[] = [], fleet: TowerAgent[] = agents) {
+function fleetMonitor(pulse: PulseEvent[] = [], fleet: TowerAgent[] = agents, onAnalytics: (tab: AnalyticsTab) => void = () => {}) {
   vi.mocked(api.controlTower).mockResolvedValue(insights);
   vi.mocked(api.fleetPulse).mockResolvedValue({ events: pulse });
   if (!vi.mocked(api.fleetMail).getMockImplementation()) vi.mocked(api.fleetMail).mockResolvedValue({ messages: [] });
-  render(<ControlTower onAnalytics={() => {}} agents={fleet} now={NOW} onBack={() => {}} onOpenTerminal={() => {}} />, { wrapper: edition([...FULL, "fleet_monitor"]) });
+  render(<ControlTower onAnalytics={onAnalytics} agents={fleet} now={NOW} onBack={() => {}} onOpenTerminal={() => {}} />, { wrapper: edition([...FULL, "fleet_monitor"]) });
 }
+
+it("with fleet_monitor, the Analytics tab shows the analytics itself and its tiles switch category in place", async () => {
+  const onAnalytics = vi.fn();
+  fleetMonitor([], agents, onAnalytics);
+  fireEvent.click(screen.getByRole("tab", { name: "Analytics" }));
+  const panel = screen.getByRole("tabpanel", { name: "Analytics" });
+  expect(await within(panel).findByRole("tab", { name: "Tokens" })).toHaveAttribute("aria-selected", "true");
+  expect(within(panel).getByRole("tabpanel", { name: "Token analytics" })).toBeVisible();
+  expect(within(panel).queryByRole("button", { name: /Full analytics|← Oracle/ })).toBeNull();
+  fireEvent.click(await within(panel).findByRole("button", { name: "Open mail analytics" }));
+  expect(await within(panel).findByRole("tab", { name: "Agent Mail" })).toHaveAttribute("aria-selected", "true");
+  expect(onAnalytics).not.toHaveBeenCalled();
+  // Escape belongs to the tower here, not to the embedded page.
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.getByRole("tabpanel", { name: "Analytics" })).toBeVisible();
+});
 
 it("with fleet_monitor, Agent fleet splits a team into pods by subfolder and says what each duck is doing", () => {
   fleetMonitor([], [
