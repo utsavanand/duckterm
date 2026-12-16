@@ -102,7 +102,8 @@ it("takes issues from another repository and warns when another autopilot would 
     workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false },
     budget_m: 5, max_runs: 2, active: 0, watch: {} }];
   await mount();
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Set up" })); });
+  // an automation already in use offers another autopilot, not Set up
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "New autopilot" })); });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   fireEvent.change(screen.getByLabelText("Code repository"), { target: { value: "o/uv-suite" } });
   fireEvent.change(screen.getByLabelText("Issues from"), { target: { value: "o/duckterm" } });
@@ -226,12 +227,38 @@ it("a workspace's Flows tab asks for that workspace only and lists its runs", as
   expect(screen.getByText(/None in this workspace/)).toBeInTheDocument();
 });
 
+it("automations list by MetaHarness with what each needs next, and the flows a person starts", async () => {
+  const flow = overview.flows[0];
+  overview.flows = [
+    flow,
+    { ...flow, id: "autopilot/fix-failing-ci", name: "fix-failing-ci", triggers: ["github-ci"] },
+    { ...flow, id: "mine/triage", kit: "mine", name: "triage", source: "added", reviewed: false },
+    { ...flow, id: "mine/nightly", kit: "mine", name: "nightly", source: "added", reviewed: true, triggers: ["schedule"] },
+  ];
+  overview.manual_flows = { autopilot: ["build", "ship"], mine: [] };
+  overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "a", repo: "o/a",
+    workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: true },
+    budget_m: 5, max_runs: 2, active: 0, watch: {} }];
+  overview.triggers["github-ci"].available = true;
+  await mount();
+  const bundled = screen.getByRole("group", { name: "autopilot" });
+  expect(within(bundled).getByText("comes with DuckTerm")).toBeInTheDocument();
+  expect(within(bundled).getByText("On · 1 repo")).toBeInTheDocument();
+  expect(within(bundled).getByText("Needs setup")).toBeInTheDocument();
+  expect(within(bundled).getByText("/build /ship")).toBeInTheDocument();
+  const added = screen.getByRole("group", { name: "mine" });
+  expect(within(added).getByText("Needs review")).toBeInTheDocument();
+  expect(within(added).getByText("Can't run yet")).toBeInTheDocument();
+  expect(within(added).getByText(/Review mine on the MetaHarnesses page/)).toBeInTheDocument();
+  expect(within(added).getAllByRole("button", { name: "Set up" }).every(b => (b as HTMLButtonElement).disabled)).toBe(true);
+});
+
 it("an empty page lists the flows to set up and shows no counts, runs or second call to action", async () => {
   overview.runs = [];
   overview.summary = { available: true, active: 0, waiting_gate: 0, done_today: 0, merged_today: 0, failed_today: 0, tokens_today: 0 };
   await mount();
-  expect(screen.getByRole("heading", { name: "Flows" })).toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: /Issue to merge/ })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Automations" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Issue to merge" })).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: "Set up" })).toHaveLength(1);
   expect(screen.queryByRole("heading", { name: /On autopilot/ })).toBeNull();
   expect(screen.queryByRole("heading", { name: "Runs" })).toBeNull();

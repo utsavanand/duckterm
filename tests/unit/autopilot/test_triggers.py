@@ -101,6 +101,9 @@ def test_automations_come_from_every_added_metaharness_as_reviewed(home: Path) -
             "autopilot/issue-to-merge",
             "mine/triage",
         ]
+        # the flows a person starts, which the page points at under each MetaHarness
+        manual = catalog.manual()
+        assert manual == {"autopilot": ["build", "fix-ci", "pr-review", "ship"], "mine": []}
         entry = store.create(_body(flow="mine/triage"))
         assert entry["flow"] == "mine/triage"
         # an edit after review: shown, but it can't be set up or run until reviewed again
