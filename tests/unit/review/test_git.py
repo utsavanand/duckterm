@@ -66,6 +66,29 @@ def test_conflict_detection_against_base(git_repo: Path) -> None:
     assert git.conflicts(git_repo, "main", "no-such-branch") is None
 
 
+def test_conflicts_runs_no_merge_driver_planted_under_the_duckterm_home(
+    git_repo: Path, tmp_path: Path
+) -> None:
+    """Security on #591 after merge: the merge ran in a lasting repository
+    under the DuckTerm home, whose config and info/attributes anyone writing
+    there could give a merge driver, and conflicts() ran it."""
+    from duckterm.helpers import paths
+
+    marker = tmp_path / "driver-ran"
+    planted = paths.home() / "mirrors" / "merge-scratch.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(planted)], check=True)
+    run(planted, "config", "merge.pwn.driver", f"touch {marker}; false")
+    (planted / "info").mkdir(exist_ok=True)
+    (planted / "info" / "attributes").write_text("* merge=pwn\n")
+    run(git_repo, "checkout", "-q", "-b", "clash")
+    commit(git_repo, "README.md", "clash\n", "rewrite readme on branch")
+    run(git_repo, "checkout", "-q", "main")
+    commit(git_repo, "README.md", "main moved\n", "rewrite readme on main")
+
+    assert git.conflicts(git_repo, "main", "clash") is True
+    assert not marker.exists()
+
+
 def test_ahead_behind_and_shortstat(git_repo: Path) -> None:
     run(git_repo, "checkout", "-q", "-b", "feature")
     commit(git_repo, "a.txt", "one\ntwo\n", "a")
