@@ -149,6 +149,12 @@ final class BrowserPaneTests: XCTestCase {
         XCTAssertGreaterThan(address.frame.width, 400)
         window.setContentSize(NSSize(width: 1200, height: 760)); pane.root.layoutSubtreeIfNeeded()
         XCTAssertFalse(page.convert(page.bounds, to: pane.root).intersects(address.convert(address.bounds, to: pane.root)))
+        let selectedTab = try XCTUnwrap(descendants(pane.root).compactMap { $0 as? NSButton }.first { $0.toolTip?.hasPrefix("UI agent — ") == true })
+        pane.applyTheme("light")
+        XCTAssertEqual(selectedTab.layer?.backgroundColor, NSColor(calibratedWhite: 0.88, alpha: 1).cgColor)
+        XCTAssertTrue(descendants(pane.root).contains { $0 === page })
+        pane.applyTheme("dark")
+        XCTAssertEqual(selectedTab.layer?.backgroundColor, NSColor(calibratedWhite: 0.16, alpha: 1).cgColor)
         let alias = URL(string: "http://localhost:4366/#session=other")!
         pane.open(alias, key: "ui-agent", label: "UI agent")
         XCTAssertEqual(routed, alias)

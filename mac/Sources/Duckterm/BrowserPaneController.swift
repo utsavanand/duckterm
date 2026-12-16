@@ -118,7 +118,7 @@ import WebKit
         address.delegate = self; address.target = self; address.action = #selector(navigateAddress)
         address.setAccessibilityLabel("Browser address"); address.setContentHuggingPriority(.defaultLow, for: .horizontal)
         address.lineBreakMode = .byTruncatingMiddle
-        let field = BrowserAddressBox(); field.address = address; field.boxType = .custom; field.borderType = .lineBorder
+        let field = BrowserAddressBox(); field.address = address; field.boxType = .custom; field.borderWidth = 1
         field.borderColor = .separatorColor; field.fillColor = .controlBackgroundColor
         field.contentViewMargins = NSSize(width: 10, height: 0)
         let fieldContent = NSStackView(views: [local, address]); fieldContent.orientation = .horizontal; fieldContent.spacing = 8
@@ -146,6 +146,12 @@ import WebKit
         panel.wantsLayer = true
         panel.layer?.backgroundColor = NSColor(calibratedWhite: dark ? 0.065 : 0.97, alpha: 1).cgColor
         popup?.appearance = panel.appearance
+        // Changing the dashboard theme must also refresh retained browser tabs,
+        // without detaching their page or disturbing the address editor.
+        for (index, tab) in state.tabs.enumerated() {
+            guard let button = tabs.arrangedSubviews.dropFirst(index * 2).first as? NSButton else { continue }
+            button.layer?.backgroundColor = tab.id == state.selected ? NSColor(calibratedWhite: dark ? 0.16 : 0.88, alpha: 1).cgColor : NSColor.clear.cgColor
+        }
     }
     func select(key: String, label: String) {
         let wasEnabled = enabled; enabled = true
