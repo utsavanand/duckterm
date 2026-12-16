@@ -298,8 +298,9 @@ def comment(repo: str, number: int, body: str, token: str) -> int:
     return int(made.get("id") or 0)
 
 
-def pull_head(repo: str, number: int, token: str) -> str:
-    return str(_api(token, "GET", f"/repos/{repo}/pulls/{number}")["head"]["sha"])
+def pull(repo: str, number: int, token: str) -> dict[str, Any]:
+    """The pull request as GitHub has it: head, state, merged, merge_commit_sha."""
+    return dict(_api(token, "GET", f"/repos/{repo}/pulls/{number}"))
 
 
 def merge(repo: str, number: int, sha: str, title: str, token: str) -> str:

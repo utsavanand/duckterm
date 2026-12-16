@@ -8,6 +8,34 @@ the #591 merge). Each check now makes a fresh bare repository in a private
 temp folder and deletes it. When moving work somewhere "we own", make sure
 "we" are the only ones who can write it, or make it new each time.
 
+## 2026-12-15 — A merge gate kept asking about a pull request that had already merged
+
+The autopilot run for duckterm-reports#3 opened #636 and waited for the owner's Touch ID
+to merge it. Release-dev merged #636 through the usual review, and the run kept asking
+"Merge pull request #636?" for four days. When the owner approved it anyway, the run
+called GitHub's merge on a merged pull request, recorded the existing merge commit as
+its own, and posted "Merged the pull request" on the issue. The gate read GitHub only
+at the moment of merging, and only for the head commit.
+
+Now the GitHub watch looks at every run waiting to merge, even when its autopilot is
+off. A pull request merged on GitHub ends the run as merged with "merged on GitHub,
+outside this run" and says so on the issue; one closed without merging cancels the run.
+The merge itself checks the same thing first, for an approval that races an outside merge.
+
+Lesson: a run that waits on a person also waits on the world. Whatever it waits to do
+can happen without it, so each wait needs a check that the thing is still undone.
+
+## 2026-12-15 — The Fleet monitor's Analytics tab only linked to the analytics
+
+The Analytics tab showed the summary tiles and a "Full analytics" button that left
+the monitor for a separate page, so the tab never showed analytics itself. The tab
+now renders the full Tokens and Agent Mail page under the tiles, and a tokens or mail
+tile switches the category in place. The page takes an optional onBack: without it,
+it drops its back button, title and Escape handler, since the tower owns those.
+
+The first attempt was lost: the uncommitted worktree lived under /private/tmp and
+macOS cleaned it before the commit. Commit work before waiting on an approval.
+
 ## 2026-12-15 — Reading a secret file cancelled every Oracle answer on the phone
 
 Ducky's Ask DuckTerm answered "DuckTerm changed while answering: a session moved or
