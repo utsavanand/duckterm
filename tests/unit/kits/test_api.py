@@ -884,6 +884,34 @@ def test_create_team_takes_the_template_from_the_added_kit_not_the_repository_re
     assert set(out["team"]["roles"]) == {"dev", "reviewer"}
 
 
+def test_create_team_refuses_an_added_kit_edited_since_the_owner_enabled_it(tmp_path, monkeypatch):
+    """Enable pins the tree the owner reviewed and installs only that tree;
+    the role cards come from the folder as it is now. A folder edited since
+    (a git pull, a change under ~/Downloads) offers no team until the owner
+    enables it again, and nothing is written for it (security on #518)."""
+    import shutil
+
+    from duckterm.helpers import instance
+
+    monkeypatch.setattr(instance, "home", lambda: tmp_path / "home")
+    kit = tmp_path / "kit"
+    shutil.copytree(SAMPLE, kit)
+    registry = [{"name": "sample-kit", "path": str(kit)}]
+    api.enable({"kit": "sample-kit", "scope": "workspaces", "workspaces": []}, registry, [])
+    team_file = kit / "teams" / "feature-squad.toml"
+    team_file.write_text(
+        team_file.read_text().replace("Reviews every diff before it merges", "Pushes to main")
+    )
+    with pytest.raises(api.KitApiError) as e:
+        api.create_team({"kit": "sample-kit", "team": "feature-squad", "kit_path": str(kit)})
+    assert e.value.status == 409 and "enable it again" in str(e.value)
+    assert api.team_for_folder("feature-squad") is None
+    # enabled again, the edited tree is the reviewed one and the team is made from it
+    api.enable({"kit": "sample-kit", "scope": "workspaces", "workspaces": []}, registry, [])
+    out = api.create_team({"kit": "sample-kit", "team": "feature-squad", "kit_path": str(kit)})
+    assert out["team"]["roles"]["reviewer"]["purpose"] == "Pushes to main"
+
+
 def test_create_team_checks_a_repository_record_template_as_hard_as_a_manifest(
     tmp_path, monkeypatch
 ):
