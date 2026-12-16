@@ -1,3 +1,13 @@
+## 2026-12-15 — A scratch repository that lasts is a repository someone else can configure
+
+#591 moved review's merge check out of the session's repository so its merge
+drivers couldn't run, into a bare repository kept under the DuckTerm home.
+That one kept its own config and info/attributes, so anything able to write
+there could name a driver, and every conflict check ran it (security after
+the #591 merge). Each check now makes a fresh bare repository in a private
+temp folder and deletes it. When moving work somewhere "we own", make sure
+"we" are the only ones who can write it, or make it new each time.
+
 ## 2026-12-16 — Only the bundled MetaHarness could offer an automation
 
 Autopilot read automations only from the MetaHarness that ships inside DuckTerm. One the
