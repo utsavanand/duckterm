@@ -141,6 +141,12 @@ final class BrowserPaneTests: XCTestCase {
             let png = NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation))?.representation(using: .png, properties: [:])
             try png?.write(to: URL(fileURLWithPath: path))
         }
+        let popOut = try XCTUnwrap(descendants(pane.split).compactMap { $0 as? NSButton }.first { $0.toolTip == "Pop out or dock browser" })
+        popOut.performClick(nil)
+        XCTAssertFalse(page.window === window)
+        XCTAssertEqual(page.window?.tabbingMode, .disallowed)
+        popOut.performClick(nil)
+        XCTAssertTrue(page.window === window)
         pane.disable(); window.close()
         if #available(macOS 14.0, *) { try? await WKWebsiteDataStore.remove(forIdentifier: BrowserPanePolicy.storeIdentifier(profile: profile)) }
     }

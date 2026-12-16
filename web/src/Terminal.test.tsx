@@ -17,6 +17,7 @@ vi.mock("@xterm/xterm", () => ({ Terminal: class {
   resize(cols: number, rows: number) { this.cols = cols; this.rows = rows; mocks.resize(cols, rows); }
   write = mocks.write;
   scrollToBottom() {} scrollLines() {}
+  registerLinkProvider() { return { dispose() {} }; }
   onData() { return { dispose() {} }; } attachCustomKeyEventHandler() {}
 } }));
 let resize: () => void;
