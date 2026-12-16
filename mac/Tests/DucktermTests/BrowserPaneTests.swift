@@ -1,0 +1,148 @@
+import AppKit
+import XCTest
+import WebKit
+@testable import Duckterm
+
+final class BrowserPaneTests: XCTestCase {
+    func testOnlyWebAddressesAndBoundedBridgeRequests() {
+        for value in ["javascript:alert(1)", "file:///tmp/test", "data:text/html,hi", "https://user:secret@example.com", "https://example.com\n", "http://", String(repeating: "a", count: 8193)] {
+            XCTAssertNil(BrowserPanePolicy.webURL(value), value)
+        }
+        XCTAssertNotNil(BrowserPaneRequest(["operation":"open", "key":"agent-a", "label":"Agent A", "url":"http://localhost:3000/a"]))
+        XCTAssertNil(BrowserPaneRequest(["operation":"open", "key":"agent-a", "label":"Agent A", "url":"file:///tmp/a"]))
+        XCTAssertNil(BrowserPaneRequest(["operation":"select", "key":"../agent", "label":"A"]))
+        XCTAssertNil(BrowserPaneRequest(["operation":"clear", "key":"", "label":"", "ownerToken":"secret"]))
+        XCTAssertNil(BrowserPaneRequest(["operation":"select", "key":"agent", "label":"A", "url":"https://example.com"]))
+    }
+    func testDashboardAliasesAndPorts() {
+        let dashboard = URL(string:"http://127.0.0.1:4366")!
+        for value in ["http://localhost:4366/path", "https://127.0.0.1:4366/", "http://[::1]:4366/"] {
+            XCTAssertTrue(BrowserPanePolicy.isDashboard(URL(string:value)!, dashboards:[dashboard]))
+        }
+        XCTAssertFalse(BrowserPanePolicy.isDashboard(URL(string:"http://localhost:3000")!, dashboards:[dashboard]))
+        XCTAssertFalse(BrowserPanePolicy.isDashboard(URL(string:"https://example.com")!, dashboards:[dashboard]))
+    }
+    func testDedupeBlankTabsCloseAndRestore() throws {
+        var state = BrowserPaneState()
+        let url = URL(string:"http://localhost:3000/#preview")!
+        state.open(url); let first = state.selected
+        state.open(url); XCTAssertEqual(state.tabs.count,1); XCTAssertEqual(first,state.selected)
+        state.open(nil); state.open(nil); XCTAssertEqual(state.tabs.count,3)
+        state.close(state.selected!); XCTAssertEqual(state.tabs.count,2)
+        state.width = 530
+        let restored = try JSONDecoder().decode(BrowserPaneState.self, from: JSONEncoder().encode(state))
+        XCTAssertEqual(restored.tabs,state.tabs); XCTAssertEqual(restored.width,530)
+        for _ in 0..<100 { state.open(nil) }; XCTAssertEqual(state.tabs.count,32)
+    }
+    @MainActor func testConfigurationHasNoDashboardScriptsHandlersOrSharedCookies() async throws {
+        let profile = "browser-test-" + UUID().uuidString
+        let config = BrowserPaneStorage.configuration(profile: profile)
+        XCTAssertEqual(config.userContentController.userScripts.count,0)
+        XCTAssertFalse(config.websiteDataStore === WKWebsiteDataStore.default())
+        if #available(macOS 14.0, *) {
+            XCTAssertEqual(config.websiteDataStore.identifier, BrowserPanePolicy.storeIdentifier(profile:profile))
+            XCTAssertNotEqual(config.websiteDataStore.identifier, BrowserPanePolicy.storeIdentifier(profile:"test-code"))
+            XCTAssertNotEqual(config.websiteDataStore.identifier, WKWebsiteDataStore.default().identifier)
+        } else { XCTAssertFalse(config.websiteDataStore.isPersistent) }
+        var web: WKWebView? = WKWebView(frame:.zero, configuration:config)
+        // An empty WKWebView already has an isolated JS context; no network needed.
+        let result = try await web!.evaluateJavaScript("JSON.stringify({handlers:Object.keys(window.webkit?.messageHandlers || {}), bridge:typeof window.__rubbertermDesktop, token:typeof window.__ducktermToken})") as? String
+        XCTAssertEqual(result,"{\"handlers\":[],\"bridge\":\"undefined\",\"token\":\"undefined\"}")
+        let cookie = HTTPCookie(properties:[.domain:"browser-pane-test.invalid",.path:"/",.name:"fixture",.value:"isolated"])!
+        await config.websiteDataStore.httpCookieStore.setCookie(cookie)
+        let browserCookies = await config.websiteDataStore.httpCookieStore.allCookies()
+        let dashboardCookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+        XCTAssertTrue(browserCookies.contains { $0.name == "fixture" && $0.domain == cookie.domain })
+        XCTAssertFalse(dashboardCookies.contains { $0.name == "fixture" && $0.domain == cookie.domain })
+        await config.websiteDataStore.removeData(ofTypes:WKWebsiteDataStore.allWebsiteDataTypes(),modifiedSince:.distantPast)
+        web = nil
+        if #available(macOS 14.0, *) { try? await WKWebsiteDataStore.remove(forIdentifier:BrowserPanePolicy.storeIdentifier(profile:profile)) }
+    }
+    @MainActor func testSessionRestorationAndClearAcrossWindows() async throws {
+        _ = NSApplication.shared
+        let profile = "browser-test-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: profile)!
+        defer { defaults.removePersistentDomain(forName: profile) }
+        let dashboard = URL(string: "http://127.0.0.1:4366")!
+        func controller() -> BrowserPaneController {
+            BrowserPaneController(dashboard: NSView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800)),
+                profile: profile, scope: "test", defaults: defaults, dashboards: { [dashboard] },
+                openDashboard: { _ in }, allowed: {})
+        }
+        var saved = BrowserPaneState(); saved.open(nil); saved.width = 520
+        defaults.set(try JSONEncoder().encode(saved), forKey: "browserPane.v1.\(profile).test.")
+        let first = controller()
+        first.select(key: "", label: "Dashboard")
+        first.toggle() // Starts from the restored visible state, so hides it.
+        let restored = try JSONDecoder().decode(BrowserPaneState.self, from: XCTUnwrap(defaults.data(forKey: "browserPane.v1.\(profile).test.")))
+        XCTAssertFalse(restored.visible); XCTAssertEqual(restored.tabs.count, 1)
+        first.select(key: "agent-a", label: "A"); first.toggle()
+        first.select(key: "agent-b", label: "B"); first.toggle()
+        let second = controller(); second.select(key: "agent-a", label: "A")
+        first.select(key: "agent-a", label: "A")
+        first.disable(); first.select(key: "agent-a", label: "A")
+        let cookie = HTTPCookie(properties: [.domain:"browser-clear-test.invalid", .path:"/", .name:"fixture", .value:"one"])!
+        await BrowserPaneStorage.store(profile: profile).httpCookieStore.setCookie(cookie)
+        await first.clearData()
+        XCTAssertFalse(defaults.dictionaryRepresentation().keys.contains { $0.hasPrefix("browserPane.v1.\(profile).") })
+        let cookies = await BrowserPaneStorage.store(profile: profile).httpCookieStore.allCookies()
+        XCTAssertFalse(cookies.contains { $0.domain == cookie.domain })
+        first.disable(); second.disable()
+        if #available(macOS 14.0, *) { try? await WKWebsiteDataStore.remove(forIdentifier: BrowserPanePolicy.storeIdentifier(profile: profile)) }
+    }
+
+    @MainActor func testNativePanelLayoutAndDashboardRouting() async throws {
+        _ = NSApplication.shared
+        let profile = "browser-layout-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: profile)!
+        defer { defaults.removePersistentDomain(forName: profile) }
+        let dashboardURL = URL(string: "http://127.0.0.1:4366")!
+        var routed: URL?
+        let dashboard = NSView(frame: NSRect(x: 0, y: 0, width: 1200, height: 760))
+        let pane = BrowserPaneController(dashboard: dashboard, profile: profile, scope: "test", defaults: defaults,
+            dashboards: { [dashboardURL] }, openDashboard: { routed = $0 }, allowed: {})
+        let window = NSWindow(contentRect: dashboard.frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = pane.split
+        window.title = "Browser pane layout test"; window.center(); window.makeKeyAndOrderFront(nil)
+        pane.applyTheme("dark")
+        pane.open(URL(string: "http://127.0.0.1:1/preview")!, key: "ui-agent", label: "UI agent")
+        func descendants(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(descendants) }
+        let page = try XCTUnwrap(descendants(pane.split).compactMap { $0 as? WKWebView }.first)
+        page.loadHTMLString("<html><style>body{background:#141414;color:#eee;font:15px -apple-system;padding:24px}h1{font-size:24px}a{color:#93b8eb}</style><h1>Project preview</h1><p>This page runs beside your agent.</p><p><a href='https://example.com'>Example link</a></p></html>", baseURL: URL(string: "https://browser-test.invalid"))
+        try await Task.sleep(nanoseconds: 400_000_000)
+        pane.split.layoutSubtreeIfNeeded()
+        let body = try await page.evaluateJavaScript("document.body.innerText") as? String
+        XCTAssertTrue(body?.contains("Project preview") == true)
+        XCTAssertGreaterThan(page.frame.width, 250)
+        XCTAssertGreaterThan(page.frame.height, 600)
+        let address = try XCTUnwrap(descendants(pane.split).compactMap { $0 as? NSTextField }.first { $0.placeholderString == "https://…" })
+        XCTAssertGreaterThan(address.frame.width, 80)
+        XCTAssertFalse(page.convert(page.bounds, to: pane.split).intersects(address.convert(address.bounds, to: pane.split)))
+        let alias = URL(string: "http://localhost:4366/#session=other")!
+        pane.open(alias, key: "ui-agent", label: "UI agent")
+        XCTAssertEqual(routed, alias)
+        XCTAssertNotEqual(page.url?.port, 4366)
+        if let path = ProcessInfo.processInfo.environment["DUCKTERM_BROWSER_CAPTURE"] {
+            // AppKit caching omits WebKit's out-of-process layer. Composite its
+            // own snapshot into the native view capture; no desktop capture.
+            let captured: NSImage? = await withCheckedContinuation { continuation in
+                page.takeSnapshot(with: nil) { image, _ in continuation.resume(returning: image) }
+            }
+            let snapshot = try XCTUnwrap(captured)
+            let bitmap = try XCTUnwrap(pane.split.bitmapImageRepForCachingDisplay(in: pane.split.bounds))
+            pane.split.cacheDisplay(in: pane.split.bounds, to: bitmap)
+            let image = NSImage(size: pane.split.bounds.size)
+            image.lockFocus()
+            bitmap.draw(in: pane.split.bounds)
+            var pageRect = page.convert(page.bounds, to: pane.split)
+            if pane.split.isFlipped { pageRect.origin.y = pane.split.bounds.height - pageRect.maxY }
+            snapshot.draw(in: pageRect)
+            image.unlockFocus()
+            let png = NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation))?.representation(using: .png, properties: [:])
+            try png?.write(to: URL(fileURLWithPath: path))
+        }
+        pane.disable(); window.close()
+        if #available(macOS 14.0, *) { try? await WKWebsiteDataStore.remove(forIdentifier: BrowserPanePolicy.storeIdentifier(profile: profile)) }
+    }
+
+}

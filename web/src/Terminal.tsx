@@ -1,3 +1,4 @@
+import { openBrowserURL, browserWebURL, terminalBrowserLinks } from "./browserPane";
 import { FloatingPlaceholder, useFloatedAway } from "./floatingAgents";
 import type { ComponentProps } from "react";
 import { useTerminalStyling, resolveStyling } from "./terminalStyling";
@@ -82,6 +83,9 @@ const LiveTerminal = memo(function LiveTerminal({
       theme: terminalPalette(theme, contrast === "preserve"),
       minimumContrastRatio: minimumContrast,
       cursorBlink: true,
+      linkHandler: { activate: (event, text) => {
+        if (browserWebURL(text) && !openBrowserURL(text, sessionKey, event.metaKey || event.ctrlKey)) window.open(text, "_blank", "noopener,noreferrer");
+      } },
       convertEol: false,
       macOptionClickForcesSelection: true,
     });
@@ -89,6 +93,7 @@ const LiveTerminal = memo(function LiveTerminal({
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
+    term.registerLinkProvider({ provideLinks: (line, done) => done(terminalBrowserLinks(term, line, sessionKey)) });
     let visible = active;
     if (visible) fit.fit();
     bindClipboardBridge(term, sessionKey, kind); // Mac-app Edit menu targets the focused terminal

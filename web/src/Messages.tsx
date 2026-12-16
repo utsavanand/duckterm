@@ -252,7 +252,7 @@ export function Messages({ sessionKey, sessionName = "Messages", active = true, 
   </div>;
   const progress = <MessageTurnStatus session={session?.key === sessionKey ? session : undefined}
     connected={connected} active={active} sending={sending} submitted={submitted} onOpenTerminal={onOpenTerminal} />;
-  if (!latest) return <div className="rd-messages"><div className="rd-message-reader">{comments}{recoveryNotice}{loadError
+  if (!latest) return <div className="rd-messages" data-browser-session={sessionKey}><div className="rd-message-reader">{comments}{recoveryNotice}{loadError
     ? <div className="rd-panel-empty" role="status">{loadError}</div>
     : transcriptNotice || <div className="rd-panel-empty">{loaded ? "No agent reply yet." : "Loading messages…"}</div>}{progress}</div>
     <MobilePending sessionKey={sessionKey} active={active} /></div>;
@@ -264,7 +264,7 @@ export function Messages({ sessionKey, sessionName = "Messages", active = true, 
   }
 
   return (
-    <div className="rd-messages">
+    <div className="rd-messages" data-browser-session={sessionKey}>
       <div className="rd-message-toolbar"><strong title={sessionName}>{sessionName}</strong><span>{savedCopy ? "Saved message" : showingLatest ? "Latest exchange" : "Earlier exchange"}</span>
       {/* Step through interaction turns; ‹ goes to the previous exchange. */}
       {!savedCopy && turns.length > 1 && (

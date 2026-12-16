@@ -1,3 +1,13 @@
+## 2026-12-15 — Browser content needs its own native boundary
+
+A browser beside an authenticated agent dashboard must not reuse the dashboard
+WebView configuration. Give it a separate data store, no scripts or message
+handlers, and route dashboard-origin navigation back to the dashboard. Retained
+sign-ins also mean clearing data must stop pages in every floating window first.
+Copy and Paste must follow browser focus instead of the terminal clipboard bridge.
+Verify these boundaries with actual WebKit instances, alongside URL policy and
+source-session routing tests; a layout mock cannot verify isolation.
+
 ## 2026-12-15 — A Send card didn't say whose words it held
 
 Security's review of #544 noted that the model writing an Oracle message reads the
