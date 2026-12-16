@@ -1,3 +1,20 @@
+## 2026-12-16 — Oracle couldn't keep work moving on the owner's word
+
+The owner wanted to tell Oracle "keep DuckTerm development moving until this is done;
+unless something really needs me, keep the projects moving". Oracle had nowhere to keep
+that: its chat is a log, and it woke agents only for unread mail, so an agent that
+finished a step and stopped sat until the owner looked. Standing orders (flag
+`standing_orders`) are a third relay rule kind, created on the owner's click like the
+others. An idle agent in the order's workspace, with no mail and nothing asked of the
+owner, gets the owner's own words pasted at most once an hour; after three nudges
+answered without a tool call, Oracle asks the owner instead of nagging.
+
+Two lines held from the design docs: Oracle still never answers an agent's question
+for the owner (an agent with an open note is skipped), and agents see the owner's words,
+never the model's paraphrase. The model only reads the workspace and lifetime. The
+September work-items plan (F12) was shelved as too heavy; this reuses rules, the
+minute pass and history events, with no schema change.
+
 ## 2026-12-15 — A scratch repository that lasts is a repository someone else can configure
 
 #591 moved review's merge check out of the session's repository so its merge
