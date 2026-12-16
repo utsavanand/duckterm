@@ -1,3 +1,21 @@
+## 2026-12-15 — Reading a secret file cancelled every Oracle answer on the phone
+
+Ducky's Ask DuckTerm answered "DuckTerm changed while answering: a session moved or
+ended" to almost every question. private_read() chmods each secret file to 0600 before
+reading it, even when it already is, and a chmod moves the file's ctime. DuckTerm reads
+ducky-bridge.json about every 2 s, and the Oracle's configuration signature includes
+that file's ctime, so the signature changed every 2 s and each change cancelled every
+open question. private_read() now chmods only a file whose mode is wrong.
+
+The first diagnosis blamed the session fingerprint's busy flag, from reading the code.
+A test written for it passed without the fix, and sampling the owner's database showed
+no fingerprint field changing in 150 s. Watching the file's stat found the real cause
+in 90 s: 43 ctime changes, same inode, same size, same mtime.
+
+Lesson: a "changed" check is only as quiet as every write that touches its inputs,
+including metadata-only ones. Before blaming the input that looks volatile, watch the
+inputs on the live machine and see which one moves.
+
 ## 2026-12-15 — A Send card didn't say whose words it held
 
 Security's review of #544 noted that the model writing an Oracle message reads the
