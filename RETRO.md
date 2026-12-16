@@ -15,6 +15,51 @@ never the model's paraphrase. The model only reads the workspace and lifetime. T
 September work-items plan (F12) was shelved as too heavy; this reuses rules, the
 minute pass and history events, with no schema change.
 
+## 2026-12-15 — A scratch repository that lasts is a repository someone else can configure
+
+#591 moved review's merge check out of the session's repository so its merge
+drivers couldn't run, into a bare repository kept under the DuckTerm home.
+That one kept its own config and info/attributes, so anything able to write
+there could name a driver, and every conflict check ran it (security after
+the #591 merge). Each check now makes a fresh bare repository in a private
+temp folder and deletes it. When moving work somewhere "we own", make sure
+"we" are the only ones who can write it, or make it new each time.
+
+## 2026-12-16 — Triggered flows get their own kind: automation
+
+The owner couldn't tell which flows would appear on the Autopilot page. A flow there was
+any flow whose file declared `triggers`, so nothing on the MetaHarness page or in the
+manifest said so. The owner named them: flows that start on a trigger are automations
+(2026-12-15).
+
+`automation` is now a component kind, in an `automations/` folder. It installs and runs
+like a flow, and only automations reach Autopilot's catalog. Validation refuses a flow
+with triggers and an automation without them, so the manifest says plainly which one a
+file is. The bundled issue-to-merge and fix-failing-ci moved over. Packaging would have
+dropped the new folder from the wheel: the package-data list names each kit folder, so
+it gained `automations/*.json`.
+
+Lesson: when a behaviour hangs off one optional field, give it a name the reader can
+see. Moving files inside the package also means checking that the package data still
+lists them.
+
+## 2026-12-15 — A merge gate kept asking about a pull request that had already merged
+
+The autopilot run for duckterm-reports#3 opened #636 and waited for the owner's Touch ID
+to merge it. Release-dev merged #636 through the usual review, and the run kept asking
+"Merge pull request #636?" for four days. When the owner approved it anyway, the run
+called GitHub's merge on a merged pull request, recorded the existing merge commit as
+its own, and posted "Merged the pull request" on the issue. The gate read GitHub only
+at the moment of merging, and only for the head commit.
+
+Now the GitHub watch looks at every run waiting to merge, even when its autopilot is
+off. A pull request merged on GitHub ends the run as merged with "merged on GitHub,
+outside this run" and says so on the issue; one closed without merging cancels the run.
+The merge itself checks the same thing first, for an approval that races an outside merge.
+
+Lesson: a run that waits on a person also waits on the world. Whatever it waits to do
+can happen without it, so each wait needs a check that the thing is still undone.
+
 ## 2026-12-15 — The Fleet monitor's Analytics tab only linked to the analytics
 
 The Analytics tab showed the summary tiles and a "Full analytics" button that left
@@ -61,6 +106,18 @@ case-sensitively with only spacing normalised; empty text is always marked.
 Lesson: a confirmation step only protects the owner if it shows what they are
 confirming against. Compare for equality: any looser match (suffix, substring,
 case-folded) lets a shortened phrase reverse the meaning.
+
+## 2026-12-15 — The workflow check caught !!binary but not a tag a directive defines
+
+The check that stops an autopilot push when a GitHub workflow could leak a secret treats
+any YAML tag as privileged, because `K: !!binary c2VjcmV0cw==` hides the word "secrets".
+It looked only for `!!` and `!<`. A `%TAG !e! tag:yaml.org,2002:` directive makes
+`!e!binary` the same tag, and `%TAG ! tag:yaml.org,2002:` does it for plain `!binary`,
+so both passed. Any line starting with `%` (a directive) now counts as well. Release-dev's
+review then put a byte order mark (U+FEFF) before the directive, which `^%` doesn't see,
+so any BOM counts too.
+
+Lesson: when a check blocks a syntax, block what can define that syntax too.
 
 ## 2026-12-13 — Display names must never locate approval keys
 

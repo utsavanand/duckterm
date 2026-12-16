@@ -45,6 +45,7 @@ def message(meta: dict[str, Any], kind: str, detail: str = "") -> str | None:
         ),
         "pr": f"Opened {ref}.",
         "merged": f"Merged {ref}.",
+        "merged-elsewhere": f"{ref[0].upper()}{ref[1:]} was merged on GitHub.",
         "ready": f"{ref[0].upper()}{ref[1:]} passed CI and is ready for the owner to merge.",
         "handed": f"{ref[0].upper()}{ref[1:]} passed CI and was handed over for merging.",
         "needs_info": (

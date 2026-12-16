@@ -1,12 +1,12 @@
-"""Flows that can go on autopilot, and the triggers each one declares.
+"""Automations: the flows that start on their triggers, which Autopilot runs.
 
-A flow file names the triggers that can start it, and the input each one
-fills:
+An automation is a MetaHarness component of kind "automation". Its file names
+the triggers that can start it, and the input each one fills:
 
     "triggers": [{"type": "github-issue", "input": "issue"}]
 
-A flow without `triggers` runs only by hand (`duckterm kit run`), so it is not
-listed here. The kits come with DuckTerm, under autopilot/kits.
+A component of kind "flow" runs only by hand (`/flow`, `duckterm kit run`), so
+it is not listed here. The kits come with DuckTerm, under autopilot/kits.
 """
 
 import json
@@ -60,7 +60,7 @@ def flows(root: Path = KITS) -> list[Flow]:
     out = []
     for path in sorted(p for p in root.iterdir() if manifest.has_manifest(p)):
         kit = manifest.load(path)
-        for component in kit.by_kind("flow"):
+        for component in kit.by_kind("automation"):
             data = json.loads((kit.root / str(component.path)).read_text())
             triggers = _triggers(data, f"{kit.name}/{component.name}")
             if triggers:

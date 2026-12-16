@@ -986,6 +986,8 @@ def test_inventory_names_the_triggers_a_flow_declares():
         / "kits"
         / "autopilot"
     )
-    flows = {f["name"]: f for f in api.details(manifest.load(kit))["flow"]}
-    assert flows["issue-to-merge"]["trigger"] == "github-issue, jira-issue, slack-message"
+    found = api.details(manifest.load(kit))
+    automations = {f["name"]: f for f in found["automation"]}
+    flows = {f["name"]: f for f in found["flow"]}
+    assert automations["issue-to-merge"]["trigger"] == "github-issue, jira-issue, slack-message"
     assert flows["pr-review"]["trigger"] is None
