@@ -1,3 +1,14 @@
+## 2026-12-15 — A bounded reader protects nothing if a sibling path skips it
+
+read_native capped each line and skipped Codex compaction copies, but every
+checkpoint first captured progress through runtime.read_transcript, which read
+the whole file into one string, split it and decoded every line, including the
+16–22 MB compaction records. Automatic checkpoints ran it every 30 minutes on
+1.8–2 GB rollouts. Capture now streams one line at a time, and keeps the full-
+history hash, counts and handoff indices exact while retaining only the prompt
+tail. When adding a bound, find every reader of the same resource, not just the
+one that carries the cap.
+
 ## 2026-12-13 — Display names must never locate approval keys
 
 The rename changed ApprovalSigner’s Application Support directory because it

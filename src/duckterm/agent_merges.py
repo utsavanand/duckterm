@@ -145,9 +145,8 @@ async def saved_memory(server: "Server", key: str) -> str:
     notes = [text for index, text in enumerate(older) if ("notes", index) in kept]
     left_out = sum(len(entries) for entries in lines.values()) + len(older) - len(kept)
     # No supervisor: a terminal scrape is not conversation and is skipped below.
-    transcript = await asyncio.to_thread(
-        server._progress_transcript, server._message_source(key), None
-    )
+    source = server._message_source(key)
+    transcript = await asyncio.to_thread(lambda: list(server._progress_transcript(source, None)))
     recent: list[dict[str, str]] = []
     size = 0
     for row in reversed(transcript):
