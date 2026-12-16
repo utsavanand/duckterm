@@ -77,7 +77,7 @@ it("requires explicit comparison before overwriting a diverged AGENTS.md", async
 
 
 it.each([
-  ["Lite", LITE, false], ["Code", CODE, true], ["Full", FULL, true],
+  ["Lite", LITE, true], ["Code", CODE, true], ["Full", FULL, true],
   ["Code without context", CODE.filter(feature => feature !== "context"), true],
   ["Full without suggestions", FULL.filter(feature => feature !== "rule_suggestions"), false],
 ] as const)("%s keeps manual editing available while gating model requests", async (_name, features, enabled) => {

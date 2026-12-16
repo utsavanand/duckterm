@@ -12,7 +12,6 @@ import { useDesktopNotifications } from "./useDesktopNotifications";
 import { SidebarFilterToggle } from "./SidebarFilters";
 import { useSidebarFilters } from "./sidebarFilterState";
 import fullDuckMark from "./assets/duckmark.svg?no-inline";
-import liteDuckMark from "./assets/duckmark-lite.svg?no-inline";
 import codeDuckMark from "./assets/duckmark-code.svg?no-inline";
 import { ArchiveUndo, useArchiveRequests } from "./ArchiveUndo";
 import { sessionFetch, sessionRef } from "./hostTransport";
@@ -90,9 +89,9 @@ import { EditionProvider, useEdition } from "./edition";
 function Dashboard() {
   const { sessions: sourceSessions, connected, loadedHosts, removeSessions, patchSession } =
     useEventStream();
-  const { id: editionId, has, refresh: refreshEdition } = useEdition();
+  const { id: editionId, displayName, has, refresh: refreshEdition } = useEdition();
   useFloatingRestore(sourceSessions, loadedHosts);
-  const duckMark = editionId === "lite" ? liteDuckMark : editionId === "code" ? codeDuckMark : fullDuckMark;
+  const duckMark = editionId === "full" ? fullDuckMark : codeDuckMark;
   useEffect(() => {
     const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (!icon) return;
@@ -357,8 +356,8 @@ function Dashboard() {
     waiting: s.state === "waiting" })), [sessions]);
   const notifications = useDesktopNotifications(notificationSessions, loadedHosts);
   useEffect(() => {
-    document.title = waiting.length ? `(${waiting.length}) DuckTerm` : "DuckTerm";
-  }, [waiting.length]);
+    document.title = waiting.length ? `(${waiting.length}) ${(editionId ? displayName : "Loading workspace…")}` : (editionId ? displayName : "Loading workspace…");
+  }, [waiting.length, displayName, editionId]);
 
   const selected = sessions.find((s) => s.key === selectedKey) ?? null;
   useAttended(selected?.key ?? null, !!selected?.attentionSince);
@@ -428,7 +427,7 @@ function Dashboard() {
             width={22}
             height={22}
           />
-          <span className="rd-brand-name">Duck<span className="rd-brand-term">Term</span></span>
+          <span className="rd-brand-name">{editionId ? displayName : ""}</span>
         </span>
         <span className="rd-live">
           <span className={`dot ${connected ? "on" : "off"}`} />
@@ -496,7 +495,7 @@ function Dashboard() {
       {!sidebarOracle && towerLayer}
       <div className="rd-workspace-panes" {...((towerVisible && !sidebarOracle) || homeOpen ? { inert: "" } : {})}>
       {focusOpen ? (
-        <GridView key="focus" title="Focus" focus
+        <GridView key="focus" title="Focus" focus storageKey="rd.grid.focus.v2"
           agents={pinnedSessions} folders={[]} themeFor={themeFor}
           searchSessions={sessions} focusTarget={focusTarget} onFocusSession={focusSession}
           navigationButtons={<SessionNavigationButtons previous={navigation.previous} next={navigation.next} onBack={() => visitSession("back")} onForward={() => visitSession("forward")} />}
@@ -539,10 +538,10 @@ function Dashboard() {
                 <img src={fullDuckMark} alt="" />
                 <span>Oracle<small>All workspaces</small></span>
               </button>}
-              {sidebarSupport && <button className="rd-oracle-row rd-support-row" type="button" aria-label="Support" title="Support · how DuckTerm works" aria-pressed={towerVisible && towerMode === "support"}
+              {sidebarSupport && <button className="rd-oracle-row rd-support-row" type="button" aria-label="Support" title={`Support · how ${displayName} works`} aria-pressed={towerVisible && towerMode === "support"}
                 onClick={() => { setTowerMode("support"); setTowerOpen(true); setAnalyticsTab(null); }}>
                 <svg viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="var(--accent)" /><path d="M10 10.2a3 3 0 1 1 4.4 2.6c-.9.5-1.4 1.1-1.4 2.1v.6" fill="none" stroke="var(--accent-fg)" strokeWidth="2" strokeLinecap="round" /><circle cx="13" cy="19" r="1.3" fill="var(--accent-fg)" /></svg>
-                <span>Support<small>How DuckTerm works</small></span>
+                <span>Support<small>How {displayName} works</small></span>
               </button>}
             </div>
             {sessions.length === 0 && folders.length === 0 ? (
@@ -674,7 +673,7 @@ function Dashboard() {
             ))}
             {view === "terminal" && selected && !selected.ptyOwned && !selected.worktreePath && (
               <div className="rd-panel-empty">
-                This agent isn’t running in a terminal Duckterm owns.
+                This agent isn’t running in a terminal this app owns.
               </div>
             )}
             {selected && <SessionShell key={selected.key} session={selected} active={selectedFolder === null && view === "terminal" && !towerOpen} theme={themeFor(selected)} />}

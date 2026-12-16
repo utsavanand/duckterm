@@ -40,7 +40,7 @@ function OwnedSessionShell({ session, active, theme }: { session: SessionView; a
   const invalidate = useCallback(() => { ++sequence.current; }, []);
   const supported = !!session.ptyOwned && !["archived", "merged"].includes(session.state);
   const offline = !!session.hostOffline;
-  const unavailable = !supported ? "This agent isn’t running in a terminal DuckTerm owns. A companion shell is available for sessions with a DuckTerm-owned terminal." : offline ? `Can’t reach ${hostName(key)}. Reconnect to use the shell on that host.` : error;
+  const unavailable = !supported ? "This agent isn’t running in a terminal this app owns. A companion shell is available for sessions with an app-owned terminal." : offline ? `Can’t reach ${hostName(key)}. Reconnect to use the shell on that host.` : error;
   const remote = splitSessionRef(key).host !== "local";
   const path = `/sessions/${encodeURIComponent(key)}/shell`;
   const remember = useCallback((patch: Partial<Preference>) => {

@@ -20,7 +20,7 @@ window.addEventListener("floating-agents-changed", event => {
 });
 export async function agentWindow(operation: "release" | "restore" | "open" | "focus" | "dock" | "forget" | "pin", key: string, pinned?: boolean): Promise<{ keys: string[]; restore?: string[] }> {
   const bridge = window.webkit?.messageHandlers?.agentWindow;
-  if (!desktop()?.canFloatAgents || !bridge) throw new Error("Floating agents require the current DuckTerm Mac app.");
+  if (!desktop()?.canFloatAgents || !bridge) throw new Error("Floating agents require the current Mac app.");
   return await bridge.postMessage({ operation, key, ...(pinned === undefined ? {} : { pinned }) }) as { keys: string[]; restore?: string[] };
 }
 export function useFloatingKeys() {

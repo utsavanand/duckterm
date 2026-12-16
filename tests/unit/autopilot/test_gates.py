@@ -330,6 +330,56 @@ def test_a_routine_fix_needs_no_spec_approval(published: list[str]) -> None:
     assert published == [run["id"]]
 
 
+def test_a_run_stays_running_while_it_publishes_and_never_reads_succeeded_before_ci(
+    published: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from duckterm import github_projects
+
+    read: dict[str, tuple[str, str | None]] = {}
+    written: list[tuple[Any, Any]] = []
+    update = runs._update
+
+    def recording(root: Path, **fields: Any) -> None:
+        if "state" in fields:
+            written.append((fields["state"], fields.get("stage")))
+        update(root, **fields)
+
+    def publish(root: Path, meta: dict[str, Any], *_: Any) -> None:
+        published.append(meta["id"])
+        now = runs.get(meta["id"])
+        read["publish"] = (now["state"], now.get("stage"))
+        runs._update(root, pushed=True, pr={"number": 5, "url": "u", "base": "main"})
+
+    def wait_ci(repo: str, sha: str, token: str, stop: Any, seen: Any) -> tuple[str, str]:
+        now = runs.get(published[0])
+        read["ci"] = (now["state"], now.get("stage"))
+        return "stopped", ""
+
+    monkeypatch.setattr(runs, "_update", recording)
+    monkeypatch.setattr(runs, "_publish", publish)
+    monkeypatch.setattr(github_projects, "local_token", lambda: ("gh-token", {}))
+    monkeypatch.setattr(delivery, "wait_ci", wait_ci)
+    _Steps.classification = ROUTINE
+    _start()
+    assert read == {"publish": ("running", "publishing"), "ci": ("running", "ci")}
+    before_ci = written[: written.index(("running", "ci"))]
+    assert all(state != "succeeded" for state, _ in before_ci)
+
+
+def test_a_push_that_fails_ends_the_run_failed_with_the_reason(
+    published: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def publish(root: Path, meta: dict[str, Any], *_: Any) -> None:
+        raise RuntimeError("could not open the pull request: network")
+
+    monkeypatch.setattr(runs, "_publish", publish)
+    _Steps.classification = ROUTINE
+    run = runs.get(_start())
+    assert run["state"] == "failed"
+    assert "network" in run["error"]
+    assert run["ended_at"]
+
+
 def test_a_spec_sent_back_is_rewritten_with_the_note(published: list[str]) -> None:
     run_id = _start()
     note = "Keep the 400-char truncation."
@@ -1019,7 +1069,8 @@ def test_a_run_keeps_when_each_stage_began_and_what_it_said_on_the_issue(
     run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
     _approve(run_id)
     run = runs.get(run_id)
-    assert [s["stage"] for s in run["stages"]] == ["pr", "ci", "merge-gate", "merging", "merged"]
+    stages = [s["stage"] for s in run["stages"]]
+    assert stages == ["publishing", "pr", "ci", "merge-gate", "merging", "merged"]
     assert all(isinstance(s["at"], int) for s in run["stages"])
     said = [(a["kind"], a["text"].split("\n")[0]) for a in run["activity"]]
     assert said[0][0] == "started" and said[1] == ("pr", "Opened pull request o/r#5.")

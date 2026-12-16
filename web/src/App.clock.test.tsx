@@ -61,7 +61,7 @@ it("keeps 30-session clock ticks and unchanged archive polls out of terminal/con
   expect(probe.terminal).toHaveBeenCalledTimes(terminalRenders);
   expect(probe.connectors).toHaveBeenCalledTimes(connectorRenders);
   expect(screen.getByLabelText("Terminal input")).toHaveValue("keep my draft");
-  expect(document.title).toBe("DuckTerm");
+  expect(document.title).toBe("DuckWorks");
 });
 it("keeps archive countdown live with unchanged responses and reflects real archive and waiting changes", async () => {
   probe.requests = [{ id: "archive-1", session_key: "test-29", name: "test-29", deadline: 110_000, status: "pending" }];
@@ -75,5 +75,5 @@ it("keeps archive countdown live with unchanged responses and reflects real arch
   expect(screen.queryByLabelText("Archive notification for test-29")).toBeNull();
   probe.sessions = probe.sessions.map((s, i) => i ? s : { ...s, state: "waiting" });
   view.rerender(<App />); await act(async () => {});
-  expect(document.title).toBe("(1) DuckTerm");
+  expect(document.title).toBe("(1) DuckWorks");
 });

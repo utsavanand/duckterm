@@ -115,6 +115,29 @@ it("takes issues from another repository and warns when another autopilot would 
   expect(sent.find(r => r.method === "POST")?.body).toMatchObject({ repo: "o/uv-suite", issue_repo: "o/duckterm" });
 });
 
+it("a save refused for an empty code repository goes back and shows why under that field", async () => {
+  const refusal = "o/uv-suite has no commits on its default branch, so a run has nothing to clone. It looks like an issues-only repository — are the code repository and the issue repository swapped?";
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => init?.method === "POST"
+    ? new Response(JSON.stringify({ error: refusal }), { status: 400 }) : answer(input, init));
+  await mount();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Set up" })); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  fireEvent.change(screen.getByLabelText("Code repository"), { target: { value: "o/uv-suite" } });
+  expect(screen.getByText("Issues in o/uv-suite with any of these labels, labelled from now on.")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Issues from"), { target: { value: "o/duckterm" } });
+  expect(screen.getByText("Issues in o/duckterm with any of these labels, labelled from now on.")).toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Next" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Turn on" })); });
+  const field = screen.getByText("Code repository").closest("label")!;
+  expect(within(field).getByRole("alert")).toHaveTextContent(refusal);
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  fireEvent.change(within(field).getByRole("combobox"), { target: { value: "o/duckterm" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.change(within(field).getByRole("combobox"), { target: { value: "o/uv-suite" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("an edit that changes the labels asks whether open issues that now match should run", async () => {
   overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "kaho reports", repo: "o/duckterm",
     workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false },
@@ -315,7 +338,7 @@ it("in a browser a merge can be rejected but not approved: Touch ID needs the Ma
   const card = screen.getByText(/Merge approval · PR #37/).closest("article")!;
   expect(card).toHaveTextContent("Required because: user visible.");
   expect(within(card).queryByRole("button", { name: /Approve/ })).toBeNull();
-  expect(card).toHaveTextContent("Approve with Touch ID in the DuckTerm app");
+  expect(card).toHaveTextContent("Approve with Touch ID in the Mac app");
   await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Reject" })); });
   expect(sent.find(r => r.method === "POST")?.body).toEqual({ step: "merge-gate", answer: "reject" });
 });
@@ -475,7 +498,7 @@ it("in a browser, auto-approve cannot be turned on: it needs Touch ID in the Mac
   await openEditConfirm();
   expect(screen.queryByText(/first 10/)).toBeNull();
   expect(screen.getByRole("checkbox", { name: "Auto-approve low-risk merges" })).toBeDisabled();
-  expect(screen.getByText(/Turn it on in the DuckTerm app, with Touch ID/)).toBeInTheDocument();
+  expect(screen.getByText(/Turn it on in the Mac app, with Touch ID/)).toBeInTheDocument();
 });
 
 it("in the Mac app, turning auto-approve on saves the edit, then signs the setup with Touch ID", async () => {
@@ -618,9 +641,9 @@ it("the gates tab shows the highest reading in each field, and Issue activity li
   await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /Issue activity/ })); });
   expect(screen.getByRole("tab", { name: /Issue activity/ })).toHaveTextContent("Issue activity2");
   const items = Array.from(document.querySelectorAll(".ap-events li")).map(li => li.textContent);
-  expect(items).toEqual([`${clockOf(at)}DuckTerm autopilot commented: Started run r2 (issue-to-merge).`,
-    `${clockOf(at + 30 * 60_000)}DuckTerm autopilot commented: Opened pull request o/duckterm#450.`]);
-  expect(screen.getAllByRole("link", { name: "DuckTerm autopilot commented" })[1])
+  expect(items).toEqual([`${clockOf(at)}Autopilot commented: Started run r2 (issue-to-merge).`,
+    `${clockOf(at + 30 * 60_000)}Autopilot commented: Opened pull request o/duckterm#450.`]);
+  expect(screen.getAllByRole("link", { name: "Autopilot commented" })[1])
     .toHaveAttribute("href", "https://github.com/o/duckterm/issues/42#issuecomment-12");
 });
 

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { StaticEdition } from "./edition";
 import { UpdateDuckTerm } from "./UpdateDuckTerm";
 import type { AppUpdateState } from "./NativeAppUpdate";
 const available: AppUpdateState = { phase: "available", installed_version: "0.4.208", latest_version: "0.4.210", can_cancel: true };
@@ -29,7 +30,7 @@ it("shows native download progress, cancellation, and preserves progress when re
 });
 it("waits for native verification before showing Updated and displays failures", async () => {
   bridge({ ...available, phase: "restarting", can_cancel: false });
-  render(<UpdateDuckTerm />); await screen.findByText("Restarting DuckTerm…");
+  render(<StaticEdition id="code" features={[]}><UpdateDuckTerm /></StaticEdition>); await screen.findByText("Restarting DuckTeams…");
   expect(screen.queryByText(/Updated to/)).toBeNull();
   expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
   act(() => window.dispatchEvent(new CustomEvent("app-update", { detail: { ...available, phase: "failed", error: "Backend version did not match" } })));

@@ -60,7 +60,7 @@ public sealed class Workspace
     public string? ErrorCode { get; init; }
     public bool Running => State == "running";
     public static bool IsLocal(Uri uri) => uri.Scheme == "http" && uri.Host == "127.0.0.1" && uri.Port == Port && uri.UserInfo.Length == 0;
-    public override string ToString() => $"DuckTerm Lite: {State}"; // Never serialize the login token.
+    public override string ToString() => $"DuckTeams: {State}"; // Never serialize the login token.
 
     public static Workspace Parse(string text)
     {

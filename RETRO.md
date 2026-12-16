@@ -1,3 +1,236 @@
+## 2026-12-15 — A Send card didn't say whose words it held
+
+Security's review of #544 noted that the model writing an Oracle message reads the
+fleet roster, including text agents write about themselves, so an agent could steer
+the wording of a message the owner then sends. The Send card already waited for the
+owner's click, but it looked the same whether it held their words or the model's,
+and what they had typed vanished when it appeared. The card now keeps the owner's
+words above it and marks every text that isn't exactly theirs: "Oracle's wording,
+not yours." The first version accepted any text that ended the owner's words, and
+security's review of #658 showed that "don't merge 470", "wait for QA then merge
+470" and "unmerge 470" all passed as "merge 470". Now only the whole message, or
+the exact rest after "tell <someone> to" or "tell <someone>:", counts, compared
+case-sensitively with only spacing normalised; empty text is always marked.
+
+Lesson: a confirmation step only protects the owner if it shows what they are
+confirming against. Compare for equality: any looser match (suffix, substring,
+case-folded) lets a shortened phrase reverse the meaning.
+
+## 2026-12-13 — Display names must never locate approval keys
+
+The rename changed ApprovalSigner’s Application Support directory because it
+used the display name. That would orphan the existing Secure Enclave key and
+make Lite and Code share one location. Resolve the original directory from the
+stable edition and test identity instead, without copying or rebinding keys.
+Tests cover all six existing key locations and the unlabelled Full fallback.
+Audit filesystem consumers whenever changing a branding constant. Preserve old
+download aliases too: their profile identity matters more than the new name.
+
+## 2026-12-13 — Historical app names must not follow current branding
+
+The legacy-workspace notice reused the current display name when telling users
+which earlier app opens their old workspace. Renaming the current app made that
+instruction ambiguous. Keep historical app names fixed while current titles use
+the new brand. The existing Swift assertion caught this; run the full native
+suite for cross-platform branding changes, not only selected updater tests.
+
+## 2026-12-13 — Upgrade advice must preserve the installation profile
+
+A profile-specific updater was correct, but its fallback text told existing Lite
+users to download DuckTeams. The fresh download uses Code's home, so following
+that advice would make existing sessions appear missing. Existing installations
+must use Update & restart; fresh downloads are not an upgrade substitute.
+Regression coverage checks Lite guidance with available, missing, offline and
+disabled release checks. Review instructions alongside the paths they recommend.
+## 2026-12-13 — Valid JSON can still be an invalid transcript record
+
+A decoded JSON value may be null, a list or a scalar. Calling .get on it
+aborted Codex transcript reads and hid valid neighboring messages. Validate
+the record and payload shapes before accessing fields, skip malformed entries,
+and preserve their line positions so later message IDs and cached keys stay
+stable. Cover cold reads, appended records and transcript discovery.
+
+## 2026-12-13 — Cache identity results, not saved conversation blobs
+
+Session polling repeatedly decoded large restart contexts for a tiny identity.
+Bound the cache to small detached results; invalidate for local and external
+database writes, and bypass it inside transactions so a rollback cannot expose
+a cached uncommitted identity. Test both allocation and invalidation, rather
+than treating an unchanged session key as proof the conversation is unchanged.
+
+## 2026-12-12 — The Mac's plan copy trusted every file and answer it read
+
+## 2026-12-13 — Two public app names do not mean two update identities
+
+Lite and Code now share the DuckTeams name and features, but changing Lite's
+profile to Code would open another workspace and reject its updater identity.
+Keep all three profile IDs, homes, sockets, bundle IDs and feeds; change public
+names and capability presets separately. Build each profile into its own
+directory so equal bundle names cannot overwrite one another. Tests cover
+Lite/Code feature parity, stable identity fields and profile-specific downloads.
+
+
+Release-dev's review of #640 found that the Mac's copy of its paid plan broke on
+input it didn't expect. A corrupt ducky-plan.json or one without read_at made
+GET /account/plan fail until the next refresh. A 200 whose body wasn't JSON, or an
+account file without a session token, raised inside the 15-minute refresh loop and
+ended it until restart. A read_at in the future was trusted forever. A "covers"
+string was split into letters. Now an unreadable file reads free, a future read_at
+reads free, the loop logs and carries on, and only list-shaped plans with known
+feature names are kept.
+
+Lesson: a file on disk and a reply from a server are both input. Check their shape
+where they're read, and keep a background loop alive past one bad pass.
+
+## 2026-12-12 — A check that guards one door guards only that door
+
+## 2026-12-13 — Test process death and release sequencing, not only exceptions
+
+The two-app packaging PR passed its gate but made the Lite download alias point
+to Code before the rename and installation instructions were ready. Release
+review also found that killing backup publication between the database link and
+its metadata left startup blocked. Exception-cleanup tests missed process death.
+Keep Lite downloads on Lite until the coordinated rename. Persist a recovery
+record before staging a database copy, verify before completing publication,
+and test actual child-process exits before/after publication plus concurrent
+retries. Do not infer ownership of unrelated files from their names.
+
+
+## 2026-12-13 — Separate public downloads from installed update identities
+
+The two-app plan needs Code-based DuckTeams and Full-based DuckWorks downloads, while existing Lite, Code and Full installations still need their original signed archives and feeds. Test alias contents as well as filenames, and refuse to stage aliases if installer verification fails. Never repack signed bundles to change a download name.
+
+A rollback copy must include committed WAL records and precede schema changes. Reuse the bounded SQLite backup helper, publish only complete verified copies, and fail before migration when the copy cannot be saved. Retention may remove only verified generated copies; unmarked or modified backups and older rollback files stay untouched.
+
+#591's back-pointer check made launch records trustworthy, but two writers
+never consulted it. `git worktree add` ran in whatever repo_path a request
+named, and an owner's --separate-git-dir has no back-pointer to check, so an
+agent's .git naming it was accepted; fork, worktree launch and spotlight then
+wrote branches and a staged deletion into the owner's repository (security on
+a8fb7006). Every path that hands a folder to a writing git command now goes
+through the same check, and --separate-git-dir checkouts aren't reviewed.
+When adding a guard, grep for every caller that writes, not only the one in
+the report.
+
+## 2026-12-09 — A record keyed on one folder leaves every other door open
+
+#591 stopped a second session re-reading a folder's .git by copying the
+first session's launch record, but matched only the exact folder. A launch in
+a subfolder, or a relaunch after the session was deleted (which erased its
+record), read the rewritten .git again, and spotlight wrote into the owner's
+repository (security at f4995d62). Records now match the nearest launched
+folder above, survive deletion marked deleted, and a .git read from disk must
+point back: the repository's own git dir has to name this checkout. When a
+check depends on finding an earlier record, list every way of arriving
+without one.
+
+## 2026-11-29 — Choose where to run, not only what runs
+
+Review hardened every git call against programs a repository's config names
+(#496, #520), but it still chose the repositories from paths agents report: a
+session's cwd and the folders its pushes ran in. Each new git command or
+config key reopened the hole. Decide the place from a record only DuckTerm
+writes (the launch folder), check a path against it before any git runs, and
+derive a launch folder's repository from .git on disk rather than by asking
+git there.
+## 2026-12-12 — A merged design behind a flag still changed behaviour without it
+
+#627 put the edition switch behind `edition_switch`, but it also made the Full
+profile choose its edition from `edition.json`, and that part had no flag. When
+the owner dropped the one-app design for two apps, main was already carrying
+that change: a Full home with a missing, malformed or `lite` edition.json would
+have started as DuckTeams without Oracle. When a design sits behind a flag,
+list every behaviour it changes for flag-off users in the PR, and make that list
+empty or name each item.
+
+## 2026-12-12 — A website redirect cannot migrate a no-redirect sender
+
+The subscription sender deliberately refuses redirects. Changing the website
+while keeping its old POST destination would leave email preferences unconfirmed.
+Share the website base across release links and the subscription endpoint, update
+the privacy destination, and test the actual request URL. Keep relay and signed
+update-feed identities separate. Hold the domain change until the site is ready.
+
+## 2026-12-12 — Keep additive flags when reconciling the edition stack
+
+A newer main added companion shells, floating agents and paid plans while the
+edition stack added edition switching. Merge the inventories as a union in
+Python, TypeScript and fixtures; choosing one side drops unrelated capabilities.
+Keep superseded migration packaging out of the new branch ancestry entirely.
+
+## 2026-12-12 — Display labels must not determine installed app filenames
+
+The name-map refactor preserved paths today but let a future label change alter
+`desktop_profile.app_name`, which build and uninstall code use as an installation
+identity. Keep a fixed installation-name table. Test that changing both the app
+and edition labels leaves the complete profile unchanged for every production
+and test edition. A distribution rename needs its own reviewed packaging path.
+
+## 2026-12-09 — A display-name refactor must preserve authorization
+
+The naming change also removed client-side edition checks. New tests endorsed
+that change while existing native pairing tests correctly rejected it. Restore
+the original predicates and run the full native suite alongside the web/Python
+gate; a selected native subset cannot establish that the whole app is green.
+Keep internal design artifacts outside public source branches and inspect the
+complete publication diff, including documents, before pushing.
+
+## 2026-12-07 — Check new Settings CSS against the shared tokens
+
+A local input radius passed the component checks but failed the repository's
+visual-vocabulary guard in the full gate. Use `var(--radius)` for new controls
+and include the theme-token test with focused UI checks. A narrow screenshot
+alone does not establish consistency with the app's design system.
+
+## 2026-12-07 — Keep an optional signup out of the edition action
+
+A separate signup request can still block an upgrade if both buttons share a
+busy state. Keep the edition action enabled while email submission is pending;
+the saved subscription status handles a lost response after restart. A UI test
+now holds the email response open and verifies Turn on remains available.
+
+## 2026-12-07 — A saved preference is not a completed action
+
+An edition switch must confirm the restarted server's identity and selected
+edition. Reusing a detached CLI restart would lose the Mac app's server
+ownership and break subsequent update checks. Keep the app in charge of its
+child process, reject external ownership before writing, and report save,
+restart and confirmation failures distinctly. Likewise, retain an unconfirmed
+unsubscribe through bounded retries; deleting its local record early loses the
+only evidence that delivery is still owed. Tests cover these failures without
+restarting the owner's app or contacting the subscription service.
+
+## 2026-12-07 — Follow an edition selection through every launcher
+
+Reading edition.json alone cannot make an in-app switch stick. The native
+launcher, its environment and the bundled CLI previously forced the install
+profile's edition, while restart checks rejected a valid lower-capability
+selection. Keep install identity fixed, let only the canonical Full profile
+select Code or Full, and test all launch paths with stale environment values.
+Changing capabilities must never relax home, socket, port or process ownership.
+
+## 2026-12-07 — Separate product labels from installation identity
+
+Edition labels were derived from internal IDs in several clients and release
+scripts. Centralize display names without using them for home directories,
+ports, sockets, bundle IDs or signed update asset names. Test a changed label
+against unchanged identity fields and update URLs, and keep fallbacks for
+older servers. Existing authorization checks on internal edition IDs remain
+independent of display labels; a naming refactor must preserve them.
+
+## 2026-12-12 — The empty-repository check ran only where the repository was typed
+
+#636 refused an empty code repository at save time. Release-dev's review found three
+gaps. A saved autopilot that already pointed at an empty repository still failed at
+clone when it was turned on or run. The default branch went into the URL unencoded,
+so a branch named "a#b" read as empty and a non-ASCII name crashed the request. A
+missing default branch asked GitHub for /branches/None. The check now runs on save,
+on turning an autopilot on and on starting a run. The branch is encoded, and a
+missing default branch gets its own message.
+
+Lesson: a check added at save time protects only new records. Run it everywhere the
+saved value is used, and encode any name from an API before putting it in a URL.
+
 ## 2026-12-12 — Every notification arrived the same way, wanted or not
 
 The owner sorts notifications into three kinds: gating (an agent is stopped until
@@ -11,7 +244,6 @@ passive; gating can't be Off. A Mac from before this refuses the settings, so th
 phone resends the key alone.
 
 Lesson: a setting that filters notifications has to live where they're sent. iOS can't
-drop a notification once it arrives, so a phone-only switch would only hide sound.
 
 ## 2026-12-12 — A lock screen needs stricter redaction than memory
 
@@ -25,6 +257,57 @@ stripping. A permission_prompt notice about AskUserQuestion is a Question.
 
 Lesson: a filter that tests the first character must test the first character the
 receiver sees, after the receiver's own stripping.
+
+## 2026-12-13 — Focus forgot the owner's arrangement every time they left it
+
+The owner arranged sessions in Focus, went back to the Teams page, and came back to the
+default order. In October, Focus stopped saving its layout, because an old saved grid with
+eight panes reopened eight live terminals. That fix threw away every arrangement along
+with the bad one.
+
+Now Focus saves its arrangement under a new key (`rd.grid.focus.v2`), so pre-October
+layouts are ignored. Sessions new to a saved layout open as panes only while fewer than
+three are visible; the rest go to the dock. The arrangement survives leaving Focus and
+reloading, and a long pin list still can't reopen every terminal.
+
+When a fix removes persistence to stop a bad saved state, bound the state instead, or
+version the key. Dropping it discards what the owner did on purpose.
+
+## 2026-12-11 — The security review read the kit's own rules as part of the fix
+
+The first autopilot run on duckterm-reports#2 built a correct four-file fix, but the
+security review asked for a revision three times and the run ended at its loop limit.
+The diff it reviewed also held AGENTS.md and .duckterm-rules.json: the autopilot kit
+installs its rules into those files, and the DuckTerm repository already tracks both.
+The run hides changed tracked files with skip-worktree in the clone's index, which kept
+them out of every commit. The reviewed diff is built through a temporary index, which
+has no such mark. Kaho never showed this because it tracks neither file.
+
+The reviewed diff now leaves out a kit file only while it holds exactly what the
+install wrote, as checked against the executor's record outside the sandbox. A first
+line names what was left out. Recomputed on the failed run's clone, it lists the same
+four files as the commit. The first version trusted every skip-worktree path instead.
+Release-dev's security review replaced AGENTS.md with a directory holding evil.py: the
+exclude pathspec matched the directory, so the diff came out empty while the next
+commit shipped evil.py.
+
+Lesson: when two views of the same change are built two ways (the commit through the
+real index, the review through a temporary one), every rule that shapes one has to
+shape the other, or the review judges something that never ships. Test a flow on a
+repository that already has the files the kit writes, not only on one that doesn't.
+The second version opened a worse hole, and the re-review found it. A step copied
+.claude elsewhere and replaced it with a link to the copy. O_NOFOLLOW covers only the
+last path component, so the kit file read as unchanged. git add then failed on the
+exclude pathspec, and nothing checked its exit code: the reviewed diff was empty while
+the step's commit took everything. Now every component is opened without following
+links, and any git failure while building the diff fails the run. Left-out paths are
+reset to the base in the temporary index rather than excluded, because git add exits 1
+whenever an exclude pathspec names an ignored folder such as .duckterm/runs.
+
+When a fix makes the review show less, decide what is hidden from a record the agent
+cannot write, and compare contents, not names: a path names a file, a directory or a link.
+Check every exit code on the path that builds what a reviewer sees, because an empty
+result looks the same as "nothing changed".
 
 ## 2026-12-10 — Ducky notifications said everything and helped decide nothing
 

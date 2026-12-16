@@ -69,6 +69,9 @@ def update(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
     proposed = store.validated({**entry, **body}, entry)
     if "repo" in body or "issue_repo" in body:
         github_watch.check_access(_github(), proposed["repo"], store.issue_repo(proposed))
+    elif body.get("on") and not entry.get("on"):
+        # saved before the check existed, an empty repository failed at clone
+        github_watch.check_cloneable(_github(), proposed["repo"], store.issue_repo(proposed))
     if "repo" in body or "triggers" in body:
         _check_workflows(_github(), proposed)
     answer = str(body.get("backlog")) if body.get("backlog") in BACKLOG_ANSWERS else "new"
@@ -113,7 +116,8 @@ def _github() -> github_watch.Get:
     def shown(path: str) -> Any:
         try:
             return get(path)
-        except urllib.error.URLError as exc:
+        # a read that times out raises TimeoutError, not URLError
+        except (urllib.error.URLError, TimeoutError) as exc:
             raise ValueError(f"Couldn't reach GitHub: {exc}") from None
 
     return shown
@@ -128,6 +132,7 @@ def run_once(autopilot_id: str, body: dict[str, Any]) -> dict[str, Any]:
     """Start a run for one issue now, whatever its labels; or, for a CI
     autopilot, for the failure on its branch's newest commit."""
     entry = store.get(autopilot_id)
+    github_watch.check_cloneable(_github(), entry["repo"], store.issue_repo(entry))
     if "github-ci" in entry["triggers"]:
         with _CI_START:
             if _fixing(entry["id"]):
@@ -222,6 +227,10 @@ def tick() -> None:
 
 def _tick_issues(get: github_watch.Get, entry: dict[str, Any]) -> None:
     room = entry["max_runs"] - runs.active(entry["id"])
+    if room > 0:
+        # before poll marks issues started: an autopilot turned on before the
+        # check existed would otherwise use them up failing at clone
+        github_watch.check_cloneable(get, entry["repo"], store.issue_repo(entry))
     labels = entry["triggers"]["github-issue"]["labels"]
     ready = github_watch.poll(
         get, store.issue_repo(entry), labels, _seen(entry["id"]), max(0, room), entry["repo"]

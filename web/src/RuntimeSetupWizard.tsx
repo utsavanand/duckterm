@@ -21,7 +21,7 @@ type Work = { request: string; runtime: SetupRuntime; action: "status" | "instal
 type Selection = { selection_handle: string; display_name: string };
 
 export function RuntimeSetupWizard({ onClose }: { onClose: () => void }) {
-  const { id: edition } = useEdition();
+  const { id: edition, displayName } = useEdition();
   const [selected, setSelected] = useState<SetupAgent>(desktop()?.agentSetup?.default_agent ?? "claude");
   const [custom, setCustom] = useState(desktop()?.agentSetup?.default_agent === "custom" ? desktop()?.agentSetup?.default_command ?? "" : "");
   const [found, setFound] = useState<FoundRuntime[] | null>(null), [discoveryError, setDiscoveryError] = useState(false);
@@ -230,7 +230,7 @@ export function RuntimeSetupWizard({ onClose }: { onClose: () => void }) {
   const checkAgain = () => { if (runtime && native) void check(runtime); else setStage("choose"); };
   const minor = <div className="rd-setup-minor"><button onClick={() => setStage("manual")} disabled={busy}>Manual instructions</button>
     {native && runtime && <button onClick={() => setStage("find")} disabled={busy}>Already installed?</button>}</div>;
-  const source = runtime && <p className="rd-setup-caption"><a href={docs} target="_blank" rel="noopener noreferrer">{runtime === "codex" ? "OpenAI" : "Anthropic"} installation guide ↗</a></p>;
+  const source = runtime && <p className="rd-setup-caption"><a href={docs} target="_blank" rel="noopener noreferrer">{runtime === "codex" ? "OpenAI" : "Anthropic"} installation guide</a></p>;
   const footer = (text: string, action: () => void, back = true, disabled = false) => <div className="rd-setup-actions">
     <button className="rd-setup-link rd-setup-skip" onClick={() => void close(true)} disabled={closing}>Set up later</button>
     {back && <button className="rd-setup-secondary" onClick={() => { setStage("choose"); setError(""); }} disabled={busy || closing}>Back</button>}
@@ -240,10 +240,10 @@ export function RuntimeSetupWizard({ onClose }: { onClose: () => void }) {
   if (aiSettings) return <AiModelsModal onClose={() => setAISettings(false)} />;
   return createPortal(<dialog className="rd-agent-setup" ref={dialog} aria-labelledby="rd-setup-heading"
     onCancel={event => { event.preventDefault(); void close(); }}>
-    <header className="rd-setup-titlebar"><span>DuckTerm {edition ? edition[0].toUpperCase() + edition.slice(1) : ""}</span>
+    <header className="rd-setup-titlebar"><span>{displayName}</span>
       <small>Agent setup</small><button aria-label="Close agent setup" onClick={() => void close()} disabled={closing}>×</button></header>
     <div className="rd-setup-content">
-      <ol className="rd-setup-steps"><li aria-current={step === 0 ? "step" : undefined}><b>1</b> Your agent</li><li aria-current={step === 1 ? "step" : undefined}><b>2</b> DuckTerm AI · Optional</li></ol>
+      <ol className="rd-setup-steps"><li aria-current={step === 0 ? "step" : undefined}><b>1</b> Your agent</li><li aria-current={step === 1 ? "step" : undefined}><b>2</b> {displayName} AI · Optional</li></ol>
       {step === 0 && stage === "choose" && <>
         <h1 id="rd-setup-heading">Choose your agent</h1><p>Use an agent already on your Mac, or install one.</p>
         <div className="rd-setup-agents">{AGENTS.map(item => {
@@ -258,13 +258,13 @@ export function RuntimeSetupWizard({ onClose }: { onClose: () => void }) {
           <span><strong>Another command</strong><small>Use your own CLI or start with a shell</small></span></label></div>
         {selected === "custom" && <label className="rd-setup-field">Command<input value={custom} maxLength={4096} onChange={event => setCustom(event.target.value)} placeholder="zsh" /></label>}
         {discoveryError && <p className="rd-setup-caption">Couldn’t check installed agents. You can still choose one or set up later.</p>}
-        {!native && <p className="rd-setup-caption">Guided installation and sign-in are available in the local DuckTerm Mac app.</p>}
+        {!native && <p className="rd-setup-caption">Guided installation and sign-in are available in the local {displayName} Mac app.</p>}
         {footer(selected === "custom" || status?.authentication === "signed_in" || (!runtime && installed) ? "Continue" : installed === false && runtime && native ? `Set up ${label}` : !runtime || !native ? "Manual instructions" : "Check setup", next, false)}
       </>}
       {step === 0 && stage === "install" && <><h1 id="rd-setup-heading">Install {label}</h1><p>Run the official installer in a setup terminal. You can watch its progress and stop it.</p>
         <pre className="rd-setup-command">{installCommand}</pre>{source}{minor}{footer(`Install ${label}`, () => void start("install"), true, busy || !native)}</>}
       {step === 0 && stage === "signin" && <><h1 id="rd-setup-heading">Sign in to {label}</h1><p>Continue in your browser with your {runtime === "codex" ? "ChatGPT" : "Claude"} account. Other provider options remain available in {label}.</p>
-        <pre className="rd-setup-command">$ {loginCommand}</pre><p className="rd-setup-caption">DuckTerm uses the agent’s own sign-in. API keys for DuckTerm’s internal features are configured separately.</p>
+        <pre className="rd-setup-command">$ {loginCommand}</pre><p className="rd-setup-caption">{displayName} uses the agent’s own sign-in. API keys for {displayName}’s internal features are configured separately.</p>
         {footer("Sign in", () => void start("login"), true, busy || !native)}</>}
       {step === 0 && (stage === "installing" || stage === "signing-in") && <><h1 id="rd-setup-heading">{stage === "installing" ? `Installing ${label}` : "Finish signing in"}</h1>
         <p>{stage === "installing" ? "Keep this window open while setup runs." : "Complete the provider’s sign-in in your browser. The agent will report when it finishes."}</p></>}
@@ -284,20 +284,20 @@ export function RuntimeSetupWizard({ onClose }: { onClose: () => void }) {
         {runtime && <pre className="rd-setup-command">{installCommand}{"\n\n"}{loginCommand}</pre>}{source}
         {footer(native && runtime ? "Check again" : "Continue", native && runtime ? checkAgain : () => setStep(1), true, busy)}</>}
       {step === 0 && stage === "ready" && <><h1 id="rd-setup-heading">{label} is installed</h1><div className="rd-setup-status">✓ Installed · Credentials found</div>
-        <p>DuckTerm connects activity tracking when you start a session.</p><p className="rd-setup-caption">Account limits and model access are checked by the agent when you use it.</p>{footer("Continue", () => setStep(1))}</>}
+        <p>{displayName} connects activity tracking when you start a session.</p><p className="rd-setup-caption">Account limits and model access are checked by the agent when you use it.</p>{footer("Continue", () => setStep(1))}</>}
       {step === 0 && (stage === "failed" || stage === "stopped" || stage === "unknown") && <>
 {minor}
         {stage === "unknown" && runtime && status?.installed && <div className="rd-setup-minor"><button onClick={() => setStage("signin")}>Sign in</button><button onClick={() => setStep(1)}>Continue without checking</button></div>}
         {footer("Check again", checkAgain, true, busy)}</>}
-      {step === 1 && <><h1 id="rd-setup-heading">DuckTerm AI · Optional</h1>
+      {step === 1 && <><h1 id="rd-setup-heading">{displayName} AI · Optional</h1>
         <p>{edition === "lite" ? "Summaries, checkpoints and session memory." : edition === "code" ? "Summaries, checkpoints, memory, PR analysis and workspace chat." : "Summaries, checkpoints, memory, PR analysis, workspace chat and Oracle."}</p>
         <label className="rd-setup-choice"><input type="radio" name="setup-ai" checked={ai === "harness"} onChange={() => setAI("harness")} /><span><strong>Use an existing agent setup</strong><small>Uses Claude Code or Codex and counts toward its account allowance.</small></span></label>
-        <label className="rd-setup-choice"><input type="radio" name="setup-ai" checked={ai === "key"} onChange={() => setAI("key")} /><span><strong>Use my API key or endpoint</strong><small>For DuckTerm’s internal features. Your agents keep their own setup.</small></span></label>
+        <label className="rd-setup-choice"><input type="radio" name="setup-ai" checked={ai === "key"} onChange={() => setAI("key")} /><span><strong>Use my API key or endpoint</strong><small>For {displayName}’s internal features. Your agents keep their own setup.</small></span></label>
         {ai !== "later" && <div className="rd-setup-detail"><button className="rd-setup-secondary" onClick={() => setAISettings(true)}>{ai === "key" ? "Configure API key…" : "Configure AI models…"}</button>
           <p className="rd-setup-caption">Choose your provider, harness and models in AI settings. Changes apply only when you save there.{ai === "key" ? " Provider usage charges may apply." : ""}</p></div>}
         <label className="rd-setup-choice"><input type="radio" name="setup-ai" checked={ai === "later"} onChange={() => setAI("later")} /><span><strong>Set up later</strong><small>Choose this later in Settings. Your current AI settings stay in place.</small></span></label>
         <div className="rd-setup-actions"><button className="rd-setup-secondary rd-setup-skip" onClick={() => { setStep(0); setStage("choose"); }} disabled={closing}>Back</button>
-          <button className="rd-setup-primary" onClick={() => void close(false)} disabled={closing}>{closing ? "Saving…" : "Open DuckTerm"}</button></div></>}
+          <button className="rd-setup-primary" onClick={() => void close(false)} disabled={closing}>{closing ? "Saving…" : `Open ${displayName}`}</button></div></>}
       {error && <p role="alert" className="rd-setup-error">{error}</p>}
     </div>
   </dialog>, document.body);

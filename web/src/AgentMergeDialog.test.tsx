@@ -272,7 +272,7 @@ it("opens the exact source revision and returns without sending again", async ()
   fireEvent.click(screen.getByRole("button", { name: "Review merge" }));
   fireEvent.click(screen.getByRole("button", { name: "Merge and close Source" }));
   await screen.findByText(/Waiting to close the source/);
-  fireEvent.click(screen.getByRole("button", { name: "Open source memory ↗" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open source memory" }));
   expect(screen.getByText("Memory source/summary-v1/true")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(screen.getByRole("region", { name: "Saved merge request" })).toBeVisible();
@@ -281,5 +281,5 @@ it("opens the exact source revision and returns without sending again", async ()
 it("requires an updated backend instead of silently keeping the source open", async () => {
   const { service } = fixture(); vi.mocked(service.preview).mockResolvedValue({ ...preview, memory: undefined }); await choose();
   expect(screen.getByRole("button", { name: "Review merge" })).toBeDisabled();
-  expect(screen.getByText(/Update DuckTerm on this computer/)).toBeVisible();
+  expect(screen.getByText(/Update the app on this computer/)).toBeVisible();
 });

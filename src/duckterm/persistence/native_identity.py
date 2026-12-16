@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+from collections import OrderedDict
 from typing import Any
 
 
@@ -46,6 +47,53 @@ def info(row: dict[str, Any], legacy_id: str | None = None) -> dict[str, Any]:
         "source": "observed" if native_id else "none",
         "status": "recorded" if native_id else "missing",
     }
+
+
+class IdentityCache:
+    """Small results only; never retain saved context or uncommitted identities."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.conn = conn
+        self._epoch: tuple[int, int] | None = None
+        self._entries: OrderedDict[str, dict[str, Any]] = OrderedDict()
+
+    def read(self, key: str) -> dict[str, Any]:
+        # data_version observes other connections; total_changes observes this
+        # one. A rolled-back transaction must never publish a cached identity.
+        cacheable = not self.conn.in_transaction
+        if cacheable:
+            epoch = (
+                self.conn.total_changes,
+                int(self.conn.execute("PRAGMA main.data_version").fetchone()[0]),
+            )
+            if epoch != self._epoch:
+                self._entries.clear()
+                self._epoch = epoch
+            if key in self._entries:
+                self._entries.move_to_end(key)
+                return dict(self._entries[key])
+        row = self.conn.execute("SELECT * FROM sessions WHERE session_key=?", (key,)).fetchone()
+        if row is None:
+            result = {"native_id": None, "source": "none", "status": "missing"}
+        else:
+            result = info(dict(row))
+            if result["status"] == "missing":
+                result = info(dict(row), legacy(self.conn, key))
+        # Corrupt/nonstandard metadata keeps its existing read behavior but
+        # cannot turn this tiny cache into a container for arbitrary payloads.
+        if (
+            cacheable
+            and len(key) <= 128
+            and all(
+                value is None or (isinstance(value, str) and len(value) <= 256)
+                for value in result.values()
+            )
+        ):
+            self._entries[key] = dict(result)
+            self._entries.move_to_end(key)
+            if len(self._entries) > 256:
+                self._entries.popitem(last=False)
+        return result
 
 
 def record(conn: sqlite3.Connection, key: str, event: dict[str, Any]) -> None:

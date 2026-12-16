@@ -22,6 +22,14 @@ import urllib.request
 from pathlib import Path
 from typing import Any, TypedDict
 
+# Display names are independent of profile IDs, paths, sockets and updater assets.
+APP_NAME = "DuckTeams"
+EDITION_NAMES = {"lite": APP_NAME, "code": APP_NAME, "full": "DuckWorks"}
+
+# Names for newly built bundles. Sparkle preserves an installed bundle's path;
+# profile IDs, bundle IDs, homes, ports and updater archives stay unchanged.
+_INSTALLATION_APP_NAMES = dict(EDITION_NAMES)
+
 _DEFAULT_PORT = 4300
 # Ports for derived instances live above the default so they don't collide with
 # a plain (no-instance) server on 4300. Range chosen to stay well clear of it.
@@ -69,9 +77,7 @@ def desktop_profile(edition: str, *, test: bool = False) -> DesktopProfile:
         "tmux_socket": f"duckterm-{iid}" if iid else "duckterm",
         "port": _port_for(iid),
         "bundle_id": "com.rubberduckhq.rubberterm" + suffix,
-        "app_name": "DuckTerm"
-        + ("" if edition == "full" else f" {edition.title()}")
-        + (" Test" if test else ""),
+        "app_name": _INSTALLATION_APP_NAMES[edition] + (" Test" if test else ""),
     }
 
 

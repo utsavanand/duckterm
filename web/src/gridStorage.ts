@@ -16,17 +16,24 @@ function validTree(value: unknown, seen: Set<string>, depth = 0): value is Layou
     n.weights.every(w => typeof w === "number" && Number.isFinite(w) && w > 0 && w < 1e6) &&
     n.children.every(c => validTree(c, seen, depth + 1));
 }
-export function reconcileGrid(saved: SavedGrid, keys: string[]): SavedGrid {
+// Sessions new to a saved layout open as panes only while fewer than newPaneLimit
+// are visible; the rest dock, so a long pin list never reopens every terminal.
+export function reconcileGrid(saved: SavedGrid, keys: string[], newPaneLimit = Infinity): SavedGrid {
   const allowed = new Set(keys);
   let tree = saved.tree;
   for (const key of tree ? leaves(tree) : []) if (!allowed.has(key)) tree = tree ? removeLeaf(tree, key) : null;
   const visible = new Set(tree ? leaves(tree) : []);
   const docked = [...new Set(saved.docked)].filter(key => allowed.has(key) && !visible.has(key));
   const known = new Set([...visible, ...docked]);
-  for (const key of keys) if (!known.has(key)) { tree = addPane(tree, key); known.add(key); }
+  for (const key of keys) {
+    if (known.has(key)) continue;
+    known.add(key);
+    if ((tree ? leaves(tree).length : 0) < newPaneLimit) tree = addPane(tree, key);
+    else docked.push(key);
+  }
   return { tree, docked };
 }
-export function loadGrid(storageKey: string | undefined, keys: string[]): SavedGrid {
+export function loadGrid(storageKey: string | undefined, keys: string[], newPaneLimit = Infinity): SavedGrid {
   const fallback = { tree: keys.length ? evenRow(keys.slice(0, 3)) : null, docked: keys.slice(3) };
   if (!storageKey) return fallback;
   try {
@@ -36,7 +43,7 @@ export function loadGrid(storageKey: string | undefined, keys: string[]): SavedG
     if (!saved || !Array.isArray(saved.docked) || saved.docked.length > 500 ||
       !saved.docked.every((k: unknown) => typeof k === "string") ||
       (saved.tree !== null && !validTree(saved.tree, new Set()))) return fallback;
-    return reconcileGrid(saved, keys);
+    return reconcileGrid(saved, keys, newPaneLimit);
   } catch { return fallback; }
 }
 export function saveGrid(storageKey: string | undefined, saved: SavedGrid) {

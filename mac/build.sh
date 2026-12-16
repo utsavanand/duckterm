@@ -32,10 +32,12 @@ done
 # Names, bundle IDs, homes, sockets and ports come from the backend's
 # stdlib-only resolver, run as a file, so the app and CLI can never disagree.
 PROFILE_ARGS=(--desktop-profile "$EDITION")
-ICON_COMMAND="node make-icon.mjs --edition=$EDITION"
+ICON_EDITION="$EDITION"
+[[ "$EDITION" == lite ]] && ICON_EDITION=code
+ICON_COMMAND="node make-icon.mjs --edition=$ICON_EDITION"
 case "$EDITION" in
   full) ICON_NAME="AppIcon" ;;
-  lite) ICON_NAME="AppIconLite" ;;
+  lite) ICON_NAME="AppIconCode" ;;
   code) ICON_NAME="AppIconCode" ;;
 esac
 if [[ "$TEST_BUILD" == 1 ]]; then
@@ -69,7 +71,8 @@ print(f"BUNDLE_ID={shlex.quote(profile['bundle_id'])}")
 PYPROFILE
 )"
 eval "$PROFILE_SHELL"
-APP="build/$APP_NAME.app"
+# Lite and Code share a public name but must never overwrite each other.
+APP="build/$EDITION/$APP_NAME.app"
 CONTENTS="$APP/Contents"
 MACOS="$CONTENTS/MacOS"
 
@@ -151,6 +154,8 @@ values = collect(root, sys.argv[2])
 with (contents / 'Info.plist').open('rb') as f:
     info = plistlib.load(f)
 info['DucktermBundledRuntime'] = True
+names = runpy.run_path(str(root / 'src/duckterm/helpers/instance.py'))
+info['DucktermEditionNames'] = names['EDITION_NAMES']
 profile = json.loads(sys.argv[4])
 info['DucktermProfile'] = profile['profile_id']
 info['DucktermHome'] = profile['home_name']

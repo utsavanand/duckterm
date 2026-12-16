@@ -23,6 +23,7 @@ export function authHeaders(extra?: Record<string, string>): HeadersInit {
 
 // The backend owns the feature lists. This describes the local server, not a license.
 export interface EditionDescription {
+  display_name?: string; // Older servers omit this additive display-only field.
   id: "lite" | "code" | "full";
   features: string[];
 }

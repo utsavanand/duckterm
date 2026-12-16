@@ -216,7 +216,7 @@ export function MemorySwitchPanel(props: {
   const blocked = ["incomplete_source", "stale_source", "failed", "canceled"].includes(state.phase);
   return <>
     <section className="rd-restart-summary"><strong>Continue with {props.targetName}</strong>
-      <p>Keep the same session, project folder, tasks, inbox and artifacts. DuckTerm prepares the handoff automatically from your current work and available prior context.</p></section>
+      <p>Keep the same session, project folder, tasks, inbox and artifacts. The app prepares the handoff automatically from your current work and available prior context.</p></section>
     {recordChoice === undefined && <section className="rd-checkpoint-dialog" aria-label="Handoff record count">
       <h3>Choose how much history to summarize</h3>
       {!plan && !planError && <p role="status">Counting unprocessed conversation records…</p>}
@@ -272,11 +272,11 @@ export function MemorySwitchPanel(props: {
         {details.nextCursor && <button className="rd-btn rd-btn-sm" disabled={detailsBusy} onClick={() => void loadDetails(true)}>Load more source details</button>}</>}
       {detailsBusy && <p role="status">Loading complete brief…</p>}
       {detailsError && <p role="alert">{detailsError} <button className="rd-btn rd-btn-sm" onClick={() => void loadDetails()}>Retry details</button></p>}
-      <p>The target harness uses its own provider conversation. DuckTerm supplies continuity through the brief and accessible prior context.</p>
+      <p>The target harness uses its own provider conversation. The app supplies continuity through the brief and accessible prior context.</p>
     </details>}
     {props.canInterrupt && <div className="rd-restart-interrupt"><label><input type="checkbox" disabled={!ready || pending} checked={state.interrupt}
       onChange={e => send({ type: "interrupt", checked: e.target.checked, allowed: props.canInterrupt })} /> Stop the current turn and switch now</label></div>}
-    <p className="rd-restart-help">{props.reason || (state.interrupt ? "After you choose Switch, DuckTerm rechecks the handoff before stopping the current turn. Unfinished work and background jobs may stop."
+    <p className="rd-restart-help">{props.reason || (state.interrupt ? "After you choose Switch, the app rechecks the handoff before stopping the current turn. Unfinished work and background jobs may stop."
       : props.afterTurn ? "Switch after this turn. Your current harness keeps running until you choose Switch." : "The switch starts after you confirm and the final checks pass.")}</p>
     <p className="rd-restart-help">Reaching a usage limit does not trigger a switch. You choose when to change harnesses.</p>
     <div className="rd-restart-footer"><button className="rd-btn rd-btn-ghost" disabled={pending} onClick={props.close}>Cancel</button>

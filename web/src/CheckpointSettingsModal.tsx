@@ -12,7 +12,7 @@ function otherWriter(ai: AiState | null): string {
   if (!ai) return "";
   const { backend, provider } = ai.settings;
   if (backend === "api") return `Checkpoints use your fast API model, ${provider}/${ai.models.fast}.`;
-  if (backend === "duckterm") return "Checkpoints use DuckTerm's fast model.";
+  if (backend === "duckterm") return "Checkpoints use the app's fast model.";
   if (ai.harness === "codex") return "Codex runs checkpoints with its own default model.";
   return "";
 }

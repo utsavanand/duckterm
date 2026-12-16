@@ -29,7 +29,7 @@ for (const surface of ["Home", "Oracle"]) for (const mode of ["late", "leave", "
       });
       await page.goto(base());
       if (surface === "Oracle") await page.getByRole("button", { name: "Oracle", exact: true }).click();
-      const box = page.getByRole("textbox", { name: surface === "Home" ? "Ask DuckTerm" : "Message Oracle", exact: true });
+      const box = page.getByRole("textbox", { name: surface === "Home" ? "Ask about your work" : "Message Oracle", exact: true });
       await expect(box).toBeVisible();
       await box.fill(question);
       sent = await page.evaluate(() => Date.now());

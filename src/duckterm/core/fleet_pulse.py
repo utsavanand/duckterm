@@ -121,9 +121,13 @@ def clones(
     Worktrees of one repository share a common git dir, so it is read once."""
     found: dict[str, list[dict[str, Any]]] = {}
     roots: dict[str, str | None] = {}
+    launched = git.launched_roots()
     for row in sessions:
         path = row.get("worktree_path") or row.get("repo_path") or row.get("cwd")
         if not path or int(row.get("updated_at") or 0) < since_ms:
+            continue
+        # Hook-reported: git runs only in launched repositories.
+        if not git.launched(path, launched):
             continue
         if path not in roots:
             left = _left(deadline)

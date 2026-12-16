@@ -119,7 +119,7 @@ export function SessionActions({ session: s, anchor, onClose, onFork, onDelete, 
         if (dialog === "rename") { if (draft.trim()) await act("Renamed", async () => { await api.updateSession(s.key, { name: draft.trim() }); onRename(s.key, draft.trim()); }); }
         else { setBusy("Deleting"); try { if (await onDelete(s.key)) onClose(); } finally { setBusy(""); } }
       }}><p>{s.label}</p>
-        {dialog === "rename" ? <input autoFocus aria-label="Session name" value={draft} onChange={e => setDraft(e.target.value)} /> : <p>{!s.launched && live ? "Remove this session and its DuckTerm history from the dashboard. Its external agent keeps running." : "Remove this session, its DuckTerm history and its managed worktree, if any. This cannot be undone."}</p>}
+        {dialog === "rename" ? <input autoFocus aria-label="Session name" value={draft} onChange={e => setDraft(e.target.value)} /> : <p>{!s.launched && live ? "Remove this session and its saved history from the dashboard. Its external agent keeps running." : "Remove this session, its saved history and its managed worktree, if any. This cannot be undone."}</p>}
         <footer><button autoFocus={dialog === "delete"} type="button" className="rd-btn" onClick={onClose}>Cancel</button><button className={`rd-btn ${dialog === "delete" ? "rd-btn-danger" : "rd-btn-primary"}`} disabled={disabled || (dialog === "rename" && !draft.trim())}>{busy || (dialog === "rename" ? "Save" : !s.launched && live ? "Stop watching" : "Delete permanently")}</button></footer>
       </form></Modal>, document.body)}
   </>;

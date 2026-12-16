@@ -189,8 +189,12 @@ def test_local_clone_chain_keeps_runtime_checks_and_one_test_launch(
 
 
 @pytest.mark.parametrize("operation", ["repositories", "clone"])
-def test_lite_cannot_reach_github_connector_through_clone_routes(clone_rig, monkeypatch, operation):
-    server, owner = clone_rig(editions.LITE)
+def test_disabled_connector_cannot_be_reached_through_clone_routes(
+    clone_rig, monkeypatch, operation
+):
+    server, owner = clone_rig(
+        editions.EditionConfig("lite", editions.LITE.features - {"connectors"})
+    )
 
     def forbidden(*args, **kwargs):
         pytest.fail("Connector credentials must not be read")

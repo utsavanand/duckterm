@@ -75,6 +75,7 @@ MetaHarnesses remain experimental, but their row is listed only above.
 
 | `multiple_shells` | Companion shell tabs: create up to eight shells per agent, switch, rename, and close individual shells. Shells keep running when collapsed. Existing single-shell controls remain available while off. | 2026-12-07 | Owner has reviewed local and remote shell tabs, running-command confirmation and restart recovery in the native Test app. |
 | `floating_agents` | Mac agent windows: Float, Dock, keep-on-top, saved geometry and companion shells. Browsers keep the main workspace. | 2026-12-07 | Native window transfer, docking, remote identity and saved layout pass owner Test acceptance. |
+| `paid_plans` | The Mac reads its Ducky account's paid plan from the account service (`GET /v1/me`) at startup and every 15 minutes, and keeps it in `ducky-plan.json`. A copy older than 24 hours counts as free. `GET /account/plan` returns it with the paid features that apply to this edition (DuckTeams Paid covers DuckTeams; DuckWorks Paid covers both). `POST /account/plan/refresh` reads it again now. Nothing is gated on it yet: the relay, push and cloud machines enforce a plan on the service side, and the app only uses it to choose screens. Needs a signed-in Ducky account (`ducky_remote`). | 2026-12-12 | The account service records plans from Stripe, Settings → Plan is built, and the owner has bought and cancelled a plan in test mode. Owner's call. |
 
 ## Graduated
 

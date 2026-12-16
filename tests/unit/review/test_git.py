@@ -5,6 +5,7 @@ import subprocess
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -91,10 +92,11 @@ def test_tag_containing_picks_the_first_release(git_repo: Path) -> None:
     assert git.tag_containing(git_repo, "0" * 40) is None
 
 
-def test_default_branch_prefers_origin_head(git_repo: Path, tmp_path: Path) -> None:
+def test_default_branch_prefers_origin_head(git_repo: Path, tmp_path: Path, launch: Any) -> None:
     assert git.default_branch(git_repo) == "main"
     clone = tmp_path / "clone"
     subprocess.run(["git", "clone", "-q", str(git_repo), str(clone)], check=True)
+    launch(clone)
     run(clone, "checkout", "-q", "-b", "duckterm/abc")
     assert git.default_branch(clone) == "main"
     assert git.current_branch(clone) == "duckterm/abc"
@@ -102,9 +104,10 @@ def test_default_branch_prefers_origin_head(git_repo: Path, tmp_path: Path) -> N
     assert git.repo_root(clone) == str(clone.resolve())
 
 
-def test_remote_heads_and_fetch_track_pushes(git_repo: Path, tmp_path: Path) -> None:
+def test_remote_heads_and_fetch_track_pushes(git_repo: Path, tmp_path: Path, launch: Any) -> None:
     clone = tmp_path / "clone"
     subprocess.run(["git", "clone", "-q", str(git_repo), str(clone)], check=True)
+    launch(clone)
     run(clone, "config", "user.email", "t@duckterm.local")
     run(clone, "config", "user.name", "T")
     run(clone, "checkout", "-q", "-b", "duckterm/abc")
@@ -411,12 +414,13 @@ def test_remote_url_allows_https_and_ssh_only(
 
 
 def test_repositories_with_one_origin_share_a_mirror_and_see_each_others_pushes(
-    git_repo: Path, tmp_path: Path
+    git_repo: Path, tmp_path: Path, launch: Any
 ) -> None:
     before = set((git.paths.home() / "mirrors").glob("*.git"))
     a, b = tmp_path / "a", tmp_path / "b"
     for clone in (a, b):
         subprocess.run(["git", "clone", "-q", str(git_repo), str(clone)], check=True)
+        launch(clone)
     pushed = commit(git_repo, "n.txt", "n\n", "new on origin")
     assert git.fetch(a, ["main"]) is None
     assert git.fetch(b, ["*"], tags=False) is None

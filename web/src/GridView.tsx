@@ -53,7 +53,8 @@ export function GridView({
   const [spotlight, setSpotlight] = useState<string | null>(null);
   useEffect(() => { setSpotlight(focusTarget?.key ?? null); }, [focusTarget]);
   const focused = focus && spotlight && byKey.has(spotlight) ? spotlight : null;
-  const [initial] = useState(() => loadGrid(storageKey, agents.map(a => a.key)));
+  const newPaneLimit = focus ? 3 : Infinity;
+  const [initial] = useState(() => loadGrid(storageKey, agents.map(a => a.key), newPaneLimit));
   const [tree, setTree] = useState<LayoutNode | null>(initial.tree);
   const [docked, setDocked] = useState<Set<string>>(() => new Set(initial.docked));
   const [dragKey, setDragKey] = useState<string | null>(null);
@@ -65,15 +66,15 @@ export function GridView({
     focused && !visibleKeys.includes(focused) ? focused : null);
   const agentKeys = JSON.stringify(agents.map(a => a.key).sort());
   useEffect(() => {
-    const next = reconcileGrid({ tree, docked: [...docked] }, JSON.parse(agentKeys));
+    const next = reconcileGrid({ tree, docked: [...docked] }, JSON.parse(agentKeys), newPaneLimit);
     setTree(next.tree);
     setDocked(new Set(next.docked));
     // Reconcile membership only; layout edits are handled by the controls below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentKeys]);
   useEffect(() => {
-    saveGrid(storageKey, reconcileGrid({ tree, docked: [...docked] }, JSON.parse(agentKeys)));
-  }, [storageKey, tree, docked, agentKeys]);
+    saveGrid(storageKey, reconcileGrid({ tree, docked: [...docked] }, JSON.parse(agentKeys), newPaneLimit));
+  }, [storageKey, tree, docked, agentKeys, newPaneLimit]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -206,7 +207,7 @@ export function GridView({
             {focus && (["stopped", "archived", "terminated", "interrupted"].includes(s.state) || !s.ptyOwned) ? (
               <p className="rd-focus-at-rest">{["stopped", "archived", "terminated", "interrupted"].includes(s.state)
                 ? `${s.label} is ${sessionStateLabel(s.state)}. Its pin is saved.`
-                : "This session has no terminal in DuckTerm."}</p>
+                : "This session has no terminal in this app."}</p>
             ) : <Terminal sessionKey={node.key} folder={s.group} theme={themeFor(s)} active={(!focused && visibleKeys.includes(node.key)) || focused === node.key} focusRequest={focused === node.key ? focusTarget?.revision ?? 0 : 0} />}
           </div>
         </div>

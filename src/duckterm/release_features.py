@@ -64,7 +64,9 @@ def unavailable_message(feature: str, edition: EditionConfig) -> str:
 
     if feature in editions.DEVELOPMENT:
         return f"{feature} is still in development; see docs/feature-flags.md"
-    return f"{feature} is unavailable in Duckterm {edition.name.title()}"
+    # Preserve this existing sentence casing until the reviewed brand flip.
+    name = instance.EDITION_NAMES[edition.name]
+    return f"{feature} is unavailable in {name}"
 
 
 def require(flag: str) -> None:

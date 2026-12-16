@@ -37,6 +37,10 @@ class Target:
 
 
 def resolve(repo: str, ref: str, *, refresh: bool = False) -> Target:
+    # The repository comes from the request; git runs only in one DuckTerm
+    # launched a session in (git.launched).
+    if not git.launched(repo):
+        raise ReviewError(404, "DuckTerm hasn't launched a session in that repository")
     if not git.is_repo(repo):
         raise ReviewError(404, "That repository is not available on this computer")
     state = lists._repo_state(repo, [], refresh=refresh)
