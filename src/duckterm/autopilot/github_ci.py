@@ -112,8 +112,10 @@ _SECRETS = re.compile(r"secrets", re.I)
 _GITHUB_TOKEN = re.compile(r"secrets\.GITHUB_TOKEN\b", re.I)
 _WRITE = re.compile(r"write", re.I)
 # !!x and !<...> name a standard tag, and a %TAG directive can make any
-# other handle (!e!binary, or !binary after `%TAG ! tag:yaml.org,2002:`) one
-_TAG = re.compile(r"!!|!<|^%", re.M)
+# other handle (!e!binary, or !binary after `%TAG ! tag:yaml.org,2002:`) one.
+# A byte order mark (U+FEFF) before the directive hides it from ^%, so any
+# BOM counts as well.
+_TAG = re.compile(r"!!|!<|^%|\ufeff", re.M)
 # A runs-on that isn't plainly a GitHub-hosted image may pick a self-hosted
 # runner, which runs a pushed branch's code with that machine's access;
 # so may a reusable workflow, whose own runs-on this file doesn't show.

@@ -752,7 +752,13 @@ def test_a_one_line_safe_on_clears_a_secret_but_an_odd_line_break_never_does() -
 
 @pytest.mark.parametrize(
     "directive",
-    ["%TAG !e! tag:yaml.org,2002:\n", "%TAG ! tag:yaml.org,2002:\n", "%YAML 1.2\n"],
+    [
+        "%TAG !e! tag:yaml.org,2002:\n",
+        "%TAG ! tag:yaml.org,2002:\n",
+        "%YAML 1.2\n",
+        "\ufeff%TAG !e! tag:yaml.org,2002:\n",
+        "\ufeff%TAG ! tag:yaml.org,2002:\n",
+    ],
 )
 def test_a_yaml_directive_counts_because_it_can_turn_a_local_tag_into_binary(
     directive: str,
