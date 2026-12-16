@@ -1,3 +1,16 @@
+## 2026-12-15 — A Send card didn't say whose words it held
+
+Security's review of #544 noted that the model writing an Oracle message reads the
+fleet roster, including text agents write about themselves, so an agent could steer
+the wording of a message the owner then sends. The Send card already waited for the
+owner's click, but it looked the same whether it held their words or the model's,
+and what they had typed vanished when it appeared. The card now keeps the owner's
+words above it and marks text that doesn't end their words: "Oracle's wording, not
+yours." A fragment from the middle ("not to merge yet" → "merge") counts as reworded.
+
+Lesson: a confirmation step only protects the owner if it shows what they are
+confirming against. Show both sides, and compare in a way a lifted fragment can't pass.
+
 ## 2026-12-13 — Display names must never locate approval keys
 
 The rename changed ApprovalSigner’s Application Support directory because it

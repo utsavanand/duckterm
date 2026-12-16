@@ -36,6 +36,7 @@ it("sends the owner's words unchanged to the agent picked with @, with no model 
   fireEvent.change(screen.getByLabelText("Find an agent"), { target: { value: "release" } });
   fireEvent.click(screen.getByRole("option", { name: /release-dev/ }));
   type(box, "Hold #470 until QA passes");
+  expect(within(screen.getByRole("group", { name: "Message to release-dev" })).queryByText(MARK)).toBeNull();
   // Saved to the chat history as the owner's @ line and Oracle's confirmation.
   await screen.findByText("Sent to release-dev: Hold #470 until QA passes");
   expect(screen.getByText("@release-dev Hold #470 until QA passes")).toBeVisible();
@@ -64,11 +65,29 @@ it("waits for Send before delivering text the model reworded", async () => {
   expect(api.messageSession).toHaveBeenCalledWith("rel", "Please hold PR #470.", "inbox", expect.any(String), "get release-dev to hold 470");
 });
 
+const MARK = "Oracle's wording, not yours. Check it before sending.";
+
+// Agents' self-descriptions reach the model that writes the text (security review of #544).
 it.each([
-  ["tell main-dev to rebase on main", "rebase on main"],
+  ["get release-dev to hold 470", "Please hold PR #470.", true],
+  // Words lifted from the middle can flip the meaning.
+  ["tell release-dev not to merge 470 yet", "merge 470", true],
+  ["Tell release-dev to hold #470", "hold #470", false],
+  ["tell release-dev NOT to merge yet", "not to merge yet", false],
+])("keeps %j above the Send card and marks text that isn't the owner's (%j)", async (said, text, marked) => {
+  routed({ plan: { ...AGENTS[0], text } });
+  type(chat(), said);
+  const card = await screen.findByRole("group", { name: "Message to release-dev" });
+  expect(screen.getByText(said)).toBeVisible();
+  if (marked) expect(within(card).getByText(MARK)).toBeVisible();
+  else expect(within(card).queryByText(MARK)).toBeNull();
+});
+
+it.each([
+  ["tell main-dev to rebase on main", "rebase on main", false],
   // A fragment of the owner's words can flip the meaning (security review of #474).
-  ["tell main-dev not to merge yet", "merge"],
-])("asks which agent when unsure, then shows the text for Send after a pick (%j)", async (said, text) => {
+  ["tell main-dev not to merge yet", "merge", true],
+])("asks which agent when unsure, then shows the text for Send after a pick (%j)", async (said, text, marked) => {
   routed({ clarify: { text, candidates: AGENTS.slice(1) } });
   type(chat(), said);
   const ask = await screen.findByRole("group", { name: "Which agent did you mean?" });
@@ -77,6 +96,7 @@ it.each([
   expect(within(ask).queryByRole("button")).toBeNull();
   const card = await screen.findByRole("group", { name: "Message to main-dev-2" });
   expect(card).toHaveTextContent(text);
+  expect(within(card).queryByText(MARK) !== null).toBe(marked);
   expect(api.messageSession).not.toHaveBeenCalled();
   fireEvent.click(within(card).getByRole("button", { name: "Send" }));
   await waitFor(() => expect(api.messageSession).toHaveBeenCalledWith("md2", text, "inbox", expect.any(String), said));
