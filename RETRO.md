@@ -1,3 +1,11 @@
+## 2026-12-15 — Review metadata is not diff readiness
+
+The full browser gate timed out while the PR review loaded metadata and then
+its diff. The trace showed successful responses taking more than five seconds
+together, and the failure snapshot already contained the expected file group.
+Wait for the changed-files navigation with the same bounded loading allowance
+as the PR list before checking its contents. Keep the content assertions strict.
+
 ## 2026-12-15 — Packaging and browser tests cannot share a rebuilding dashboard
 
 The native packaging command runs Vite and replaces web/dist. Running it beside
