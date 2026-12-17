@@ -855,6 +855,18 @@ def create_team(body: dict[str, Any]) -> dict[str, Any]:
         kit = _kit(body.get("kit_path"))
         if kit.name != kit_name:
             raise KitApiError(400, f"{body.get('kit_path')} holds {kit.name!r}, not {kit_name!r}")
+        # Enable pinned the tree the owner reviewed and installs only that tree
+        # (apply_policies); the role cards are read from the folder as it is
+        # now, so a folder edited since offers no team until the owner enables
+        # it again (security on #518).
+        pinned = (policies().get(kit_name) or {}).get("digest")
+        if pinned and kit_digest(kit.root) != pinned:
+            raise KitApiError(
+                409,
+                f"{kit_name}'s folder has changed since it was enabled, so its team template "
+                "is not the one you reviewed; on the MetaHarnesses page, open it and enable "
+                "it again, then create the team",
+            )
         version = kit.version
         offered = procedures(kit)
     elif project:
