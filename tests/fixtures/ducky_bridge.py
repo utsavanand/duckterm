@@ -245,12 +245,11 @@ async def start_relay(root: Path, bridge: Bridge, config: dict) -> dict:
     import base64
     import hashlib
 
-    from duckterm.cloud import tickets
     from duckterm.cloud.__main__ import tls_context
     from duckterm.cloud.service import AccountService, serve
     from duckterm.cloud.store import Store
     from duckterm.helpers.private_files import private_write
-    from duckterm.mobile import account
+    from duckterm.mobile import account, tickets
     from duckterm.mobile.relay import Connector
 
     cloud = root / "cloud"

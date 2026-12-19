@@ -10,13 +10,16 @@ private final class TLSFixture {
     let input = Pipe(), output = Pipe(), errors = Pipe()
     private(set) var invitation: Invitation!
 
+    /// The account service's src/ (a private repository). Relay mode starts it, so relay tests skip without it.
+    static let cloudSource = ProcessInfo.processInfo.environment["DUCKTERM_CLOUD_SRC"]
+
     init(mode: String = "literal") throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["python3", root.appendingPathComponent("tests/fixtures/ducky_bridge.py").path, mode]
         // No inherited owner credentials, provider keys, instance settings or agent homes.
-        process.environment = ["PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin", "PYTHONPATH": root.appendingPathComponent("src").path, "PYTHONDONTWRITEBYTECODE": "1", "DUCKTERM_NO_KEYCHAIN": "1", "DUCKTERM_SUMMARIZER": "off", "HOME": scratch.path, "TMPDIR": scratch.path, "DUCKTERM_HOME": scratch.path, "PYTHONNOUSERSITE": "1"]
+        process.environment = ["PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin", "PYTHONPATH": ([root.appendingPathComponent("src").path] + (Self.cloudSource.map { [$0] } ?? [])).joined(separator: ":"), "PYTHONDONTWRITEBYTECODE": "1", "DUCKTERM_NO_KEYCHAIN": "1", "DUCKTERM_SUMMARIZER": "off", "HOME": scratch.path, "TMPDIR": scratch.path, "DUCKTERM_HOME": scratch.path, "PYTHONNOUSERSITE": "1"]
         process.standardInput = input; process.standardOutput = output; process.standardError = errors
         do {
             try process.run()
@@ -204,6 +207,7 @@ final class TLSIntegrationTests: XCTestCase {
 
     func testAwayFromTheLANThePhoneReadsAndPairsThroughTheRelayAndTheMacStillDecides() async throws {
         guard #available(macOS 14, *) else { throw XCTSkip("The relay needs proxyConfigurations") }
+        guard TLSFixture.cloudSource != nil else { throw XCTSkip("Set DUCKTERM_CLOUD_SRC to the account service's src/ to run the relay") }
         let fixture = try TLSFixture(mode: "relay")
         defer { fixture.close() }
         let invitation = fixture.invitation!
