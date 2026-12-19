@@ -1099,6 +1099,37 @@ def test_a_risky_pull_request_reaches_its_agent_only_after_touch_id(merging: _Gi
     assert merging.merged == []
 
 
+@pytest.mark.parametrize(
+    ("merge_by", "folder"),
+    [
+        ({}, "autopilot"),
+        (
+            {"merge_by": "agent", "merge_agent": {"key": "9e0f", "name": "release-dev"}},
+            "autopilot-handoff:release-dev",
+        ),
+        (
+            {"merge_by": "agent", "merge_agent": {"key": "9e0f", "name": "dev\u202eved"}},
+            "autopilot-handoff:",
+        ),
+    ],
+)
+def test_the_touch_id_challenge_says_whether_it_merges_or_hands_off_and_to_whom(
+    merging: _GitHub, monkeypatch: pytest.MonkeyPatch, merge_by: dict[str, Any], folder: str
+) -> None:
+    from duckterm.review import approvals
+
+    entry = _autopilot(paths=["fix.txt"], **merge_by)
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    payload = runs.merge_challenge(run_id)["payload"]
+    assert approvals.parse_payload(payload)["folder"] == folder
+    # an approval signed as one kind can't be spent on the other
+    other = "autopilot-handoff:release-dev" if folder == "autopilot" else "autopilot"
+    monkeypatch.setattr(approvals, "take_challenge", lambda p: approvals.parse_payload(p))
+    forged = payload.replace(f"folder={folder}\n", f"folder={other}\n")
+    with pytest.raises(ValueError, match="different merge"):
+        runs.merge_approve(run_id, {"payload": forged, "signature": "touch-id"})
+
+
 def test_a_hand_off_the_agent_cannot_receive_fails_the_run_with_why(merging: _GitHub) -> None:
     entry = _autopilot(merge_by="agent", merge_agent={"key": "gone", "name": "old-dev"})
     run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})

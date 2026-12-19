@@ -84,6 +84,25 @@ it drops its back button, title and Escape handler, since the tower owns those.
 The first attempt was lost: the uncommitted worktree lived under /private/tmp and
 macOS cleaned it before the commit. Commit work before waiting on an approval.
 
+## 2026-12-15 — Turning on auto-approve could never pass Touch ID
+
+Every Touch ID prompt said "approve PR #N …: merge and release", including autopilot
+merges (nothing is released) and hand-offs to an agent (DuckTerm doesn't merge). While
+changing that text, the app's parser showed something worse. It accepted only a numeric
+PR and a 40-character commit. The auto-approve challenge signs `pr=auto-merge` and the
+setup's 64-character sha256, so the app refused it as "not an approval challenge from
+this DuckTerm". Auto-approve could not be turned on from the app at all. Server tests
+fake the signature, and the Swift tests only built review-page payloads, so nothing ever
+ran the two together.
+
+The prompt now says what is approved: "merge PR #657 … for autopilot", "hand PR #657 …
+to release-dev to merge", or "let autopilot merge low-risk PRs in o/r without asking".
+The agent's name travels in the signed folder field, so the fingerprint covers who gets
+the PR. The parser reads the auto-merge digest only when the folder is autopilot.
+
+Lesson: when one side builds a signed payload and the other parses it, test each kind of
+payload against the real parser on the other side, not against a fake signer.
+
 ## 2026-12-15 — Reading a secret file cancelled every Oracle answer on the phone
 
 Ducky's Ask DuckTerm answered "DuckTerm changed while answering: a session moved or

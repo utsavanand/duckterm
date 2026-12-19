@@ -981,11 +981,20 @@ def merge_challenge(run_id: str) -> dict[str, Any]:
             "github": meta["repo"],
             "pr": str(meta["pr"]["number"]),
             "head": gate["head"],
-            "folder": "autopilot",
+            "folder": _approval_folder(gate),
             "release": run_id,
         }
     )
     return {"payload": payload}
+
+
+def _approval_folder(gate: dict[str, Any]) -> str:
+    """What the Touch ID prompt says the approval is for (ApprovalSigner.swift):
+    a merge, or a hand-off naming the agent that gets the pull request."""
+    if not gate.get("handoff"):
+        return "autopilot"
+    name = str(gate["handoff"].get("name") or "")
+    return "autopilot-handoff:" + (name if re.fullmatch(r"[A-Za-z0-9 ._-]{1,40}", name) else "")
 
 
 def merge_approve(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -1009,7 +1018,7 @@ def merge_approve(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
         ) != (
             run_id,
             gate["head"],
-            "autopilot",
+            _approval_folder(gate),
             meta["repo"],
             str(meta["pr"]["number"]),
         ):
