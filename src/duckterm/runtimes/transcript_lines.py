@@ -13,11 +13,33 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-CHUNK_BYTES = 1 << 20
+CHUNK_BYTES = 256 << 10
 PREFIX_BYTES = 512
 # Every separator str.splitlines honours, as UTF-8. U+2028/U+2029 and NEL can
 # appear raw inside JSON strings, and splitlines splits there too.
 _BREAK = re.compile(rb"\r\n|[\n\r\v\f\x1c-\x1e]|\xc2\x85|\xe2\x80[\xa8\xa9]")
+_ENDINGS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+
+
+def _breaks(buffer: bytes) -> Iterator[tuple[int, int]]:
+    """Use C's splitlines on valid chunks; retain raw offsets on invalid UTF-8.
+
+    Re-encoding valid parts preserves exact byte lengths. Invalid or partial
+    UTF-8 falls back to the byte matcher, so chunk boundaries cannot change
+    replacement decoding or the oversized-line prefix and byte count.
+    """
+    try:
+        text = buffer.decode("utf-8")
+    except UnicodeDecodeError:
+        for match in _BREAK.finditer(buffer):
+            yield match.start(), match.end()
+        return
+    offset = 0
+    for part in text.splitlines(keepends=True):
+        offset += len(part) if part.isascii() else len(part.encode("utf-8"))
+        if part[-1] in _ENDINGS:
+            width = 2 if part.endswith("\r\n") else len(part[-1].encode("utf-8"))
+            yield offset - width, offset
 
 
 class RecordTooLarge(Exception):
@@ -65,12 +87,12 @@ def iter_lines(
             # Hold back two bytes so CRLF and three-byte separators are never split.
             limit = max(0, len(buffer) - 2) if chunk else len(buffer)
             start = 0
-            for match in _BREAK.finditer(buffer):
-                if match.start() >= limit:
+            for left, right in _breaks(buffer):
+                if left >= limit:
                     break
-                add(buffer[start : match.start()])
+                add(buffer[start:left])
                 yield take()
-                start = match.end()
+                start = right
             if start < limit:
                 add(buffer[start:limit])
                 start = limit

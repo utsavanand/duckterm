@@ -88,6 +88,26 @@ def test_oversized_line_reports_prefix_and_size_without_its_contents(tmp_path) -
     assert lines[2] == "after"
 
 
+@pytest.mark.parametrize("character", ["a", "é", "🦆"])
+def test_large_valid_chunks_keep_raw_sizes_and_unicode_separators(tmp_path, character) -> None:
+    path = tmp_path / "valid.jsonl"
+    huge = (character * 300_000).encode()
+    parts = [b"small", huge, "café 🦆".encode(), huge, b"end"]
+    separators = [b"\r\n", b"\xe2\x80\xa8", b"\xc2\x85", b"\x1e"]
+    path.write_bytes(
+        b"".join(p + s for p, s in zip(parts[:-1], separators, strict=True)) + parts[-1]
+    )
+    expected = [
+        (
+            transcript_lines.Oversized(p[: transcript_lines.PREFIX_BYTES], len(p))
+            if len(p) > 4096
+            else p.decode()
+        )
+        for p in parts
+    ]
+    assert list(transcript_lines.iter_lines(path, max_bytes=4096)) == expected
+
+
 def test_codex_stream_matches_whole_file_parser(tmp_path) -> None:
     path = tmp_path / "rollout.jsonl"
     data = b"\n".join(
@@ -258,6 +278,34 @@ def test_capture_fails_explicitly_on_an_oversized_message(rig, monkeypatch) -> N
     with pytest.raises(APIError) as error:
         asyncio.run(server.progress_coordinator.capture("test-capture"))
     assert error.value.status == 413
+
+
+def test_capture_preserves_escaped_surrogates_in_canonical_history(rig) -> None:
+    server, rollout = rig
+    text = "high: " + chr(0xD800) + " low: " + chr(0xDC00) + " valid: 🦆"
+    rollout.write_bytes(codex_line(text) + b"\n")
+    records = codex.parse_codex_transcript(rollout)
+    captured = asyncio.run(server.progress_coordinator.capture("test-capture"))
+    assert captured is not None
+    assert captured["source"]["transcript_hash"] == fingerprint(records)
+    assert captured["source"]["transcript_chars"] == len("assistant: " + text)
+    assert captured["transcript_tail"] == "assistant: " + text
+    excerpt = captured["transcript_excerpts"][0]
+    assert excerpt["content_hash"] == fingerprint(records[0])
+    assert excerpt["text"] == "high: ? low: ? valid: 🦆"
+    assert excerpt["truncated"] is True
+
+
+def test_claude_escaped_surrogates_only_change_display_excerpt(tmp_path) -> None:
+    path = tmp_path / "claude.jsonl"
+    text = chr(0xD800) + chr(0xDC01) + " 🦆 " + chr(0xDC00)
+    path.write_text(json.dumps({"role": "user", "content": text}) + "\n")
+    records = parse_transcript(path)
+    summary = summarize(list(iter_transcript(path)))
+    assert summary.digest() == fingerprint(records)
+    assert summary.tail == old_prompt_tail(records)
+    assert summary.chars == len("user: " + records[0]["text"])
+    assert summary.excerpts()[0]["text"].endswith(" 🦆 ?")
 
 
 def test_capture_discards_a_transcript_that_changes_during_the_read(rig, monkeypatch) -> None:

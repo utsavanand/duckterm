@@ -1,3 +1,15 @@
+## 2026-12-19 — Bounded readers still need fast scanning and complete error handling
+
+The checkpoint streaming reader reduced memory but its byte regex scanned large
+compaction records slowly. Split valid UTF-8 chunks with the built-in splitlines
+and preserve byte matching for invalid or partial UTF-8. Chunk limits bound the
+temporary decode/split allocations; parity tests cover Unicode separators and
+oversized prefixes. A synthetic 280 MiB scan fell from median 2.45 s to 0.16 s
+over three warm scans, without changing line counts or byte totals; this is not
+end-to-end checkpoint timing. Also test every reader consumer: fork merging
+must report an oversized record as 413, and display excerpt encoding must not
+reject escaped surrogates that canonical JSON hashing already accepts.
+
 ## 2026-12-15 — A bounded reader protects nothing if a sibling path skips it
 
 read_native capped each line and skipped Codex compaction copies, but every

@@ -90,7 +90,11 @@ class TranscriptSummary:
         self._hash.update(encoded)
         text = record["text"]
         # Every character is at least one byte, so this prefix covers the byte cut.
-        excerpt = text[:EXCERPT_BYTES].encode()[:EXCERPT_BYTES].decode(errors="ignore")
+        # JSON can preserve escaped lone surrogates. Replace them only in the
+        # display excerpt; canonical hashing, counts and prompt text stay exact.
+        excerpt = (
+            text[:EXCERPT_BYTES].encode(errors="replace")[:EXCERPT_BYTES].decode(errors="ignore")
+        )
         entry = {
             "record_index": self.count,
             "role": record["role"],
