@@ -214,6 +214,7 @@ export interface RelayNote {
   status: "open" | "answered" | "handled" | "ended";
   created_at: number;
   closed_at?: number;
+  moved_on?: boolean; // question: closed because the agent carried on without an answer
   question?: string; // choice: the agent's question; question: the classifier's one-line ask
   options?: string[];
   questions?: { question: string; options: string[] }[]; // choice: every question in the menu form
