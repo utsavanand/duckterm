@@ -1,3 +1,19 @@
+## 2026-12-18 — The account service, its tests and the design docs left the public repository
+
+The account service at relay.duckterm.dev, its deploy scripts, its tests and the specs
+and designs under docs/ moved to a private repository; the app and what runs on the Mac
+stay here. Two things tied the Mac to the service's code. The ticket a phone carries is
+minted by the service and verified by the Mac, so its format now lives in
+duckterm.mobile.tickets, with its tests here. The Ducky account tests and the joined
+simulator run started the real service in-process; they moved with it rather than
+running against a fake written here, which would only have tested itself.
+
+duckterm/__init__.py extends its package path, so the private repository runs its tests
+and the relay fixture against a public checkout by putting both src/ directories on
+PYTHONPATH, without a second package. The iOS relay test skips unless
+DUCKTERM_CLOUD_SRC names the service's src/. Old copies stay in git history; nothing
+was rewritten.
+
 ## 2026-12-16 — Oracle couldn't keep work moving on the owner's word
 
 The owner wanted to tell Oracle "keep DuckTerm development moving until this is done;
