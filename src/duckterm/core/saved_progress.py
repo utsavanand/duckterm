@@ -90,7 +90,8 @@ class TranscriptSummary:
         self._hash.update(encoded)
         text = record["text"]
         # Every character is at least one byte, so this prefix covers the byte cut.
-        # json.loads accepts escaped lone surrogates, which cannot be encoded as UTF-8.
+        # JSON can preserve escaped lone surrogates. Replace them only in the
+        # display excerpt; canonical hashing, counts and prompt text stay exact.
         excerpt = (
             text[:EXCERPT_BYTES].encode(errors="replace")[:EXCERPT_BYTES].decode(errors="ignore")
         )
