@@ -3,6 +3,7 @@ import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useEdition } from "./edition";
 import { Analytics } from "./Analytics";
 import { AnalyticsTab } from "./analyticsData";
+import { Delegation } from "./Delegation";
 import { api } from "./api";
 import { Duck, poseFor } from "./Duck";
 import { SessionLocationDuck, sessionLocation } from "./SessionLocationDuck";
@@ -64,7 +65,8 @@ export function ControlTower({
   const [needsOpen, setNeedsOpen] = useState(false);
   // The Fleet monitor layout (owner-approved mock A, 2026-11-24): tabs over one page.
   const fleet = oracle && has("fleet_monitor");
-  const [tab, setTab] = useState<"chat" | "fleet" | "analytics">("chat");
+  const delegation = fleet && has("delegation");
+  const [tab, setTab] = useState<"chat" | "fleet" | "delegation" | "analytics">("chat");
   const [analyticsTab, setAnalyticsTab] = useState<AnalyticsTab>("tokens");
   // In the Fleet monitor, a tokens or mail tile opens that category in the
   // Analytics tab instead of leaving for the separate page.
@@ -176,7 +178,7 @@ export function ControlTower({
   );
 
   if (fleet) {
-    const TABS = [["chat", "Ask Oracle"], ["fleet", "Agent fleet"], ["analytics", "Analytics"]] as const;
+    const TABS = ([["chat", "Ask Oracle"], ["fleet", "Agent fleet"], ["delegation", "Delegation"], ["analytics", "Analytics"]] as const).filter(([id]) => id !== "delegation" || delegation);
     const panel = (id: typeof tab) => ({ id: `rd-fleet-panel-${id}`, role: "tabpanel", "aria-labelledby": `rd-fleet-tab-${id}`, hidden: tab !== id });
     const needAgents = new Set(needs.map((n) => n.session_key)).size;
     return (
@@ -219,6 +221,7 @@ export function ControlTower({
               <OracleChat relay={relay} onRelayChange={relay.refresh} onOpenTerminal={onOpenTerminal} />
           </div>
           <div {...panel("fleet")} className="rd-tower-scroll">{fleetTeams}{factsSection}</div>
+          {delegation && <div {...panel("delegation")} className="rd-tower-scroll"><Delegation agents={agents} active={tab === "delegation"} now={now} onOpenTerminal={onOpenTerminal} /></div>}
           <div {...panel("analytics")} className="rd-tower-scroll">
             {widgets}
             {tab === "analytics" && <Analytics key={analyticsTab} initialTab={analyticsTab} sessions={agents} />}

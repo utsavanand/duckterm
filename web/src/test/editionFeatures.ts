@@ -7,4 +7,4 @@ export const LITE = [...CODE];
 export const FULL = [...CODE, "oracle", "remote_workspaces"];
 // Development flags (editions.DEVELOPMENT): off in every edition until an
 // instance's flags.json turns them on.
-export const DEVELOPMENT = ["skill_kits", "home", "background_rule_suggestions", "autopilot", "oracle_messages", "fleet_monitor", "support", "ask_intents", "idle_stopping", "review_v2", "ducky_remote", "multiple_shells", "floating_agents", "paid_plans", "browser_pane", "standing_orders"];
+export const DEVELOPMENT = ["skill_kits", "home", "background_rule_suggestions", "autopilot", "oracle_messages", "fleet_monitor", "support", "ask_intents", "idle_stopping", "review_v2", "ducky_remote", "multiple_shells", "floating_agents", "paid_plans", "browser_pane", "delegation"];

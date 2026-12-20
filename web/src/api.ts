@@ -203,6 +203,33 @@ export interface FolderRecipients {
   folders: { path: string; name: string; recipients: BroadcastTarget[] }[];
 }
 
+// Delegation: Oracle project-manages one workspace for the owner.
+export interface DelegationHoldup {
+  work: string;
+  holding: string;
+  agent: string;
+  text: string; // the message sent, or what the owner must decide
+  did: "messaged" | "decided" | "asked_owner" | "left";
+  why?: string; // left: why no message went
+}
+export type DelegationPermission = "choices" | "disputes" | "commands" | "pushes";
+// Something an agent asked the owner that Oracle answered under the delegation.
+export interface DelegationDecision { at: number; agent: string; session_key: string; asked: string; answer: string; why: string }
+// Something Oracle read and left open for the owner, with its reason.
+export interface DelegationLeft { delegation: string; agent: string; session_key: string; asked: string; why: string }
+export interface Delegation {
+  id: string;
+  folder: string;
+  goal: string;
+  allow?: DelegationPermission[];
+  decisions?: DelegationDecision[];
+  status: "active" | "taken";
+  created_at: number;
+  expires_at: number;
+  reviews: { at: number; agents: number; summary: string; holdups: DelegationHoldup[]; error?: string }[];
+}
+export interface DelegationState { delegations: Delegation[]; left?: DelegationLeft[]; reviewing: string[]; folders: string[]; review_minutes: number }
+
 // Oracle Relay: a note for something a session needs from the owner.
 export interface RelayNote {
   id: string;
@@ -225,7 +252,9 @@ export interface RelayNote {
   detail?: string;
   blocking?: boolean;
   answer?: string;
-  answered_by?: string; // "owner" or a rule id like "R2"
+  answered_by?: string; // "owner", a rule id like "R2", or "delegation D1"
+  decided?: string; // answered under a delegation: Oracle's answer, without the wrapper the agent saw
+  why?: string; // answered under a delegation: Oracle's reason
   route?: "approval" | "keystroke" | "prompt" | "prompt-stuck" | "inbox";
   route_reason?: string | null;
   suggestion?: { rule_id: string; reply: string };
@@ -233,7 +262,7 @@ export interface RelayNote {
 
 export interface RelayRule {
   id?: string;
-  kind: "approval" | "answer" | "order";
+  kind: "approval" | "answer";
   summary?: string;
   tool?: string | null;
   command_pattern?: string | null;
@@ -243,11 +272,6 @@ export interface RelayRule {
   reply?: string;
   mode?: "draft" | "live";
   streak?: number;
-  // Standing orders: the owner's words, and what Oracle did under them.
-  text?: string;
-  hours?: number;
-  expires_at?: number;
-  activity?: { session_key: string; name: string; at: number; escalated: boolean }[];
 }
 
 export interface RelayState {
@@ -815,6 +839,13 @@ export const api = {
   relayCount: (signal?: AbortSignal) => get<{ open: number }>("/relay/count", undefined, { signal }),
   relayAnswer: (id: string, answer: string | number) =>
     post<{ note: RelayNote }>(`/relay/${encodeURIComponent(id)}/answer`, { answer }),
+  delegations: () => get<DelegationState>("/delegations"),
+  giveDelegation: (folder: string, goal: string, hours: number, allow: DelegationPermission[]) => post<{ delegation: Delegation }>("/delegations", { folder, goal, hours, allow }),
+  takeDelegation: async (id: string) => {
+    const res = await fetch(`/delegations/${encodeURIComponent(id)}`, { method: "DELETE", headers: authHeaders() });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) throw new Error(data.error ?? `${res.status} ${res.statusText}`);
+  },
   proposeRule: (text: string, progressId?: string) => post<{ rule: RelayRule }>("/relay/rules/propose", { text }, undefined, progressId),
   createRule: (rule: RelayRule) => post<{ rule: RelayRule }>("/relay/rules", { rule }),
   deleteRule: async (id: string) => {

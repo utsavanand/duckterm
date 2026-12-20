@@ -1,3 +1,46 @@
+## 2026-12-20 — Delegation that decided nothing was just the fleet monitor again
+
+The first Delegation build moved work along and brought every decision to the owner,
+and each message said it was not the owner's approval. The owner's reply: Oracle
+already surfaces what needs them without any delegation, so a delegation that
+decides nothing adds nothing. Delegating is giving the permission.
+
+A delegation now carries the kinds of decision the owner gave (everyday choices,
+disputes between agents, read-only and test commands; all on unless unticked, plus
+branch pushes and new pull requests, off unless ticked and never to main).
+When an agent in the workspace asks the owner something, one deep model call judges
+it, and code decides whether the answer is given: a command must match a short
+read-and-test list, a question or answer that mentions a push, merge, release,
+deletion, credential or spending stays with the owner however sure the model is, and
+ten decisions an hour is the ceiling. Each answer is typed in as Oracle's with its
+reason, listed under "Decided for you", and never shown as the owner's.
+
+Lesson: I built the guard rails (who may be messaged) and left out the feature (who
+decides). When the owner names a feature by what it gives away, build the giving
+first and fence it, not the fence alone.
+
+## 2026-12-19 — A standing order messaged 21 agents in a minute without reading anything
+
+The owner asked Oracle what was holding DuckTerm features up, then replied "Why don't you
+ask perf dev to approve it? If it is not approved, make sure to keep moving things
+along." "Keep moving" matched the standing-order phrase, the sentence named no
+workspace, so the order covered every workspace, and the once-a-minute pass pasted that
+sentence into every idle agent: 21 of them, including interview-prep and the Nourish
+agents. Several started work nobody asked for. The pass only ever asked "is this agent
+idle"; it never looked at what was held up or by whom.
+
+Standing orders are removed. Delegation replaces them: the owner gives Oracle one
+workspace and a goal from a Delegation tab in the Fleet monitor, and takes it away
+there. Every 30 minutes one deep, high-effort model call reads each agent in that
+workspace and lists what is held up and who holds it. The model names the agent and
+writes one sentence; code decides whether it is sent: only to an agent in the workspace
+that isn't busy, at most 3 per review, one per agent per hour. Two messages about the
+same work that didn't move it, and anything only the owner can decide, go to the tab's
+Needs you list. The tab shows each review, including who was left alone and why.
+
+Lesson: a nudge needs a reason tied to that agent. "Idle and in scope" is not one, and
+a default scope of "everything" turned one mistaken sentence into 21 interruptions.
+Chat phrases don't create standing behaviour any more; the owner does it in a form.
 ## 2026-12-20 — Replacing link routing must preserve the destination warning
 
 The browser integration replaced xterm's OSC 8 handler even with its flag off,

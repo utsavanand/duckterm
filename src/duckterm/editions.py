@@ -93,7 +93,7 @@ DEVELOPMENT = frozenset(
         "floating_agents",
         "paid_plans",
         "browser_pane",
-        "standing_orders",
+        "delegation",
     }
 )
 
@@ -252,6 +252,7 @@ def _path_feature(method: str, path: str, body: bytes) -> str | None:
         ("/support", "support"),
         ("/account/plan", "paid_plans"),
         ("/relay", "oracle"),
+        ("/delegations", "delegation"),
         ("/voice", "oracle"),
         ("/snapshots", "checkpoints"),
         ("/broadcasts", "inbox"),

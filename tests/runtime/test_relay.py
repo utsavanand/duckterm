@@ -9,6 +9,7 @@ import pytest
 from tests.runtime.test_oracle import CLAUDE_DRAFT, CLAUDE_EMPTY, FakeSupervisor
 from tests.runtime.test_session_api import dispatch, enroll
 
+from duckterm.core import delegation
 from duckterm.llm.summarizer import Summary
 from duckterm.persistence.history import HistoryStore
 from duckterm.server import Server
@@ -617,64 +618,202 @@ def test_session_end_marks_open_questions_ended_not_answered(world) -> None:
     assert server.relay.get(waiting["id"])["status"] == "ended"
 
 
-def test_a_standing_order_nudges_idle_agents_and_asks_the_owner_when_they_stall(
-    world, monkeypatch
-) -> None:
+def review_reply(*holdups):
+    return json.dumps({"summary": "Two PRs are held up.", "holdups": list(holdups)})
+
+
+def test_a_delegation_messages_only_the_agent_holding_work_up(world, monkeypatch) -> None:
     from duckterm.editions import EditionConfig
 
-    server, owner, sup, history = world
-    words = "Keep Duckterm development moving until 0.4.241 ships"
-    reply = json.dumps(
-        {"kind": "order", "summary": "Keep it moving", "folder": "Duckterm", "text": "do anything"}
-    )
-    monkeypatch.setattr(
-        "duckterm.server.summarize", lambda prompt, **_kw: Summary(text=reply, backend="cli")
-    )
-    # Off by default: the same words are not an order.
-    assert post(server, owner, "/relay/rules/propose", {"text": words})[0] == 422
-    server.edition = EditionConfig(
-        server.edition.name, server.edition.features | {"standing_orders"}
-    )
-    status, body = post(server, owner, "/relay/rules/propose", {"text": words})
-    # Agents are shown the owner's words, never the model's.
-    assert status == 200 and body["rule"]["text"] == words
-    order = post(server, owner, "/relay/rules", {"rule": body["rule"]})[1]["rule"]
+    server, owner, sup, _ = world
+    give = {"folder": "Duckterm", "goal": "Keep feature PRs moving to merge."}
+    assert post(server, owner, "/delegations", give)[0] == 403  # off by default
+    server.edition = EditionConfig(server.edition.name, server.edition.features | {"delegation"})
+    # No workspace, no delegation: the first version messaged every agent the owner has.
+    assert post(server, owner, "/delegations", {"goal": give["goal"]})[0] == 422
+    assert post(server, owner, "/delegations", {**give, "folder": "Nowhere"})[0] == 422
 
-    asyncio.run(server._oracle_tick())
+    prompts = []
+    reply = review_reply(
+        {
+            "work": "#679",
+            "holding": "release-dev waits on a sign-off",
+            "agent": "product-manager",
+            "action": "message",
+            "text": "release-dev is waiting on your sign-off for #679.",
+        },
+        # An agent outside the workspace is never messaged, whatever the model says.
+        {
+            "work": "#676",
+            "holding": "x",
+            "agent": "interview-prep",
+            "action": "message",
+            "text": "Go.",
+        },
+        {
+            "work": "#674",
+            "holding": "owner",
+            "agent": "",
+            "action": "ask_owner",
+            "text": "Decide #674.",
+        },
+    )
+
+    def fake(prompt, **_kw):
+        prompts.append(prompt)
+        return Summary(text=reply, backend="cli")
+
+    monkeypatch.setattr("duckterm.server.summarize", fake)
+
+    monkeypatch.setattr(sup, "screen_text", lambda lines: "Waiting on #679.", raising=False)
+    item = server.delegations.give("Duckterm", give["goal"], 72, int(time.time() * 1000))
+    asyncio.run(server._delegation_review(item))
+    assert "Keep feature PRs moving to merge." in prompts[0] and "product-manager" in prompts[0]
     assert (
         sup.pasted[0]
         .decode()
         .startswith(
-            "\x1b[200~Duckterm Oracle: the owner left a standing order for the Duckterm workspace: "
-            f"“{words}” Carry on with your next step"
+            "\x1b[200~Duckterm Oracle, managing the Duckterm workspace for the owner "
+            "(delegation D1): "
+            "release-dev is waiting on your sign-off for #679. This is not the owner's approval"
         )
     )
-    asyncio.run(server._oracle_tick())
-    assert len(sup.pasted) == 2  # the paste and Enter; nothing more within the hour
+    assert len(sup.pasted) == 2  # one paste and Enter: nobody else was typed to
+    [review] = dispatch(server, "GET", "/delegations", owner)[1]["delegations"][0]["reviews"]
+    assert [(h["work"], h["did"]) for h in review["holdups"]] == [
+        ("#679", "messaged"),
+        ("#676", "left"),
+        ("#674", "asked_owner"),
+    ]
 
-    # The agent answers each nudge without a tool call and stops again.
-    server.relay.rules[0]["created_at"] = 0
-    for round_ in range(2):
-        history._conn.execute(
-            "UPDATE events SET ts = ts - 7200000 WHERE event_type = 'OracleOrderNudge'"
+    # The next review says the same; the agent was messaged minutes ago.
+    asyncio.run(server._delegation_review(item))
+    assert len(sup.pasted) == 2
+    assert item["reviews"][-1]["holdups"][0]["why"] == (
+        "product-manager was messaged less than an hour ago."
+    )
+
+    assert dispatch(server, "DELETE", "/delegations/D1", owner)[0] == 200
+    assert server.delegations.active(int(time.time() * 1000)) == []
+    assert dispatch(server, "DELETE", "/delegations/D1", owner)[0] == 404
+
+
+def verdict(answer, why="The agent recommends it and it is easy to undo.", category="choices"):
+    return json.dumps({"decide": True, "category": category, "answer": answer, "why": why})
+
+
+def test_a_delegation_answers_what_it_was_given_and_leaves_the_rest_open(
+    world, monkeypatch
+) -> None:
+    from duckterm.editions import EditionConfig
+
+    server, owner, sup, _ = world
+    server.edition = EditionConfig(server.edition.name, server.edition.features | {"delegation"})
+    asked = []
+
+    def fake(prompt, **_kw):
+        if "ASKS:" not in prompt:
+            return Summary(text=review_reply(), backend="cli")
+        asked.append(prompt)
+        # A model sure of itself about a push is still not allowed to answer it.
+        return Summary(
+            text=verdict("Yes, push it." if "push the branch" in prompt else "Merge main in."),
+            backend="cli",
         )
-        history._conn.commit()
-        nudged = history.last_event_ts("pm", "OracleOrderNudge")
-        stop = {"_id": f"stop{round_}", "_ts": nudged + 60_000, "event_type": "Stop"}
-        history.record({**stop, "session_key": "pm"})
-        asyncio.run(server._oracle_tick())
-        assert len(sup.pasted) == 4 + 2 * round_
-    history._conn.execute(
-        "UPDATE events SET ts = ts - 7200000 WHERE event_type = 'OracleOrderNudge'"
+
+    monkeypatch.setattr("duckterm.server.summarize", fake)
+    monkeypatch.setattr(sup, "screen_text", lambda lines: "Asking the owner.", raising=False)
+    give = {"folder": "Duckterm", "goal": "Keep feature PRs moving to merge."}
+    assert post(server, owner, "/delegations", {**give, "allow": ["merges"]})[0] == 422
+
+    def ask(question):
+        fields = {"session_key": "pm", "name": "product-manager", "folder": "Duckterm"}
+        return server.relay.add(
+            {**fields, "runtime": "claude-code", "kind": "question", "urgency": "blocked"}
+            | {"created_at": 1000, "question": question, "options": []}
+        )
+
+    choice, push = ask("Rebase onto main or merge main in?"), ask("Shall I push the branch?")
+    ran = post(
+        server,
+        owner,
+        "/approvals",
+        {"session_key": "pm", "tool_name": "Bash", "tool_input": {"command": "pytest -q"}},
+    )[1]["id"]
+    pushed = post(
+        server,
+        owner,
+        "/approvals",
+        {"session_key": "pm", "tool_name": "Bash", "tool_input": {"command": "git push"}},
+    )[1]["id"]
+
+    async def tick():
+        item = server.delegations.give("Duckterm", give["goal"], 72, int(time.time() * 1000))
+        for _ in range(3):  # three at a time
+            server._delegation_tick(int(time.time() * 1000))
+            running = [task for _, task in server._delegation_deciding.values()]
+            await asyncio.gather(*running, *server._delegation_reviews.values())
+        return item
+
+    item = asyncio.run(tick())
+    assert (
+        sup.pasted[0]
+        .decode()
+        .startswith(
+            "\x1b[200~Duckterm Oracle, deciding for the owner under delegation D1: Merge main in. "
+            "Why: The agent recommends it and it is easy to undo. This decision is Oracle's, not "
+            "the owner's word"
+        )
     )
-    history._conn.commit()
-    nudged = history.last_event_ts("pm", "OracleOrderNudge")
-    history.record(
-        {"_id": "stop9", "_ts": nudged + 60_000, "event_type": "Stop", "session_key": "pm"}
+    assert len(sup.pasted) == 2  # the one answer and its Enter
+    assert (choice["status"], choice["answered_by"]) == ("answered", "delegation D1")
+    assert (push["status"], push["delegation_left"]["why"]) == (
+        "open",
+        "Push, merge, release, deleting data, security and spending always come to you.",
     )
-    asyncio.run(server._oracle_tick())
-    assert len(sup.pasted) == 6  # asked the owner instead
-    [note] = [n for n in notes(server) if n.get("order") == order["id"]]
-    assert note["urgency"] == "blocked" and "stopped 3 times" in note["question"]
-    activity = dispatch(server, "GET", "/relay", owner)[1]["rules"][0]["activity"]
-    assert [a["escalated"] for a in activity] == [True, False, False, False]
+    assert server.approvals.decision_of(ran) == "approve"
+    assert server.approvals.decision_of(pushed) is None
+    assert len(asked) == 3  # the git push never reached the model
+    state = dispatch(server, "GET", "/delegations", owner)[1]
+    assert sorted((d["asked"], d["answer"]) for d in item["decisions"]) == [
+        ("Permission to use Bash: pytest -q", "Approved."),
+        ("Rebase onto main or merge main in?", "Merge main in."),
+    ]
+    assert sorted((n["asked"], n["why"]) for n in state["left"]) == [
+        ("Permission to use Bash: git push", "Not a read-only or test command."),
+        ("Shall I push the branch?", delegation.NEVER_WHY),
+    ]
+
+
+def test_a_delegated_question_is_judged_when_it_is_asked_not_on_a_timed_pass(
+    world, monkeypatch
+) -> None:
+    from duckterm.editions import EditionConfig
+
+    server, _, sup, _ = world
+    server.edition = EditionConfig(server.edition.name, server.edition.features | {"delegation"})
+    monkeypatch.setattr(
+        "duckterm.server.summarize",
+        lambda prompt, **_kw: Summary(text=verdict("Merge main in."), backend="cli"),
+    )
+    monkeypatch.setattr(sup, "screen_text", lambda lines: "Asking the owner.", raising=False)
+    monkeypatch.setattr(server, "_delegation_tick", lambda now: pytest.fail("waited for a pass"))
+    server.delegations.give("Duckterm", "Keep feature PRs moving.", 72, int(time.time() * 1000))
+    question = {"session_key": "pm", "name": "product-manager", "folder": "Duckterm"} | {
+        "runtime": "claude-code",
+        "kind": "question",
+        "urgency": "blocked",
+        "created_at": 1000,
+        "options": [],
+    }
+
+    async def asks() -> list[dict]:
+        asked = [
+            server.relay.add({**question, "question": f"Rebase or merge main in, part {n}?"})
+            for n in range(4)
+        ]
+        while server._delegation_deciding:  # three at a time; the fourth follows the first
+            await asyncio.gather(*[task for _, task in server._delegation_deciding.values()])
+        return asked
+
+    assert [n.get("answered_by") for n in asyncio.run(asks())] == ["delegation D1"] * 4

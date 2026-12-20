@@ -8,7 +8,7 @@ import { TowerAgent } from "./tower";
 import { AnalyticsTab } from "./analyticsData";
 import { edition, CODE, FULL, LITE } from "./test/editions";
 import { StaticEdition } from "./edition";
-vi.mock("./api", () => ({ authHeaders: () => ({}), api: { controlTower: vi.fn(), messageSession: vi.fn(), oracleChat: vi.fn(), fleetAsk: vi.fn(), clearOracleChat: vi.fn(), relay: vi.fn(), fleetPulse: vi.fn(), fleetMail: vi.fn() } }));
+vi.mock("./api", () => ({ authHeaders: () => ({}), api: { controlTower: vi.fn(), messageSession: vi.fn(), oracleChat: vi.fn(), fleetAsk: vi.fn(), clearOracleChat: vi.fn(), relay: vi.fn(), fleetPulse: vi.fn(), fleetMail: vi.fn(), delegations: vi.fn() } }));
 const MAIL = { enabled_at: 0, daily: [], histogram_upper_bounds_ms: [], top_senders: [], top_recipients: [], top_pairs: [], open_now: { queued: 0, accepted: 0, oldest: [] } };
 
 beforeEach(() => {
@@ -357,4 +357,15 @@ it("Pulse lists needs-you, merges, releases and artifacts newest first, and filt
   expect(within(pulse).getAllByRole("listitem")).toHaveLength(2);
   fireEvent.click(within(pulse).getByRole("button", { name: "Answer" }));
   expect(screen.getByRole("dialog", { name: "Needs you" })).toBeVisible();
+});
+
+it("shows the Delegation tab only with the delegation flag", async () => {
+  fleetMonitor();
+  expect(screen.queryByRole("tab", { name: "Delegation" })).toBeNull();
+  cleanup();
+  vi.mocked(api.delegations).mockResolvedValue({ delegations: [], reviewing: [], folders: ["Duckterm"], review_minutes: 30 });
+  render(<ControlTower onAnalytics={() => {}} agents={agents} now={NOW} onBack={() => {}} onOpenTerminal={() => {}} />, { wrapper: edition([...FULL, "fleet_monitor", "delegation"]) });
+  expect(api.delegations).not.toHaveBeenCalled(); // nothing is read until the tab is opened
+  fireEvent.click(screen.getByRole("tab", { name: "Delegation" }));
+  expect(await screen.findByText(/Oracle isn't managing any workspace/)).toBeVisible();
 });
