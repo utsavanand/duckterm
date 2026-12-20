@@ -47,6 +47,7 @@ import asyncio
 import contextlib
 import fcntl
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -60,7 +61,7 @@ import time
 import traceback
 import urllib.parse
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -127,6 +128,7 @@ from duckterm.llm.summarizer import summarize as summarize
 from duckterm.memory import Memory
 from duckterm.memory_preparation import MemoryPreparation
 from duckterm.mobile import plan as paid_plan
+from duckterm.mobile import push
 from duckterm.persistence import backup_sync, mail_analytics, opencode_launch
 from duckterm.persistence.artifacts import MAX_REQUEST_BYTES as MAX_ARTIFACT_REQUEST_BYTES
 from duckterm.persistence.artifacts import ArtifactError
@@ -2875,10 +2877,22 @@ class Server:
                 else []
             )
             await self._reconcile_waiting(s)
-            if s["state"] not in AT_REST_STATES and self._owner_question_pending(
-                str(s["session_key"])
+            carrying_on = (
+                s["state"] == "busy"
+                and not self._relay_harness(str(s["session_key"])).owner_prompt_blocks
+            )
+            if (
+                s["state"] not in AT_REST_STATES
+                and not carrying_on
+                and self._owner_question_pending(str(s["session_key"]))
             ):
                 s["state"] = "waiting"
+            note = (
+                self._newest_open_note(str(s["session_key"])) if s["state"] == "waiting" else None
+            )
+            if note is not None:
+                # What the Mac app's alert says, instead of "waiting on your input".
+                s["waiting_for"] = push.waiting_for(note)
             # Restart context is server-only and can be many megabytes. Keep it
             # through enrichment/binding checks, but never serialize it into
             # the dashboard's recurring session-list response.
@@ -4652,8 +4666,10 @@ class Server:
     @staticmethod
     def _progress_transcript(
         source: MessageSource, sup: SessionSupervisor | None
-    ) -> list[dict[str, str]]:
-        """Read files or terminal output using inputs captured on the owner thread."""
+    ) -> Iterable[dict[str, str]]:
+        """Read files or terminal output using inputs captured on the owner thread.
+
+        Native files stream one record at a time; callers that need a list build it."""
         if isinstance(source, NativeSnapshot):
             from duckterm.memory_sources import flatten
 
@@ -4667,9 +4683,10 @@ class Server:
             runtime_name, cwd, session_id = source
             if cwd and session_id:
                 runtime = _build_runtime(runtime_name, "")
-                records = runtime.read_transcript(cwd=Path(cwd), session_id=session_id)
-                if records:
-                    return records
+                records = iter(runtime.iter_transcript(cwd=Path(cwd), session_id=session_id))
+                first = next(records, None)
+                if first is not None:
+                    return itertools.chain((first,), records)
         if sup is not None:
             screen = sup.screen_text(120)
             if screen:
@@ -5512,6 +5529,14 @@ class Server:
             # only a submitted prompt (the answer, or one that discards it)
             # or the session ending (below) closes that note.
             self.relay.close_for_session(key, {"choice"}, "handled", now)
+        if et == events.PRE_TOOL_USE and not event.get("agent_id"):
+            # A question note is read from how a turn ended; the agent's own
+            # tool call means it carried on without an answer (a background
+            # task or a peer woke it). Left open, it kept the agent in Needs
+            # you for days. A sub-agent still running proves nothing.
+            for n in self.relay.open_notes():
+                if n["session_key"] == key and n["kind"] == "question" and n["created_at"] < now:
+                    self.relay.close(n, "handled", closed_at=now, moved_on=True)
         if et in (events.SESSION_END, events.SESSION_START):
             # A new or finished conversation means nobody answered these.
             self.relay.close_for_session(key, {"question", "choice"}, "ended", now)
@@ -5541,10 +5566,25 @@ class Server:
                 loop.create_task(self._relay_detect_question(key, now, final, str(event["_id"])))
         self._relay_sync_approvals()
         row = self.history.session(key)
-        if row and row["state"] not in AT_REST_STATES and self._owner_question_pending(key):
+        # A Codex question doesn't stop Codex, so while it works it isn't
+        # waiting on the owner. Marking it on each tool call flipped it
+        # busy -> waiting and the Mac app alerted every time (1,150 in a week).
+        working = not harness.owner_prompt_blocks and et in (
+            events.PRE_TOOL_USE,
+            events.POST_TOOL_USE,
+        )
+        if (
+            row
+            and not working
+            and row["state"] not in AT_REST_STATES
+            and self._owner_question_pending(key)
+        ):
             event["owner_waiting"] = True
             if row["state"] != "waiting":
                 self._mark_question_waiting(key)
+
+    def _newest_open_note(self, key: str) -> dict[str, Any] | None:
+        return next((n for n in reversed(self.relay.open_notes()) if n["session_key"] == key), None)
 
     def _owner_question_pending(self, key: str) -> bool:
         return any(
@@ -5966,7 +6006,10 @@ class Server:
                     }
                     for note in older_open + self.relay.notes[-200:]
                 ],
-                "rules": self.relay.rules,
+                "rules": [
+                    {**r, "activity": self._order_activity(r)} if r["kind"] == "order" else r
+                    for r in self.relay.rules
+                ],
                 "open": len(self.relay.needs_you()),
             },
         )
@@ -6076,6 +6119,11 @@ class Server:
         prompt = RULE_PROMPT.replace("{folders}", folders).replace("{text}", text)
         result = await asyncio.to_thread(summarize, prompt, tier="fast")
         raw = parse_rule_reply(result.text)
+        if raw is not None and raw.get("kind") == "order":
+            if not self.edition.includes("standing_orders"):
+                raw = None
+            else:
+                raw["text"] = text
         if raw is None:
             await _write_json(
                 writer,
@@ -6101,6 +6149,9 @@ class Server:
             return
         except ValueError as exc:
             await _write_json(writer, 422, {"error": str(exc)})
+            return
+        if rule["kind"] == "order" and not self.edition.includes("standing_orders"):
+            await _write_json(writer, 422, {"error": "Standing orders aren't turned on."})
             return
         await _write_json(writer, 200, {"rule": self.relay.add_rule(rule, int(time.time() * 1000))})
 
@@ -8772,6 +8823,8 @@ class Server:
             except APIError:
                 continue
             if not mail:
+                if self.edition.includes("standing_orders"):
+                    await self._order_nudge(row, sup, now)
                 continue
             harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
             if not harness.priority_delivery:
@@ -8830,6 +8883,87 @@ class Server:
                     "read_reminder_ids": sorted(nudge.read_ids),
                 }
             )
+
+    async def _order_nudge(self, row: dict[str, Any], sup: Any, now: int) -> None:
+        """Wake an idle agent under one of the owner's standing orders, or tell
+        the owner once when it keeps stopping without doing anything."""
+        key = str(row["session_key"])
+        order = oracle.order_for(self.relay.rules, str(row.get("grp") or ""), now)
+        if order is None:
+            return
+        found = self.history.last_event(key, "OracleOrderNudge")
+        previous = (
+            oracle.OrderNudge(
+                found[1], int(found[0].get("stalls", 0)), bool(found[0].get("escalated"))
+            )
+            if found is not None and found[1] >= int(order.get("created_at") or 0)
+            else None
+        )
+        turn_ended = self.history.last_event_ts(key, events.STOP)
+        tools = (
+            self.history.count_session_events(key, events.PRE_TOOL_USE, previous.at_ms)
+            if previous
+            else 0
+        )
+        screen = await asyncio.to_thread(sup.visible_screen)
+        step = oracle.order_step(
+            state="idle",
+            turn_ended_ms=turn_ended,
+            last_owner_input_ms=sup.last_owner_input_ms,
+            prompt_empty=_build_runtime(
+                row.get("runtime"), str(row.get("command") or "")
+            ).prompt_is_empty(screen),
+            has_mail=False,
+            owner_asked=any(n["session_key"] == key for n in self.relay.open_notes()),
+            previous=previous,
+            tools_since_previous=tools,
+            now_ms=now,
+        )
+        if step is None:
+            return
+        stalls = oracle.next_stalls(previous, turn_ended, tools, sup.last_owner_input_ms)
+        record = {"event_type": "OracleOrderNudge", "session_key": key, "order": order["id"]}
+        if step == "escalate":
+            name = self._relay_session_fields(key)["name"]
+            self.relay.add(
+                {
+                    **self._relay_session_fields(key),
+                    "kind": "question",
+                    "urgency": "blocked",
+                    "created_at": now,
+                    "question": oracle.stall_question(name, order),
+                    "options": [],
+                    "excerpt": "",
+                    "order": order["id"],
+                }
+            )
+            self._mark_question_waiting(key)
+            self.bus.publish({**record, "stalls": stalls, "escalated": True})
+            return
+        text = oracle.order_reminder(order)
+        status = await self._submit_prompt(key, text, source="oracle")
+        self.bus.publish(
+            {**record, "text": text, "stalls": stalls, "submitted": status == "submitted"}
+        )
+
+    def _order_activity(self, order: dict[str, Any]) -> list[dict[str, Any]]:
+        """What Oracle did under a standing order, newest first, for the chat."""
+        names = {
+            str(r["session_key"]): r.get("name") or str(r["session_key"])[:8]
+            for r in self.history.sessions()
+        }
+        return [
+            {
+                "session_key": key,
+                "name": names.get(key, key[:8]),
+                "at": ts,
+                "escalated": bool(event.get("escalated")),
+            }
+            for key, event, ts in self.history.events_of_type(
+                "OracleOrderNudge", int(order.get("created_at") or 0)
+            )
+            if event.get("order") == order["id"]
+        ]
 
     def _last_nudge(self, key: str) -> oracle.Nudge | None:
         """The last nudge as recorded in history, so a server restart doesn't

@@ -17,6 +17,25 @@ final class ApprovalSignerTests: XCTestCase {
         XCTAssertEqual(request.folder, "Team/features")
     }
 
+    func testTheReasonSaysWhatAnAutopilotApprovalDoes() throws {
+        let merge = try XCTUnwrap(ApprovalSigner.parse(payload(["folder": "autopilot"])))
+        XCTAssertEqual(merge.reason, "merge PR #312 in o/duckterm at abababa for autopilot")
+        let handoff = try XCTUnwrap(ApprovalSigner.parse(payload(["folder": "autopilot-handoff:release-dev"])))
+        XCTAssertEqual(handoff.reason, "hand PR #312 in o/duckterm at abababa to release-dev to merge")
+        let unnamed = try XCTUnwrap(ApprovalSigner.parse(payload(["folder": "autopilot-handoff:"])))
+        XCTAssertEqual(unnamed.reason, "hand PR #312 in o/duckterm at abababa to an agent to merge")
+        let digest = String(repeating: "cd", count: 32)
+        let autoMerge = try XCTUnwrap(ApprovalSigner.parse(payload(["folder": "autopilot", "pr": "auto-merge", "head": digest])))
+        XCTAssertEqual(autoMerge.reason, "let autopilot merge low-risk PRs in o/duckterm without asking")
+    }
+
+    func testAutoMergeIsOnlyReadAsAnAutopilotSetupDigest() {
+        let digest = String(repeating: "cd", count: 32)
+        XCTAssertNil(ApprovalSigner.parse(payload(["pr": "auto-merge", "head": digest])))
+        XCTAssertNil(ApprovalSigner.parse(payload(["folder": "autopilot", "pr": "auto-merge"])))
+        XCTAssertNil(ApprovalSigner.parse(payload(["folder": "autopilot", "head": digest])))
+    }
+
     func testAnythingButAServerChallengeIsRefused() {
         XCTAssertNil(ApprovalSigner.parse(payload(header: "duckterm-approve v2")))
         XCTAssertNil(ApprovalSigner.parse(payload(["pr": "312; rm"])))

@@ -156,16 +156,16 @@ rules = [
 ]
 
 [[components]]
-kind = "flow"
-path = "flows/issue-to-merge.json"
+kind = "automation"
+path = "automations/issue-to-merge.json"
 
 [[components]]
 kind = "flow"
 path = "flows/fix-ci.json"
 
 [[components]]
-kind = "flow"
-path = "flows/fix-failing-ci.json"
+kind = "automation"
+path = "automations/fix-failing-ci.json"
 
 [[components]]
 kind = "flow"

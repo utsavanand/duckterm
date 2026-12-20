@@ -85,6 +85,10 @@ kind = "flow"
 path = "flows/review.json"
 
 [[components]]
+kind = "automation"
+path = "automations/review-on-pr.json"
+
+[[components]]
 kind = "settings"
 harness = "claude-code"
 path = "harness/claude-code/sport.json"
