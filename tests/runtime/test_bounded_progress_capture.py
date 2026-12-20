@@ -260,6 +260,28 @@ def test_capture_fails_explicitly_on_an_oversized_message(rig, monkeypatch) -> N
     assert error.value.status == 413
 
 
+def test_capture_accepts_escaped_lone_surrogates(rig) -> None:
+    server, rollout = rig
+    texts = ["high " + chr(0xD800), "low " + chr(0xDC00), "duck \U0001f986"]
+    # json.dumps escapes each lone surrogate as \ud800 or \udc00, which json.loads restores.
+    rollout.write_bytes(b"\n".join(codex_line(text) for text in texts) + b"\n")
+    expected = codex.parse_codex_transcript(rollout)
+    assert [r["text"] for r in expected] == texts
+
+    captured = asyncio.run(server.progress_coordinator.capture("test-capture"))
+    assert captured is not None
+    assert captured["source"]["transcript_hash"] == fingerprint(expected)
+    assert captured["source"]["transcript_chars"] == len(
+        "\n".join(f"{r['role']}: {r['text']}" for r in expected)
+    )
+    assert captured["transcript_tail"] == old_prompt_tail(expected)
+    assert [e["text"] for e in captured["transcript_excerpts"]] == [
+        "high ?",
+        "low ?",
+        "duck \U0001f986",
+    ]
+
+
 def test_capture_discards_a_transcript_that_changes_during_the_read(rig, monkeypatch) -> None:
     server, rollout = rig
     rollout.write_bytes(b"\n".join(codex_line(f"m{i}") for i in range(5)) + b"\n")
