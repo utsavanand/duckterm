@@ -318,13 +318,15 @@ import WebKit
         decisionHandler(action.shouldPerformDownload ? .download : .allow)
     }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        guard enabled, webView === current, state.tabs.count < 32,
+        guard enabled, !panel.isHidden, state.visible || popup?.isVisible == true,
+              webView === current, state.tabs.count < 32,
               let url = action.request.url, url.absoluteString == "about:blank" || BrowserPanePolicy.webURL(url.absoluteString) != nil else { return nil }
         if BrowserPanePolicy.isDashboard(url, dashboards: dashboards()) { returnToSession(); openDashboard(url); return nil }
         // WebKit's configuration preserves window.opener for sign-in flows. The
         // source is one of our isolated pages; never copy a dashboard config.
         configuration.userContentController = WKUserContentController()
         configuration.websiteDataStore = BrowserPaneStorage.store(profile: profile)
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         let page = WKWebView(frame: content.bounds, configuration: configuration)
         page.navigationDelegate = self; page.uiDelegate = self
         let tab = BrowserPaneTab(url: url.absoluteString == "about:blank" ? nil : url.absoluteString, title: url.host ?? "New tab")

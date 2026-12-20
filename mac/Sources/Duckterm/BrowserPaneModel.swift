@@ -87,6 +87,7 @@ struct BrowserPaneState: Codable {
     }
     static func configuration(profile: String) -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.userContentController = WKUserContentController()
         config.websiteDataStore = store(profile: profile)
         // No scripts, handlers, custom protocol handlers or dashboard headers.

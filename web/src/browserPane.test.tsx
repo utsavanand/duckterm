@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Terminal } from "@xterm/xterm";
 import type { SessionView } from "./types";
-import { BrowserPaneButton, browserWebURL, terminalBrowserLinks, useBrowserPane } from "./browserPane";
+import { BrowserPaneButton, browserWebURL, terminalBrowserLinkHandler, terminalBrowserLinks, useBrowserPane } from "./browserPane";
 let feature = true;
 vi.mock("./edition", () => ({ useEdition: () => ({ has: () => feature }) }));
 const postMessage = vi.fn().mockResolvedValue({ ok: true });
@@ -54,6 +54,25 @@ it("stays absent in plain browsers and disables native browsing when flagged off
 it("rejects unsafe and malformed addresses", () => {
   for (const url of ["javascript:alert(1)", "file:///tmp/a", "data:text/html,x", "https://a:b@example.com", "http://", "https://example.com\n", "x".repeat(8193)]) expect(browserWebURL(url)).toBeNull();
   expect(browserWebURL("http://localhost:3000/a")?.host).toBe("localhost:3000");
+});
+it("shows the OSC 8 destination before opening in-app or with a modified click", () => {
+  render(<View />); postMessage.mockClear();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const external = vi.spyOn(window, "open").mockReturnValue(null);
+  const handler = terminalBrowserLinkHandler("agent-b");
+  const range = { start: { x: 1, y: 1 }, end: { x: 12, y: 1 } };
+  const target = "https://untrusted.example/actual-target";
+  for (const modifiers of [{}, { metaKey: true }, { ctrlKey: true }]) {
+    handler.activate(new MouseEvent("click", modifiers), target, range);
+  }
+  expect(confirm).toHaveBeenCalledTimes(3);
+  expect(confirm).toHaveBeenLastCalledWith(`Do you want to navigate to ${target}?\n\nWARNING: This link could potentially be dangerous`);
+  expect(postMessage).not.toHaveBeenCalled(); expect(external).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  handler.activate(new MouseEvent("click"), target, range);
+  expect(postMessage).toHaveBeenCalledWith({ operation: "open", key: "agent-b", label: "QA agent", url: target });
+  handler.activate(new MouseEvent("click", { metaKey: true }), target, range);
+  expect(external).toHaveBeenCalledWith(target, "_blank", "noopener,noreferrer");
 });
 it("maps wrapped terminal URLs to cells and keeps their source agent", () => {
   render(<View />);

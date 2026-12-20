@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import type { Terminal as Xterm, ILink } from "@xterm/xterm";
+import type { Terminal as Xterm, ILink, ILinkHandler } from "@xterm/xterm";
 import type { SessionView } from "./types";
 import { desktop } from "./desktop";
 import { useEdition } from "./edition";
@@ -24,6 +24,13 @@ export function openBrowserURL(raw: string, key: string, external = false): bool
   if (!url || !enabled || !canBrowseInApp() || external) return false;
   void browserPaneRequest("open", key, url.href).catch(() => window.open(url.href, "_blank", "noopener,noreferrer"));
   return true;
+}
+/** OSC 8 labels can hide their destination; retain xterm's warning in both routes. */
+export function terminalBrowserLinkHandler(key: string): ILinkHandler {
+  return { activate: (event, raw) => {
+    if (!browserWebURL(raw) || !window.confirm(`Do you want to navigate to ${raw}?\n\nWARNING: This link could potentially be dangerous`)) return;
+    if (!openBrowserURL(raw, key, event.metaKey || event.ctrlKey)) window.open(raw, "_blank", "noopener,noreferrer");
+  } };
 }
 export function useBrowserPane(sessions: SessionView[], selected: SessionView | null) {
   const { has } = useEdition();

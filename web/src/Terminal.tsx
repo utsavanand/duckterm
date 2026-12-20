@@ -1,4 +1,5 @@
-import { openBrowserURL, browserWebURL, terminalBrowserLinks } from "./browserPane";
+import { canBrowseInApp, terminalBrowserLinkHandler, terminalBrowserLinks } from "./browserPane";
+import { useEdition } from "./edition";
 import { FloatingPlaceholder, useFloatedAway } from "./floatingAgents";
 import type { ComponentProps } from "react";
 import { useTerminalStyling, resolveStyling } from "./terminalStyling";
@@ -45,6 +46,8 @@ const LiveTerminal = memo(function LiveTerminal({
   theme?: string;
 }) {
   const { appearance } = useAppearance();
+  const { has } = useEdition();
+  const browserEnabled = has("browser_pane") && canBrowseInApp();
   const { preferences } = useTerminalContrast();
   const contrast = resolveContrast(preferences, sessionKey, folder);
   const { preferences: stylingPreferences } = useTerminalStyling();
@@ -83,9 +86,6 @@ const LiveTerminal = memo(function LiveTerminal({
       theme: terminalPalette(theme, contrast === "preserve"),
       minimumContrastRatio: minimumContrast,
       cursorBlink: true,
-      linkHandler: { activate: (event, text) => {
-        if (browserWebURL(text) && !openBrowserURL(text, sessionKey, event.metaKey || event.ctrlKey)) window.open(text, "_blank", "noopener,noreferrer");
-      } },
       convertEol: false,
       macOptionClickForcesSelection: true,
     });
@@ -363,6 +363,12 @@ const LiveTerminal = memo(function LiveTerminal({
     // rebuild the terminal on every theme switch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionKey, kind, shellId]);
+
+  useEffect(() => {
+    // Null restores xterm's built-in destination confirmation for OSC 8 links.
+    // Change routing in place so toggling the feature never restarts the terminal.
+    if (termRef.current) termRef.current.options.linkHandler = browserEnabled ? terminalBrowserLinkHandler(sessionKey) : null;
+  }, [browserEnabled, sessionKey, kind, shellId]);
 
   // Live theme switch (e.g. toggling the app light/dark): set the new palette
   // and force a full repaint so already-rendered rows recolor immediately,

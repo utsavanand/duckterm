@@ -45,6 +45,7 @@ final class BrowserPaneTests: XCTestCase {
     @MainActor func testConfigurationHasNoDashboardScriptsHandlersOrSharedCookies() async throws {
         let profile = "browser-test-" + UUID().uuidString
         let config = BrowserPaneStorage.configuration(profile: profile)
+        XCTAssertFalse(config.preferences.javaScriptCanOpenWindowsAutomatically)
         XCTAssertEqual(config.userContentController.userScripts.count,0)
         XCTAssertFalse(config.websiteDataStore === WKWebsiteDataStore.default())
         if #available(macOS 14.0, *) {
@@ -142,6 +143,9 @@ final class BrowserPaneTests: XCTestCase {
         backToSession.performClick(nil)
         XCTAssertFalse(dashboard.isHidden)
         XCTAssertEqual(dashboard.frame.width, initialSize.width, accuracy: 2)
+        let popupBlocked = try await page.evaluateJavaScript("window.open('https://browser-popup-test.invalid/') === null") as? Bool
+        XCTAssertEqual(popupBlocked, true)
+        XCTAssertFalse(dashboard.isHidden, "A hidden page must not reopen the browser over the session")
         pane.toggle()
         XCTAssertTrue(dashboard.isHidden)
         XCTAssertTrue(descendants(pane.root).contains { $0 === page })

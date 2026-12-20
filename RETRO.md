@@ -1,3 +1,12 @@
+## 2026-12-20 — Replacing link routing must preserve the destination warning
+
+The browser integration replaced xterm's OSC 8 handler even with its flag off,
+removing the confirmation that exposes an otherwise hidden hyperlink target.
+Keep the default handler when disabled and the same destination warning before
+in-app or modified-click navigation. Native pages must also disable automatic
+pop-ups, and hidden pages must not take over the session. Test both the disabled
+feature and rejected navigation, not just successful link routing.
+
 ## 2026-12-20 — Native layout tests must use the actual window size
 
 AppKit clamps a newly shown window to the available display. The browser layout
