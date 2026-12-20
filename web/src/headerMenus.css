@@ -25,4 +25,4 @@
   .rd-settings-popup { right: -104px; }
 }
 
-.rd-header-new .rd-action-popup { width: 232px; max-width: calc(100vw - 16px); padding: 5px; border-color: var(--border); border-radius: 4px; box-shadow: 0 8px 24px #0002; }
+.rd-header-new .rd-action-popup { width: 232px; max-width: calc(100vw - 16px); padding: 5px; border-color: var(--border); }

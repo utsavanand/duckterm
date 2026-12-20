@@ -1,11 +1,11 @@
-.rd-action-popup { padding: 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--card); color: var(--text); box-shadow: 0 8px 24px #0002; }
+.rd-action-popup { padding: 5px; border: 1px solid var(--border); background: var(--card); color: var(--text); }
 .rd-action-menu-content { display: grid; grid-template-columns: 16px minmax(0, 1fr) 16px; align-items: center; column-gap: 10px; width: 100%; }
 .rd-action-menu-icon { display: block; width: 16px; height: 16px; flex-shrink: 0; color: var(--text-soft); }
 .rd-action-menu-label { min-width: 0; overflow-wrap: anywhere; }
 .rd-action-menu-trailing { display: flex; justify-content: center; }
 .rd-action-menu-trailing .rd-action-menu-icon { color: inherit; }
 .rd-btn-danger .rd-action-menu-icon { color: inherit; }
-.rd-action-menu-row { display: block; width: 100%; min-height: 32px; padding: 6px 9px; border: 0; border-radius: 2px; background: transparent; color: var(--text); text-align: left; font: inherit; font-size: 0.8125rem; line-height: 20px; white-space: normal; cursor: pointer; }
+.rd-action-menu-row { display: block; width: 100%; min-height: 32px; padding: 6px 9px; border: 0; background: transparent; color: var(--text); text-align: left; font: inherit; font-size: 0.8125rem; line-height: 20px; white-space: normal; cursor: pointer; }
 .rd-action-menu-row:hover:not(:disabled), .rd-action-menu-row:focus-visible { background: var(--border); }
 .rd-action-menu-row:focus-visible { outline: 1px solid var(--text-soft); outline-offset: -1px; }
 .rd-action-menu-row:disabled { opacity: .45; cursor: default; }
