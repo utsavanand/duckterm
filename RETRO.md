@@ -1,3 +1,9 @@
+## 2026-12-20 — Canonical app links must follow the website
+
+Keep the app website constant aligned with the canonical site. Redirects can
+hide stale links, but do not replace explicit origin validation for signup.
+Update the destination and its regression expectations together.
+
 ## 2026-12-20 — One phone's quiet window held back another's, and commands reached the lock screen as typed
 
 Release-dev's re-review of #641 found two gaps. The 30 s window after a "needs you" push
