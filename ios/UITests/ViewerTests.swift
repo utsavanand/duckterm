@@ -16,7 +16,8 @@ final class ConnectionStatusUITests: XCTestCase {
         item.name = name; item.lifetime = .keepAlways; add(item)
     }
     @MainActor private func open(_ mode: String, expectsReceipt: Bool = true) {
-        app.launchArguments = ["--ducky-status-ui-fixture", "--ducky-status-mode=" + mode, teams]
+        // Voice is available on every run, so the map shows its voice bar as on a phone.
+        app.launchArguments = ["--ducky-status-ui-fixture", "--ducky-status-mode=" + mode, teams, "--ducky-dictation-fixture"]
         app.launch()
         let folder = app.buttons["folder:Status fixture"]
         XCTAssertTrue(folder.waitForExistence(timeout: 10))
@@ -121,6 +122,10 @@ final class ConnectionStatusUITests: XCTestCase {
         XCTAssertTrue(agent.waitForExistence(timeout: 5)); agent.tap()
         XCTAssertTrue(app.buttons["conversation-close"].waitForExistence(timeout: 5))
         app.buttons["Show as map"].tap()
+        // On the map a kept draft waits as words; tapping them opens the message box.
+        XCTAssertTrue(element("voice-edit").waitForExistence(timeout: 5))
+        element("voice-edit").tap()
+        XCTAssertTrue(element("conversation-composer").waitForExistence(timeout: 5))
         XCTAssertEqual(element("conversation-composer").value as? String, "Please keep this draft\nacross rotation")
         focusComposer()
         XCTAssertLessThanOrEqual(app.buttons["conversation-send"].frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
@@ -529,7 +534,8 @@ final class ConstellationUITests: XCTestCase {
     private let app = XCUIApplication()
     override func setUpWithError() throws {
         continueAfterFailure = false
-        app.launchArguments = ["--ducky-map-ui-fixture", teams]
+        // Voice is available on every run, as on a phone with on-device recognition.
+        app.launchArguments = ["--ducky-map-ui-fixture", teams, "--ducky-dictation-fixture"]
         XCUIDevice.shared.orientation = .portrait
     }
     override func tearDownWithError() throws {
@@ -575,9 +581,7 @@ final class ConstellationUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(element("show-map").frame.width, 44 - 0.01)
         XCTAssertGreaterThanOrEqual(element("show-map").frame.height, 44 - 0.01)
         element("show-map").tap()
-        XCTAssertTrue(app.staticTexts["Turn your phone sideways to see the map"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Show list"].isHittable)
-        capture("map-portrait-guide")
+        XCTAssertTrue(node("DuckTerm").waitForExistence(timeout: 5), "The map opens upright too")
         rotate(.landscapeLeft)
         XCTAssertTrue(node("DuckTerm").waitForExistence(timeout: 5))
     }
@@ -601,20 +605,68 @@ final class ConstellationUITests: XCTestCase {
     }
     @MainActor private func openPrimaryAgent() {
         tapNode("DuckTerm"); tapNode("Features"); tapNode("Pairing"); tapNode("Pairing engineer")
+        // On the map an agent is answered by voice; the message box opens from Type.
+        XCTAssertTrue(element("voice-type").waitForExistence(timeout: 5))
+        element("voice-type").tap()
         XCTAssertTrue(element("conversation-composer").waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["conversation-close"].isHittable)
         XCTAssertFalse(app.buttons["conversation-back"].exists, "Embedded chat must not replace the map with list navigation")
     }
 
     @MainActor
-    func testQAPinchEntersFolderAndReturnsToParent() {
-        openMap()
-        node("DuckTerm").pinch(withScale: 2.0, velocity: 1.0)
+    func testUprightTilesOpenFoldersAndEveryTileCanBeTapped() {
+        app.launch()
+        XCTAssertTrue(element("show-map").waitForExistence(timeout: 10)); element("show-map").tap()
+        for name in ["DuckTerm", "Design", "Research", "Personal", "Dense", "Empty", "Ungrouped"] {
+            let item = node(name)
+            XCTAssertTrue(item.waitForExistence(timeout: 5), "Missing tile: \(name)")
+            XCTAssertGreaterThanOrEqual(item.frame.width, 44 - 0.5, name)
+            XCTAssertGreaterThanOrEqual(item.frame.height, 44 - 0.5, name)
+            XCTAssertTrue(app.frame.contains(item.frame), "\(name) leaves the screen")
+        }
+        capture("map-portrait-tiles")
+        tapNode("DuckTerm")
         XCTAssertTrue(node("Features").waitForExistence(timeout: 5))
-        capture("qa-pinch-enter-folder")
-        node("Features").pinch(withScale: 0.5, velocity: -1.0)
+        capture("map-portrait-folder")
+        element("constellation-back").tap()
         XCTAssertTrue(node("Research").waitForExistence(timeout: 5))
-        capture("qa-pinch-parent")
+    }
+
+    @MainActor
+    func testUprightAgentOpensAVoiceSheetAndSendWaitsForStop() {
+        app.launch()
+        XCTAssertTrue(element("show-map").waitForExistence(timeout: 10)); element("show-map").tap()
+        tapNode("DuckTerm"); tapNode("Features"); tapNode("Pairing"); tapNode("Pairing engineer")
+        let sheet = element("constellation-agent-sheet")
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        XCTAssertTrue(node("Mobile reviewer").exists, "The team stays in view above the sheet")
+        XCTAssertTrue(element("voice-talk").isHittable)
+        XCTAssertFalse(element("conversation-composer").exists, "The keyboard waits for Type")
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        capture("map-portrait-agent-voice")
+        element("voice-type").tap()
+        XCTAssertTrue(element("conversation-composer").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        capture("map-portrait-agent-typing")
+        app.buttons["constellation-back"].tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.keyboards.firstMatch)
+        waitForExpectations(timeout: 5)
+        XCTAssertTrue(element("voice-talk").waitForExistence(timeout: 5), "Nothing typed: back to talking")
+        element("voice-full-chat").tap()
+        XCTAssertTrue(app.buttons["conversation-back"].waitForExistence(timeout: 5), "Full chat leaves the map")
+    }
+
+    @MainActor
+    func testWhileListeningSendWaitsAndCancelIsOffered() {
+        app.launchArguments.append("--ducky-dictating-fixture")
+        app.launch()
+        XCTAssertTrue(element("show-map").waitForExistence(timeout: 10)); element("show-map").tap()
+        tapNode("DuckTerm"); tapNode("Features"); tapNode("Pairing"); tapNode("Pairing engineer")
+        XCTAssertTrue(element("voice-send").waitForExistence(timeout: 5))
+        XCTAssertFalse(element("voice-send").isEnabled, "Send waits until the owner stops talking")
+        XCTAssertTrue(element("voice-cancel").isHittable)
+        XCTAssertTrue(element("voice-transcript").exists)
+        capture("map-portrait-agent-listening")
     }
 
     @MainActor
@@ -680,13 +732,21 @@ final class ConstellationUITests: XCTestCase {
         capture("map-typing")
         app.buttons["conversation-close"].tap()
         tapNode("Mobile reviewer")
-        XCTAssertNotEqual(composer.value as? String, "Keep my first draft\nand its second line")
+        XCTAssertTrue(element("voice-type").waitForExistence(timeout: 5), "Another agent starts with no draft")
+        element("voice-type").tap()
         focusComposer(); composer.typeText("A separate second-agent draft")
         app.buttons["conversation-close"].tap()
         tapNode("Pairing engineer")
+        // A kept draft waits as words to send or tap to edit.
+        XCTAssertTrue(element("voice-edit").waitForExistence(timeout: 5))
+        XCTAssertEqual(element("voice-transcript").label, "Keep my first draft\nand its second line")
+        element("voice-edit").tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
         XCTAssertEqual(composer.value as? String, "Keep my first draft\nand its second line")
         rotate(.portrait)
-        XCTAssertTrue(app.buttons["Show list"].waitForExistence(timeout: 5))
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCTAssertEqual(composer.value as? String, "Keep my first draft\nand its second line")
+        capture("map-portrait-agent-draft")
         rotate(.landscapeRight)
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         XCTAssertEqual(composer.value as? String, "Keep my first draft\nand its second line")
@@ -701,7 +761,8 @@ final class ConstellationUITests: XCTestCase {
         XCTAssertTrue(node("Pairing engineer").waitForExistence(timeout: 5))
         XCTAssertFalse(element("global-tabs").exists)
         rotate(.portrait)
-        app.buttons["Show list"].tap()
+        // Back climbs one folder at a time, then leaves the map.
+        for _ in 0..<6 where !element("back-home").exists { app.buttons["constellation-back"].tap() }
         XCTAssertTrue(element("back-home").waitForExistence(timeout: 5))
         XCTAssertTrue(element("global-tabs").exists)
     }
@@ -783,7 +844,7 @@ final class AnalysisUITests: XCTestCase {
     }
     @MainActor private func openMap() {
         app.launch(); XCTAssertTrue(element("show-map").waitForExistence(timeout: 10)); element("show-map").tap()
-        XCTAssertTrue(app.staticTexts["Turn your phone sideways to see the map"].waitForExistence(timeout: 5))
+        XCTAssertTrue(node("DuckTerm").waitForExistence(timeout: 5))
         rotate(.landscapeLeft)
         XCTAssertTrue(node("DuckTerm").waitForExistence(timeout: 5))
     }
@@ -924,7 +985,7 @@ final class AccountJourneyTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         guard let value = ProcessInfo.processInfo.environment["DUCKY_JOURNEY_CONTROL"],
               let url = URL(string: value), url.host == "127.0.0.1" else {
-            throw XCTSkip("Run scripts/ducky_journey.sh, which starts the fixture and sets DUCKY_JOURNEY_CONTROL.")
+            throw XCTSkip("Run the account service repository's scripts/ducky_journey.sh, which starts the fixture and sets DUCKY_JOURNEY_CONTROL.")
         }
         control = url
     }

@@ -11,10 +11,11 @@ import contextlib
 import json
 import re
 import shlex
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from duckterm.agents.hooks_install import claude_style_build, claude_style_strip
+from duckterm.runtimes import transcript_lines
 from duckterm.runtimes.base import (
     Harness,
     HookSpec,
@@ -126,6 +127,11 @@ class CodexRuntime(Harness):
         path = self.locate_transcript(cwd=cwd, session_id=session_id)
         return parse_codex_transcript(path) if path else []
 
+    def iter_transcript(self, *, cwd: Path, session_id: str) -> Iterator[dict[str, str]]:
+        path = self.locate_transcript(cwd=cwd, session_id=session_id)
+        if path:
+            yield from iter_codex_transcript(path)
+
     def messages(self, *, cwd: Path, session_id: str | None) -> list[dict[str, object]]:
         path = self.locate_transcript(cwd=cwd, session_id=session_id) if session_id else None
         return _MESSAGE_CACHE.read(path) if path else []
@@ -194,26 +200,44 @@ def parse_codex_transcript(path: Path) -> list[dict[str, str]]:
     """Read {role, text} records from a Codex rollout JSONL. Messages are
     `response_item` lines whose payload is {type:"message", role, content:[…]};
     each content block carries text under "text". Skips unreadable lines."""
-    records: list[dict[str, str]] = []
-    for line in path.read_text(errors="replace").splitlines():
-        if not line.strip():
-            continue
-        try:
-            obj = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(obj, dict) or obj.get("type") != "response_item":
-            continue
-        payload = obj.get("payload")
-        if not isinstance(payload, dict):
-            continue
-        if payload.get("type") != "message":
-            continue
-        role = payload.get("role")
-        text = _codex_text(payload.get("content"))
-        if role and text:
-            records.append({"role": str(role), "text": text})
-    return records
+    records = (_codex_record(line) for line in path.read_text(errors="replace").splitlines())
+    return [record for record in records if record]
+
+
+def iter_codex_transcript(path: Path) -> Iterator[dict[str, str]]:
+    """parse_codex_transcript's records, holding one line at a time. Lines over
+    the memory reader's bound are skipped only when they are compaction copies,
+    which this parser ignores anyway; any other is an explicit failure."""
+    from duckterm.memory_sources import COMPACTED, MAX_LINE_BYTES
+
+    for line in transcript_lines.iter_lines(path, max_bytes=MAX_LINE_BYTES):
+        if isinstance(line, transcript_lines.Oversized):
+            # COMPACTED admits only scalar fields before "type", so a nested
+            # "type" can't match. Codex serializes each line from one struct,
+            # so a second top-level "type" key is outside its format.
+            if COMPACTED.match(line.prefix):
+                continue
+            raise transcript_lines.RecordTooLarge(f"Conversation record of {line.size} bytes")
+        record = _codex_record(line)
+        if record:
+            yield record
+
+
+def _codex_record(line: str) -> dict[str, str] | None:
+    if not line.strip():
+        return None
+    try:
+        obj = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(obj, dict) or obj.get("type") != "response_item":
+        return None
+    payload = obj.get("payload")
+    if not isinstance(payload, dict) or payload.get("type") != "message":
+        return None
+    role = payload.get("role")
+    text = _codex_text(payload.get("content"))
+    return {"role": str(role), "text": text} if role and text else None
 
 
 def parse_codex_messages(path: Path) -> list[dict[str, object]]:

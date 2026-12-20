@@ -180,6 +180,23 @@ def _approval(tool_name: str, tool_input: dict[str, Any]) -> str:
     return _short(f"Use {tool_name or 'a tool'}" + (f": {detail}" if detail else ""))
 
 
+def waiting_for(note: dict[str, Any]) -> dict[str, str]:
+    """A desktop alert for an open Oracle note, worded like the phone's:
+    the kind of moment and why, in one short sentence."""
+    if note["kind"] == "approval":
+        detail = str(note.get("detail") or "")
+        if note.get("tool") == "Bash" and detail:
+            return {"label": "Approve", "reason": _command(detail)}
+        tool = str(note.get("tool") or "a tool")
+        return {"label": "Approve", "reason": _short(f"Use {tool}: {_hidden(detail)}")}
+    asked = note.get("questions") or [{"question": note.get("question") or ""}]
+    text = " ".join(str(asked[0]["question"]).split())
+    # "Provisioning a VM starts a monthly bill. Which size?" alerts as "Which size?".
+    sentences = re.split(r"(?<=[.?!])\s+", text)
+    ask = next((t for t in sentences if t.endswith("?")), text)
+    return {"label": "Question", "reason": _sentence(ask)}
+
+
 def _sentence(text: str) -> str:
     """A question's first sentence, without examples, cut to the body's length."""
     text = _hidden(" ".join(text.split()))

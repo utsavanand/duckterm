@@ -1158,7 +1158,7 @@ def place_flow(kit: m.Kit, c: m.Component, active: list[str]) -> list[Placement]
     cid = kit.component_id(c)
     source = kit.root / str(c.path)
     flows = []
-    for f in kit.by_kind("flow"):
+    for f in kit.flows():
         try:
             flows.append(json.loads((kit.root / str(f.path)).read_text()))
         except (OSError, ValueError):

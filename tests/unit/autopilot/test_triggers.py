@@ -25,12 +25,12 @@ def test_built_in_flow_lists_the_triggers_it_declares() -> None:
     assert catalog.find("autopilot/fix-failing-ci").triggers == {"github-ci": "failure"}
 
 
-def _kit(tmp_path: Path, flow: dict[str, Any]) -> Path:
+def _kit(tmp_path: Path, flow: dict[str, Any], kind: str = "automation") -> Path:
     kit = tmp_path / "kits" / "k"
     (kit / "flows").mkdir(parents=True)
     (kit / "skill-kit.toml").write_text(
         'manifest_version = 1\nname = "k"\ndescription = "d"\nversion = "1"\n'
-        '[[components]]\nkind = "flow"\npath = "flows/f.json"\n'
+        f'[[components]]\nkind = "{kind}"\npath = "flows/f.json"\n'
     )
     (kit / "flows" / "f.json").write_text(json.dumps({"name": "f", "steps": [], **flow}))
     return tmp_path / "kits"
@@ -50,8 +50,9 @@ def test_bad_trigger_declarations_are_refused(
         catalog.flows(_kit(tmp_path, flow))
 
 
-def test_a_flow_without_triggers_runs_only_by_hand(tmp_path: Path) -> None:
-    assert catalog.flows(_kit(tmp_path, {})) == []
+def test_only_automations_reach_autopilot_and_a_flow_runs_only_by_hand(tmp_path: Path) -> None:
+    triggers = {"triggers": [{"type": "github-issue"}]}
+    assert catalog.flows(_kit(tmp_path, triggers, kind="flow")) == []
 
 
 @pytest.fixture
@@ -748,6 +749,26 @@ def test_a_one_line_safe_on_clears_a_secret_but_an_odd_line_break_never_does() -
         "lone-cr.yml": "on: workflow_dispatch\r  push:\njobs: {}\n",
     }
     assert github_ci.privileged_workflows(files, False) == ["lone-cr.yml"]
+
+
+@pytest.mark.parametrize(
+    "directive",
+    [
+        "%TAG !e! tag:yaml.org,2002:\n",
+        "%TAG ! tag:yaml.org,2002:\n",
+        "%YAML 1.2\n",
+        "\ufeff%TAG !e! tag:yaml.org,2002:\n",
+        "\ufeff%TAG ! tag:yaml.org,2002:\n",
+    ],
+)
+def test_a_yaml_directive_counts_because_it_can_turn_a_local_tag_into_binary(
+    directive: str,
+) -> None:
+    handle = "!e!" if "!e!" in directive else "!"
+    text = (
+        f"{directive}---\non: push\njobs:\n  t:\n    env:\n      K: {handle}binary c2VjcmV0cw==\n"
+    )
+    assert github_ci.privileged_workflows({"w.yml": text}, False) == ["w.yml"]
 
 
 def test_a_workflows_folder_github_lists_as_something_else_counts_and_case_is_ignored() -> None:
