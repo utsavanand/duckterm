@@ -46,6 +46,7 @@ wants direct control of the response stream. Zero runtime dependencies.
 import asyncio
 import contextlib
 import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -81,6 +82,7 @@ from duckterm.autopilot import store as ap_store
 from duckterm.core import (
     ask_intents,
     chat_progress,
+    delegation,
     events,
     fleet_pulse,
     fleet_questions,
@@ -437,6 +439,10 @@ _ROUTES: list[Route] = [
     Route("POST", "/voice/stop", lambda s, r, w, h, b, seg: s._voice_stop(w)),
     Route("DELETE", "/voice", lambda s, r, w, h, b, seg: s._voice_remove(w)),
     Route("GET", "/relay/count", lambda s, r, w, h, b, seg: s._relay_count(w)),
+    Route("GET", "/delegations", lambda s, r, w, h, b, seg: s._delegations_list(w)),
+    Route("POST", "/delegations", lambda s, r, w, h, b, seg: s._delegation_give(w, b)),
+    Route("DELETE", "", lambda s, r, w, h, b, seg: s._delegation_take_away(w, seg),
+          prefix="/delegations/"),
     Route("POST", "/relay/rules/propose", lambda s, r, w, h, b, seg: s._relay_propose(w, b)),
     Route("POST", "/relay/rules", lambda s, r, w, h, b, seg: s._relay_create_rule(w, b)),
     Route("DELETE", "", lambda s, r, w, h, b, seg: s._relay_delete_rule(w, seg),
@@ -653,6 +659,8 @@ class Server:
         # The ledger isn't thread-safe; one scan at a time.
         self._tokens_lock = asyncio.Lock()
         self.relay = Relay(paths.home() / "relay.json")
+        self.delegations = delegation.Delegations(paths.home() / "delegations.json")
+        self._delegation_reviews: dict[str, asyncio.Task[None]] = {}
         self.voice = LocalVoice(paths.home() / "voice")
         self._voice_warming: asyncio.Task[None] | None = None
         self._relay_confirmed: set[str] = set()  # approvals seen asking on screen
@@ -5966,10 +5974,7 @@ class Server:
                     }
                     for note in older_open + self.relay.notes[-200:]
                 ],
-                "rules": [
-                    {**r, "activity": self._order_activity(r)} if r["kind"] == "order" else r
-                    for r in self.relay.rules
-                ],
+                "rules": self.relay.rules,
                 "open": len(self.relay.needs_you()),
             },
         )
@@ -6079,11 +6084,6 @@ class Server:
         prompt = RULE_PROMPT.replace("{folders}", folders).replace("{text}", text)
         result = await asyncio.to_thread(summarize, prompt, tier="fast")
         raw = parse_rule_reply(result.text)
-        if raw is not None and raw.get("kind") == "order":
-            if not self.edition.includes("standing_orders"):
-                raw = None
-            else:
-                raw["text"] = text
         if raw is None:
             await _write_json(
                 writer,
@@ -6110,10 +6110,134 @@ class Server:
         except ValueError as exc:
             await _write_json(writer, 422, {"error": str(exc)})
             return
-        if rule["kind"] == "order" and not self.edition.includes("standing_orders"):
-            await _write_json(writer, 422, {"error": "Standing orders aren't turned on."})
-            return
         await _write_json(writer, 200, {"rule": self.relay.add_rule(rule, int(time.time() * 1000))})
+
+    # ── Delegation: Oracle project-manages a workspace (core/delegation.py) ──
+
+    async def _delegations_list(self, writer: asyncio.StreamWriter) -> None:
+        await _write_json(
+            writer,
+            200,
+            {
+                "delegations": self.delegations.items[::-1][:20],
+                "reviewing": sorted(self._delegation_reviews),
+                "folders": self.history.folders(include_test=False),
+                "review_minutes": delegation.REVIEW_EVERY_MS // 60_000,
+            },
+        )
+
+    async def _delegation_give(self, writer: asyncio.StreamWriter, body: bytes) -> None:
+        try:
+            req = json.loads(body or b"{}")
+            folder = req.get("folder")
+            goal = delegation.valid_goal(req.get("goal"))
+            hours = delegation.valid_hours(req.get("hours"))
+            # One workspace, always: a delegation with no scope messaged every
+            # agent the owner has.
+            if not valid_folder(folder) or folder not in self.history.folders():
+                raise ValueError("Pick the workspace Oracle should manage.")
+            now = int(time.time() * 1000)
+            given = self.delegations.give(folder, goal, hours, now)
+        except (json.JSONDecodeError, AttributeError):
+            await _write_json(writer, 400, {"error": "invalid JSON"})
+            return
+        except ValueError as exc:
+            await _write_json(writer, 422, {"error": str(exc)})
+            return
+        self._delegation_tick(now)
+        await _write_json(writer, 200, {"delegation": given})
+
+    async def _delegation_take_away(self, writer: asyncio.StreamWriter, item_id: str) -> None:
+        if not self.delegations.take_away(item_id, int(time.time() * 1000)):
+            await _write_json(writer, 404, {"error": f"No active delegation {item_id}."})
+            return
+        review = self._delegation_reviews.pop(item_id, None)
+        if review is not None:
+            review.cancel()  # a review in flight must not message after this
+        await _write_json(writer, 200, {"taken": item_id})
+
+    def _delegation_tick(self, now: int) -> None:
+        for item in self.delegations.active(now):
+            if item["id"] in self._delegation_reviews or not delegation.due(item, now):
+                continue
+            task = asyncio.get_running_loop().create_task(self._delegation_review(item))
+            self._delegation_reviews[item["id"]] = task
+            task.add_done_callback(functools.partial(self._delegation_reviewed, item["id"]))
+
+    def _delegation_reviewed(self, item_id: str, _task: asyncio.Task[None]) -> None:
+        self._delegation_reviews.pop(item_id, None)
+
+    async def _delegation_review(self, item: dict[str, Any]) -> None:
+        """One review: read the workspace, ask the model what is held up, and
+        type a message to each agent that is the holdup."""
+        rows = [
+            r
+            for r in self.history.sessions()
+            if str(r.get("state") or "") not in self._FLEET_STATES_DONE
+            and within(str(r.get("grp") or ""), item["folder"])
+        ][:40]
+        labels = [str(r.get("name") or "") for r in rows]
+        # A name two agents share can't address either of them.
+        by_name = {
+            str(r["name"]): str(r["session_key"])
+            for r in rows
+            if r.get("name") and labels.count(str(r["name"])) == 1
+        }
+        review: dict[str, Any] = {"agents": len(rows), "summary": "", "holdups": []}
+        plan = None
+        if rows:
+            texts = await fleet_questions.collect_digests(rows, self._delegation_digest)
+            prompt = delegation.review_prompt(item, "\n\n".join(t[:6000] for t in texts))
+            result = await asyncio.to_thread(summarize, prompt, tier="deep", effort="high")
+            plan = delegation.parse_review(result.text, set(by_name))
+            if plan is None:
+                review["error"] = "Oracle couldn't read the workspace this time. It will retry."
+        else:
+            review["summary"] = "No agents are running in this workspace."
+        now = int(time.time() * 1000)
+        if plan is not None:
+            busy = {str(r.get("name")) for r in rows if r.get("state") == "busy"}
+            review["summary"] = plan["summary"]
+            for row in delegation.decide(plan, item, busy, now):
+                if row["did"] == "send":
+                    row.update(await self._delegation_send(item, by_name[row["agent"]], row))
+                review["holdups"].append(row)
+        if item["status"] == "active":
+            self.delegations.record(item, {"at": now, **review})
+
+    async def _delegation_digest(self, row: dict[str, Any]) -> str:
+        key = str(row["session_key"])
+        text = await fleet_questions.digest(self, row, "")
+        asked = [
+            str(n.get("question") or (n.get("questions") or [{}])[0].get("question") or "")
+            for n in self.relay.open_notes()
+            if n["session_key"] == key and n["kind"] != "approval"
+        ]
+        if asked:
+            text += "\nopen question to the owner: " + " | ".join(a[:300] for a in asked)
+        return text
+
+    async def _delegation_send(
+        self, item: dict[str, Any], key: str, row: dict[str, Any]
+    ) -> dict[str, Any]:
+        # The same gates as an owner prompt: a busy agent, a half-typed prompt
+        # or a pending restart all refuse, and the next review tries again.
+        refusal = await self._typing_refusal(key)
+        if refusal is None:
+            text = delegation.message(item, row["text"])
+            if await self._submit_prompt(key, text, source="oracle") == "submitted":
+                self.bus.publish(
+                    {
+                        "event_type": "OracleDelegationMessage",
+                        "session_key": key,
+                        "delegation": item["id"],
+                        "text": text,
+                    }
+                )
+                return {"did": "messaged"}
+            refusal = "The message couldn't be typed."
+        refusal = refusal.removesuffix(" Send it to the inbox instead.")
+        return {"did": "left", "why": f"Couldn't message {row['agent']}: {refusal}"}
 
     async def _relay_delete_rule(self, writer: asyncio.StreamWriter, rule_id: str) -> None:
         if not self.relay.delete_rule(rule_id):
@@ -8767,6 +8891,8 @@ class Server:
         await self._clear_stale_waiting(now)
         if not self.edition.includes("oracle"):
             return
+        if self.edition.includes("delegation"):
+            self._delegation_tick(now)
         for row in self.history.sessions():
             key = str(row["session_key"])
             sup = self.orchestrator.get(key)
@@ -8783,8 +8909,6 @@ class Server:
             except APIError:
                 continue
             if not mail:
-                if self.edition.includes("standing_orders"):
-                    await self._order_nudge(row, sup, now)
                 continue
             harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
             if not harness.priority_delivery:
@@ -8843,87 +8967,6 @@ class Server:
                     "read_reminder_ids": sorted(nudge.read_ids),
                 }
             )
-
-    async def _order_nudge(self, row: dict[str, Any], sup: Any, now: int) -> None:
-        """Wake an idle agent under one of the owner's standing orders, or tell
-        the owner once when it keeps stopping without doing anything."""
-        key = str(row["session_key"])
-        order = oracle.order_for(self.relay.rules, str(row.get("grp") or ""), now)
-        if order is None:
-            return
-        found = self.history.last_event(key, "OracleOrderNudge")
-        previous = (
-            oracle.OrderNudge(
-                found[1], int(found[0].get("stalls", 0)), bool(found[0].get("escalated"))
-            )
-            if found is not None and found[1] >= int(order.get("created_at") or 0)
-            else None
-        )
-        turn_ended = self.history.last_event_ts(key, events.STOP)
-        tools = (
-            self.history.count_session_events(key, events.PRE_TOOL_USE, previous.at_ms)
-            if previous
-            else 0
-        )
-        screen = await asyncio.to_thread(sup.visible_screen)
-        step = oracle.order_step(
-            state="idle",
-            turn_ended_ms=turn_ended,
-            last_owner_input_ms=sup.last_owner_input_ms,
-            prompt_empty=_build_runtime(
-                row.get("runtime"), str(row.get("command") or "")
-            ).prompt_is_empty(screen),
-            has_mail=False,
-            owner_asked=any(n["session_key"] == key for n in self.relay.open_notes()),
-            previous=previous,
-            tools_since_previous=tools,
-            now_ms=now,
-        )
-        if step is None:
-            return
-        stalls = oracle.next_stalls(previous, turn_ended, tools, sup.last_owner_input_ms)
-        record = {"event_type": "OracleOrderNudge", "session_key": key, "order": order["id"]}
-        if step == "escalate":
-            name = self._relay_session_fields(key)["name"]
-            self.relay.add(
-                {
-                    **self._relay_session_fields(key),
-                    "kind": "question",
-                    "urgency": "blocked",
-                    "created_at": now,
-                    "question": oracle.stall_question(name, order),
-                    "options": [],
-                    "excerpt": "",
-                    "order": order["id"],
-                }
-            )
-            self._mark_question_waiting(key)
-            self.bus.publish({**record, "stalls": stalls, "escalated": True})
-            return
-        text = oracle.order_reminder(order)
-        status = await self._submit_prompt(key, text, source="oracle")
-        self.bus.publish(
-            {**record, "text": text, "stalls": stalls, "submitted": status == "submitted"}
-        )
-
-    def _order_activity(self, order: dict[str, Any]) -> list[dict[str, Any]]:
-        """What Oracle did under a standing order, newest first, for the chat."""
-        names = {
-            str(r["session_key"]): r.get("name") or str(r["session_key"])[:8]
-            for r in self.history.sessions()
-        }
-        return [
-            {
-                "session_key": key,
-                "name": names.get(key, key[:8]),
-                "at": ts,
-                "escalated": bool(event.get("escalated")),
-            }
-            for key, event, ts in self.history.events_of_type(
-                "OracleOrderNudge", int(order.get("created_at") or 0)
-            )
-            if event.get("order") == order["id"]
-        ]
 
     def _last_nudge(self, key: str) -> oracle.Nudge | None:
         """The last nudge as recorded in history, so a server restart doesn't

@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { api, RelayNote, RelayRule } from "./api";
-import { ago } from "./tower";
 
 function label(n: RelayNote): string {
   if (n.kind === "approval") return "Approval";
@@ -197,10 +196,10 @@ export function ProposalCard({
   }
   return (
     <div className="rd-relay-rule" role="group" aria-label="Proposed rule">
-      <span className="rd-relay-kind rule">{rule.kind === "order" ? "Proposed standing order" : "Proposed rule"}</span>
+      <span className="rd-relay-kind rule">Proposed rule</span>
       <RuleFields rule={rule} />
       <div className="rd-relay-actions">
-        <button className="rd-btn rd-btn-primary rd-btn-sm" disabled={busy} onClick={() => void create()}>{rule.kind === "order" ? "Start order" : "Create rule"}</button>
+        <button className="rd-btn rd-btn-primary rd-btn-sm" disabled={busy} onClick={() => void create()}>Create rule</button>
         <button className="rd-btn rd-btn-ghost rd-btn-sm" disabled={busy} onClick={onCancel}>Cancel</button>
       </div>
       {error && <span className="rd-oracle-error" role="alert">{error}</span>}
@@ -209,21 +208,6 @@ export function ProposalCard({
 }
 
 export function RuleFields({ rule }: { rule: RelayRule }) {
-  if (rule.kind === "order") {
-    const until = rule.expires_at ?? Date.now() + (rule.hours ?? 72) * 3_600_000;
-    return (
-      <dl className="rd-relay-fields">
-        <dt>Where</dt>
-        <dd>{rule.folder ? `${rule.folder} workspace` : "Every workspace"}</dd>
-        <dt>When</dt>
-        <dd>An agent there stops with no mail and nothing asked of you</dd>
-        <dt>Do</dt>
-        <dd>Paste your words, "{rule.text}", and tell it to carry on, at most once an hour. After 3 nudges it answers without doing anything, ask you instead. Never answers an agent's question for you.</dd>
-        <dt>Until</dt>
-        <dd>{new Date(until).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</dd>
-      </dl>
-    );
-  }
   return rule.kind === "approval" ? (
     <dl className="rd-relay-fields">
       <dt>When</dt>
@@ -249,45 +233,5 @@ export function RuleFields({ rule }: { rule: RelayRule }) {
           : `Draft: Oracle pre-fills the reply and you tap Send, until you've sent it unchanged 10 times${rule.streak ? ` (${rule.streak} so far)` : ""}.`}
       </dd>
     </dl>
-  );
-}
-
-// The standing orders in force, pinned above the chat, with what Oracle did
-// under each: who it moved along and who it asked the owner about.
-export function OrderStrip({ rules, now, onStop }: { rules: RelayRule[]; now: number; onStop: (id: string) => void }) {
-  const live = rules.filter((r) => r.kind === "order" && (r.expires_at ?? 0) > now);
-  if (!live.length) return null;
-  return (
-    <div className="rd-order-strip">
-      {live.map((r) => {
-        const latest = new Map<string, { at: number; escalated: boolean; times: number }>();
-        for (const a of r.activity ?? []) {
-          const seen = latest.get(a.name);
-          if (seen) seen.times++;
-          else latest.set(a.name, { at: a.at, escalated: a.escalated, times: 1 });
-        }
-        const moved = [...latest].filter(([, a]) => !a.escalated);
-        const asked = [...latest].filter(([, a]) => a.escalated);
-        return (
-          <section key={r.id} className="rd-order" aria-label={`Standing order ${r.id}`}>
-            <div className="rd-order-head">
-              <span className="rd-relay-kind rule">Standing order {r.id}</span>
-              <span className="rd-order-meta">{r.folder ?? "Every workspace"} · ends in {ago((r.expires_at ?? now) - now)}</span>
-              <span className="rd-spacer" />
-              <button className="rd-btn rd-btn-ghost rd-btn-sm" onClick={() => onStop(r.id!)}>Stop</button>
-            </div>
-            <p className="rd-order-text">{r.text}</p>
-            <p className="rd-order-activity">
-              {moved.length === 0 && asked.length === 0
-                ? "No agent has needed a nudge yet."
-                : <>
-                    {moved.length > 0 && <>Moved along: {moved.map(([name, a]) => `${name} ${ago(now - a.at)} ago${a.times > 1 ? ` (${a.times}×)` : ""}`).join(", ")}.</>}
-                    {asked.length > 0 && <> Asked you about {asked.map(([name]) => name).join(", ")}: it kept stopping.</>}
-                  </>}
-            </p>
-          </section>
-        );
-      })}
-    </div>
   );
 }

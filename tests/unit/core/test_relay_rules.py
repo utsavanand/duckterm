@@ -129,7 +129,6 @@ def test_answer_rule_goes_live_only_after_ten_unchanged_sends(tmp_path: Path) ->
         {"kind": "approval", "action": "approve"},
         {"kind": "approval", "action": "approve", "command_pattern": "(unclosed"},
         {"kind": "answer", "keywords": [], "reply": "yes"},
-        {"kind": "order", "text": "  ", "hours": 24},
         {"kind": "delete everything"},
     ],
 )
@@ -177,15 +176,3 @@ def test_codex_approval_prompt_detection() -> None:
     )
     assert CodexRuntime().approval_keys("approve") == b"y"
     assert CodexRuntime().approval_keys("deny") == b"\x1b"
-
-
-def test_a_standing_order_keeps_the_owners_words_and_a_bounded_lifetime(tmp_path: Path) -> None:
-    relay = Relay(tmp_path / "relay.json")
-    order = validate_rule(
-        {"kind": "order", "text": "Keep Duckterm moving", "folder": "Duckterm", "hours": 9999}
-    )
-    assert order["hours"] == 14 * 24
-    assert validate_rule({"kind": "order", "text": "Keep going", "hours": "soon"})["hours"] == 72
-    saved = relay.add_rule(order, 1_000)
-    assert saved["expires_at"] == 1_000 + 14 * 24 * 3_600_000 and "hours" not in saved
-    assert Relay(tmp_path / "relay.json").rules[0]["text"] == "Keep Duckterm moving"

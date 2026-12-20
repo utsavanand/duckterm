@@ -203,6 +203,26 @@ export interface FolderRecipients {
   folders: { path: string; name: string; recipients: BroadcastTarget[] }[];
 }
 
+// Delegation: Oracle project-manages one workspace for the owner.
+export interface DelegationHoldup {
+  work: string;
+  holding: string;
+  agent: string;
+  text: string; // the message sent, or what the owner must decide
+  did: "messaged" | "asked_owner" | "left";
+  why?: string; // left: why no message went
+}
+export interface Delegation {
+  id: string;
+  folder: string;
+  goal: string;
+  status: "active" | "taken";
+  created_at: number;
+  expires_at: number;
+  reviews: { at: number; agents: number; summary: string; holdups: DelegationHoldup[]; error?: string }[];
+}
+export interface DelegationState { delegations: Delegation[]; reviewing: string[]; folders: string[]; review_minutes: number }
+
 // Oracle Relay: a note for something a session needs from the owner.
 export interface RelayNote {
   id: string;
@@ -232,7 +252,7 @@ export interface RelayNote {
 
 export interface RelayRule {
   id?: string;
-  kind: "approval" | "answer" | "order";
+  kind: "approval" | "answer";
   summary?: string;
   tool?: string | null;
   command_pattern?: string | null;
@@ -242,11 +262,6 @@ export interface RelayRule {
   reply?: string;
   mode?: "draft" | "live";
   streak?: number;
-  // Standing orders: the owner's words, and what Oracle did under them.
-  text?: string;
-  hours?: number;
-  expires_at?: number;
-  activity?: { session_key: string; name: string; at: number; escalated: boolean }[];
 }
 
 export interface RelayState {
@@ -814,6 +829,13 @@ export const api = {
   relayCount: (signal?: AbortSignal) => get<{ open: number }>("/relay/count", undefined, { signal }),
   relayAnswer: (id: string, answer: string | number) =>
     post<{ note: RelayNote }>(`/relay/${encodeURIComponent(id)}/answer`, { answer }),
+  delegations: () => get<DelegationState>("/delegations"),
+  giveDelegation: (folder: string, goal: string, hours: number) => post<{ delegation: Delegation }>("/delegations", { folder, goal, hours }),
+  takeDelegation: async (id: string) => {
+    const res = await fetch(`/delegations/${encodeURIComponent(id)}`, { method: "DELETE", headers: authHeaders() });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) throw new Error(data.error ?? `${res.status} ${res.statusText}`);
+  },
   proposeRule: (text: string, progressId?: string) => post<{ rule: RelayRule }>("/relay/rules/propose", { text }, undefined, progressId),
   createRule: (rule: RelayRule) => post<{ rule: RelayRule }>("/relay/rules", { rule }),
   deleteRule: async (id: string) => {

@@ -1,3 +1,26 @@
+## 2026-12-19 — A standing order messaged 21 agents in a minute without reading anything
+
+The owner asked Oracle what was holding DuckTerm features up, then replied "Why don't you
+ask perf dev to approve it? If it is not approved, make sure to keep moving things
+along." "Keep moving" matched the standing-order phrase, the sentence named no
+workspace, so the order covered every workspace, and the once-a-minute pass pasted that
+sentence into every idle agent: 21 of them, including interview-prep and the Nourish
+agents. Several started work nobody asked for. The pass only ever asked "is this agent
+idle"; it never looked at what was held up or by whom.
+
+Standing orders are removed. Delegation replaces them: the owner gives Oracle one
+workspace and a goal from a Delegation tab in the Fleet monitor, and takes it away
+there. Every 30 minutes one deep, high-effort model call reads each agent in that
+workspace and lists what is held up and who holds it. The model names the agent and
+writes one sentence; code decides whether it is sent: only to an agent in the workspace
+that isn't busy, at most 3 per review, one per agent per hour. Two messages about the
+same work that didn't move it, and anything only the owner can decide, go to the tab's
+Needs you list. The tab shows each review, including who was left alone and why.
+
+Lesson: a nudge needs a reason tied to that agent. "Idle and in scope" is not one, and
+a default scope of "everything" turned one mistaken sentence into 21 interruptions.
+Chat phrases don't create standing behaviour any more; the owner does it in a form.
+
 ## 2026-12-18 — The account service, its tests and the design docs left the public repository
 
 The account service at relay.duckterm.dev, its deploy scripts, its tests and the specs
