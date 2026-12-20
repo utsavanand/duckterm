@@ -40,7 +40,9 @@ def test_a_review_sends_at_most_three_messages_and_one_per_agent() -> None:
         ([past(90, holdup("#1", "a"))], set(), "send"),
         # Two messages about the same work didn't move it: the owner hears instead.
         ([past(200, holdup("#1", "a")), past(90, holdup("#1", "a"))], set(), "asked_owner"),
-        ([past(200, holdup("#2", "a")), past(90, holdup("#3", "a"))], set(), "send"),
+        # Rewording the work doesn't dodge the owner: tries count per agent.
+        ([past(200, holdup("#2", "a")), past(90, holdup("#3", "a"))], set(), "asked_owner"),
+        ([past(400, holdup("#1", "a")), past(300, holdup("#1", "a"))], set(), "send"),  # long ago
     ],
 )
 def test_who_is_messaged_about_a_holdup(reviews, busy, expected) -> None:
@@ -226,3 +228,12 @@ def test_a_delegated_push_tells_the_agent_where_the_owners_word_came_from() -> N
     assert "The owner gave Oracle approval of branch pushes and new pull requests" in told
     assert "not the owner's word" not in told
     assert delegation.valid_allow(None) == ["choices", "disputes", "commands"]  # pushes stay off
+
+
+def test_a_workspace_inside_a_delegated_one_cannot_be_delegated_again(tmp_path) -> None:
+    given = delegation.Delegations(tmp_path / "delegations.json")
+    given.give("Duckterm/features", "g", 72, NOW)
+    for overlapping in ("Duckterm", "Duckterm/features/web", "Duckterm/features"):
+        with pytest.raises(ValueError, match="already has a delegation for Duckterm/features"):
+            given.give(overlapping, "g", 72, NOW)
+    assert given.give("Duckterm-site", "g", 72, NOW)["id"] == "D2"

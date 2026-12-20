@@ -21,12 +21,16 @@ from pathlib import Path
 from typing import Any
 
 from duckterm.helpers.private_files import private_read, private_write
+from duckterm.persistence.folder_chats import within
 
 REVIEW_EVERY_MS = 30 * 60_000
 MESSAGES_PER_REVIEW = 3
 SAME_AGENT_GAP_MS = 60 * 60_000
-# Messages to one agent about one piece of work before it goes to the owner.
+# Messages to one agent inside the window before its holdup goes to the owner.
+# Counted per agent, not per piece of work: the model words the work, and a
+# reworded holdup would otherwise never reach the owner.
 TRIES_BEFORE_OWNER = 2
+TRIES_WINDOW_MS = 4 * 60 * 60_000
 DEFAULT_HOURS = 72
 MAX_HOURS = 14 * 24
 REVIEWS_KEPT = 48
@@ -206,8 +210,11 @@ class Delegations:
     def give(
         self, folder: str, goal: str, hours: int, now: int, allow: list[str] | None = None
     ) -> dict[str, Any]:
-        if any(d["folder"] == folder for d in self.active(now)):
-            raise ValueError(f"Oracle already has a delegation for {folder}.")
+        # A workspace inside a delegated one shares its agents; two delegations
+        # would each message them.
+        for d in self.active(now):
+            if within(folder, d["folder"]) or within(d["folder"], folder):
+                raise ValueError(f"Oracle already has a delegation for {d['folder']}.")
         number = 1 + max((int(d["id"][1:]) for d in self.items), default=0)
         item = {
             "id": f"D{number}",
@@ -314,12 +321,13 @@ def decide(
     caller types it), asked_owner, left (with `why`). A dispute Oracle may not
     settle goes to the owner."""
     sent_at: dict[str, int] = {}
-    tries: dict[tuple[str, str], int] = {}
+    tries: dict[str, int] = {}
     for review in delegation["reviews"]:
         for h in review["holdups"]:
             if h["did"] in _SENT:
                 sent_at[h["agent"]] = review["at"]
-                tries[(h["agent"], h["work"])] = tries.get((h["agent"], h["work"]), 0) + 1
+                if now - review["at"] < TRIES_WINDOW_MS:
+                    tries[h["agent"]] = tries.get(h["agent"], 0) + 1
     out = []
     sending: set[str] = set()
     for h in plan["holdups"]:
@@ -334,11 +342,12 @@ def decide(
             row["why"] = h["text"]
         elif agent in busy:
             row["why"] = f"{agent} is working."
-        elif tries.get((agent, h["work"]), 0) >= TRIES_BEFORE_OWNER:
+        elif tries.get(agent, 0) >= TRIES_BEFORE_OWNER:
             row.update(
                 did="asked_owner",
-                text=f"{agent} was messaged {TRIES_BEFORE_OWNER} times about {h['work']} "
-                f"and it hasn't moved: {h['holding']}",
+                text=f"{agent} was messaged {TRIES_BEFORE_OWNER} times in the last "
+                f"{TRIES_WINDOW_MS // 3_600_000} hours and {h['work']} hasn't moved: "
+                f"{h['holding']}",
             )
         elif agent in sending or now - sent_at.get(agent, 0) < SAME_AGENT_GAP_MS:
             row["why"] = f"{agent} was messaged less than an hour ago."

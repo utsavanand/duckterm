@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -176,3 +177,11 @@ def test_codex_approval_prompt_detection() -> None:
     )
     assert CodexRuntime().approval_keys("approve") == b"y"
     assert CodexRuntime().approval_keys("deny") == b"\x1b"
+
+
+def test_a_leftover_standing_order_is_dropped_on_load(tmp_path) -> None:
+    path = tmp_path / "relay.json"
+    order = {"id": "R1", "kind": "order", "text": "keep things moving"}
+    answer = {"id": "R2", "kind": "answer", "keywords": ["x"], "reply": "y"}
+    path.write_text(json.dumps({"notes": [], "rules": [order, answer]}))
+    assert [r["id"] for r in Relay(path).rules] == ["R2"]

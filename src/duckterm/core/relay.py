@@ -204,7 +204,10 @@ class Relay:
         raw = private_read(path)
         data = json.loads(raw) if raw else {}
         self.notes: list[dict[str, Any]] = data.get("notes", []) if isinstance(data, dict) else []
-        self.rules: list[dict[str, Any]] = data.get("rules", []) if isinstance(data, dict) else []
+        rules = data.get("rules", []) if isinstance(data, dict) else []
+        # Standing orders are gone (Delegation replaced them); one left in the
+        # file would be listed as an answer rule.
+        self.rules: list[dict[str, Any]] = [r for r in rules if r.get("kind") != "order"]
 
     def _save(self) -> None:
         # Only closed notes are evicted. Trimming the oldest regardless of
