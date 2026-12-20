@@ -19,13 +19,13 @@ if TYPE_CHECKING:
 MAX_RECEIPTS = 100
 
 
-def selection_digest(receipt: dict[str, Any]) -> str | None:
-    # Older receipts stored the whole selection, plan included
-    # (up to 2.5 MB each), in sessions.restart_json.
+def slim(receipt: dict[str, Any]) -> dict[str, Any]:
+    # Older receipts stored the whole selection, plan included (up to 2.5 MB
+    # each), in sessions.restart_json. Only its digest is needed to match a retry.
+    receipt = dict(receipt)
     if "selection" in receipt:
-        return fingerprint(receipt["selection"])
-    digest: str | None = receipt.get("selection_digest")
-    return digest
+        receipt["selection_digest"] = fingerprint(receipt.pop("selection"))
+    return receipt
 
 
 def identifier(value: Any) -> str:
@@ -45,7 +45,10 @@ class CheckpointRequests:
     def _save(self, key: str, receipt: dict[str, Any]) -> None:
         # Read immediately before writing; never overwrite concurrent restart state.
         control = self.server.history.restart_control(key)
-        receipts = dict(control.get("checkpoint_receipts", {}))
+        receipts = {
+            request_id: slim(stored)
+            for request_id, stored in control.get("checkpoint_receipts", {}).items()
+        }
         receipts[receipt["request_id"]] = receipt
         while len(receipts) > MAX_RECEIPTS:
             oldest = next(k for k, v in receipts.items() if v["state"] != "running")
@@ -71,8 +74,7 @@ class CheckpointRequests:
         stored = self._receipts(key).get(request_id)
         if stored is None:
             raise APIError(404, "Checkpoint request not found or receipt expired")
-        receipt: dict[str, Any] = dict(stored)
-        receipt.pop("selection", None)
+        receipt = slim(stored)
         result = self._checkpoint(key, receipt["checkpoint_id"])
         if result is not None:
             # Also recovers a crash after the checkpoint commit but before receipt finalization.
@@ -108,7 +110,7 @@ class CheckpointRequests:
         if previous:
             if previous["label"] != label:
                 raise APIError(409, "Checkpoint request_id already used with a different label")
-            if selection_digest(previous) != (
+            if slim(previous).get("selection_digest") != (
                 None if selection is None else fingerprint(selection)
             ):
                 raise APIError(
