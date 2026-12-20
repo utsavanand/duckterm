@@ -21,6 +21,48 @@ Lesson: a nudge needs a reason tied to that agent. "Idle and in scope" is not on
 a default scope of "everything" turned one mistaken sentence into 21 interruptions.
 Chat phrases don't create standing behaviour any more; the owner does it in a form.
 
+## 2026-12-19 — Bounded readers still need fast scanning and complete error handling
+
+The checkpoint streaming reader reduced memory but its byte regex scanned large
+compaction records slowly. Split valid UTF-8 chunks with the built-in splitlines
+and preserve byte matching for invalid or partial UTF-8. Chunk limits bound the
+temporary decode/split allocations; parity tests cover Unicode separators and
+oversized prefixes. A synthetic 280 MiB scan fell from median 2.45 s to 0.16 s
+over three warm scans, without changing line counts or byte totals; this is not
+end-to-end checkpoint timing. Also test every reader consumer: fork merging
+must report an oversized record as 413, and display excerpt encoding must not
+reject escaped surrogates that canonical JSON hashing already accepts.
+
+## 2026-12-15 — A bounded reader protects nothing if a sibling path skips it
+
+read_native capped each line and skipped Codex compaction copies, but every
+checkpoint first captured progress through runtime.read_transcript, which read
+the whole file into one string, split it and decoded every line, including the
+16–22 MB compaction records. Automatic checkpoints ran it every 30 minutes on
+1.8–2 GB rollouts. Capture now streams one line at a time, and keeps the full-
+history hash, counts and handoff indices exact while retaining only the prompt
+tail. When adding a bound, find every reader of the same resource, not just the
+one that carries the cap.
+
+## 2026-12-19 — "Needs you" alerts kept firing for agents that were already working
+
+In one week DuckTerm put agents into "needs you" 1,150 times while Oracle opened about 160
+questions. 890 of those came from three Codex agents. Codex's question tool doesn't stop
+Codex, so it kept working, and each tool call with the question still open marked it
+waiting again. The Mac app alerts on every return to waiting, sometimes seconds apart.
+Its alerts also never left Notification Center, and question notes stayed open after
+the agent carried on (one for almost three days), so stale alerts piled up.
+
+A question read from how a turn ended now closes on the agent's own next tool call (a
+sub-agent's doesn't count: background work says nothing about the question). A Codex
+agent working past its queued question isn't marked waiting until its turn ends. The Mac app and the browser remove an agent's alert when it stops waiting, and
+the Mac alert shows the ask ("Question · ui-dev"), the same text Ducky uses.
+
+Lesson: count alerts per question, not just per question asked. Oracle's question check
+was right; the noise came from re-sending the same question. The first version treated
+any tool event as "moved on" and broke the rule that a permission question outlasts
+background work; the full gate caught it, the targeted tests had not.
+
 ## 2026-12-18 — The account service, its tests and the design docs left the public repository
 
 The account service at relay.duckterm.dev, its deploy scripts, its tests and the specs

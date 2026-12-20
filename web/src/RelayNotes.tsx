@@ -18,6 +18,7 @@ function when(ts: number): string {
 // What happened to a closed note, in words.
 export function closedLine(n: RelayNote): string {
   if (n.status === "ended") return "The session stopped before this was answered.";
+  if (n.moved_on) return "The agent carried on without an answer.";
   if (n.status === "handled") {
     return n.kind === "question"
       ? "Answered in its terminal."
