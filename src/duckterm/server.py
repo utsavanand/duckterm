@@ -648,6 +648,9 @@ class Server:
         self._oracle_lock = asyncio.Lock()
         self._merge_lock = asyncio.Lock()
         self._oracle_kick: asyncio.Task[None] | None = None
+        # One pending look per agent, and the looks in flight (kept so they aren't collected).
+        self._oracle_timers: dict[str, asyncio.TimerHandle] = {}
+        self._oracle_looks: set[asyncio.Task[None]] = set()
         self._tokens = TokenLedger(
             Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude"))) / "projects",
             Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "sessions",
@@ -655,6 +658,8 @@ class Server:
         # The ledger isn't thread-safe; one scan at a time.
         self._tokens_lock = asyncio.Lock()
         self.relay = Relay(paths.home() / "relay.json")
+        # Mail arriving is an event: an idle recipient hears of it now.
+        self.history.session_api.on_mail = self._oracle_look_soon
         self.voice = LocalVoice(paths.home() / "voice")
         self._voice_warming: asyncio.Task[None] | None = None
         self._relay_confirmed: set[str] = set()  # approvals seen asking on screen
@@ -750,6 +755,10 @@ class Server:
                 # polling. Clear it so it doesn't linger in "Needs human".
                 self.approvals.drop_abandoned_blocking(str(key), ts, _BLOCKING_POLL_MS)
         self._relay_observe(event)
+        if event.get("event_type") == events.STOP and not event.get("agent_id"):
+            key = event.get("session_key") or event.get("session_id")
+            if key:
+                self._oracle_look_soon(str(key))  # it just finished: it may have mail waiting
         if hasattr(self, "restarts"):
             self.restarts.observe(event)
 
@@ -6339,8 +6348,6 @@ class Server:
             merged_from=merged_from,
             priority=priority,
         )
-        if priority:
-            self._oracle_soon()  # an idle agent shouldn't wait for the next pass
         reply: dict[str, Any] = {"delivered": "inbox", "message_id": message_id}
         if chat:
             # Sent from Ask Oracle: keep it in the chat history like a
@@ -8737,15 +8744,17 @@ class Server:
                     await self._relay_check_stuck(int(time.time() * 1000))
                 except Exception:
                     traceback.print_exc()
-            if ticks % 3 == 0 and (
-                not self.edition.includes("oracle") or os.environ.get("DUCKTERM_ORACLE") == "off"
-            ):
+            if ticks % 3 == 0:
                 try:
                     await self._clear_stale_waiting(int(time.time() * 1000))
                 except Exception:
                     traceback.print_exc()
+            # Agents hear of mail from events (a turn ending, mail arriving,
+            # _oracle_look_soon). This walk over every agent is the safety net
+            # for a hook that never fired: once a minute after start, then
+            # every 15 minutes.
             if (
-                ticks % 3 == 0
+                (ticks == 3 or ticks % 45 == 0)
                 and self.edition.includes("oracle")
                 and os.environ.get("DUCKTERM_ORACLE") != "off"
             ):
@@ -8761,6 +8770,41 @@ class Server:
             for w in self.history.live_watched():
                 if not _pid_alive(int(w["agent_pid"])):
                     self._archive_swept(str(w["session_key"]))
+
+    async def _clear_stale_busy(self, now: int) -> None:
+        """Mark idle a session that is "busy" only because it started: nothing
+        since its SessionStart, and an empty prompt on screen. Sessions stuck
+        this way before derive_state stopped trusting a mid-session
+        SessionStart never came back, and a launched agent with no prompt yet
+        is idle too."""
+        for row in self.history.sessions():
+            key = str(row["session_key"])
+            if row.get("state") != "busy" or row.get("last_event_type") not in (
+                events.SESSION_START,
+                "SubagentStop",
+            ):
+                continue
+            last = self.history.latest_turn_event(key)
+            if (
+                last is None
+                or last.get("event_type") != events.SESSION_START
+                or now - int(last.get("_ts") or now) < 2 * 60_000
+            ):
+                continue
+            sup = self.orchestrator.get(key)
+            if sup is None or not await asyncio.to_thread(getattr, sup, "running"):
+                continue
+            screen = await asyncio.to_thread(sup.visible_screen)
+            harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
+            if harness.prompt_is_empty(screen):
+                self.bus.publish(
+                    {
+                        "event_type": events.NOTIFICATION,
+                        "notification_type": "idle_prompt",
+                        "session_key": key,
+                        "reconciled": True,
+                    }
+                )
 
     async def _clear_stale_waiting(self, now: int) -> None:
         """Clear "waiting" badges on sessions that are really idle. A real wait
@@ -8805,84 +8849,125 @@ class Server:
     async def _oracle_pass(self) -> None:
         now = int(time.time() * 1000)
         await self._clear_stale_waiting(now)
+        await self._clear_stale_busy(now)
         if not self.edition.includes("oracle"):
             return
         for row in self.history.sessions():
-            key = str(row["session_key"])
-            sup = self.orchestrator.get(key)
-            if (
-                self.restarts.pending(key)
-                or row.get("state") != "idle"
-                or sup is None
-                or not await asyncio.to_thread(getattr, sup, "running")
-            ):
-                continue
-            try:
-                mail = self.history.session_api.open_mail(key)
-                mail.extend(self.collaboration.open_mail(key))
-            except APIError:
-                continue
-            if not mail:
-                if self.edition.includes("standing_orders"):
-                    await self._order_nudge(row, sup, now)
-                continue
-            harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
-            if not harness.priority_delivery:
-                # "Inbox only": no fast path or pinned text for agents that
-                # haven't declared priority delivery.
-                mail = [{**m, "priority": 0} for m in mail]
-            screen = await asyncio.to_thread(sup.visible_screen)
-            previous = self._oracle_nudges.get(key) or self._last_nudge(key)
-            picked = oracle.should_nudge(
-                state="idle",
-                turn_ended_ms=self.history.last_event_ts(key, events.STOP),
-                last_owner_input_ms=sup.last_owner_input_ms,
-                # Not sup.runtime: sessions re-adopted after a restart run
-                # under GenericRuntime, which never reports an empty prompt.
-                prompt_empty=_build_runtime(
-                    row.get("runtime"), str(row.get("command") or "")
-                ).prompt_is_empty(screen),
-                mail=mail,
-                previous=previous,
-                now_ms=now,
+            await self._oracle_check(row, now)
+
+    async def _oracle_look(self, key: str) -> None:
+        """Something happened to one agent (it stopped, mail arrived for it, a
+        wait Oracle set for it ran out): check that agent alone."""
+        if not self.edition.includes("oracle"):
+            return
+        async with self._oracle_lock:
+            row = self.history.session(key)
+            if row is not None:
+                await self._oracle_check(row, int(time.time() * 1000))
+
+    def _oracle_look_soon(self, key: str, wait_ms: int = 0) -> None:
+        """Check one agent now, or after a wait that is only time passing: the
+        owner going quiet, a finished turn drawing its prompt, a retry. One
+        timer per agent; the earlier one wins, and each check sets the next."""
+        if os.environ.get("DUCKTERM_ORACLE") == "off":
+            return
+        with contextlib.suppress(RuntimeError):  # no running loop (worker threads, tests)
+            loop = asyncio.get_running_loop()
+            due = loop.time() + wait_ms / 1000
+            waiting = self._oracle_timers.get(key)
+            if waiting is not None and waiting.when() <= due:
+                return
+            if waiting is not None:
+                waiting.cancel()
+            self._oracle_timers[key] = loop.call_at(due, self._oracle_look_now, key)
+
+    def _oracle_look_now(self, key: str) -> None:
+        self._oracle_timers.pop(key, None)
+        look = asyncio.get_running_loop().create_task(self._oracle_look(key))
+        self._oracle_looks.add(look)
+        look.add_done_callback(self._oracle_looks.discard)
+
+    async def _oracle_check(self, row: dict[str, Any], now: int) -> None:
+        key = str(row["session_key"])
+        sup = self.orchestrator.get(key)
+        if (
+            self.restarts.pending(key)
+            or row.get("state") != "idle"
+            or sup is None
+            or not await asyncio.to_thread(getattr, sup, "running")
+        ):
+            return
+        try:
+            mail = self.history.session_api.open_mail(key)
+            mail.extend(self.collaboration.open_mail(key))
+        except APIError:
+            return
+        if not mail:
+            if self.edition.includes("standing_orders"):
+                await self._order_nudge(row, sup, now)
+            return
+        harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
+        if not harness.priority_delivery:
+            # "Inbox only": no fast path or pinned text for agents that
+            # haven't declared priority delivery.
+            mail = [{**m, "priority": 0} for m in mail]
+        screen = await asyncio.to_thread(sup.visible_screen)
+        previous = self._oracle_nudges.get(key) or self._last_nudge(key)
+        turn_ended = self.history.last_event_ts(key, events.STOP)
+        picked = oracle.should_nudge(
+            state="idle",
+            turn_ended_ms=turn_ended,
+            last_owner_input_ms=sup.last_owner_input_ms,
+            # Not sup.runtime: sessions re-adopted after a restart run
+            # under GenericRuntime, which never reports an empty prompt.
+            prompt_empty=_build_runtime(
+                row.get("runtime"), str(row.get("command") or "")
+            ).prompt_is_empty(screen),
+            mail=mail,
+            previous=previous,
+            now_ms=now,
+        )
+        if not picked:
+            if oracle.pick_mail(mail, now, idle=True):
+                wait = oracle.look_again_in(now, turn_ended, sup.last_owner_input_ms, previous)
+                if wait is not None:
+                    self._oracle_look_soon(key, wait)
+            return
+        urgent = [m for m in picked if m.get("priority")]
+        rest = [m for m in picked if not m.get("priority")]
+        pinned = self.history.session_api.priority_notice(key) if urgent else None
+        text = " ".join(
+            t
+            for t in (
+                pinned and f"Duckterm Oracle: {pinned[0]}",
+                rest and oracle.reminder(rest, now),
             )
-            if not picked:
-                continue
-            urgent = [m for m in picked if m.get("priority")]
-            rest = [m for m in picked if not m.get("priority")]
-            pinned = self.history.session_api.priority_notice(key) if urgent else None
-            text = " ".join(
-                t
-                for t in (
-                    pinned and f"Duckterm Oracle: {pinned[0]}",
-                    rest and oracle.reminder(rest, now),
-                )
-                if t
-            )
-            if not text:
-                continue
-            status = await self._submit_prompt(key, text, source="oracle")
-            if pinned and status == "submitted":
-                # A stuck paste isn't delivery: the status stays "pending
-                # next turn" and the Stop-hook notice still carries it.
-                self._delivered(key, pinned[1])
-            ids = sorted(str(m["id"]) for m in picked)
-            nudge = oracle.record_nudge(
-                previous, picked, mail, now, delivered=status == "submitted"
-            )
-            self._oracle_nudges[key] = nudge
-            self.bus.publish(
-                {
-                    "event_type": "OracleNudge",
-                    "session_key": key,
-                    "text": text,
-                    "submitted": status == "submitted",
-                    "delivery": status,
-                    "mail_ids": ids,
-                    "seen_mail_ids": sorted(nudge.ids),
-                    "read_reminder_ids": sorted(nudge.read_ids),
-                }
-            )
+            if t
+        )
+        if not text:
+            return
+        status = await self._submit_prompt(key, text, source="oracle")
+        if pinned and status == "submitted":
+            # A stuck paste isn't delivery: the status stays "pending
+            # next turn" and the Stop-hook notice still carries it.
+            self._delivered(key, pinned[1])
+        ids = sorted(str(m["id"]) for m in picked)
+        nudge = oracle.record_nudge(previous, picked, mail, now, delivered=status == "submitted")
+        self._oracle_nudges[key] = nudge
+        if status != "submitted":
+            self._oracle_look_soon(key, oracle.RENUDGE_MS + 1000)  # the retry
+        self.bus.publish(
+            {
+                "event_type": "OracleNudge",
+                "session_key": key,
+                "text": text,
+                "submitted": status == "submitted",
+                "delivery": status,
+                "mail_ids": ids,
+                "seen_mail_ids": sorted(nudge.ids),
+                "read_reminder_ids": sorted(nudge.read_ids),
+            }
+        )
 
     async def _order_nudge(self, row: dict[str, Any], sup: Any, now: int) -> None:
         """Wake an idle agent under one of the owner's standing orders, or tell

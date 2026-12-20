@@ -64,7 +64,10 @@ GATES = dict(
         ({}, True),
         ({"state": "waiting"}, False),
         ({"prompt_empty": False}, False),
-        ({"turn_ended_ms": NOW - 60_000}, False),  # not settled
+        # The owner's rule: it stopped, it has mail, nobody is typing there.
+        ({"turn_ended_ms": NOW - 60_000}, True),
+        ({"turn_ended_ms": NOW - 60_000, "last_owner_input_ms": NOW - 10 * 60_000}, True),
+        ({"turn_ended_ms": NOW - 10_000}, False),  # the prompt may still be drawing
         ({"last_owner_input_ms": NOW - 60_000}, False),  # typing right now
         # A stray key after the turn ended no longer blocks until the next turn;
         # the screen check covers a real draft.
@@ -375,6 +378,45 @@ def test_stale_waiting_badge_clears_only_on_an_empty_prompt(waiting_session, scr
     assert history.session("w")["state"] == state
 
 
+def test_an_idle_agent_stays_idle_when_claude_restarts_its_session_to_compact(
+    waiting_session,
+) -> None:
+    # On the owner's Mac ten idle agents sat "busy" for up to three weeks, each
+    # since a SessionStart that Claude Code sent an hour after its last turn,
+    # and Oracle never told them of the mail in their inboxes.
+    server, sup, history = waiting_session
+    now = int(time.time() * 1000)
+    server.bus.publish({"event_type": "Stop", "session_key": "w"})
+    server.bus.publish({"event_type": "SessionStart", "session_key": "w"})
+    assert history.session("w")["state"] == "idle"
+
+    # A session already stuck that way is repaired, but only at an empty prompt.
+    history.record(
+        {"_id": "w2", "_ts": now - HOUR, "event_type": "UserPromptSubmit", "session_key": "w"}
+    )
+    history.record(
+        {"_id": "w3", "_ts": now - HOUR, "event_type": "SessionStart", "session_key": "w"}
+    )
+    assert history.session("w")["state"] == "busy"
+    sup.screen = CLAUDE_PERMISSION
+    asyncio.run(server._clear_stale_busy(now))
+    assert history.session("w")["state"] == "busy"
+    sup.screen = CLAUDE_EMPTY
+    asyncio.run(server._clear_stale_busy(now))
+    assert history.session("w")["state"] == "idle"
+
+
+def test_an_agent_mid_turn_is_not_marked_idle(waiting_session) -> None:
+    server, sup, history = waiting_session
+    now = int(time.time() * 1000)
+    history.record(
+        {"_id": "w2", "_ts": now - HOUR, "event_type": "SessionStart", "session_key": "w"}
+    )
+    history.record({"_id": "w3", "_ts": now - HOUR, "event_type": "PreToolUse", "session_key": "w"})
+    asyncio.run(server._clear_stale_busy(now))
+    assert history.session("w")["state"] == "busy"
+
+
 def test_waiting_badge_stays_while_an_approval_is_pending(waiting_session) -> None:
     server, _, history = waiting_session
     server.approvals.register("w", "Bash", {"command": "ls"}, 1, blocking=True)
@@ -486,3 +528,71 @@ def test_delayed_read_reminder_survives_server_restart(idle_recipient, monkeypat
     assert previous and previous.read_ids == previous.ids
     asyncio.run(restarted._oracle_tick())
     assert len(sup.pasted) == 2
+
+
+def test_a_finished_turn_and_arriving_mail_each_make_oracle_look_at_that_agent(
+    idle_recipient, monkeypatch
+) -> None:
+    server = idle_recipient[0]
+    api = server.history.session_api
+    assert api.on_mail == server._oracle_look_soon
+    looked = []
+    monkeypatch.setattr(server, "_oracle_look_soon", lambda key, wait_ms=0: looked.append(key))
+    api.on_mail = server._oracle_look_soon
+    server.bus.publish({"event_type": "Stop", "session_key": "a", "agent_id": "child"})
+    assert looked == []  # a sub-agent finishing is not the agent finishing
+    server.bus.publish({"event_type": "Stop", "session_key": "a"})
+    assert looked == ["a"]
+    ask(server.history, enroll(server.history, "a"), idem="request-2")
+    api.owner_message("b", "Please look at the release notes.")
+    assert looked == ["a", "b", "b"]  # the recipient, not the sender
+
+
+def test_a_look_reminds_that_agent_without_a_pass_over_the_others(
+    idle_recipient, monkeypatch
+) -> None:
+    server, sup = idle_recipient
+    monkeypatch.delenv("DUCKTERM_ORACLE", raising=False)
+    monkeypatch.setattr(server, "_oracle_pass", lambda: pytest.fail("walked every agent"))
+
+    async def mail_arrives() -> None:
+        server._oracle_look_soon("b")
+        await asyncio.sleep(0.05)
+        await asyncio.gather(*server._oracle_looks)
+
+    asyncio.run(mail_arrives())
+    assert b"inbox item" in sup.pasted[0]
+
+
+def test_an_owner_typing_holds_the_reminder_until_they_go_quiet(
+    idle_recipient, monkeypatch
+) -> None:
+    server, sup = idle_recipient
+    monkeypatch.delenv("DUCKTERM_ORACLE", raising=False)
+    waits = []
+    sup.last_owner_input_ms = int(time.time() * 1000) - 30_000
+    asyncio.run(server._oracle_look("b"))
+    assert sup.pasted == []
+    monkeypatch.setattr(server, "_oracle_look_soon", lambda key, wait_ms=0: waits.append(wait_ms))
+    asyncio.run(server._oracle_look("b"))
+    assert len(waits) == 1 and 85_000 < waits[0] <= 91_000  # two quiet minutes after the last key
+
+    sup.last_owner_input_ms = int(time.time() * 1000) - 121_000
+    asyncio.run(server._oracle_look("b"))
+    assert b"inbox item" in sup.pasted[0]
+
+
+@pytest.mark.parametrize(
+    ("since_stop", "since_key", "previous", "wait"),
+    [
+        (HOUR, HOUR, None, None),  # nothing time will change: a draft, or mail already reminded
+        (5_000, HOUR, None, 16_000),  # the finished turn is still drawing its prompt
+        (HOUR, 30_000, None, 91_000),  # the owner is typing
+        (5_000, 30_000, None, 91_000),  # both: the longer wait
+        (HOUR, HOUR, oracle.Nudge(frozenset(), NOW - 600_000, undelivered=True), 3_001_000),
+    ],
+)
+def test_oracle_looks_again_only_when_a_wait_runs_out(
+    since_stop, since_key, previous, wait
+) -> None:
+    assert oracle.look_again_in(NOW, NOW - since_stop, NOW - since_key, previous) == wait
