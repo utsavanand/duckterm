@@ -66,7 +66,7 @@ def test_parse_caps_items_and_drops_unknown_keys() -> None:
 
 def test_build_prompt_carries_prior_and_goal() -> None:
     prompt = progress.build_prompt(
-        "user: fix the bug",
+        [{"role": "user", "text": "fix the bug"}],
         {"summary": "old", "deliverables": ["a fix"], "learnings": [], "next_actions": []},
         goal="ship v1",
     )
@@ -91,7 +91,7 @@ def test_summary_limit_preserves_exact_text_and_counts_characters() -> None:
     for summary in ("a" * 5999 + ".", "é" * 5999 + "."):
         assert progress.parse(json.dumps({"summary": summary}))["summary"] == summary
         assert progress.parse(json.dumps({"summary": summary + "x"})) is None
-    assert "at most 6000 characters" in progress.build_prompt("", None, "")
+    assert "at most 6000 characters" in progress.build_prompt([], None, "")
 
 
 def test_hundred_word_summary_is_preserved_without_clipping() -> None:

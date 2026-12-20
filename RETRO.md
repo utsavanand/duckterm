@@ -1,25 +1,16 @@
-## 2026-12-19 — Bounded readers still need fast scanning and complete error handling
+## 2026-12-20 — An alert could show a token an agent quoted in its question
 
-The checkpoint streaming reader reduced memory but its byte regex scanned large
-compaction records slowly. Split valid UTF-8 chunks with the built-in splitlines
-and preserve byte matching for invalid or partial UTF-8. Chunk limits bound the
-temporary decode/split allocations; parity tests cover Unicode separators and
-oversized prefixes. A synthetic 280 MiB scan fell from median 2.45 s to 0.16 s
-over three warm scans, without changing line counts or byte totals; this is not
-end-to-end checkpoint timing. Also test every reader consumer: fork merging
-must report an oversized record as 413, and display excerpt encoding must not
-reject escaped surrogates that canonical JSON hashing already accepts.
+The new Mac alert shows an agent's question, and so does Ducky's notification. Approval
+text was redacted before it reached a banner, but question text wasn't: a question such
+as "Use token ghp_… for the push?" put the token on the lock screen. Separately, an agent
+with a queued question that was also stuck on an approval alerted as "Question", because
+the alert described the newest open note rather than the one stopping the agent.
 
-## 2026-12-15 — A bounded reader protects nothing if a sibling path skips it
+Question text now goes through the same redaction as commands, in the one helper both
+the Mac and phone paths use. The alert describes an open approval first.
 
-read_native capped each line and skipped Codex compaction copies, but every
-checkpoint first captured progress through runtime.read_transcript, which read
-the whole file into one string, split it and decoded every line, including the
-16–22 MB compaction records. Automatic checkpoints ran it every 30 minutes on
-1.8–2 GB rollouts. Capture now streams one line at a time, and keeps the full-
-history hash, counts and handoff indices exact while retaining only the prompt
-tail. When adding a bound, find every reader of the same resource, not just the
-one that carries the cap.
+Lesson: when one surface gets redaction, check every other text that reaches the same
+surface. Security review found this; the tests only covered the text I had thought of.
 
 ## 2026-12-19 — "Needs you" alerts kept firing for agents that were already working
 

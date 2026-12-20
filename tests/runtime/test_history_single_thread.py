@@ -110,16 +110,16 @@ def test_messages_and_progress_use_worker_io_with_owner_thread_database(
         seen.append("messages")
         return b'{"messages": []}'
 
-    def iter_transcript(**kwargs):
+    def read_transcript(**kwargs):
         assert threading.get_ident() != owner
         assert kwargs["session_id"] == "native"
         seen.append("progress")
-        return iter([{"role": "assistant", "text": "done"}])
+        return [{"role": "assistant", "text": "done"}]
 
     monkeypatch.setattr(
         "duckterm.server._build_runtime",
         lambda *args: SimpleNamespace(
-            messages_response=messages_response, iter_transcript=iter_transcript
+            messages_response=messages_response, read_transcript=read_transcript
         ),
     )
     monkeypatch.setattr(

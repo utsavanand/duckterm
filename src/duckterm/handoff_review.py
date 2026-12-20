@@ -29,14 +29,29 @@ REVIEW_SECONDS = 1800
 
 def source_manifest(key: str, captured: dict[str, Any]) -> dict[str, Any]:
     """Bounded evidence shown to the owner, with links to current originals."""
+    records = captured["transcript"]
+    indexes = sorted({0, *range(max(0, len(records) - 3), len(records))})
+    excerpts = []
+    for index in indexes:
+        record = records[index]
+        text = record["text"].encode()[:1500].decode(errors="ignore")
+        excerpts.append(
+            {
+                "record_index": index,
+                "role": record["role"],
+                "text": text,
+                "content_hash": fingerprint(record),
+                "truncated": text != record["text"],
+            }
+        )
     return {
         "format": "handoff_review_sources_v1",
         "conversation": {
             "read_path": f"/sessions/{key}/messages",
             "identity": captured["conversation"],
-            "record_count": captured["transcript_records"],
+            "record_count": len(records),
             "content_hash": captured["source"]["transcript_hash"],
-            "excerpts": captured["transcript_excerpts"],
+            "excerpts": excerpts,
             "coverage": (
                 "Text records parsed by the current harness adapter. "
                 "Tool payloads and attachment contents are not reviewed here. "
@@ -100,7 +115,7 @@ class HandoffReview:
         captured = await self.server.progress_coordinator.capture(key)
         if captured is None:
             raise APIError(409, "Session changed; capture a new handoff review")
-        if not captured["transcript_records"] or captured["source"]["transcript_kind"] != "native":
+        if not captured["transcript"] or captured["source"]["transcript_kind"] != "native":
             raise APIError(409, "Readable conversation history is required for handoff review")
         brief = handoff_brief(text, captured["required"], reviewed=True)
         if len(captured["required"]) > 12000 or len(brief.encode()) > 24000:
@@ -131,11 +146,7 @@ class HandoffReview:
         identity = secrets.token_urlsafe(24)
         self.drafts[identity] = {
             "key": key,
-            "captured": {
-                k: v
-                for k, v in captured.items()
-                if k not in {"transcript_tail", "transcript_excerpts"}
-            },
+            "captured": {k: v for k, v in captured.items() if k != "transcript"},
             "text": text,
             "packet": packet,
             "prior_id": current_revision(row),

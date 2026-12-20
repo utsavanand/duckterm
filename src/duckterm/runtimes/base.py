@@ -14,7 +14,7 @@ import os
 import re
 import shlex
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -203,11 +203,6 @@ class Harness(ABC):
         """The session's conversation as uniform {role, text} records (including
         the agent's own responses), newest-last. Empty when unavailable. Each
         runtime reads its native format (JSONL, SQLite, …)."""
-
-    def iter_transcript(self, *, cwd: Path, session_id: str) -> Iterator[dict[str, str]]:
-        """read_transcript's records; file-backed runtimes override this to hold
-        one record at a time instead of the whole conversation."""
-        yield from self.read_transcript(cwd=cwd, session_id=session_id)
 
     @abstractmethod
     def restore_command(self, *, cwd: Path, session_key: str) -> list[str]: ...

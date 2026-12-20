@@ -7,11 +7,9 @@ under one write lock. A canceled HTTP waiter cannot cancel a shared refresh.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import os
 import time
-from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,7 +26,6 @@ from duckterm.persistence.saved_state import (
     memory_scope,
     transaction,
 )
-from duckterm.runtimes import transcript_lines
 from duckterm.runtimes.native_history import MessageSource, NativeSnapshot
 
 if TYPE_CHECKING:
@@ -58,69 +55,6 @@ def file_version(path: str) -> list[int] | None:
         return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
     except OSError:
         return None
-
-
-# Handoff review shows this much of each excerpted record; its hash covers all of it.
-EXCERPT_BYTES = 1500
-
-
-class TranscriptSummary:
-    """Whole-transcript facts from one pass that keeps only bounded text.
-
-    digest() equals fingerprint() of the full record list and chars the length
-    of the full rendered transcript, so fences and the legacy-baseline check
-    keep their whole-conversation meaning. Only the prompt's tail and the
-    handoff review's excerpts (first record, last three) are retained.
-    """
-
-    def __init__(self) -> None:
-        self.count = 0
-        self.chars = 0
-        self.terminal = False
-        self.tail = ""
-        self._first: dict[str, Any] | None = None
-        self._last: deque[dict[str, Any]] = deque(maxlen=3)
-        self._hash = hashlib.sha256(b"[")
-
-    def add(self, record: dict[str, str]) -> None:
-        # json.dumps of a list joins its items' encodings with "," inside brackets.
-        encoded = json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
-        if self.count:
-            self._hash.update(b",")
-        self._hash.update(encoded)
-        text = record["text"]
-        # Every character is at least one byte, so this prefix covers the byte cut.
-        # JSON can preserve escaped lone surrogates. Replace them only in the
-        # display excerpt; canonical hashing, counts and prompt text stay exact.
-        excerpt = (
-            text[:EXCERPT_BYTES].encode(errors="replace")[:EXCERPT_BYTES].decode(errors="ignore")
-        )
-        entry = {
-            "record_index": self.count,
-            "role": record["role"],
-            "text": excerpt,
-            "content_hash": hashlib.sha256(encoded).hexdigest(),
-            "truncated": excerpt != text,
-        }
-        if self._first is None:
-            self._first = entry
-        self._last.append(entry)
-        separator = "\n" if self.count else ""
-        self.chars += len(separator) + len(record["role"]) + 2 + len(text)
-        limit = progress._MAX_TRANSCRIPT_CHARS
-        line = f"{record['role']}: {text[-limit:]}"
-        self.tail = (self.tail + separator + line)[-limit:]
-        self.terminal = self.terminal or record["role"] == "terminal"
-        self.count += 1
-
-    def digest(self) -> str:
-        final = self._hash.copy()
-        final.update(b"]")
-        return final.hexdigest()
-
-    def excerpts(self) -> list[dict[str, Any]]:
-        entries = {e["record_index"]: e for e in (*filter(None, [self._first]), *self._last)}
-        return [entries[index] for index in sorted(entries)]
 
 
 def transcript_fence(source: MessageSource) -> dict[str, Any] | None:
@@ -333,42 +267,37 @@ class ProgressCoordinator:
         message_source = self.server._message_source(key)
         supervisor = self.server.orchestrator.get(key)
 
-        def read() -> tuple[TranscriptSummary, dict[str, Any] | None, bool]:
+        def read() -> tuple[list[dict[str, str]], dict[str, Any] | None, bool]:
             before = transcript_fence(message_source)
-            transcript = TranscriptSummary()
-            for record in self.server._progress_transcript(message_source, supervisor):
-                transcript.add(record)
+            transcript = self.server._progress_transcript(message_source, supervisor)
             after = transcript_fence(message_source)
             return transcript, after, before == after
 
-        try:
-            transcript, fence, stable = await asyncio.to_thread(read)
-        except transcript_lines.RecordTooLarge as exc:
-            # Skipping a message would certify a hash over incomplete history.
-            raise APIError(413, "Conversation record exceeds the current read bound") from exc
+        transcript, fence, stable = await asyncio.to_thread(read)
         if not stable:
             return None
         if facts != self.facts(key):
             return None
+        full = "\n".join(f"{r['role']}: {r['text']}" for r in transcript)
         required = json.dumps(facts["required"], ensure_ascii=False, sort_keys=True)
         source = {
             "events": facts["events"],
             "required_hash": fingerprint(facts["required"]),
             "mail_hash": facts["mail_boundary"]["hash"],
             "scope_hash": memory_scope(key),
-            "transcript_hash": transcript.digest(),
-            "transcript_chars": transcript.chars,
-            "transcript_used_chars": min(transcript.chars, progress._MAX_TRANSCRIPT_CHARS),
-            "transcript_kind": "terminal" if transcript.terminal else "native",
+            "transcript_hash": fingerprint(transcript),
+            "transcript_chars": len(full),
+            "transcript_used_chars": min(len(full), progress._MAX_TRANSCRIPT_CHARS),
+            "transcript_kind": (
+                "terminal" if any(r["role"] == "terminal" for r in transcript) else "native"
+            ),
         }
         policy = policy_key()
         return {
             "source": source,
             "conversation": facts["conversation"],
             "policy": policy,
-            "transcript_records": transcript.count,
-            "transcript_tail": transcript.tail,
-            "transcript_excerpts": transcript.excerpts(),
+            "transcript": transcript,
             "required": required,
             "facts": facts,
             "captured_at": int(time.time() * 1000),
@@ -636,7 +565,7 @@ class ProgressCoordinator:
         from duckterm import memory_continuity, memory_spans
         from duckterm.server import summarize
 
-        if not captured["transcript_records"]:
+        if not captured["transcript"]:
             return SummaryUpdate.failed("no_transcript")
         row = self.server.history.session(key)
         if row is None:
@@ -692,9 +621,7 @@ class ProgressCoordinator:
             else (
                 memory_continuity.prompt(maintained)
                 if maintained is not None
-                else progress.build_prompt(
-                    captured["transcript_tail"], prior_cache, bounded_required
-                )
+                else progress.build_prompt(captured["transcript"], prior_cache, bounded_required)
             )
         )
         original_prompt = prompt

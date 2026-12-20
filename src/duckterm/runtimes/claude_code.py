@@ -21,11 +21,10 @@ import json
 import os
 import re
 import shlex
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from pathlib import Path
 
 from duckterm.agents.hooks_install import claude_style_build, claude_style_strip
-from duckterm.runtimes import transcript_lines
 from duckterm.runtimes.base import Harness, HookSpec, SessionState, prompt_line_rest
 from duckterm.runtimes.message_cache import MessageCache, unavailable_response
 
@@ -132,11 +131,6 @@ class ClaudeCodeRuntime(Harness):
         path = self.locate_transcript(cwd=cwd, session_id=session_id)
         return parse_transcript(path) if path else []
 
-    def iter_transcript(self, *, cwd: Path, session_id: str) -> Iterator[dict[str, str]]:
-        path = self.locate_transcript(cwd=cwd, session_id=session_id)
-        if path:
-            yield from iter_transcript(path)
-
     def messages(self, *, cwd: Path, session_id: str | None) -> list[dict[str, object]]:
         # A shared directory never identifies a conversation.
         path = self.locate_transcript(cwd=cwd, session_id=session_id) if session_id else None
@@ -168,35 +162,20 @@ def parse_transcript(path: Path) -> list[dict[str, str]]:
     """Yield {role, text} records from a Claude JSONL transcript. Tolerates the
     several message shapes Claude has used (string content, or a list of content
     blocks with text parts); skips lines it can't read rather than failing."""
-    records = (_record(line) for line in path.read_text().splitlines())
-    return [record for record in records if record]
-
-
-def iter_transcript(path: Path) -> Iterator[dict[str, str]]:
-    """parse_transcript's records, holding one line at a time. Any line can be
-    a message, so one over the memory reader's bound fails explicitly. Invalid
-    UTF-8 is replaced, as the memory reader does, rather than failing the read."""
-    from duckterm.memory_sources import MAX_LINE_BYTES
-
-    for line in transcript_lines.iter_lines(path, max_bytes=MAX_LINE_BYTES):
-        if isinstance(line, transcript_lines.Oversized):
-            raise transcript_lines.RecordTooLarge(f"Conversation record of {line.size} bytes")
-        record = _record(line)
-        if record:
-            yield record
-
-
-def _record(line: str) -> dict[str, str] | None:
-    if not line.strip():
-        return None
-    try:
-        obj = json.loads(line)
-    except json.JSONDecodeError:
-        return None
-    message = obj.get("message", obj)
-    role = message.get("role")
-    text = _extract_text(message.get("content"))
-    return {"role": str(role), "text": text} if role and text else None
+    records: list[dict[str, str]] = []
+    for line in path.read_text().splitlines():
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        message = obj.get("message", obj)
+        role = message.get("role")
+        text = _extract_text(message.get("content"))
+        if role and text:
+            records.append({"role": str(role), "text": text})
+    return records
 
 
 def _extract_text(content: object) -> str:

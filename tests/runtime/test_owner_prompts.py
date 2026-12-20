@@ -157,6 +157,13 @@ def test_codex_working_past_its_question_is_not_waiting_until_its_turn_ends(serv
             {"label": "Question", "reason": "Shall I shrink the existing 24.8 MB?"},
         ),
         (
+            {
+                "kind": "question",
+                "question": "Use token ghp_abcdefghijklmnopqrstuvwxyz0123456789 for the push?",
+            },
+            {"label": "Question", "reason": "Use token <redacted> for the push?"},
+        ),
+        (
             {"kind": "approval", "tool": "Bash", "detail": "git push origin main"},
             {"label": "Approve", "reason": "Run git push origin main"},
         ),
@@ -164,6 +171,27 @@ def test_codex_working_past_its_question_is_not_waiting_until_its_turn_ends(serv
 )
 def test_a_desktop_alert_says_what_is_asked(note, expected) -> None:
     assert push.waiting_for(note) == expected
+
+
+def test_an_alert_names_the_approval_an_agent_is_stuck_on_over_a_newer_question(server) -> None:
+    note = {"session_key": "cc", "name": "cc", "folder": "Duckterm", "runtime": "codex"}
+    server.relay.add(
+        {**note, "kind": "approval", "created_at": 1000, "tool": "Bash", "detail": "npm test"}
+    )
+    server.relay.add(
+        {
+            **note,
+            "kind": "question",
+            "urgency": "blocked",
+            "created_at": 2000,
+            "question": "Which branch?",
+            "options": [],
+        }
+    )
+    assert push.waiting_for(server._alerting_note("cc")) == {
+        "label": "Approve",
+        "reason": "Run npm test",
+    }
 
 
 def test_a_question_note_closes_when_the_agent_carries_on(server) -> None:

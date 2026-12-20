@@ -163,7 +163,8 @@ def waiting_for(note: dict[str, Any]) -> dict[str, str]:
 
 def _sentence(text: str) -> str:
     """A question's first sentence, without examples, cut to the body's length."""
-    text = re.sub(r"\s*\((?:e\.g\.|eg\.|for example)[^)]*\)", "", " ".join(text.split()))
+    # A lock screen or banner is no place for a token the question quotes.
+    text = re.sub(r"\s*\((?:e\.g\.|eg\.|for example)[^)]*\)", "", " ".join(_hidden(text).split()))
     first = re.match(r"(.+?[.?!])(?:\s|$)", text)
     return _short(first.group(1) if first else text)
 

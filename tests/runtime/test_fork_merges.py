@@ -94,23 +94,6 @@ def test_exact_text_idempotency_close_and_late_events(rig):
     assert len(h.fork_merges.list("parent", server._can_pin)) == 1
 
 
-def test_oversized_transcript_returns_413_without_merging(rig, monkeypatch):
-    from duckterm.runtimes.transcript_lines import RecordTooLarge
-
-    history, server, _ = rig
-
-    def oversized(*_args):
-        yield {"role": "user", "text": "a valid record before the failure"}
-        raise RecordTooLarge("oversized message")
-
-    monkeypatch.setattr(server, "_progress_transcript", oversized)
-    status, _ = send(rig)
-    assert status == 413
-    assert history.session("child")["state"] != "merged"
-    assert history.checkpoints("parent") == []
-    assert history._conn.execute("SELECT COUNT(*) FROM session_questions").fetchone()[0] == 0
-
-
 def test_delivery_checkpoints_once_and_recovery(rig):
     h, server, _ = rig
     record = send(rig, keep=True)[1]
