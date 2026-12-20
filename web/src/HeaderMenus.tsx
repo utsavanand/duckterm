@@ -1,3 +1,5 @@
+import { browserPaneRequest, canBrowseInApp } from "./browserPane";
+import { useToast } from "./ui";
 import { GlassEffectSettings, type GlassControls } from "./GlassEffectSettings";
 import type { Theme } from "./useTheme";
 import { UpdateDuckTerm } from "./UpdateDuckTerm";
@@ -41,6 +43,7 @@ export function HeaderMenus({ glassControls, theme, onTheme, density, onDensity,
   const newButton = useRef<HTMLButtonElement>(null);
   const notificationsAvailable = "Notification" in window;
   const { has } = useEdition();
+  const toast = useToast();
 
   useEffect(() => {
     if (!open) return;
@@ -79,6 +82,7 @@ export function HeaderMenus({ glassControls, theme, onTheme, density, onDensity,
         <button className="rd-header-menu-item" onClick={() => action("appearance")}>Text sizes <span aria-hidden="true">›</span></button>
         {onTheme && <label className="rd-header-menu-field">App theme<select value={theme} onChange={e => onTheme(e.target.value as Theme)}><option value="system">Follow system</option><option value="dark">Dark</option><option value="light">Light</option></select></label>}
         {glassControls && <GlassEffectSettings {...glassControls} />}
+        {has("browser_pane") && canBrowseInApp() && <button className="rd-header-menu-item" onClick={() => { setOpen(null); void browserPaneRequest("clear").catch(error => toast(String(error))); }}>Clear browsing data</button>}
         <label className="rd-header-menu-field">Sidebar density<select value={density} onChange={(event) => onDensity(event.target.value as SidebarDensity)}>
           <option value="compact">Compact</option><option value="standard">Standard</option><option value="relaxed">Relaxed</option>
         </select></label>

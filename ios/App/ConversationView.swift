@@ -31,6 +31,9 @@ struct ConversationView: View {
     @ObservedObject var model: SessionModel
     @Binding var position: ConversationReadingPosition
     private let embedded: Bool
+    /// On the map an agent is answered by voice: the keyboard opens only from Type.
+    private let voiceFirst: Bool
+    private let onFullChat: (() -> Void)?
     @Binding private var sharedComposing: Bool
     private let onClose: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -42,14 +45,17 @@ struct ConversationView: View {
     @State private var savedOnBack = false
     @State private var measuredViewport = CGSize.zero
     @StateObject private var dictation = DictationLifecycle()
+    @State private var typing = false
     private let bottomID = "conversation-bottom"
 
     init(model: SessionModel, position: Binding<ConversationReadingPosition>,
-         embedded: Bool = false, composing: Binding<Bool> = .constant(false),
-         onClose: (() -> Void)? = nil) {
+         embedded: Bool = false, voiceFirst: Bool = false, onFullChat: (() -> Void)? = nil,
+         composing: Binding<Bool> = .constant(false), onClose: (() -> Void)? = nil) {
         self.model = model
         _position = position
         self.embedded = embedded
+        self.voiceFirst = voiceFirst
+        self.onFullChat = onFullChat
         _sharedComposing = composing
         self.onClose = onClose
     }
@@ -74,7 +80,8 @@ struct ConversationView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if model.selectedSession?.isActive == true && model.snapshot?.allows("session:send") == true {
-                composer
+                // Without on-device recognition there is no voice, so the message box stays.
+                if voiceFirst && dictation.available && !typing { voiceBar } else { composer }
             }
         }
         .background {
@@ -83,8 +90,13 @@ struct ConversationView: View {
         }
         .foregroundStyle(ChatColor.text)
         .tint(ChatColor.accent)
-        .onAppear { composing = sharedComposing }
-        .onChange(of: composing) { sharedComposing = $0 }
+        // Rotating rebuilds the view; a message being typed keeps its box and keyboard.
+        .onAppear { composing = sharedComposing; if sharedComposing { typing = true } }
+        .onChange(of: composing) { focused in
+            sharedComposing = focused
+            // Closing the keyboard with nothing typed goes back to talking.
+            if !focused && model.draft.isEmpty { typing = false }
+        }
         .onChange(of: sharedComposing) { composing = $0 }
         .onDisappear {
             dictation.stop()
@@ -361,8 +373,113 @@ struct ConversationView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: composing)
     }
 
+    // MARK: Voice
+
+    private var heard: Bool { !model.draft.isEmpty }
+
+    /// Talk, read back what was heard, then send: nothing goes until Send.
+    private var voiceBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if dictation.listening || heard {
+                // Tapping the words opens them in the message box to fix by hand.
+                Button { typing = true; DispatchQueue.main.async { composing = true } } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(dictation.listening ? "Listening" : "Ready to send · tap to edit")
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced)).tracking(0.8).textCase(.uppercase)
+                        .foregroundStyle(ChatColor.muted)
+                    Text(heard ? model.draft : "Say what to send…").font(.callout).lineSpacing(4)
+                        .foregroundStyle(heard ? ChatColor.text : ChatColor.muted)
+                        .fixedSize(horizontal: false, vertical: true).lineLimit(6)
+                        .accessibilityIdentifier("voice-transcript")
+                }
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(Rectangle().stroke(ChatColor.muted.opacity(0.3), lineWidth: 1))
+                .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).disabled(dictation.listening || !model.canEditDraft)
+                .accessibilityIdentifier("voice-edit")
+            }
+            if let status = composerStatus, !dictation.listening {
+                Text(status).font(.caption).foregroundStyle(ChatColor.muted)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("conversation-status")
+            }
+            HStack(alignment: .center) {
+                if dictation.listening || heard {
+                    outlined("Cancel", id: "voice-cancel") { dictation.stop(); model.setDraft("") }
+                } else {
+                    outlined("Type", id: "voice-type") {
+                        typing = true
+                        DispatchQueue.main.async { composing = true }
+                    }
+                }
+                Spacer(minLength: 8)
+                talkButton
+                Spacer(minLength: 8)
+                if dictation.listening || heard {
+                    Button { Task { await model.sendMessage() } } label: {
+                        Group {
+                            if model.sendState == .sending { ProgressView().tint(ChatColor.background) }
+                            else { Text("Send").font(.footnote.weight(.medium)) }
+                        }
+                        .padding(.horizontal, 16).frame(minWidth: 64, minHeight: 40)
+                        .background(sendable ? ChatColor.text : .clear)
+                        .overlay(Rectangle().stroke(sendable ? .clear : ChatColor.muted.opacity(0.35), lineWidth: 1))
+                        .foregroundStyle(sendable ? ChatColor.background : ChatColor.muted)
+                    }
+                    .buttonStyle(.plain).disabled(!sendable)
+                    .accessibilityLabel("Send message").accessibilityIdentifier("voice-send")
+                } else if let onFullChat {
+                    outlined("Full chat", id: "voice-full-chat", action: onFullChat)
+                } else {
+                    Color.clear.frame(width: 64, height: 40)
+                }
+            }
+        }
+        .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 10)
+        .background(ChatColor.background)
+        .overlay(alignment: .top) { Rectangle().fill(ChatColor.muted.opacity(0.2)).frame(height: 1) }
+    }
+
+    /// Send waits for the owner to stop talking, so a half-heard sentence never goes.
+    private var sendable: Bool { !dictation.listening && readyToSend }
+
+    private var talkButton: some View {
+        Button { dictation.toggle(draft: model.draft) { model.setDraft($0) } } label: {
+            VStack(spacing: 6) {
+                ZStack {
+                    if dictation.listening {
+                        Rectangle().stroke(ChatColor.text, lineWidth: 1)
+                        Rectangle().fill(ChatColor.text).frame(width: 18, height: 18)
+                    } else {
+                        Rectangle().fill(ChatColor.text)
+                        Image(systemName: "mic").font(.system(size: 24, weight: .regular)).foregroundStyle(ChatColor.background)
+                    }
+                }
+                .frame(width: 60, height: 60)
+                Text(dictation.listening ? "Tap to stop" : heard ? "Add more" : "Tap to talk")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced)).tracking(0.8).textCase(.uppercase)
+                    .foregroundStyle(ChatColor.muted)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!model.canEditDraft)
+        .accessibilityLabel(dictation.listening ? "Stop dictation" : "Dictate message")
+        .accessibilityIdentifier("voice-talk")
+    }
+
+    private func outlined(_ title: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.footnote).padding(.horizontal, 12).frame(minWidth: 64, minHeight: 40)
+                .overlay(Rectangle().stroke(ChatColor.muted.opacity(0.35), lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).foregroundStyle(ChatColor.text)
+        .accessibilityIdentifier(id)
+    }
+
     private var composerStatus: String? {
-        if dictation.listening { return "Listening… tap stop when you’re done." }
+        if dictation.listening { return voiceFirst ? "Listening… tap to stop, then Send." : "Listening… tap stop when you’re done." }
         if dictation.denied { return "To dictate, allow Microphone and Speech Recognition for Ducky in Settings." }
         if OutgoingMessage.startsWithLocalCommand(model.draft) { return DuckyError.localCommandUnavailable.localizedDescription }
         switch model.sendState {
