@@ -24,6 +24,8 @@ export function closedLine(n: RelayNote): string {
       ? "Answered in its terminal."
       : "Handled elsewhere, or the agent moved on.";
   }
+  // Never worded as the owner's answer: Oracle decided it under a delegation.
+  if (n.answered_by?.startsWith("delegation")) return `Decided by Oracle under ${n.answered_by}: ${n.decided ?? "approved"} ${n.why ?? ""}`.trim();
   const by = n.answered_by && n.answered_by !== "owner" ? `Answered by ${n.answered_by}: ` : "";
   if (n.kind === "approval") {
     const verb = n.answer === "approve" ? "approved" : "denied";

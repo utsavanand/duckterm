@@ -209,19 +209,26 @@ export interface DelegationHoldup {
   holding: string;
   agent: string;
   text: string; // the message sent, or what the owner must decide
-  did: "messaged" | "asked_owner" | "left";
+  did: "messaged" | "decided" | "asked_owner" | "left";
   why?: string; // left: why no message went
 }
+export type DelegationPermission = "choices" | "disputes" | "commands" | "pushes";
+// Something an agent asked the owner that Oracle answered under the delegation.
+export interface DelegationDecision { at: number; agent: string; session_key: string; asked: string; answer: string; why: string }
+// Something Oracle read and left open for the owner, with its reason.
+export interface DelegationLeft { delegation: string; agent: string; session_key: string; asked: string; why: string }
 export interface Delegation {
   id: string;
   folder: string;
   goal: string;
+  allow?: DelegationPermission[];
+  decisions?: DelegationDecision[];
   status: "active" | "taken";
   created_at: number;
   expires_at: number;
   reviews: { at: number; agents: number; summary: string; holdups: DelegationHoldup[]; error?: string }[];
 }
-export interface DelegationState { delegations: Delegation[]; reviewing: string[]; folders: string[]; review_minutes: number }
+export interface DelegationState { delegations: Delegation[]; left?: DelegationLeft[]; reviewing: string[]; folders: string[]; review_minutes: number }
 
 // Oracle Relay: a note for something a session needs from the owner.
 export interface RelayNote {
@@ -245,7 +252,9 @@ export interface RelayNote {
   detail?: string;
   blocking?: boolean;
   answer?: string;
-  answered_by?: string; // "owner" or a rule id like "R2"
+  answered_by?: string; // "owner", a rule id like "R2", or "delegation D1"
+  decided?: string; // answered under a delegation: Oracle's answer, without the wrapper the agent saw
+  why?: string; // answered under a delegation: Oracle's reason
   route?: "approval" | "keystroke" | "prompt" | "prompt-stuck" | "inbox";
   route_reason?: string | null;
   suggestion?: { rule_id: string; reply: string };
@@ -831,7 +840,7 @@ export const api = {
   relayAnswer: (id: string, answer: string | number) =>
     post<{ note: RelayNote }>(`/relay/${encodeURIComponent(id)}/answer`, { answer }),
   delegations: () => get<DelegationState>("/delegations"),
-  giveDelegation: (folder: string, goal: string, hours: number) => post<{ delegation: Delegation }>("/delegations", { folder, goal, hours }),
+  giveDelegation: (folder: string, goal: string, hours: number, allow: DelegationPermission[]) => post<{ delegation: Delegation }>("/delegations", { folder, goal, hours, allow }),
   takeDelegation: async (id: string) => {
     const res = await fetch(`/delegations/${encodeURIComponent(id)}`, { method: "DELETE", headers: authHeaders() });
     const data = (await res.json().catch(() => ({}))) as { error?: string };

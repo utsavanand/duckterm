@@ -1,3 +1,24 @@
+## 2026-12-20 — Delegation that decided nothing was just the fleet monitor again
+
+The first Delegation build moved work along and brought every decision to the owner,
+and each message said it was not the owner's approval. The owner's reply: Oracle
+already surfaces what needs them without any delegation, so a delegation that
+decides nothing adds nothing. Delegating is giving the permission.
+
+A delegation now carries the kinds of decision the owner gave (everyday choices,
+disputes between agents, read-only and test commands; all on unless unticked, plus
+branch pushes and new pull requests, off unless ticked and never to main).
+When an agent in the workspace asks the owner something, one deep model call judges
+it, and code decides whether the answer is given: a command must match a short
+read-and-test list, a question or answer that mentions a push, merge, release,
+deletion, credential or spending stays with the owner however sure the model is, and
+ten decisions an hour is the ceiling. Each answer is typed in as Oracle's with its
+reason, listed under "Decided for you", and never shown as the owner's.
+
+Lesson: I built the guard rails (who may be messaged) and left out the feature (who
+decides). When the owner names a feature by what it gives away, build the giving
+first and fence it, not the fence alone.
+
 ## 2026-12-19 — A standing order messaged 21 agents in a minute without reading anything
 
 The owner asked Oracle what was holding DuckTerm features up, then replied "Why don't you

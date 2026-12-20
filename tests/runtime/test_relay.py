@@ -9,6 +9,7 @@ import pytest
 from tests.runtime.test_oracle import CLAUDE_DRAFT, CLAUDE_EMPTY, FakeSupervisor
 from tests.runtime.test_session_api import dispatch, enroll
 
+from duckterm.core import delegation
 from duckterm.llm.summarizer import Summary
 from duckterm.persistence.history import HistoryStore
 from duckterm.server import Server
@@ -695,3 +696,90 @@ def test_a_delegation_messages_only_the_agent_holding_work_up(world, monkeypatch
     assert dispatch(server, "DELETE", "/delegations/D1", owner)[0] == 200
     assert server.delegations.active(int(time.time() * 1000)) == []
     assert dispatch(server, "DELETE", "/delegations/D1", owner)[0] == 404
+
+
+def verdict(answer, why="The agent recommends it and it is easy to undo.", category="choices"):
+    return json.dumps({"decide": True, "category": category, "answer": answer, "why": why})
+
+
+def test_a_delegation_answers_what_it_was_given_and_leaves_the_rest_open(
+    world, monkeypatch
+) -> None:
+    from duckterm.editions import EditionConfig
+
+    server, owner, sup, _ = world
+    server.edition = EditionConfig(server.edition.name, server.edition.features | {"delegation"})
+    asked = []
+
+    def fake(prompt, **_kw):
+        if "ASKS:" not in prompt:
+            return Summary(text=review_reply(), backend="cli")
+        asked.append(prompt)
+        # A model sure of itself about a push is still not allowed to answer it.
+        return Summary(
+            text=verdict("Yes, push it." if "push the branch" in prompt else "Merge main in."),
+            backend="cli",
+        )
+
+    monkeypatch.setattr("duckterm.server.summarize", fake)
+    monkeypatch.setattr(sup, "screen_text", lambda lines: "Asking the owner.", raising=False)
+    give = {"folder": "Duckterm", "goal": "Keep feature PRs moving to merge."}
+    assert post(server, owner, "/delegations", {**give, "allow": ["merges"]})[0] == 422
+
+    def ask(question):
+        fields = {"session_key": "pm", "name": "product-manager", "folder": "Duckterm"}
+        return server.relay.add(
+            {**fields, "runtime": "claude-code", "kind": "question", "urgency": "blocked"}
+            | {"created_at": 1000, "question": question, "options": []}
+        )
+
+    choice, push = ask("Rebase onto main or merge main in?"), ask("Shall I push the branch?")
+    ran = post(
+        server,
+        owner,
+        "/approvals",
+        {"session_key": "pm", "tool_name": "Bash", "tool_input": {"command": "pytest -q"}},
+    )[1]["id"]
+    pushed = post(
+        server,
+        owner,
+        "/approvals",
+        {"session_key": "pm", "tool_name": "Bash", "tool_input": {"command": "git push"}},
+    )[1]["id"]
+
+    async def tick():
+        item = server.delegations.give("Duckterm", give["goal"], 72, int(time.time() * 1000))
+        for _ in range(3):  # three at a time
+            server._delegation_tick(int(time.time() * 1000))
+            running = [task for _, task in server._delegation_deciding.values()]
+            await asyncio.gather(*running, *server._delegation_reviews.values())
+        return item
+
+    item = asyncio.run(tick())
+    assert (
+        sup.pasted[0]
+        .decode()
+        .startswith(
+            "\x1b[200~Duckterm Oracle, deciding for the owner under delegation D1: Merge main in. "
+            "Why: The agent recommends it and it is easy to undo. This decision is Oracle's, not "
+            "the owner's word"
+        )
+    )
+    assert len(sup.pasted) == 2  # the one answer and its Enter
+    assert (choice["status"], choice["answered_by"]) == ("answered", "delegation D1")
+    assert (push["status"], push["delegation_left"]["why"]) == (
+        "open",
+        "Push, merge, release, deleting data, security and spending always come to you.",
+    )
+    assert server.approvals.decision_of(ran) == "approve"
+    assert server.approvals.decision_of(pushed) is None
+    assert len(asked) == 3  # the git push never reached the model
+    state = dispatch(server, "GET", "/delegations", owner)[1]
+    assert sorted((d["asked"], d["answer"]) for d in item["decisions"]) == [
+        ("Permission to use Bash: pytest -q", "Approved."),
+        ("Rebase onto main or merge main in?", "Merge main in."),
+    ]
+    assert sorted((n["asked"], n["why"]) for n in state["left"]) == [
+        ("Permission to use Bash: git push", "Not a read-only or test command."),
+        ("Shall I push the branch?", delegation.NEVER_WHY),
+    ]
