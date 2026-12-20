@@ -3,14 +3,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useDesktopNotifications } from "./useDesktopNotifications";
 import { sessionRef } from "./hostTransport";
 let permission: NotificationPermission;
-const notices = vi.fn(), request = vi.fn();
+const notices = vi.fn(), request = vi.fn(), closed = vi.fn();
 const row = (key: string, waiting: boolean) => ({ key, label: key, waiting });
 beforeEach(() => {
-  localStorage.clear(); permission = "granted"; notices.mockReset(); request.mockReset();
+  localStorage.clear(); permission = "granted"; notices.mockReset(); request.mockReset(); closed.mockReset();
   vi.stubGlobal("Notification", class {
     static get permission() { return permission; }
     static requestPermission = request;
     constructor(...args: unknown[]) { notices(...args); }
+    close() { closed(); }
   });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -31,6 +32,15 @@ it("primes loading and enabling, then notifies a witnessed transition once", asy
   expect(notices).toHaveBeenCalledTimes(1); expect(notices.mock.calls[0][0]).toBe("new needs you");
   view.rerender({ rows: [row("old", true), row("new", true)], hosts: ["local"] });
   expect(notices).toHaveBeenCalledTimes(1);
+});
+it("closes an agent's alert once it stops waiting", () => {
+  const view = renderHook(({ waiting }) => useDesktopNotifications([row("x", waiting)], ["local"]), { initialProps: { waiting: false } });
+  view.rerender({ waiting: true });
+  expect(notices).toHaveBeenCalledTimes(1); expect(closed).not.toHaveBeenCalled();
+  view.rerender({ waiting: false });
+  expect(closed).toHaveBeenCalledTimes(1);
+  view.rerender({ waiting: false });
+  expect(closed).toHaveBeenCalledTimes(1);
 });
 it("does not replay waiting sessions when a second host loads", () => {
   const view = renderHook(({ rows, hosts }) => useDesktopNotifications(rows, hosts), { initialProps: { rows: [row("x", true)], hosts: ["local"] } });

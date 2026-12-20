@@ -1,3 +1,22 @@
+## 2026-12-19 — "Needs you" alerts kept firing for agents that were already working
+
+In one week DuckTerm put agents into "needs you" 1,150 times while Oracle opened about 160
+questions. 890 of those came from three Codex agents. Codex's question tool doesn't stop
+Codex, so it kept working, and each tool call with the question still open marked it
+waiting again. The Mac app alerts on every return to waiting, sometimes seconds apart.
+Its alerts also never left Notification Center, and question notes stayed open after
+the agent carried on (one for almost three days), so stale alerts piled up.
+
+A question read from how a turn ended now closes on the agent's own next tool call (a
+sub-agent's doesn't count: background work says nothing about the question). A Codex
+agent working past its queued question isn't marked waiting until its turn ends. The Mac app and the browser remove an agent's alert when it stops waiting, and
+the Mac alert shows the ask ("Question · ui-dev"), the same text Ducky uses.
+
+Lesson: count alerts per question, not just per question asked. Oracle's question check
+was right; the noise came from re-sending the same question. The first version treated
+any tool event as "moved on" and broke the rule that a permission question outlasts
+background work; the full gate caught it, the targeted tests had not.
+
 ## 2026-12-18 — The account service, its tests and the design docs left the public repository
 
 The account service at relay.duckterm.dev, its deploy scripts, its tests and the specs
