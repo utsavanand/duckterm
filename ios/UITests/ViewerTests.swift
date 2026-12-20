@@ -906,7 +906,7 @@ final class AccountJourneyTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         guard let value = ProcessInfo.processInfo.environment["DUCKY_JOURNEY_CONTROL"],
               let url = URL(string: value), url.host == "127.0.0.1" else {
-            throw XCTSkip("Run scripts/ducky_journey.sh, which starts the fixture and sets DUCKY_JOURNEY_CONTROL.")
+            throw XCTSkip("Run the account service repository's scripts/ducky_journey.sh, which starts the fixture and sets DUCKY_JOURNEY_CONTROL.")
         }
         control = url
     }

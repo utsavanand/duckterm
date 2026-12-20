@@ -205,7 +205,8 @@ def summary() -> dict[str, Any]:
 def tick() -> None:
     """One pass of the GitHub triggers over every autopilot that is on."""
     entries = [e for e in store.load() if e["on"] and catalog.BUILT & set(e["triggers"])]
-    if not entries:
+    waiting = runs.waiting_merges()
+    if not entries and not waiting:
         return
     try:
         token, _ = github_projects.local_token()
@@ -213,6 +214,7 @@ def tick() -> None:
         for entry in entries:
             _watch[entry["id"]] = {"checked_at": _now(), "error": str(exc)}
         return
+    runs.close_merged_elsewhere(waiting, token)
     get = github_watch.api(token)
     for entry in entries:
         try:

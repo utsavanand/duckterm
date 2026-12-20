@@ -25,6 +25,7 @@ import secrets
 from pathlib import Path
 from typing import Any
 
+from duckterm.core.oracle import ORDER_HOURS, ORDER_MAX_HOURS
 from duckterm.helpers.private_files import private_read, private_write
 
 NOTE_LIMIT = 500
@@ -256,6 +257,8 @@ class Relay:
         rule = {**rule, "id": f"R{number}", "created_at": now}
         if rule["kind"] == "answer":
             rule.update(mode="draft", streak=0)
+        if rule["kind"] == "order":
+            rule["expires_at"] = now + rule.pop("hours") * 3_600_000
         self.rules.append(rule)
         self._save()
         return rule
@@ -351,7 +354,24 @@ def validate_rule(raw: object) -> dict[str, Any]:
             "keywords": keywords[:6],
             "reply": reply[:2000],
         }
-    raise ValueError("A rule is either an approval rule or an answer rule")
+    if kind == "order":
+        # The owner's own words are what agents are shown; the model only
+        # reads the scope and how long it lasts out of them.
+        text = str(raw.get("text") or "").strip()
+        if not text:
+            raise ValueError("A standing order needs the owner's words")
+        try:
+            hours = int(raw.get("hours") or ORDER_HOURS)
+        except (TypeError, ValueError):
+            hours = ORDER_HOURS
+        return {
+            "kind": "order",
+            "summary": summary,
+            "text": text[:1000],
+            "folder": str(raw.get("folder") or "") or None,
+            "hours": min(max(hours, 1), ORDER_MAX_HOURS),
+        }
+    raise ValueError("A rule is an approval rule, an answer rule or a standing order")
 
 
 RULE_PROMPT = """Turn the owner's instruction into one rule for DuckTerm's Oracle,
@@ -360,6 +380,8 @@ or say it isn't a rule. Return STRICT JSON only, one of these shapes:
  "command_pattern": "<Python regex>" | null,
  "folder": "<top-level sidebar folder>" | null, "action": "approve" | "deny"}
 {"kind": "answer", "summary": "...", "keywords": ["...", "..."], "reply": "..."}
+{"kind": "order", "summary": "...", "folder": "<top-level sidebar folder>" | null,
+ "hours": <whole number>}
 {"not_a_rule": true}
 
 - approval: an agent asks permission to run a tool. command_pattern matches the
@@ -368,6 +390,11 @@ or say it isn't a rule. Return STRICT JSON only, one of these shapes:
 - answer: an agent ends its turn asking the owner a question. keywords are 1-4
   short lowercase words that must ALL appear in such a question. reply is
   exactly what to send.
+- order: a standing goal the owner wants agents kept working toward, e.g. "keep
+  DuckTerm development moving until 0.4.241 ships" or "make sure the agents keep
+  going unless something needs me". folder is the workspace it names, or null
+  for every workspace. hours is how long it lasts if the instruction says
+  (a day is 24), otherwise 72.
 - summary: one short sentence in plain words describing the rule.
 Known folders: {folders}
 

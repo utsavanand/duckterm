@@ -13,6 +13,16 @@
   margin: auto;
   padding: 27px 34px 60px;
 }
+/* Inside the Fleet monitor's Analytics tab, which scrolls and pads itself. */
+.rd-analytics.an-embedded {
+  height: auto;
+  overflow: visible;
+  background: none;
+}
+.an-embedded .an-body {
+  max-width: none;
+  padding: 18px 0 0;
+}
 .rd-analytics button,
 .rd-analytics select {
   font: inherit;
