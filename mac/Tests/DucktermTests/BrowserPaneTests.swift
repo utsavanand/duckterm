@@ -125,10 +125,14 @@ final class BrowserPaneTests: XCTestCase {
         }
         pane.root.layoutSubtreeIfNeeded()
         XCTAssertTrue(loaded, "Local HTML must finish rendering before layout assertions")
-        XCTAssertEqual(page.frame.width, 1200, accuracy: 2)
-        XCTAssertEqual(dashboard.frame.width, 1200, accuracy: 2)
+        // AppKit clamps a newly shown window to the CI display (1024px wide).
+        // The browser must fill the actual content area, whatever that display permits.
+        let initialSize = pane.root.bounds.size
+        XCTAssertGreaterThan(initialSize.width, 800)
+        XCTAssertEqual(page.frame.width, initialSize.width, accuracy: 2)
+        XCTAssertEqual(dashboard.frame.width, initialSize.width, accuracy: 2)
         XCTAssertTrue(dashboard.isHidden)
-        XCTAssertGreaterThan(page.frame.height, 600)
+        XCTAssertEqual(page.frame.height, initialSize.height - 122, accuracy: 2)
         let address = try XCTUnwrap(descendants(pane.root).compactMap { $0 as? NSTextField }.first { $0.placeholderString == "https://…" })
         XCTAssertGreaterThan(address.frame.width, 700)
         let addressBox = try XCTUnwrap(descendants(pane.root).compactMap { $0 as? NSBox }.first)
@@ -137,7 +141,7 @@ final class BrowserPaneTests: XCTestCase {
         let backToSession = try XCTUnwrap(descendants(pane.root).compactMap { $0 as? NSButton }.first { $0.title == "Back to session" })
         backToSession.performClick(nil)
         XCTAssertFalse(dashboard.isHidden)
-        XCTAssertEqual(dashboard.frame.width, 1200, accuracy: 2)
+        XCTAssertEqual(dashboard.frame.width, initialSize.width, accuracy: 2)
         pane.toggle()
         XCTAssertTrue(dashboard.isHidden)
         XCTAssertTrue(descendants(pane.root).contains { $0 === page })

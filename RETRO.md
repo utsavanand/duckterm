@@ -1,3 +1,11 @@
+## 2026-12-20 — Native layout tests must use the actual window size
+
+AppKit clamps a newly shown window to the available display. The browser layout
+test requested 1200 pixels, but CI had a 1024-pixel display, so fixed-width
+assertions failed despite the browser filling the window. Compare the page and
+retained dashboard against the actual content size, keep exact toolbar-height
+and resize checks, and exercise native tests on CI before merging.
+
 ## 2026-12-19 — Bounded readers still need fast scanning and complete error handling
 
 The checkpoint streaming reader reduced memory but its byte regex scanned large
