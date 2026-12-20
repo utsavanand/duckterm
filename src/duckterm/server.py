@@ -47,6 +47,7 @@ import asyncio
 import contextlib
 import fcntl
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -60,7 +61,7 @@ import time
 import traceback
 import urllib.parse
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -127,6 +128,7 @@ from duckterm.llm.summarizer import summarize as summarize
 from duckterm.memory import Memory
 from duckterm.memory_preparation import MemoryPreparation
 from duckterm.mobile import plan as paid_plan
+from duckterm.mobile import push
 from duckterm.persistence import backup_sync, mail_analytics, opencode_launch
 from duckterm.persistence.artifacts import MAX_REQUEST_BYTES as MAX_ARTIFACT_REQUEST_BYTES
 from duckterm.persistence.artifacts import ArtifactError
@@ -2875,10 +2877,22 @@ class Server:
                 else []
             )
             await self._reconcile_waiting(s)
-            if s["state"] not in AT_REST_STATES and self._owner_question_pending(
-                str(s["session_key"])
+            carrying_on = (
+                s["state"] == "busy"
+                and not self._relay_harness(str(s["session_key"])).owner_prompt_blocks
+            )
+            if (
+                s["state"] not in AT_REST_STATES
+                and not carrying_on
+                and self._owner_question_pending(str(s["session_key"]))
             ):
                 s["state"] = "waiting"
+            note = (
+                self._newest_open_note(str(s["session_key"])) if s["state"] == "waiting" else None
+            )
+            if note is not None:
+                # What the Mac app's alert says, instead of "waiting on your input".
+                s["waiting_for"] = push.waiting_for(note)
             # Restart context is server-only and can be many megabytes. Keep it
             # through enrichment/binding checks, but never serialize it into
             # the dashboard's recurring session-list response.
@@ -4652,8 +4666,10 @@ class Server:
     @staticmethod
     def _progress_transcript(
         source: MessageSource, sup: SessionSupervisor | None
-    ) -> list[dict[str, str]]:
-        """Read files or terminal output using inputs captured on the owner thread."""
+    ) -> Iterable[dict[str, str]]:
+        """Read files or terminal output using inputs captured on the owner thread.
+
+        Native files stream one record at a time; callers that need a list build it."""
         if isinstance(source, NativeSnapshot):
             from duckterm.memory_sources import flatten
 
@@ -4667,9 +4683,10 @@ class Server:
             runtime_name, cwd, session_id = source
             if cwd and session_id:
                 runtime = _build_runtime(runtime_name, "")
-                records = runtime.read_transcript(cwd=Path(cwd), session_id=session_id)
-                if records:
-                    return records
+                records = iter(runtime.iter_transcript(cwd=Path(cwd), session_id=session_id))
+                first = next(records, None)
+                if first is not None:
+                    return itertools.chain((first,), records)
         if sup is not None:
             screen = sup.screen_text(120)
             if screen:
@@ -5512,6 +5529,14 @@ class Server:
             # only a submitted prompt (the answer, or one that discards it)
             # or the session ending (below) closes that note.
             self.relay.close_for_session(key, {"choice"}, "handled", now)
+        if et == events.PRE_TOOL_USE and not event.get("agent_id"):
+            # A question note is read from how a turn ended; the agent's own
+            # tool call means it carried on without an answer (a background
+            # task or a peer woke it). Left open, it kept the agent in Needs
+            # you for days. A sub-agent still running proves nothing.
+            for n in self.relay.open_notes():
+                if n["session_key"] == key and n["kind"] == "question" and n["created_at"] < now:
+                    self.relay.close(n, "handled", closed_at=now, moved_on=True)
         if et in (events.SESSION_END, events.SESSION_START):
             # A new or finished conversation means nobody answered these.
             self.relay.close_for_session(key, {"question", "choice"}, "ended", now)
@@ -5541,10 +5566,25 @@ class Server:
                 loop.create_task(self._relay_detect_question(key, now, final, str(event["_id"])))
         self._relay_sync_approvals()
         row = self.history.session(key)
-        if row and row["state"] not in AT_REST_STATES and self._owner_question_pending(key):
+        # A Codex question doesn't stop Codex, so while it works it isn't
+        # waiting on the owner. Marking it on each tool call flipped it
+        # busy -> waiting and the Mac app alerted every time (1,150 in a week).
+        working = not harness.owner_prompt_blocks and et in (
+            events.PRE_TOOL_USE,
+            events.POST_TOOL_USE,
+        )
+        if (
+            row
+            and not working
+            and row["state"] not in AT_REST_STATES
+            and self._owner_question_pending(key)
+        ):
             event["owner_waiting"] = True
             if row["state"] != "waiting":
                 self._mark_question_waiting(key)
+
+    def _newest_open_note(self, key: str) -> dict[str, Any] | None:
+        return next((n for n in reversed(self.relay.open_notes()) if n["session_key"] == key), None)
 
     def _owner_question_pending(self, key: str) -> bool:
         return any(

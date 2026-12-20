@@ -26,9 +26,9 @@ _MAX_TRANSCRIPT_CHARS = 8_000
 _PROMPT = prompts.load("digest_write")
 
 
-def build_prompt(transcript: list[dict[str, str]], prior: dict[str, Any] | None, goal: str) -> str:
-    lines = [f"{r['role']}: {r['text']}" for r in transcript]
-    text = "\n".join(lines)[-_MAX_TRANSCRIPT_CHARS:]
+def build_prompt(transcript_tail: str, prior: dict[str, Any] | None, goal: str) -> str:
+    """transcript_tail is the rendered "role: text" lines' last characters."""
+    text = transcript_tail[-_MAX_TRANSCRIPT_CHARS:]
     prior_json = json.dumps({k: (prior or {}).get(k, []) for k in ("summary", *KEYS)})
     return prompts.render(
         "digest_write",

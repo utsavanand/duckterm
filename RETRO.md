@@ -13,6 +13,72 @@ icon/label layout when it appears in that menu. Use one 16 px outline set and
 aligned content slots across session, workspace and New actions; keep choice
 lists text-based with a selected-state check. Check the composed menu in both
 themes, with disabled actions, keyboard navigation and a short viewport.
+## 2026-12-20 — Retained browser pages must not steer the dashboard
+
+Hiding a browser does not stop its JavaScript. Dashboard-origin navigation must
+cancel inside every isolated page, and only the visible selected page may hand
+that navigation to the app. Share the visibility check with pop-up handling and
+exercise actual WebKit navigation after Back to session, tab and agent switches,
+as well as iframe, active-page and popped-out-page navigation.
+
+## 2026-12-20 — Replacing link routing must preserve the destination warning
+
+The browser integration replaced xterm's OSC 8 handler even with its flag off,
+removing the confirmation that exposes an otherwise hidden hyperlink target.
+Keep the default handler when disabled and the same destination warning before
+in-app or modified-click navigation. Native pages must also disable automatic
+pop-ups, and hidden pages must not take over the session. Test both the disabled
+feature and rejected navigation, not just successful link routing.
+
+## 2026-12-20 — Native layout tests must use the actual window size
+
+AppKit clamps a newly shown window to the available display. The browser layout
+test requested 1200 pixels, but CI had a 1024-pixel display, so fixed-width
+assertions failed despite the browser filling the window. Compare the page and
+retained dashboard against the actual content size, keep exact toolbar-height
+and resize checks, and exercise native tests on CI before merging.
+
+## 2026-12-19 — Bounded readers still need fast scanning and complete error handling
+
+The checkpoint streaming reader reduced memory but its byte regex scanned large
+compaction records slowly. Split valid UTF-8 chunks with the built-in splitlines
+and preserve byte matching for invalid or partial UTF-8. Chunk limits bound the
+temporary decode/split allocations; parity tests cover Unicode separators and
+oversized prefixes. A synthetic 280 MiB scan fell from median 2.45 s to 0.16 s
+over three warm scans, without changing line counts or byte totals; this is not
+end-to-end checkpoint timing. Also test every reader consumer: fork merging
+must report an oversized record as 413, and display excerpt encoding must not
+reject escaped surrogates that canonical JSON hashing already accepts.
+
+## 2026-12-15 — A bounded reader protects nothing if a sibling path skips it
+
+read_native capped each line and skipped Codex compaction copies, but every
+checkpoint first captured progress through runtime.read_transcript, which read
+the whole file into one string, split it and decoded every line, including the
+16–22 MB compaction records. Automatic checkpoints ran it every 30 minutes on
+1.8–2 GB rollouts. Capture now streams one line at a time, and keeps the full-
+history hash, counts and handoff indices exact while retaining only the prompt
+tail. When adding a bound, find every reader of the same resource, not just the
+one that carries the cap.
+
+## 2026-12-19 — "Needs you" alerts kept firing for agents that were already working
+
+In one week DuckTerm put agents into "needs you" 1,150 times while Oracle opened about 160
+questions. 890 of those came from three Codex agents. Codex's question tool doesn't stop
+Codex, so it kept working, and each tool call with the question still open marked it
+waiting again. The Mac app alerts on every return to waiting, sometimes seconds apart.
+Its alerts also never left Notification Center, and question notes stayed open after
+the agent carried on (one for almost three days), so stale alerts piled up.
+
+A question read from how a turn ended now closes on the agent's own next tool call (a
+sub-agent's doesn't count: background work says nothing about the question). A Codex
+agent working past its queued question isn't marked waiting until its turn ends. The Mac app and the browser remove an agent's alert when it stops waiting, and
+the Mac alert shows the ask ("Question · ui-dev"), the same text Ducky uses.
+
+Lesson: count alerts per question, not just per question asked. Oracle's question check
+was right; the noise came from re-sending the same question. The first version treated
+any tool event as "moved on" and broke the rule that a permission question outlasts
+background work; the full gate caught it, the targeted tests had not.
 
 ## 2026-12-18 — The account service, its tests and the design docs left the public repository
 
@@ -135,6 +201,21 @@ the PR. The parser reads the auto-merge digest only when the folder is autopilot
 Lesson: when one side builds a signed payload and the other parses it, test each kind of
 payload against the real parser on the other side, not against a fake signer.
 
+## 2026-12-16 — The map only worked sideways, and answering an agent there meant typing
+
+The owner wanted the Ducky map upright too, and found that tapping an agent in it left
+almost no room to type: the landscape keyboard covered half the screen. The map was an
+animated bubble layout that only fitted a wide screen, and the only way to answer was the
+message box.
+
+The map is now tiles sized by session count, in the Mac app's Mono lab style, upright and
+sideways. Upright, an agent opens in a sheet over the lower part of the screen with a
+large mic; the keyboard opens only from Type, and a dictated message is sent only when
+the owner taps Send after stopping.
+
+Lesson: a layout that only works in one orientation pushes its limits onto everything
+built on top of it. Test a phone screen upright first.
+
 ## 2026-12-15 — Reading a secret file cancelled every Oracle answer on the phone
 
 Ducky's Ask DuckTerm answered "DuckTerm changed while answering: a session moved or
@@ -152,6 +233,44 @@ in 90 s: 43 ctime changes, same inode, same size, same mtime.
 Lesson: a "changed" check is only as quiet as every write that touches its inputs,
 including metadata-only ones. Before blaming the input that looks volatile, watch the
 inputs on the live machine and see which one moves.
+
+## 2026-12-16 — A native split can trigger the dashboard’s compact layout
+
+Putting the whole dashboard beside a wide browser shrank its viewport enough
+that the sidebar, terminal and context stacked. The browser worked, but the
+agent workspace became congested. The approved replacement uses the full window
+and a dedicated Back to session control. Keep the dashboard mounted at full size,
+retain page instances and tabs on return, and test at actual window widths. A
+native split that fits is not proof that the web layout inside it stays usable.
+
+## 2026-12-15 — Review metadata is not diff readiness
+
+The full browser gate timed out while the PR review loaded metadata and then
+its diff. The trace showed successful responses taking more than five seconds
+together, and the failure snapshot already contained the expected file group.
+Wait for the changed-files navigation with the same bounded loading allowance
+as the PR list before checking its contents. Keep the content assertions strict.
+
+## 2026-12-15 — Packaging and browser tests cannot share a rebuilding dashboard
+
+The native packaging command runs Vite and replaces web/dist. Running it beside
+the browser gate in the same checkout briefly served the fallback "dashboard
+isn't built" page and timed out an unrelated terminal test. The trace confirmed
+the missing dashboard before any terminal interaction. Finish packaging before
+the browser gate, or give each process its own worktree and output directory.
+Never rebuild assets under a running test server; rerun the gate on stable files.
+
+## 2026-12-15 — Browser content needs its own native boundary
+
+A browser beside an authenticated agent dashboard must not reuse the dashboard
+WebView configuration. Give it a separate data store, no scripts or message
+handlers, and route dashboard-origin navigation back to the dashboard SPA only. Never
+forward a website-supplied API path or query into the authenticated view. Retained
+sign-ins also mean clearing data must stop pages in every floating window first.
+Copy and Paste must follow browser focus instead of the terminal clipboard bridge.
+Keep the pop-out title synchronized when the source agent changes or is renamed.
+Verify these boundaries with actual WebKit instances, alongside URL policy and
+source-session routing tests; a layout mock cannot verify isolation.
 
 ## 2026-12-15 — A Send card didn't say whose words it held
 

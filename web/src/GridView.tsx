@@ -1,3 +1,4 @@
+import { BrowserPaneButton } from "./browserPane";
 import { FocusSearch } from "./FocusSearch";
 import { SessionActivityBadge } from "./SessionActivityBadge";
 import { useTerminalCache } from "./terminalCache";
@@ -155,7 +156,7 @@ export function GridView({
       const isDrop = drop?.key === node.key;
       return (
         <div
-          className="rd-grid-tile"
+          className="rd-grid-tile" data-browser-session={s.key}
           onDragOver={(e) => {
             if (!dragKey || dragKey === node.key) return;
             e.preventDefault();
@@ -191,6 +192,7 @@ export function GridView({
               <span className="rd-grid-tile-branch">⎇ {s.branch}</span>
             )}
             <span className="rd-spacer" />
+            <BrowserPaneButton sessionKey={s.key} />
             {focus && onFocusSession && <button className="rd-grid-tile-collapse" title={focused ? "Restore grid" : `Focus ${s.label}`}
               aria-label={focused ? "Restore grid" : `Focus ${s.label}`}
               onClick={() => focused ? setSpotlight(null) : onFocusSession(s.key)}>{focused ? "▦" : "⤢"}</button>}

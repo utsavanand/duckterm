@@ -20,6 +20,7 @@ export function useDesktopNotifications(sessions: NoticeSession[], loadedHosts: 
     document.addEventListener("visibilitychange", check);
     return () => { window.removeEventListener("focus", check); document.removeEventListener("visibilitychange", check); };
   }, []);
+  const shown = useRef(new Map<string, Notification>());
   useEffect(() => {
     const current = new Map<string, boolean>();
     for (const session of sessions) {
@@ -28,9 +29,11 @@ export function useDesktopNotifications(sessions: NoticeSession[], loadedHosts: 
       // Only a witnessed transition may notify. Initial host snapshots and
       // enabling the setting establish a baseline, never replay a backlog.
       if (on && previous.current.on && session.waiting && previous.current.waiting.get(session.key) === false && permissionNow() === "granted") {
-        try { new Notification(`${session.label} needs you`, { body: "The agent is waiting on an answer.", tag: session.key }); }
+        try { shown.current.set(session.key, new Notification(`${session.label} needs you`, { body: "The agent is waiting on an answer.", tag: session.key })); }
         catch { setError("Could not show a notification. Check browser and system notification settings."); }
       }
+      // Once the agent has moved on, its alert is stale.
+      if (!session.waiting) { shown.current.get(session.key)?.close(); shown.current.delete(session.key); }
     }
     previous.current = { on, waiting: current };
   }, [sessions, loadedHosts, on]);

@@ -92,6 +92,7 @@ DEVELOPMENT = frozenset(
         "multiple_shells",
         "floating_agents",
         "paid_plans",
+        "browser_pane",
         "standing_orders",
     }
 )

@@ -1,3 +1,4 @@
+import { BrowserPaneButton, useBrowserPane } from "./browserPane";
 import { desktop } from "./desktop";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -21,6 +22,7 @@ import { useToast } from "./ui";
 export function FloatingAgentApp({ sessionKey }: { sessionKey: string }) {
   const { sessions, loadedHosts, connected } = useEventStream();
   const session = sessions.find(s => s.key === sessionKey);
+  useBrowserPane(sessions, session ?? null);
   const { resolved: mode } = useTheme();
   useGlassEffect(mode); useInterfaceAppearance();
   const now = useNow(), toast = useToast();
@@ -64,9 +66,9 @@ export function FloatingAgentApp({ sessionKey }: { sessionKey: string }) {
     catch (error) { toast((error as Error).message, "err"); }
     finally { setSending(false); }
   }
-  return <main className="rd-floating-agent">
+  return <main className="rd-floating-agent" data-browser-session={sessionKey}>
     <header><Duck session={session} pose={poseFor(state, !!session.attentionSince)} /><div className="rd-floating-identity"><strong>{session.label}</strong><small>{session.group || "Ungrouped"} · {hostName(sessionKey)}</small></div><span className={`rd-state st-${state}`}>{offline ? "Offline" : sessionStateLabel(state)}</span><button aria-label="Keep on top" title="Keep on top" aria-pressed={pinned} onClick={() => act("pin")}>⌖</button><button title="Return to the main window" onClick={() => act("dock")}>Dock</button></header>
-    <div className="rd-floating-toolbar"><span>{session.cwd || session.worktreePath}</span><span id="rd-shell-toggle" /></div>
+    <div className="rd-floating-toolbar"><span>{session.cwd || session.worktreePath}</span><BrowserPaneButton sessionKey={sessionKey} /><span id="rd-shell-toggle" /></div>
     <section className="rd-floating-body">
       <div className="rd-floating-terminal">{stopped ? <div className="rd-floating-placeholder"><Duck pose="sleeping" size={40} /><span>{session.label} · {sessionStateLabel(state)}</span>{session.launched && !["archived", "merged"].includes(state) && <button disabled={resuming || recoveryBlocked || identityBlocksResume(session) || offline} onClick={() => void resumeSession()}>{resuming ? "Resuming…" : "Resume"}</button>}</div> : <Terminal sessionKey={sessionKey} folder={session.group} theme={theme} active />}</div>
       <SessionShell session={session} active theme={theme} />
