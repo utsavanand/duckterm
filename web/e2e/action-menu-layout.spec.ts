@@ -40,6 +40,14 @@ test("action menus align Float with other labels and remain usable in both theme
       const create = page.getByRole("button", { name: "New session", exact: true });
       await expect(create).toBeFocused();
       expect((await create.locator("svg").boundingBox())!.width).toBe(16);
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("ArrowUp");
+      await expect(create).toBeFocused();
+      await expect(create).toHaveCSS("outline-width", "1px");
+      await expect(create).toHaveCSS("outline-offset", "-1px");
+      const iconColor = await create.locator("svg").evaluate(icon => getComputedStyle(icon).color);
+      await expect(create).toHaveCSS("outline-color", iconColor);
+      await page.screenshot({ path: `/tmp/new-menu-focus-${theme}.png` });
       await page.keyboard.press("Escape");
     }
     await page.setViewportSize({ width: 900, height: 520 });

@@ -1,3 +1,10 @@
+## 2026-12-20 — Shared menu focus must win the CSS cascade
+
+The generic header focus rule overrode the approved action-menu outline, leaving
+New with a green offset ring. Exclude shared action rows from that generic rule
+and check their computed outline after keyboard navigation in both themes;
+checking focus alone does not verify what the user sees.
+
 ## 2026-12-20 — Keep action-menu presentation shared
 
 Float agent introduced an icon directly beside its label while adjacent actions
