@@ -632,6 +632,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for s in waiting where !(notified[host] ?? []).contains(s.session_key) {
             notify(session: s, host: host)
         }
+        // An agent that moved on takes its alert out of Notification Center.
+        let stale = (notified[host] ?? []).subtracting(current)
+        UNUserNotificationCenter.current().removeDeliveredNotifications(
+            withIdentifiers: stale.map { "waiting-\(host)-\($0)" })
         notified[host] = current  // a session that waits again later re-notifies
     }
 
@@ -746,8 +750,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func notify(session: Session, host: String) {
         let content = UNMutableNotificationContent()
-        content.title = "\(session.label) needs you"
-        content.body = "A session on \(host == "local" ? "This Mac" : host) is waiting on your input."
+        // "Question · ui-dev" and the ask itself, as on the phone.
+        if let why = session.waiting_for {
+            content.title = "\(why.label) · \(session.label)"
+            content.body = host == "local" ? why.reason : "\(why.reason) (\(host))"
+        } else {
+            content.title = "\(session.label) needs you"
+            content.body = "A session on \(host == "local" ? "This Mac" : host) is waiting on your input."
+        }
         content.sound = .default
         let req = UNNotificationRequest(
             identifier: "waiting-\(host)-\(session.session_key)", content: content, trigger: nil

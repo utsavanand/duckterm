@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
 from collections.abc import Collection
@@ -484,25 +485,31 @@ def conflicts(repo: str | Path, base: str, head: str) -> bool | None:
     ours, theirs = resolve(repo, base), resolve(repo, head)
     if ours is None or theirs is None:
         return None
-    # The merge runs in a repository DuckTerm owns, reading the session's
-    # objects through an alternate. The session's repository can name a merge
-    # driver in its attributes and config; blanking the names first left a
-    # window to add one before merge-tree ran it (security on #591).
+    # The merge runs in a repository DuckTerm makes for it, reading the
+    # session's objects through an alternate. The session's repository can
+    # name a merge driver in its attributes and config; blanking the names
+    # first left a window to add one before merge-tree ran it (security on
+    # #591). The repository is new each time: a lasting one under the DuckTerm
+    # home kept a config and info/attributes anyone writing there could give
+    # a driver (security on #591 after merge).
+    pairs = [("gc.auto", "0"), ("maintenance.auto", "false")]
     try:
         common = scope(repo, 30)["GIT_COMMON_DIR"]
-        scratch = paths.home() / "mirrors" / "merge-scratch.git"
-        if not (scratch / "HEAD").exists():
-            scratch.parent.mkdir(parents=True, exist_ok=True)
-            _owner_git(scratch.parent, ["init", "--quiet", "--bare", str(scratch)], 15)
-        objects = str(Path(common) / "objects")
-        result = _git(
-            scratch,
-            ["merge-tree", "--write-tree", "--quiet", "--end-of-options", ours, theirs],
-            30,
-            [("gc.auto", "0"), ("maintenance.auto", "false")],
-            scope={"GIT_DIR": str(scratch), "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects},
-        )
-    except ReviewGitError:
+        with tempfile.TemporaryDirectory(prefix="duckterm-merge-") as scratch:
+            made = _git(scratch, ["init", "--quiet", "--bare", scratch], 15, pairs)
+            if made.returncode:
+                return None
+            result = _git(
+                scratch,
+                ["merge-tree", "--write-tree", "--quiet", "--end-of-options", ours, theirs],
+                30,
+                pairs,
+                scope={
+                    "GIT_DIR": scratch,
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(Path(common) / "objects"),
+                },
+            )
+    except (ReviewGitError, OSError):
         return None
     if result.returncode == 0:
         return False

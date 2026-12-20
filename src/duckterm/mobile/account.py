@@ -21,8 +21,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from duckterm.cloud import tickets
 from duckterm.helpers.private_files import private_read, private_write
+from duckterm.mobile import tickets
 
 CLOUD_URL = "https://relay.duckterm.dev"
 # The public client id of DuckTerm's GitHub OAuth app. Device flow needs no secret.

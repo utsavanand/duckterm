@@ -221,7 +221,7 @@ def build(
     roots = adapters.skill_roots_for(chosen)
     for c in kit.components:
         active = [h for h in chosen if c.applies(h, opts)]
-        if not active and c.kind != "flow":
+        if not active and c.kind not in m.FLOW_KINDS:
             placements.append(
                 adapters.Placement(
                     kit.component_id(c),
@@ -249,7 +249,7 @@ def build(
             placements += adapters.place_tool(kit, c, active)
         elif c.kind == "settings":
             placements += adapters.place_settings(kit, c, active)
-        elif c.kind == "flow":
+        elif c.kind in m.FLOW_KINDS:
             placements += adapters.place_flow(kit, c, active)
     plugin = adapters.opencode_plugin_placement(kit, placements)
     if plugin:
@@ -397,7 +397,7 @@ def _overlaps(kit: m.Kit, installed: dict[str, Any]) -> list[Conflict]:
         if c.kind == "skill" and isinstance(c.fields.get("outputs"), dict):
             for oname in c.fields["outputs"]:
                 outputs.setdefault(str(oname), c.name)
-        elif c.kind == "flow" and c.path:
+        elif c.kind == "automation" and c.path:
             for trigger in _flow_triggers(kit.root / str(c.path)):
                 triggers.setdefault(trigger, c.name)
     if not outputs and not triggers:
@@ -426,7 +426,7 @@ def _overlaps(kit: m.Kit, installed: dict[str, Any]) -> list[Conflict]:
                                 f"{kit.name}/skill/{mine}",
                             )
                         )
-            elif c.kind == "flow" and c.path:
+            elif c.kind == "automation" and c.path:
                 for trigger in _flow_triggers(other.root / str(c.path)):
                     mine = triggers.get(trigger)
                     if mine:
@@ -434,10 +434,10 @@ def _overlaps(kit: m.Kit, installed: dict[str, Any]) -> list[Conflict]:
                             Conflict(
                                 "",
                                 "overlap",
-                                f"flow {mine!r} and {other_name}'s {c.name!r} "
+                                f"automation {mine!r} and {other_name}'s {c.name!r} "
                                 f"both start on {trigger}",
                                 ("keep both", "enable one"),
-                                f"{kit.name}/flow/{mine}",
+                                f"{kit.name}/automation/{mine}",
                             )
                         )
     return out

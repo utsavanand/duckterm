@@ -1,3 +1,184 @@
+## 2026-12-19 — Bounded readers still need fast scanning and complete error handling
+
+The checkpoint streaming reader reduced memory but its byte regex scanned large
+compaction records slowly. Split valid UTF-8 chunks with the built-in splitlines
+and preserve byte matching for invalid or partial UTF-8. Chunk limits bound the
+temporary decode/split allocations; parity tests cover Unicode separators and
+oversized prefixes. A synthetic 280 MiB scan fell from median 2.45 s to 0.16 s
+over three warm scans, without changing line counts or byte totals; this is not
+end-to-end checkpoint timing. Also test every reader consumer: fork merging
+must report an oversized record as 413, and display excerpt encoding must not
+reject escaped surrogates that canonical JSON hashing already accepts.
+
+## 2026-12-15 — A bounded reader protects nothing if a sibling path skips it
+
+read_native capped each line and skipped Codex compaction copies, but every
+checkpoint first captured progress through runtime.read_transcript, which read
+the whole file into one string, split it and decoded every line, including the
+16–22 MB compaction records. Automatic checkpoints ran it every 30 minutes on
+1.8–2 GB rollouts. Capture now streams one line at a time, and keeps the full-
+history hash, counts and handoff indices exact while retaining only the prompt
+tail. When adding a bound, find every reader of the same resource, not just the
+one that carries the cap.
+
+## 2026-12-19 — "Needs you" alerts kept firing for agents that were already working
+
+In one week DuckTerm put agents into "needs you" 1,150 times while Oracle opened about 160
+questions. 890 of those came from three Codex agents. Codex's question tool doesn't stop
+Codex, so it kept working, and each tool call with the question still open marked it
+waiting again. The Mac app alerts on every return to waiting, sometimes seconds apart.
+Its alerts also never left Notification Center, and question notes stayed open after
+the agent carried on (one for almost three days), so stale alerts piled up.
+
+A question read from how a turn ended now closes on the agent's own next tool call (a
+sub-agent's doesn't count: background work says nothing about the question). A Codex
+agent working past its queued question isn't marked waiting until its turn ends. The Mac app and the browser remove an agent's alert when it stops waiting, and
+the Mac alert shows the ask ("Question · ui-dev"), the same text Ducky uses.
+
+Lesson: count alerts per question, not just per question asked. Oracle's question check
+was right; the noise came from re-sending the same question. The first version treated
+any tool event as "moved on" and broke the rule that a permission question outlasts
+background work; the full gate caught it, the targeted tests had not.
+
+## 2026-12-18 — The account service, its tests and the design docs left the public repository
+
+The account service at relay.duckterm.dev, its deploy scripts, its tests and the specs
+and designs under docs/ moved to a private repository; the app and what runs on the Mac
+stay here. Two things tied the Mac to the service's code. The ticket a phone carries is
+minted by the service and verified by the Mac, so its format now lives in
+duckterm.mobile.tickets, with its tests here. The Ducky account tests and the joined
+simulator run started the real service in-process; they moved with it rather than
+running against a fake written here, which would only have tested itself.
+
+duckterm/__init__.py extends its package path, so the private repository runs its tests
+and the relay fixture against a public checkout by putting both src/ directories on
+PYTHONPATH, without a second package. The iOS relay test skips unless
+DUCKTERM_CLOUD_SRC names the service's src/. Old copies stay in git history; nothing
+was rewritten.
+
+## 2026-12-16 — Oracle couldn't keep work moving on the owner's word
+
+The owner wanted to tell Oracle "keep DuckTerm development moving until this is done;
+unless something really needs me, keep the projects moving". Oracle had nowhere to keep
+that: its chat is a log, and it woke agents only for unread mail, so an agent that
+finished a step and stopped sat until the owner looked. Standing orders (flag
+`standing_orders`) are a third relay rule kind, created on the owner's click like the
+others. An idle agent in the order's workspace, with no mail and nothing asked of the
+owner, gets the owner's own words pasted at most once an hour; after three nudges
+answered without a tool call, Oracle asks the owner instead of nagging.
+
+Two lines held from the design docs: Oracle still never answers an agent's question
+for the owner (an agent with an open note is skipped), and agents see the owner's words,
+never the model's paraphrase. The model only reads the workspace and lifetime. The
+September work-items plan (F12) was shelved as too heavy; this reuses rules, the
+minute pass and history events, with no schema change.
+
+## 2026-12-15 — A scratch repository that lasts is a repository someone else can configure
+
+#591 moved review's merge check out of the session's repository so its merge
+drivers couldn't run, into a bare repository kept under the DuckTerm home.
+That one kept its own config and info/attributes, so anything able to write
+there could name a driver, and every conflict check ran it (security after
+the #591 merge). Each check now makes a fresh bare repository in a private
+temp folder and deletes it. When moving work somewhere "we own", make sure
+"we" are the only ones who can write it, or make it new each time.
+
+## 2026-12-16 — Triggered flows get their own kind: automation
+
+The owner couldn't tell which flows would appear on the Autopilot page. A flow there was
+any flow whose file declared `triggers`, so nothing on the MetaHarness page or in the
+manifest said so. The owner named them: flows that start on a trigger are automations
+(2026-12-15).
+
+`automation` is now a component kind, in an `automations/` folder. It installs and runs
+like a flow, and only automations reach Autopilot's catalog. Validation refuses a flow
+with triggers and an automation without them, so the manifest says plainly which one a
+file is. The bundled issue-to-merge and fix-failing-ci moved over. Packaging would have
+dropped the new folder from the wheel: the package-data list names each kit folder, so
+it gained `automations/*.json`.
+
+Lesson: when a behaviour hangs off one optional field, give it a name the reader can
+see. Moving files inside the package also means checking that the package data still
+lists them.
+
+## 2026-12-15 — A merge gate kept asking about a pull request that had already merged
+
+The autopilot run for duckterm-reports#3 opened #636 and waited for the owner's Touch ID
+to merge it. Release-dev merged #636 through the usual review, and the run kept asking
+"Merge pull request #636?" for four days. When the owner approved it anyway, the run
+called GitHub's merge on a merged pull request, recorded the existing merge commit as
+its own, and posted "Merged the pull request" on the issue. The gate read GitHub only
+at the moment of merging, and only for the head commit.
+
+Now the GitHub watch looks at every run waiting to merge, even when its autopilot is
+off. A pull request merged on GitHub ends the run as merged with "merged on GitHub,
+outside this run" and says so on the issue; one closed without merging cancels the run.
+The merge itself checks the same thing first, for an approval that races an outside merge.
+
+Lesson: a run that waits on a person also waits on the world. Whatever it waits to do
+can happen without it, so each wait needs a check that the thing is still undone.
+
+## 2026-12-15 — A declined run showed seven tabs, and the answer was in the second
+
+A run that ends at triage builds nothing, but its page still showed all seven tabs.
+Changes and Why these gates had nothing in them, and Sandbox showed the setup of a sandbox
+only triage used. The page opened on Steps, which listed one step, while the reason no
+fix was made sat behind the Cause tab, styled like the empty ones.
+
+Now a tab shows only once it has something: Changes once files changed, Spec or Cause once
+it is written, Why these gates once the spec is classified (always on a CI fix). A run that
+ended at triage hides Changes, Why these gates and Sandbox, and opens on Cause or Spec.
+
+Lesson: lay out a run page for how it ends, not only for the run that goes all the way.
+
+## 2026-12-15 — The Fleet monitor's Analytics tab only linked to the analytics
+
+The Analytics tab showed the summary tiles and a "Full analytics" button that left
+the monitor for a separate page, so the tab never showed analytics itself. The tab
+now renders the full Tokens and Agent Mail page under the tiles, and a tokens or mail
+tile switches the category in place. The page takes an optional onBack: without it,
+it drops its back button, title and Escape handler, since the tower owns those.
+
+The first attempt was lost: the uncommitted worktree lived under /private/tmp and
+macOS cleaned it before the commit. Commit work before waiting on an approval.
+
+## 2026-12-15 — Turning on auto-approve could never pass Touch ID
+
+Every Touch ID prompt said "approve PR #N …: merge and release", including autopilot
+merges (nothing is released) and hand-offs to an agent (DuckTerm doesn't merge). While
+changing that text, the app's parser showed something worse. It accepted only a numeric
+PR and a 40-character commit. The auto-approve challenge signs `pr=auto-merge` and the
+setup's 64-character sha256, so the app refused it as "not an approval challenge from
+this DuckTerm". Auto-approve could not be turned on from the app at all. Server tests
+fake the signature, and the Swift tests only built review-page payloads, so nothing ever
+ran the two together.
+
+The prompt now says what is approved: "merge PR #657 … for autopilot", "hand PR #657 …
+to release-dev to merge", or "let autopilot merge low-risk PRs in o/r without asking".
+The agent's name travels in the signed folder field, so the fingerprint covers who gets
+the PR. The parser reads the auto-merge digest only when the folder is autopilot.
+
+Lesson: when one side builds a signed payload and the other parses it, test each kind of
+payload against the real parser on the other side, not against a fake signer.
+
+## 2026-12-15 — Reading a secret file cancelled every Oracle answer on the phone
+
+Ducky's Ask DuckTerm answered "DuckTerm changed while answering: a session moved or
+ended" to almost every question. private_read() chmods each secret file to 0600 before
+reading it, even when it already is, and a chmod moves the file's ctime. DuckTerm reads
+ducky-bridge.json about every 2 s, and the Oracle's configuration signature includes
+that file's ctime, so the signature changed every 2 s and each change cancelled every
+open question. private_read() now chmods only a file whose mode is wrong.
+
+The first diagnosis blamed the session fingerprint's busy flag, from reading the code.
+A test written for it passed without the fix, and sampling the owner's database showed
+no fingerprint field changing in 150 s. Watching the file's stat found the real cause
+in 90 s: 43 ctime changes, same inode, same size, same mtime.
+
+Lesson: a "changed" check is only as quiet as every write that touches its inputs,
+including metadata-only ones. Before blaming the input that looks volatile, watch the
+inputs on the live machine and see which one moves.
+
 ## 2026-12-16 — A native split can trigger the dashboard’s compact layout
 
 Putting the whole dashboard beside a wide browser shrank its viewport enough
@@ -53,6 +234,18 @@ case-sensitively with only spacing normalised; empty text is always marked.
 Lesson: a confirmation step only protects the owner if it shows what they are
 confirming against. Compare for equality: any looser match (suffix, substring,
 case-folded) lets a shortened phrase reverse the meaning.
+
+## 2026-12-15 — The workflow check caught !!binary but not a tag a directive defines
+
+The check that stops an autopilot push when a GitHub workflow could leak a secret treats
+any YAML tag as privileged, because `K: !!binary c2VjcmV0cw==` hides the word "secrets".
+It looked only for `!!` and `!<`. A `%TAG !e! tag:yaml.org,2002:` directive makes
+`!e!binary` the same tag, and `%TAG ! tag:yaml.org,2002:` does it for plain `!binary`,
+so both passed. Any line starting with `%` (a directive) now counts as well. Release-dev's
+review then put a byte order mark (U+FEFF) before the directive, which `^%` doesn't see,
+so any BOM counts too.
+
+Lesson: when a check blocks a syntax, block what can define that syntax too.
 
 ## 2026-12-13 — Display names must never locate approval keys
 
