@@ -1,3 +1,9 @@
+## 2026-12-20 — Canonical app links must follow the website
+
+Keep the app website constant aligned with the canonical site. Redirects can
+hide stale links, but do not replace explicit origin validation for signup.
+Update the destination and its regression expectations together.
+
 ## 2026-12-19 — Bounded readers still need fast scanning and complete error handling
 
 The checkpoint streaming reader reduced memory but its byte regex scanned large
