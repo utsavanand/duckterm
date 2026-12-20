@@ -121,6 +121,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let identity = FloatingAgentRequest.identity(ref) else { return }
             self?.sessionTransport.closeSession(host: identity.host, key: identity.key)
         }
+        window?.onBrowserAllowed = { [weak self] in
+            guard let self else { throw LaunchDestination.Failure.message("App closed") }
+            try await self.requireFeature("browser_pane")
+        }
         window?.onFloatingAllowed = { [weak self] in
             guard let self else { throw LaunchDestination.Failure.message("App closed") }
             try await self.requireFeature("floating_agents")
@@ -671,7 +675,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // did nothing). These actions bypass that: ask the page for its selection
     // via the __rtCopy/__rtPaste globals the dashboard exposes.
     @objc func copyFromDashboard(_ sender: Any?) {
-        if bugReport?.isKeyWindow == true || duckyPairing?.isKeyWindow == true {
+        if bugReport?.isKeyWindow == true || duckyPairing?.isKeyWindow == true || BrowserPaneController.handlesEditMenu {
             NSApp.sendAction(Selector(("copy:")), to: nil, from: sender)
             return
         }
@@ -683,7 +687,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func pasteToDashboard(_ sender: Any?) {
-        if bugReport?.isKeyWindow == true || duckyPairing?.isKeyWindow == true {
+        if bugReport?.isKeyWindow == true || duckyPairing?.isKeyWindow == true || BrowserPaneController.handlesEditMenu {
             NSApp.sendAction(Selector(("paste:")), to: nil, from: sender)
             return
         }
