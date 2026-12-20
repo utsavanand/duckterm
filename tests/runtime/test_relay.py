@@ -783,3 +783,37 @@ def test_a_delegation_answers_what_it_was_given_and_leaves_the_rest_open(
         ("Permission to use Bash: git push", "Not a read-only or test command."),
         ("Shall I push the branch?", delegation.NEVER_WHY),
     ]
+
+
+def test_a_delegated_question_is_judged_when_it_is_asked_not_on_a_timed_pass(
+    world, monkeypatch
+) -> None:
+    from duckterm.editions import EditionConfig
+
+    server, _, sup, _ = world
+    server.edition = EditionConfig(server.edition.name, server.edition.features | {"delegation"})
+    monkeypatch.setattr(
+        "duckterm.server.summarize",
+        lambda prompt, **_kw: Summary(text=verdict("Merge main in."), backend="cli"),
+    )
+    monkeypatch.setattr(sup, "screen_text", lambda lines: "Asking the owner.", raising=False)
+    monkeypatch.setattr(server, "_delegation_tick", lambda now: pytest.fail("waited for a pass"))
+    server.delegations.give("Duckterm", "Keep feature PRs moving.", 72, int(time.time() * 1000))
+    question = {"session_key": "pm", "name": "product-manager", "folder": "Duckterm"} | {
+        "runtime": "claude-code",
+        "kind": "question",
+        "urgency": "blocked",
+        "created_at": 1000,
+        "options": [],
+    }
+
+    async def asks() -> list[dict]:
+        asked = [
+            server.relay.add({**question, "question": f"Rebase or merge main in, part {n}?"})
+            for n in range(4)
+        ]
+        while server._delegation_deciding:  # three at a time; the fourth follows the first
+            await asyncio.gather(*[task for _, task in server._delegation_deciding.values()])
+        return asked
+
+    assert [n.get("answered_by") for n in asyncio.run(asks())] == ["delegation D1"] * 4

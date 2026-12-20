@@ -22,6 +22,7 @@ import contextlib
 import json
 import re
 import secrets
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -208,6 +209,8 @@ class Relay:
         # Standing orders are gone (Delegation replaced them); one left in the
         # file would be listed as an answer rule.
         self.rules: list[dict[str, Any]] = [r for r in rules if r.get("kind") != "order"]
+        # Set by the server: an agent just asked the owner something.
+        self.on_note: Callable[[dict[str, Any]], None] = lambda note: None
 
     def _save(self) -> None:
         # Only closed notes are evicted. Trimming the oldest regardless of
@@ -234,6 +237,7 @@ class Relay:
         note = {"id": "n-" + secrets.token_hex(6), "status": "open", **note}
         self.notes.append(note)
         self._save()
+        self.on_note(note)
         return note
 
     def update(self, note: dict[str, Any], **fields: Any) -> None:

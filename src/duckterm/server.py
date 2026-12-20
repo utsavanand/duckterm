@@ -662,6 +662,7 @@ class Server:
         self._tokens_lock = asyncio.Lock()
         self.relay = Relay(paths.home() / "relay.json")
         self.delegations = delegation.Delegations(paths.home() / "delegations.json")
+        self.relay.on_note = self._delegation_consider
         self._delegation_reviews: dict[str, asyncio.Task[None]] = {}
         # Open note id -> the delegation judging it and the task doing so.
         self._delegation_deciding: dict[str, tuple[str, asyncio.Task[None]]] = {}
@@ -6215,27 +6216,46 @@ class Server:
             self._delegation_reviews[item["id"]] = task
             task.add_done_callback(functools.partial(self._delegation_reviewed, item["id"]))
         self._relay_sync_approvals()
+        # Questions are judged as they are asked (_delegation_consider); this
+        # catches ones asked before the delegation was given or while three
+        # were already being judged.
         for note in self.relay.open_notes():
-            if len(self._delegation_deciding) >= 3:
-                break
-            # A menu can only be answered in its terminal, so it stays the owner's.
-            if note["kind"] == "choice" or note.get("delegation_seen"):
-                continue
-            covering = [
-                d
-                for d in self.delegations.active(now)
-                if d.get("allow") and within(str(note.get("folder") or ""), d["folder"])
-            ]
-            if not covering:
-                continue
-            item = covering[0]
-            self.relay.update(note, delegation_seen=item["id"])  # judged once, whatever happens
-            deciding = asyncio.get_running_loop().create_task(self._delegation_decide(item, note))
-            self._delegation_deciding[note["id"]] = (item["id"], deciding)
-            deciding.add_done_callback(functools.partial(self._delegation_decided, note["id"]))
+            self._delegation_consider(note)
+
+    def _delegation_consider(self, note: dict[str, Any]) -> None:
+        """An agent asked the owner something: if a delegation covers its
+        workspace, Oracle starts judging it now."""
+        # A menu can only be answered in its terminal, so it stays the owner's.
+        if (
+            not self.edition.includes("delegation")
+            or note["status"] != "open"
+            or note["kind"] == "choice"
+            or note.get("delegation_seen")
+            or len(self._delegation_deciding) >= 3
+        ):
+            return
+        now = int(time.time() * 1000)
+        covering = [
+            d
+            for d in self.delegations.active(now)
+            if d.get("allow") and within(str(note.get("folder") or ""), d["folder"])
+        ]
+        if not covering:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # asked from a worker thread: the next tick judges it
+            return
+        item = covering[0]
+        self.relay.update(note, delegation_seen=item["id"])  # judged once, whatever happens
+        deciding = loop.create_task(self._delegation_decide(item, note))
+        self._delegation_deciding[note["id"]] = (item["id"], deciding)
+        deciding.add_done_callback(functools.partial(self._delegation_decided, note["id"]))
 
     def _delegation_decided(self, note_id: str, _task: asyncio.Task[None]) -> None:
         self._delegation_deciding.pop(note_id, None)
+        for note in self.relay.open_notes():  # ones that waited for a free slot
+            self._delegation_consider(note)
 
     def _delegation_reviewed(self, item_id: str, _task: asyncio.Task[None]) -> None:
         self._delegation_reviews.pop(item_id, None)
@@ -6318,6 +6338,9 @@ class Server:
     async def _delegation_decide(self, item: dict[str, Any], note: dict[str, Any]) -> None:
         """Answer one thing an agent asked the owner, when the delegation covers
         it; otherwise leave it open with the reason."""
+        await asyncio.sleep(0)  # let whoever opened the note finish with it first
+        if note["status"] != "open":
+            return  # one of the owner's own rules answered it
         asked = delegation.asked(note)
         verdict = None
         # A command off the read-and-test list never reaches the model.
