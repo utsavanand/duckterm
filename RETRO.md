@@ -1,3 +1,11 @@
+## 2026-12-20 — Retained browser pages must not steer the dashboard
+
+Hiding a browser does not stop its JavaScript. Dashboard-origin navigation must
+cancel inside every isolated page, and only the visible selected page may hand
+that navigation to the app. Share the visibility check with pop-up handling and
+exercise actual WebKit navigation after Back to session, tab and agent switches,
+as well as iframe, active-page and popped-out-page navigation.
+
 ## 2026-12-20 — Replacing link routing must preserve the destination warning
 
 The browser integration replaced xterm's OSC 8 handler even with its flag off,
