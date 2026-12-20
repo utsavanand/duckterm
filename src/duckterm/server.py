@@ -61,7 +61,7 @@ import time
 import traceback
 import urllib.parse
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -664,6 +664,15 @@ class Server:
         self._voice_warming: asyncio.Task[None] | None = None
         self._relay_confirmed: set[str] = set()  # approvals seen asking on screen
         self._relay_watching: set[str] = set()
+        # Sessions whose screen can settle something: a "waiting" badge that may
+        # be stale, or an auto-reviewed request that may yet show its prompt.
+        self._screen_watch: set[str] = set()
+        self._screen_timers: dict[str, asyncio.TimerHandle] = {}
+        self._screen_checks: set[asyncio.Task[None]] = set()
+        self.orchestrator.on_screen = self._screen_drew
+        # What the timed loop costs and how often it, not an event, found
+        # something: the evidence for retiring its jobs (timer-loop-stats.json).
+        self._loop_stats: dict[str, Any] = {"since": int(time.time() * 1000), "jobs": {}}
         self._relay_logged: set[str] = set()  # requests whose screen was logged
         # Per-session (last digest ts, event_count) — debounces progress refreshes.
         # Durable digest archive (deliverables/learnings/next actions as rows).
@@ -759,6 +768,10 @@ class Server:
             key = event.get("session_key") or event.get("session_id")
             if key:
                 self._oracle_look_soon(str(key))  # it just finished: it may have mail waiting
+        if event.get("event_type") in (events.NOTIFICATION, events.PERMISSION_REQUEST):
+            key = event.get("session_key") or event.get("session_id")
+            if key and not event.get("reconciled"):
+                self._screen_watch_for(str(key))
         if hasattr(self, "restarts"):
             self.restarts.observe(event)
 
@@ -5703,6 +5716,7 @@ class Server:
         except RuntimeError:
             return
         self._relay_watching.add(approval_id)
+        self._screen_watch_for(key)
         loop.create_task(self._relay_watch_approval(approval_id, key))
 
     async def _relay_watch_approval(self, approval_id: str, key: str) -> None:
@@ -5722,6 +5736,8 @@ class Server:
                     return
                 screen = await asyncio.to_thread(sup.visible_screen)
                 if harness.approval_prompt_visible(screen):
+                    if approval_id not in self._relay_confirmed:
+                        self._found("approval prompt", "timer")
                     self._relay_confirm(approval_id, key)
                     return
         finally:
@@ -5770,6 +5786,7 @@ class Server:
                 continue
             screen = await asyncio.to_thread(sup.visible_screen)
             if harness.approval_prompt_visible(screen):
+                self._found("approval prompt", "timer")
                 self._relay_confirm(a.id, a.session_key)
             elif harness.detect_state(screen) != "busy" and a.id not in self._relay_logged:
                 self._relay_logged.add(a.id)
@@ -8735,20 +8752,11 @@ class Server:
             ticks += 1
             from duckterm.merge_closing import recover as recover_merge_closures
 
-            try:
-                await recover_merge_closures(self)
-            except Exception:
-                traceback.print_exc()
+            await self._timed("finish interrupted merges", recover_merge_closures(self))
+            now = int(time.time() * 1000)
             if ticks % 3 == 0:
-                try:
-                    await self._relay_check_stuck(int(time.time() * 1000))
-                except Exception:
-                    traceback.print_exc()
-            if ticks % 3 == 0:
-                try:
-                    await self._clear_stale_waiting(int(time.time() * 1000))
-                except Exception:
-                    traceback.print_exc()
+                await self._timed("late approval prompts", self._relay_check_stuck(now))
+                await self._timed("stale waiting badges", self._clear_stale_waiting(now))
             # Agents hear of mail from events (a turn ending, mail arriving,
             # _oracle_look_soon). This walk over every agent is the safety net
             # for a hook that never fired: once a minute after start, then
@@ -8758,18 +8766,20 @@ class Server:
                 and self.edition.includes("oracle")
                 and os.environ.get("DUCKTERM_ORACLE") != "off"
             ):
-                # An exception here would end this loop, silently stopping both
-                # Oracle and the dead-session sweep below.
-                try:
-                    await self._oracle_tick()
-                except Exception:
-                    traceback.print_exc()
-            now = int(time.time() * 1000)
-            for key in self.history.sweep_dead(now, stale_after_ms=60_000):
-                self._archive_swept(key)
-            for w in self.history.live_watched():
-                if not _pid_alive(int(w["agent_pid"])):
-                    self._archive_swept(str(w["session_key"]))
+                await self._timed("oracle walk over every agent", self._oracle_tick())
+            await self._timed("archive sessions whose terminal is gone", self._sweep_dead(now))
+            if ticks % 45 == 0:
+                private_write(
+                    paths.home() / "timer-loop-stats.json",
+                    json.dumps({**self._loop_stats, "at": now}, indent=1),
+                )
+
+    async def _sweep_dead(self, now: int) -> None:
+        for key in self.history.sweep_dead(now, stale_after_ms=60_000):
+            self._archive_swept(key)
+        for w in self.history.live_watched():
+            if not _pid_alive(int(w["agent_pid"])):
+                self._archive_swept(str(w["session_key"]))
 
     async def _clear_stale_busy(self, now: int) -> None:
         """Mark idle a session that is "busy" only because it started: nothing
@@ -8812,31 +8822,119 @@ class Server:
         line starts with the prompt marker, e.g. "❯ 1. Yes"; an idle session
         shows an empty prompt. Badges set by Claude's idle notice before the
         hook forwarded its type stayed "waiting" for days otherwise."""
-        waiting_on_approval = {a.session_key for a in self.approvals.pending()}
         for row in self.history.sessions():
-            key = str(row["session_key"])
-            if (
-                row.get("state") != "waiting"
-                or key in waiting_on_approval
-                or self._owner_question_pending(key)
-            ):
-                continue
-            if now - int(row.get("updated_at") or now) < 60_000:
-                continue  # a dialog may still be drawing
-            sup = self.orchestrator.get(key)
-            if sup is None or not await asyncio.to_thread(getattr, sup, "running"):
-                continue
+            if await self._stale_waiting(row, now):
+                self._found("stale waiting badge", "timer")
+
+    async def _stale_waiting(self, row: dict[str, Any], now: int) -> bool:
+        """Clear one session's "waiting" badge if it is really idle."""
+        key = str(row["session_key"])
+        if (
+            row.get("state") != "waiting"
+            or any(a.session_key == key for a in self.approvals.pending())
+            or self._owner_question_pending(key)
+        ):
+            return False
+        if now - int(row.get("updated_at") or now) < self._DIALOG_DRAWS_MS:
+            return False  # a dialog may still be drawing
+        sup = self.orchestrator.get(key)
+        if sup is None or not await asyncio.to_thread(getattr, sup, "running"):
+            return False
+        screen = await asyncio.to_thread(sup.visible_screen)
+        harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
+        if not harness.prompt_is_empty(screen):
+            return False
+        self.bus.publish(
+            {
+                "event_type": events.NOTIFICATION,
+                "notification_type": "idle_prompt",
+                "session_key": key,
+                "reconciled": True,
+            }
+        )
+        return True
+
+    _DIALOG_DRAWS_MS = 60_000
+    _SCREEN_SETTLES_S = 1.0
+
+    def _screen_watch_for(self, key: str) -> None:
+        """Start reading this session's screen as it changes, and once when a
+        dialog has had time to draw even if nothing more is drawn."""
+        self._screen_watch.add(key)
+        self._screen_check_in(key, self._DIALOG_DRAWS_MS / 1000 + 1)
+
+    def _screen_drew(self, key: str) -> None:
+        # Called for every terminal several times a second: nothing but this
+        # lookup for one nobody is waiting on.
+        if key in self._screen_watch:
+            self._screen_check_in(key, self._SCREEN_SETTLES_S)
+
+    def _screen_check_in(self, key: str, seconds: float) -> None:
+        with contextlib.suppress(RuntimeError):  # no running loop (tests, worker threads)
+            loop = asyncio.get_running_loop()
+            waiting = self._screen_timers.pop(key, None)
+            if waiting is not None:
+                waiting.cancel()
+            self._screen_timers[key] = loop.call_later(seconds, self._screen_settled, key)
+
+    def _screen_settled(self, key: str) -> None:
+        self._screen_timers.pop(key, None)
+        check = asyncio.get_running_loop().create_task(self._screen_check(key))
+        self._screen_checks.add(check)
+        check.add_done_callback(self._screen_checks.discard)
+
+    async def _screen_check(self, key: str) -> None:
+        """This session's screen stopped changing: does it now show the prompt
+        an auto-reviewed request was waiting to show, or an empty prompt under
+        a "waiting" badge? The timed loop asks the same of every session."""
+        asked = [
+            a
+            for a in self.approvals.pending()
+            if a.session_key == key and not a.blocking and a.id not in self._relay_confirmed
+        ]
+        harness = self._relay_harness(key)
+        sup = self.orchestrator.get(key)
+        if asked and harness.auto_approves_requests and sup is not None:
             screen = await asyncio.to_thread(sup.visible_screen)
-            harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
-            if harness.prompt_is_empty(screen):
-                self.bus.publish(
-                    {
-                        "event_type": events.NOTIFICATION,
-                        "notification_type": "idle_prompt",
-                        "session_key": key,
-                        "reconciled": True,
-                    }
-                )
+            if harness.approval_prompt_visible(screen):
+                for a in asked:
+                    self._found("approval prompt", "event")
+                    self._relay_confirm(a.id, key)
+                asked = []
+        row = self.history.session(key)
+        now = int(time.time() * 1000)
+        if row is not None and await self._stale_waiting(row, now):
+            self._found("stale waiting badge", "event")
+            row = self.history.session(key)
+        if not asked and (row is None or row.get("state") != "waiting"):
+            self._screen_watch.discard(key)  # nothing left for its screen to settle
+            return
+        drawing = self._DIALOG_DRAWS_MS - (now - int((row or {}).get("updated_at") or now))
+        if drawing > 0:
+            # Too soon to trust an empty prompt, and the screen may not change again.
+            self._screen_check_in(key, drawing / 1000 + 1)
+
+    def _found(self, what: str, by: str) -> None:
+        found = self._loop_stats.setdefault("found", {}).setdefault(what, {"event": 0, "timer": 0})
+        found[by] += 1
+
+    async def _timed(self, job: str, work: Awaitable[Any]) -> None:
+        """Run one job of the timed loop and record what it cost. An exception
+        must not end the loop: it would stop every job after it."""
+        started = time.perf_counter()
+        try:
+            await work
+        except Exception:
+            traceback.print_exc()
+        took = (time.perf_counter() - started) * 1000
+        stats = self._loop_stats["jobs"].setdefault(
+            job, {"runs": 0, "total_ms": 0.0, "max_ms": 0.0}
+        )
+        stats.update(
+            runs=stats["runs"] + 1,
+            total_ms=round(stats["total_ms"] + took, 1),
+            max_ms=round(max(stats["max_ms"], took), 1),
+        )
 
     async def _oracle_tick(self) -> None:
         """Paste an inbox reminder into idle agents whose mail would otherwise
@@ -8853,7 +8951,7 @@ class Server:
         if not self.edition.includes("oracle"):
             return
         for row in self.history.sessions():
-            await self._oracle_check(row, now)
+            await self._oracle_check(row, now, by="timer")
 
     async def _oracle_look(self, key: str) -> None:
         """Something happened to one agent (it stopped, mail arrived for it, a
@@ -8887,7 +8985,7 @@ class Server:
         self._oracle_looks.add(look)
         look.add_done_callback(self._oracle_looks.discard)
 
-    async def _oracle_check(self, row: dict[str, Any], now: int) -> None:
+    async def _oracle_check(self, row: dict[str, Any], now: int, by: str = "event") -> None:
         key = str(row["session_key"])
         sup = self.orchestrator.get(key)
         if (
@@ -8954,6 +9052,7 @@ class Server:
         ids = sorted(str(m["id"]) for m in picked)
         nudge = oracle.record_nudge(previous, picked, mail, now, delivered=status == "submitted")
         self._oracle_nudges[key] = nudge
+        self._found("inbox reminder", by)
         if status != "submitted":
             self._oracle_look_soon(key, oracle.RENUDGE_MS + 1000)  # the retry
         self.bus.publish(

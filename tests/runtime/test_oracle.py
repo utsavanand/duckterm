@@ -417,6 +417,50 @@ def test_an_agent_mid_turn_is_not_marked_idle(waiting_session) -> None:
     assert history.session("w")["state"] == "busy"
 
 
+def test_a_stale_waiting_badge_clears_when_the_screen_settles_not_on_the_timer(
+    waiting_session, monkeypatch
+) -> None:
+    server, sup, history = waiting_session
+    monkeypatch.setattr(server, "_SCREEN_SETTLES_S", 0.01)
+    monkeypatch.setattr(
+        server, "_clear_stale_waiting", lambda now: pytest.fail("the timed loop ran")
+    )
+
+    async def screen_draws() -> None:
+        server._screen_drew("w")  # nobody is waiting on this screen yet: nothing is set up
+        assert server._screen_timers == {}
+        server._screen_watch.add("w")
+        sup.screen = CLAUDE_PERMISSION
+        server._screen_drew("w")
+        await asyncio.sleep(0.05)
+        assert history.session("w")["state"] == "waiting"  # a real prompt stays
+        sup.screen = CLAUDE_EMPTY
+        server._screen_drew("w")
+        server._screen_drew("w")  # a burst of drawing is one check
+        await asyncio.sleep(0.05)
+        await asyncio.gather(*server._screen_checks)
+
+    asyncio.run(screen_draws())
+    assert history.session("w")["state"] == "idle"
+    assert server._loop_stats["found"] == {"stale waiting badge": {"event": 1, "timer": 0}}
+    assert "w" not in server._screen_watch
+
+
+def test_a_timed_job_is_measured_and_its_failure_does_not_stop_the_loop(waiting_session) -> None:
+    server = waiting_session[0]
+
+    async def fails() -> None:
+        raise RuntimeError("a job broke")
+
+    async def run() -> None:
+        await server._timed("stale waiting badges", server._clear_stale_waiting(1))
+        await server._timed("stale waiting badges", fails())
+
+    asyncio.run(run())
+    stats = server._loop_stats["jobs"]["stale waiting badges"]
+    assert stats["runs"] == 2 and stats["max_ms"] >= 0
+
+
 def test_waiting_badge_stays_while_an_approval_is_pending(waiting_session) -> None:
     server, _, history = waiting_session
     server.approvals.register("w", "Bash", {"command": "ls"}, 1, blocking=True)
