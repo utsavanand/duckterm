@@ -1,3 +1,4 @@
+import { BrowserPaneButton, useBrowserPane } from "./browserPane";
 import { FloatButton, useFloatingRestore } from "./floatingAgents";
 import { FloatingAgentApp } from "./FloatingAgentApp";
 import { SessionTab } from "./SessionTab";
@@ -360,6 +361,7 @@ function Dashboard() {
   }, [waiting.length, displayName, editionId]);
 
   const selected = sessions.find((s) => s.key === selectedKey) ?? null;
+  useBrowserPane(sessions, selected);
   useAttended(selected?.key ?? null, !!selected?.attentionSince);
   const forkSession = sessions.find((s) => s.key === forkKey) ?? null;
   // Grid membership includes every owned PTY; the single-session view keeps
@@ -583,8 +585,9 @@ function Dashboard() {
 
           <div className="rd-workspace-content" {...(towerVisible && sidebarOracle ? { inert: "" } : {})}>
           {selectedFolder !== null && <FolderView key={selectedFolder} folder={selectedFolder} onOpenSession={setSelectedKey} onGrid={() => setGridFolder(selectedFolder)} onMessage={has("inbox") ? () => setInboxFolder(selectedFolder) : undefined} onNewSession={() => { setLaunchGroup(selectedFolder); setModal("launch"); }} />}
-          <section className="rd-terminal-pane" style={selectedFolder !== null ? { display: "none" } : undefined}>
+          <section className="rd-terminal-pane" data-browser-session={selected?.key} style={selectedFolder !== null ? { display: "none" } : undefined}>
             <div className="rd-view-toggle">
+              <BrowserPaneButton sessionKey={selected?.key} />
               <SessionNavigationButtons previous={navigation.previous} next={navigation.next} onBack={() => visitSession("back")} onForward={() => visitSession("forward")} />
               <SessionTab icon="Terminal" selected={view === "terminal"} onClick={() => setView("terminal")} />
               <SessionTab icon="Messages" selected={view === "messages"} onClick={() => setView("messages")} />

@@ -75,6 +75,9 @@ test("session PRs tab lists a pushed branch without a PR; the folder tab leaves 
     const workspace = page.getByRole("region", { name: "Review workspace" });
     await expect(workspace.getByRole("heading", { name: "duckterm/e2e-review" })).toBeVisible();
     const changed = workspace.getByRole("navigation", { name: "Changed files" });
+    // Opening review loads metadata first, then the diff. Wait for that second
+    // request before asserting its contents, as for the PR list above.
+    await expect(changed).toBeVisible({ timeout: 20_000 });
     await expect(changed.getByRole("heading", { level: 3 })).toHaveText(["Worth a read 1"]);
     await expect(workspace.getByRole("article", { name: "feature.py" })).toContainText("Worth a read · Source file");
     await expect(workspace.locator(".rd-hunk-table")).toContainText("def feature():");

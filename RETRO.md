@@ -41,6 +41,22 @@ Needs you list. The tab shows each review, including who was left alone and why.
 Lesson: a nudge needs a reason tied to that agent. "Idle and in scope" is not one, and
 a default scope of "everything" turned one mistaken sentence into 21 interruptions.
 Chat phrases don't create standing behaviour any more; the owner does it in a form.
+## 2026-12-20 — Replacing link routing must preserve the destination warning
+
+The browser integration replaced xterm's OSC 8 handler even with its flag off,
+removing the confirmation that exposes an otherwise hidden hyperlink target.
+Keep the default handler when disabled and the same destination warning before
+in-app or modified-click navigation. Native pages must also disable automatic
+pop-ups, and hidden pages must not take over the session. Test both the disabled
+feature and rejected navigation, not just successful link routing.
+
+## 2026-12-20 — Native layout tests must use the actual window size
+
+AppKit clamps a newly shown window to the available display. The browser layout
+test requested 1200 pixels, but CI had a 1024-pixel display, so fixed-width
+assertions failed despite the browser filling the window. Compare the page and
+retained dashboard against the actual content size, keep exact toolbar-height
+and resize checks, and exercise native tests on CI before merging.
 
 ## 2026-12-19 — Bounded readers still need fast scanning and complete error handling
 
@@ -205,6 +221,21 @@ the PR. The parser reads the auto-merge digest only when the folder is autopilot
 Lesson: when one side builds a signed payload and the other parses it, test each kind of
 payload against the real parser on the other side, not against a fake signer.
 
+## 2026-12-16 — The map only worked sideways, and answering an agent there meant typing
+
+The owner wanted the Ducky map upright too, and found that tapping an agent in it left
+almost no room to type: the landscape keyboard covered half the screen. The map was an
+animated bubble layout that only fitted a wide screen, and the only way to answer was the
+message box.
+
+The map is now tiles sized by session count, in the Mac app's Mono lab style, upright and
+sideways. Upright, an agent opens in a sheet over the lower part of the screen with a
+large mic; the keyboard opens only from Type, and a dictated message is sent only when
+the owner taps Send after stopping.
+
+Lesson: a layout that only works in one orientation pushes its limits onto everything
+built on top of it. Test a phone screen upright first.
+
 ## 2026-12-15 — Reading a secret file cancelled every Oracle answer on the phone
 
 Ducky's Ask DuckTerm answered "DuckTerm changed while answering: a session moved or
@@ -222,6 +253,44 @@ in 90 s: 43 ctime changes, same inode, same size, same mtime.
 Lesson: a "changed" check is only as quiet as every write that touches its inputs,
 including metadata-only ones. Before blaming the input that looks volatile, watch the
 inputs on the live machine and see which one moves.
+
+## 2026-12-16 — A native split can trigger the dashboard’s compact layout
+
+Putting the whole dashboard beside a wide browser shrank its viewport enough
+that the sidebar, terminal and context stacked. The browser worked, but the
+agent workspace became congested. The approved replacement uses the full window
+and a dedicated Back to session control. Keep the dashboard mounted at full size,
+retain page instances and tabs on return, and test at actual window widths. A
+native split that fits is not proof that the web layout inside it stays usable.
+
+## 2026-12-15 — Review metadata is not diff readiness
+
+The full browser gate timed out while the PR review loaded metadata and then
+its diff. The trace showed successful responses taking more than five seconds
+together, and the failure snapshot already contained the expected file group.
+Wait for the changed-files navigation with the same bounded loading allowance
+as the PR list before checking its contents. Keep the content assertions strict.
+
+## 2026-12-15 — Packaging and browser tests cannot share a rebuilding dashboard
+
+The native packaging command runs Vite and replaces web/dist. Running it beside
+the browser gate in the same checkout briefly served the fallback "dashboard
+isn't built" page and timed out an unrelated terminal test. The trace confirmed
+the missing dashboard before any terminal interaction. Finish packaging before
+the browser gate, or give each process its own worktree and output directory.
+Never rebuild assets under a running test server; rerun the gate on stable files.
+
+## 2026-12-15 — Browser content needs its own native boundary
+
+A browser beside an authenticated agent dashboard must not reuse the dashboard
+WebView configuration. Give it a separate data store, no scripts or message
+handlers, and route dashboard-origin navigation back to the dashboard SPA only. Never
+forward a website-supplied API path or query into the authenticated view. Retained
+sign-ins also mean clearing data must stop pages in every floating window first.
+Copy and Paste must follow browser focus instead of the terminal clipboard bridge.
+Keep the pop-out title synchronized when the source agent changes or is renamed.
+Verify these boundaries with actual WebKit instances, alongside URL policy and
+source-session routing tests; a layout mock cannot verify isolation.
 
 ## 2026-12-15 — A Send card didn't say whose words it held
 
