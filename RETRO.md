@@ -12,6 +12,29 @@ the Mac and phone paths use. The alert describes an open approval first.
 Lesson: when one surface gets redaction, check every other text that reaches the same
 surface. Security review found this; the tests only covered the text I had thought of.
 
+## 2026-12-19 — Bounded readers still need fast scanning and complete error handling
+
+The checkpoint streaming reader reduced memory but its byte regex scanned large
+compaction records slowly. Split valid UTF-8 chunks with the built-in splitlines
+and preserve byte matching for invalid or partial UTF-8. Chunk limits bound the
+temporary decode/split allocations; parity tests cover Unicode separators and
+oversized prefixes. A synthetic 280 MiB scan fell from median 2.45 s to 0.16 s
+over three warm scans, without changing line counts or byte totals; this is not
+end-to-end checkpoint timing. Also test every reader consumer: fork merging
+must report an oversized record as 413, and display excerpt encoding must not
+reject escaped surrogates that canonical JSON hashing already accepts.
+
+## 2026-12-15 — A bounded reader protects nothing if a sibling path skips it
+
+read_native capped each line and skipped Codex compaction copies, but every
+checkpoint first captured progress through runtime.read_transcript, which read
+the whole file into one string, split it and decoded every line, including the
+16–22 MB compaction records. Automatic checkpoints ran it every 30 minutes on
+1.8–2 GB rollouts. Capture now streams one line at a time, and keeps the full-
+history hash, counts and handoff indices exact while retaining only the prompt
+tail. When adding a bound, find every reader of the same resource, not just the
+one that carries the cap.
+
 ## 2026-12-19 — "Needs you" alerts kept firing for agents that were already working
 
 In one week DuckTerm put agents into "needs you" 1,150 times while Oracle opened about 160
@@ -151,6 +174,21 @@ the PR. The parser reads the auto-merge digest only when the folder is autopilot
 
 Lesson: when one side builds a signed payload and the other parses it, test each kind of
 payload against the real parser on the other side, not against a fake signer.
+
+## 2026-12-16 — The map only worked sideways, and answering an agent there meant typing
+
+The owner wanted the Ducky map upright too, and found that tapping an agent in it left
+almost no room to type: the landscape keyboard covered half the screen. The map was an
+animated bubble layout that only fitted a wide screen, and the only way to answer was the
+message box.
+
+The map is now tiles sized by session count, in the Mac app's Mono lab style, upright and
+sideways. Upright, an agent opens in a sheet over the lower part of the screen with a
+large mic; the keyboard opens only from Type, and a dictated message is sent only when
+the owner taps Send after stopping.
+
+Lesson: a layout that only works in one orientation pushes its limits onto everything
+built on top of it. Test a phone screen upright first.
 
 ## 2026-12-15 — Reading a secret file cancelled every Oracle answer on the phone
 

@@ -78,7 +78,7 @@ struct ContentView: View {
                 ConstellationView(model: model, onExit: closeMap,
                     folderQuestionsAvailable: model.snapshot?.allowsAnalysis(.ungrouped) == true, oracleAvailable: true,
                     oracleQuestionsAvailable: model.snapshot?.allowsAnalysis(.oracle) == true, composing: $composing,
-                    agentConversation: { conversation(embedded: true) },
+                    agentConversation: { conversation(embedded: true, voiceFirst: true) },
                     assistantConversation: { path, close in
                         let scope: AnalysisScope = path.map { $0.isEmpty ? .ungrouped : .folder($0) } ?? .oracle
                         AnalysisConversationView(model: analysis, scope: scope, composing: $composing,
@@ -136,13 +136,16 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder private func conversation(embedded: Bool = false) -> some View {
+    @ViewBuilder private func conversation(embedded: Bool = false, voiceFirst: Bool = false) -> some View {
         if let id = model.selectedSessionID {
             let positionKey = (model.host?.hostID ?? "") + ":" + id
             ConversationView(model: model, position: Binding(
                 get: { readingPositions[positionKey] ?? ConversationReadingPosition() },
                 set: { readingPositions[positionKey] = $0 }
-            ), embedded: embedded, composing: $composing)
+            ), embedded: embedded, voiceFirst: voiceFirst,
+               // Full chat leaves the map for the whole conversation, keyboard and all.
+               onFullChat: voiceFirst ? { composing = false; showMap = false } : nil,
+               composing: $composing)
                 .id(positionKey)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

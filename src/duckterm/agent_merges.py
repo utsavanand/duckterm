@@ -15,6 +15,7 @@ from duckterm.agent_merge_git import snapshot
 from duckterm.core.session_api import MERGE_PACKET_BYTES, APIError, _text
 from duckterm.helpers import security
 from duckterm.persistence.saved_state import current_revision, fingerprint, memory_scope
+from duckterm.runtimes.transcript_lines import RecordTooLarge
 from duckterm.transport.httpio import write_json
 
 if TYPE_CHECKING:
@@ -145,9 +146,13 @@ async def saved_memory(server: "Server", key: str) -> str:
     notes = [text for index, text in enumerate(older) if ("notes", index) in kept]
     left_out = sum(len(entries) for entries in lines.values()) + len(older) - len(kept)
     # No supervisor: a terminal scrape is not conversation and is skipped below.
-    transcript = await asyncio.to_thread(
-        server._progress_transcript, server._message_source(key), None
-    )
+    source = server._message_source(key)
+    try:
+        transcript = await asyncio.to_thread(
+            lambda: list(server._progress_transcript(source, None))
+        )
+    except RecordTooLarge as exc:
+        raise APIError(413, "Conversation record exceeds the current read bound") from exc
     recent: list[dict[str, str]] = []
     size = 0
     for row in reversed(transcript):

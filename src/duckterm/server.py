@@ -47,6 +47,7 @@ import asyncio
 import contextlib
 import fcntl
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -60,7 +61,7 @@ import time
 import traceback
 import urllib.parse
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -4663,8 +4664,10 @@ class Server:
     @staticmethod
     def _progress_transcript(
         source: MessageSource, sup: SessionSupervisor | None
-    ) -> list[dict[str, str]]:
-        """Read files or terminal output using inputs captured on the owner thread."""
+    ) -> Iterable[dict[str, str]]:
+        """Read files or terminal output using inputs captured on the owner thread.
+
+        Native files stream one record at a time; callers that need a list build it."""
         if isinstance(source, NativeSnapshot):
             from duckterm.memory_sources import flatten
 
@@ -4678,9 +4681,10 @@ class Server:
             runtime_name, cwd, session_id = source
             if cwd and session_id:
                 runtime = _build_runtime(runtime_name, "")
-                records = runtime.read_transcript(cwd=Path(cwd), session_id=session_id)
-                if records:
-                    return records
+                records = iter(runtime.iter_transcript(cwd=Path(cwd), session_id=session_id))
+                first = next(records, None)
+                if first is not None:
+                    return itertools.chain((first,), records)
         if sup is not None:
             screen = sup.screen_text(120)
             if screen:
