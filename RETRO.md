@@ -1,3 +1,12 @@
+## 2026-12-20 — Keep action-menu presentation shared
+
+Float agent introduced an icon directly beside its label while adjacent actions
+were text-only. A standalone toolbar control should use the menu's common
+icon/label layout when it appears in that menu. Use one 16 px outline set and
+aligned content slots across session, workspace and New actions; keep choice
+lists text-based with a selected-state check. Check the composed menu in both
+themes, with disabled actions, keyboard navigation and a short viewport.
+
 ## 2026-12-18 — The account service, its tests and the design docs left the public repository
 
 The account service at relay.duckterm.dev, its deploy scripts, its tests and the specs
