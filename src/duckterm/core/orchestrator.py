@@ -375,10 +375,12 @@ class SessionSupervisor:
                         continue
                     # The bounded writer rotates by rename. Drain the old inode,
                     # then follow the replacement without replaying the old file.
+                    missing = False
                     try:
                         rotated = path.stat().st_ino != os.fstat(fh.fileno()).st_ino
                     except FileNotFoundError:
                         rotated = False
+                        missing = True
                     if rotated:
                         wakeup.close()
                         fh.close()
@@ -419,6 +421,10 @@ class SessionSupervisor:
                         next_liveness = loop.time() + _TAIL_LIVENESS_INTERVAL
                     active = max(last_output, self._last_input)
                     deadline = next_liveness
+                    if missing:
+                        # The replacement can be created after the rename event;
+                        # creation will not notify the old inode's watcher.
+                        deadline = min(deadline, loop.time() + _TAIL_ACTIVE_SLEEP)
                     if self._screen_pending:
                         deadline = min(deadline, self._next_screen_scan)
                     await wakeup.wait(

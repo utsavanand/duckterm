@@ -246,3 +246,31 @@ def test_tail_pending_prompt_is_scanned_without_more_output(tmp_path, monkeypatc
                 await task
 
     asyncio.run(scenario())
+
+
+@pytest.mark.skipif(not hasattr(select, "kqueue"), reason="requires vnode notifications")
+def test_rotation_replacement_created_after_notification_is_not_delayed(tmp_path, monkeypatch):
+    async def scenario():
+        sup = supervisor(tmp_path)
+        path = Path(sup._pipe_path)
+        path.write_bytes(b"old\r\n")
+        monkeypatch.setattr(tmux, "session_exists", lambda target: True)
+        monkeypatch.setattr("duckterm.core.orchestrator._TAIL_LIVENESS_INTERVAL", 10)
+        task = asyncio.create_task(sup._tail_pipe())
+        try:
+            async with asyncio.timeout(2):
+                while not sup._byte_tail:
+                    await asyncio.sleep(0.01)
+            path.rename(tmp_path / "previous.log")
+            await asyncio.sleep(0.05)
+            path.write_bytes(b"new\r\n")
+            async with asyncio.timeout(0.5):
+                while b"new\r\n" not in b"".join(sup._byte_tail):
+                    await asyncio.sleep(0.01)
+            assert b"".join(sup._byte_tail) == b"old\r\nnew\r\n"
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    asyncio.run(scenario())
