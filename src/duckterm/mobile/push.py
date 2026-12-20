@@ -135,6 +135,8 @@ _LOCK_SCREEN = (
     ),
     (re.compile(r"(\s(?:-u|--user)[ =]?[^\s:]*:)\S+"), r"\1<redacted>"),
     (re.compile(r"(--pass(?:word)?[ =])\S+"), r"\1<redacted>"),
+    (re.compile(r"(\bBearer\s+)[^\s'\"]+"), r"\1<redacted>"),
+    (re.compile(r"(\bopenssl\b.*?\s-(?:k|pass)\s+)\S+"), r"\1<redacted>"),
     (
         re.compile(
             r"((?:X-Api-Key|X-Auth-Token|Cookie|Proxy-Authorization|Authorization):\s*['\"]?)[^'\"]+",
@@ -153,18 +155,23 @@ def _hidden(text: str) -> str:
 
 
 def _command(command: str) -> str:
-    """A shell command as one short line: as typed when it fits, else what runs and on what."""
+    """A shell command as one short line: what runs and on what, never its arguments. An
+    argument can be a token no pattern knows or a private path, and a lock screen is read
+    by whoever holds the phone."""
     lines = [line for line in command.strip().splitlines() if line.strip()]
-    if len(lines) <= 1:
-        # A lock screen is no place for a token the command carries.
-        return _short("Run " + " ".join(_hidden(command).split()))
-    # Skip leading VAR=value assignments: they carry tokens, not the program.
-    words = [word for word in command.split() if not re.match(r"\w+=", word)] or ["shell"]
+    # "cd repo && make test" runs make; leading VAR=value assignments carry tokens.
+    steps = [step.split() for step in re.split(r"&&|\|\||;|\n", command)]
+    steps = [[w for w in step if not re.match(r"\w+=", w)] for step in steps]
+    words = next((step for step in steps if step and step[0] != "cd"), ["shell"])
     program = words[0].rsplit("/", 1)[-1]
-    kind = f"{_LANGUAGES[program]} script" if program in _LANGUAGES else f"{program} command"
     files = list(dict.fromkeys(m.rsplit("/", 1)[-1] for m in _FILE.findall(command)))[:2]
     on = f" on {' and '.join(files)}" if files else ""
-    return _short(f"Run a {len(lines)}-line {kind}{on}")
+    if len(lines) > 1:
+        kind = f"{_LANGUAGES[program]} script" if program in _LANGUAGES else f"{program} command"
+        return _short(f"Run a {len(lines)}-line {kind}{on}")
+    # A plain-word subcommand says what kind of run it is: "git push", "npm test".
+    verb = words[1] if len(words) > 1 and re.fullmatch(r"[a-z][a-z-]{1,19}", words[1]) else ""
+    return _short(" ".join(filter(None, ["Run", program, verb])) + on)
 
 
 def _approval(tool_name: str, tool_input: dict[str, Any]) -> str:
@@ -258,7 +265,8 @@ class Notifier:
         # Agents that finished since the window opened, oldest first; flushed as one push.
         self.finishing: dict[str, None] = {}
         self.flushing: asyncio.Task[None] | None = None
-        self.last_attention: dict[str, float] = {}
+        # (agent, phone) -> when that phone was last told the agent needs the owner.
+        self.last_attention: dict[tuple[str, str], float] = {}
 
     def kind(self, event: dict[str, Any]) -> str | None:
         kind = KINDS.get(event.get("event_type", ""))
@@ -384,7 +392,6 @@ class Notifier:
         return messages
 
     async def push(self, kind: str, event: dict[str, Any]) -> None:
-        now = self.clock()
         key = str(event["session_key"])
         if kind == "finished":
             self.finishing[key] = None
@@ -393,13 +400,7 @@ class Notifier:
             return
         # An agent that needs the owner isn't also reported as finished.
         self.finishing.pop(key, None)
-        last = self.last_attention.get(key)
-        if last is not None and now - last < QUIET_SECONDS:
-            return
-        # Only a push that went out starts the window: one dropped because the phone
-        # turned its kind Off mustn't hold back the approval that follows.
-        if await self.deliver(kind, self.describe(event)):
-            self.last_attention[key] = now
+        await self.deliver(kind, self.describe(event), quiet=(key, self.clock()))
 
     async def flush(self) -> None:
         await asyncio.sleep(self.window)
@@ -412,8 +413,11 @@ class Notifier:
         except Exception as exc:
             print(f"[duckterm] Ducky push failed: {exc!r}", file=sys.stderr)
 
-    async def deliver(self, kind: str, about: dict[str, Any]) -> bool:
-        """Send to every phone that wants this kind; whether any phone was sent it."""
+    async def deliver(
+        self, kind: str, about: dict[str, Any], quiet: tuple[str, float] | None = None
+    ) -> None:
+        """Send to every phone that wants this kind. With `quiet` (agent, now), skip a phone
+        this agent pushed to within QUIET_SECONDS."""
         targets = await asyncio.to_thread(Grants(self.directory).push_targets)
         # Settings edited by hand into the grants file fall back to the defaults.
         targets = [
@@ -423,14 +427,26 @@ class Notifier:
         # A phone that turned this kind off isn't sent it, not even the relay's fixed words.
         tier = about["tier"]
         targets = [t for t in targets if t["notify"].get(tier, NOTIFY[tier]) != "off"]
+        # The window is per phone: a push one phone turned Off mustn't hold back the
+        # approval that follows on that phone, whatever another phone was sent.
+        if quiet is not None:
+            agent, now = quiet
+            targets = [
+                t
+                for t in targets
+                if now - self.last_attention.get((agent, t["phone_id"]), -QUIET_SECONDS)
+                >= QUIET_SECONDS
+            ]
         if not targets:
-            return False
+            return
         messages = self.sealed(targets, about)
         phones = [target["phone_id"] for target in targets]
         # An unreachable service or a signed-out Mac just means no push this time.
         with contextlib.suppress(account.AccountError):
             await asyncio.to_thread(self.send, self.directory, phones, kind, messages)
-        return True
+        if quiet is not None:
+            for phone in phones:
+                self.last_attention[(quiet[0], phone)] = quiet[1]
 
     async def run(self) -> None:
         with self.server.bus.subscribe() as feed:

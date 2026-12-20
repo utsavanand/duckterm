@@ -1,3 +1,19 @@
+## 2026-12-20 — One phone's quiet window held back another's, and commands reached the lock screen as typed
+
+Release-dev's re-review of #641 found two gaps. The 30 s window after a "needs you" push
+was kept per agent, so with two phones, one that had questions Off got nothing when an
+approval followed a question the other phone was sent. And a one-line command was pasted
+onto the lock screen with only known credential shapes hidden, so a private path
+(`cat ~/.ssh/id_rsa`) or a token in an unknown shape still showed.
+
+The window is now kept per agent and phone, stamped only for the phones a push went to.
+A command shows as its program and a plain-word subcommand plus any file names
+("Run git push", "Run pytest on test_ducky_push.py"), never its arguments. The Mac's
+desktop alerts word commands the same way.
+
+Lesson: hiding the secrets you can name is a list that never ends. Show only the parts
+that can't be a secret.
+
 ## 2026-12-20 — Replacing link routing must preserve the destination warning
 
 The browser integration replaced xterm's OSC 8 handler even with its flag off,

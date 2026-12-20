@@ -184,7 +184,7 @@ def test_the_push_names_the_agent_and_why_sealed_for_the_phone_alone(app):
     }
     assert (approval[0]["title"], approval[0]["reason"]) == (
         "Approve · main-qa-2",
-        "Run git push origin main",
+        "Run git push",
     )
     assert approval[0]["reply"] is False and approval[0]["level"] == "time-sensitive"
     assert (finished[0]["title"], finished[0]["reason"], finished[0]["level"]) == (
@@ -558,88 +558,32 @@ def test_a_batch_emptied_by_attention_sends_nothing_more(app, capsys):
             {"command": "python3 - <<'PY'\nfrom pathlib import Path\np=Path('RETRO.md')\nPY"},
             "Run a 4-line Python script on RETRO.md",
         ),
-        ("Bash", {"command": "git push origin main"}, "Run git push origin main"),
+        ("Bash", {"command": "git push origin main"}, "Run git push"),
+        ("Bash", {"command": "cd ios && swift test --filter Tiles"}, "Run swift test"),
+        (
+            "Bash",
+            {"command": "pytest tests/runtime/test_ducky_push.py -x"},
+            "Run pytest on test_ducky_push.py",
+        ),
         ("Edit", {"file_path": "/repo/ios/App/HomeView.swift"}, "Edit HomeView.swift"),
         ("Write", {"file_path": "/repo/NOTES.md", "content": "x" * 900}, "Write NOTES.md"),
         ("WebFetch", {"url": "https://example.com/a"}, "Use WebFetch: https://example.com/a"),
-        # A token on the command line never reaches the lock screen.
+        # A command's arguments never reach the lock screen: not a token, not a private path.
+        ("Bash", {"command": "cat /Users/owner/.ssh/id_rsa"}, "Run cat"),
         (
             "Bash",
-            {"command": "curl -H 'Authorization: Bearer sk-live-abcdef1234567890' https://x.io"},
-            "Run curl -H 'Authorization: <redacted>' https://x.io",
+            {"command": "openssl enc -aes-256-cbc -k hunter2 -in a.txt"},
+            "Run openssl enc on a.txt",
         ),
-        (
-            "Bash",
-            {"command": "API_TOKEN=s3cr3tvalue make deploy"},
-            "Run API_TOKEN=<redacted> make deploy",
-        ),
-        ("Bash", {"command": "aws s3 ls AKIAIOSFODNN7EXAMPLE"}, "Run aws s3 ls <redacted>"),
-        (
-            "Bash",
-            {"command": "aws configure set aws_secret_access_key wJalrXUtnFEMI"},
-            "Run aws configure set aws_secret_access_key <redacted>",
-        ),
-        ("Bash", {"command": "mysql -u root -pHunter22 db"}, "Run mysql -u root -p<redacted> db"),
-        (
-            "Bash",
-            {"command": "curl -u bob:hunter2 https://x.io"},
-            "Run curl -u bob:<redacted> https://x.io",
-        ),
-        ("Bash", {"command": "sshpass -p hunter2 ssh host"}, "Run sshpass -p <redacted> ssh host"),
-        ("Bash", {"command": "tool --pass hunter2"}, "Run tool --pass <redacted>"),
-        (
-            "Bash",
-            {"command": "curl -H 'X-Api-Key: abc123' x.io"},
-            "Run curl -H 'X-Api-Key: <redacted>' x.io",
-        ),
-        (
-            "Bash",
-            {"command": "curl -H 'Cookie: sid=abc' x.io"},
-            "Run curl -H 'Cookie: <redacted>' x.io",
-        ),
-        (
-            "Bash",
-            {"command": "npm config set //r.npmjs.org/:_authToken npm_abcdefghijklmnop12"},
-            "Run npm config set //r.npmjs.org/:_authToken <redacted>",
-        ),
-        ("Bash", {"command": "git clone glpat-abcdefghijklmnop1234"}, "Run git clone <redacted>"),
-        (
-            "Bash",
-            {"command": "http x.io Authorization:'Bearer abc123'"},
-            "Run http x.io Authorization:'<redacted>'",
-        ),
-        ("Bash", {"command": "curl x.io/v1?key=abc123&q=1"}, "Run curl x.io/v1?key=<redacted>&q=1"),
-        ("Bash", {"command": "DB_PASS=hunter2 ./run"}, "Run DB_PASS=<redacted> ./run"),
-        ("Bash", {"command": "redis-cli -a hunter2 ping"}, "Run redis-cli -a <redacted> ping"),
-        (
-            "Bash",
-            {"command": "docker login -u bob -p hunter2 r.io"},
-            "Run docker login -u bob -p <redacted> r.io",
-        ),
-        (
-            "Bash",
-            {"command": "gcloud x AIzaSyA1234567890abcdefghijklmnop"},
-            "Run gcloud x <redacted>",
-        ),
-        ("Bash", {"command": "curl -u :hunter2 x.io"}, "Run curl -u :<redacted> x.io"),
-        (
-            "Bash",
-            {"command": "htpasswd -b .htpasswd bob hunter2"},
-            "Run htpasswd -b .htpasswd <redacted> <redacted>",
-        ),
-        (
-            "Bash",
-            {"command": "curl -H 'X: eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl' x.io"},
-            "Run curl -H 'X: <redacted>' x.io",
-        ),
+        ("Bash", {"command": 'curl -H "Bearer abc123def" https://x.io'}, "Run curl"),
+        ("Bash", {"command": "API_TOKEN=s3cr3tvalue make deploy"}, "Run make deploy"),
+        ("Bash", {"command": "sshpass -p hunter2 ssh host"}, "Run sshpass"),
         # A multi-line command names its program, never the token set before it.
         (
             "Bash",
             {"command": "GITHUB_TOKEN=ghp_abcdefghijklmnop1234 ./deploy.sh\necho done"},
             "Run a 2-line deploy.sh command on deploy.sh",
         ),
-        # Words that only look like secrets stay.
-        ("Bash", {"command": "gh auth token --hostname x.io"}, "Run gh auth token --hostname x.io"),
     ],
 )
 def test_an_approval_says_what_it_allows_in_one_short_line(app, tool, tool_input, reason):
@@ -654,6 +598,53 @@ def test_an_approval_says_what_it_allows_in_one_short_line(app, tool, tool_input
     run_notifier(server, directory, [(event, 0)], [1.0])
     content = opened(server.sealed_messages[0])[0]
     assert content["reason"] == reason and len(content["reason"]) <= push.REASON_CHARS
+
+
+# What a tool's other text still shows is cleared of credentials first.
+@pytest.mark.parametrize(
+    ("text", "hidden"),
+    [
+        (
+            "curl -H 'Authorization: Bearer sk-live-abcdef1234567890' https://x.io",
+            "curl -H 'Authorization: <redacted>' https://x.io",
+        ),
+        ("API_TOKEN=s3cr3tvalue make deploy", "API_TOKEN=<redacted> make deploy"),
+        ("aws s3 ls AKIAIOSFODNN7EXAMPLE", "aws s3 ls <redacted>"),
+        (
+            "aws configure set aws_secret_access_key wJalrXUtnFEMI",
+            "aws configure set aws_secret_access_key <redacted>",
+        ),
+        ("mysql -u root -pHunter22 db", "mysql -u root -p<redacted> db"),
+        ("curl -u bob:hunter2 https://x.io", "curl -u bob:<redacted> https://x.io"),
+        ("sshpass -p hunter2 ssh host", "sshpass -p <redacted> ssh host"),
+        ("tool --pass hunter2", "tool --pass <redacted>"),
+        ("curl -H 'X-Api-Key: abc123' x.io", "curl -H 'X-Api-Key: <redacted>' x.io"),
+        ("curl -H 'Cookie: sid=abc' x.io", "curl -H 'Cookie: <redacted>' x.io"),
+        (
+            "npm config set //r.npmjs.org/:_authToken npm_abcdefghijklmnop12",
+            "npm config set //r.npmjs.org/:_authToken <redacted>",
+        ),
+        ("git clone glpat-abcdefghijklmnop1234", "git clone <redacted>"),
+        ("http x.io Authorization:'Bearer abc123'", "http x.io Authorization:'<redacted>'"),
+        ("curl x.io/v1?key=abc123&q=1", "curl x.io/v1?key=<redacted>&q=1"),
+        ("DB_PASS=hunter2 ./run", "DB_PASS=<redacted> ./run"),
+        ("redis-cli -a hunter2 ping", "redis-cli -a <redacted> ping"),
+        ("docker login -u bob -p hunter2 r.io", "docker login -u bob -p <redacted> r.io"),
+        ("gcloud x AIzaSyA1234567890abcdefghijklmnop", "gcloud x <redacted>"),
+        ("curl -u :hunter2 x.io", "curl -u :<redacted> x.io"),
+        ("htpasswd -b .htpasswd bob hunter2", "htpasswd -b .htpasswd <redacted> <redacted>"),
+        ("curl -H 'X: eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl' x.io", "curl -H 'X: <redacted>' x.io"),
+        ('curl -H "Bearer abc123def" x.io', 'curl -H "Bearer <redacted>" x.io'),
+        (
+            "openssl enc -aes-256-cbc -k hunter2 -in a.txt",
+            "openssl enc -aes-256-cbc -k <redacted> -in a.txt",
+        ),
+        # Words that only look like secrets stay.
+        ("gh auth token --hostname x.io", "gh auth token --hostname x.io"),
+    ],
+)
+def test_the_lock_screen_hides_credentials(text, hidden):
+    assert push._hidden(text) == hidden
 
 
 def test_a_long_question_keeps_its_first_sentence_without_examples():
@@ -743,6 +734,23 @@ def test_a_kind_set_off_never_holds_back_a_gating_push(app):
     sent = run_notifier(server, directory, [(ASKED, 0), (APPROVE, 5)], [1.0])
     assert [kind for _, kind in sent] == ["attention"]
     assert opened(server.sealed_messages[0])[0]["title"] == "Approve · main-qa-2"
+
+
+def test_each_phone_keeps_its_own_quiet_window(app):
+    server, directory = app
+    grants = Grants(directory)
+    with grants.locked() as state:
+        second = next(
+            id
+            for id, device in state["devices"].items()
+            if device.get("account", {}).get("phone_id") == WAITING
+        )
+    grants.approve(second, capabilities=["status:read", "conversation:read", "session:send"])
+    give_key(server, directory, notify={**NOTIFY, "actionable": "off"})
+    give_key(server, directory, phone=WAITING)
+    # Only the second phone hears the question; the first still gets the approval after it.
+    sent = run_notifier(server, directory, [(ASKED, 0), (APPROVE, 5)], [1.0])
+    assert sent == [([WAITING], "attention"), ([ALLOWED], "attention")]
 
 
 def test_a_form_the_agent_waits_on_is_gating(app):
