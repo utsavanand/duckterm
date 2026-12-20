@@ -1,7 +1,10 @@
 """Continuous terminal output must leave room for other sessions and requests."""
 
 import asyncio
+import select
 from pathlib import Path
+
+import pytest
 
 from duckterm.agents import tmux
 from duckterm.core import events
@@ -53,6 +56,8 @@ def test_large_output_yields_between_bounded_ticks_without_losing_bytes(tmp_path
 
 def test_liveness_is_not_spawned_on_every_empty_poll(tmp_path, monkeypatch):
     async def scenario():
+        # Exercise the portable fallback after constructing the real event loop.
+        monkeypatch.setattr("duckterm.helpers.file_wakeup.select.kqueue", None, raising=False)
         sup = supervisor(tmp_path)
         Path(sup._pipe_path).write_bytes(b"")
         loop = asyncio.get_running_loop()
@@ -160,5 +165,84 @@ def test_pty_pending_prompt_is_scanned_without_more_output(tmp_path, monkeypatch
         finally:
             os.close(write_fd)
             await task
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(not hasattr(select, "kqueue"), reason="requires vnode notifications")
+def test_idle_tail_waits_for_write_and_cleans_up_on_cancel(tmp_path, monkeypatch):
+    async def scenario():
+        sup = supervisor(tmp_path)
+        path = Path(sup._pipe_path)
+        path.touch()
+        reads = []
+        opened = []
+        original_open = Path.open
+
+        class Reader:
+            def __init__(self, fh):
+                self.fh = fh
+
+            def read(self, size):
+                reads.append(size)
+                return self.fh.read(size)
+
+            def fileno(self):
+                return self.fh.fileno()
+
+            def close(self):
+                self.fh.close()
+
+        def open_file(file, *args, **kwargs):
+            fh = original_open(file, *args, **kwargs)
+            if file == path and args == ("rb",):
+                opened.append(fh)
+                return Reader(fh)
+            return fh
+
+        monkeypatch.setattr(Path, "open", open_file)
+        monkeypatch.setattr(tmux, "session_exists", lambda target: True)
+        # Keep periodic liveness out of this observation window.
+        monkeypatch.setattr("duckterm.core.orchestrator._TAIL_LIVENESS_INTERVAL", 10)
+        task = asyncio.create_task(sup._tail_pipe())
+        try:
+            async with asyncio.timeout(2):
+                while not reads:
+                    await asyncio.sleep(0.01)
+            await asyncio.sleep(0.3)
+            assert len(reads) == 1
+            with original_open(path, "ab") as output:
+                output.write(b"woke on output\r\n")
+            async with asyncio.timeout(0.5):
+                while not sup._byte_tail:
+                    await asyncio.sleep(0.01)
+            assert b"".join(sup._byte_tail) == b"woke on output\r\n"
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert all(fh.closed for fh in opened)
+
+    asyncio.run(scenario())
+
+
+def test_tail_pending_prompt_is_scanned_without_more_output(tmp_path, monkeypatch):
+    async def scenario():
+        sup = supervisor(tmp_path, ClaudeCodeRuntime())
+        path = Path(sup._pipe_path)
+        path.write_bytes(b"initial output\n")
+        monkeypatch.setattr(tmux, "session_exists", lambda target: True)
+        task = asyncio.create_task(sup._tail_pipe())
+        try:
+            await asyncio.sleep(0.03)
+            with path.open("ab") as output:
+                output.write("│ Do you want to proceed?\n│ ❯ 1. Yes\n".encode())
+            async with asyncio.timeout(0.7):
+                while sup._state != "waiting":
+                    await asyncio.sleep(0.01)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
 
     asyncio.run(scenario())

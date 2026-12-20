@@ -34,6 +34,7 @@ from duckterm.core import events
 from duckterm.core.eventbus import EventBus
 from duckterm.git.worktrees import WorktreeManager
 from duckterm.helpers import paths, session_credentials, session_instructions
+from duckterm.helpers.file_wakeup import FileWakeup
 from duckterm.helpers.pane_log import completion_for
 from duckterm.helpers.private_files import private_write
 from duckterm.persistence.history import HistoryStore
@@ -345,16 +346,17 @@ class SessionSupervisor:
             # Seeking to end dropped everything printed before this tail loop got
             # going — for a fast-starting agent like claude that's the entire
             # interface, leaving the browser a blank, unusable terminal.
-            # Adaptive poll: 25ms while output is flowing (a keystroke's echo
-            # shows up next tick — 150ms here was most of the typing lag the
-            # terminal felt), backing off to 200ms after 5s of quiet so an
-            # idle session costs ~5 file reads a second, not 40.
+            # File notifications wake quiet panes on output. Platforms without
+            # vnode events retain the adaptive polling fallback. Liveness and
+            # pending screen scans keep their own deadlines in either mode.
             last_output = 0.0
             next_liveness = 0.0
             loop = asyncio.get_running_loop()
             fh = path.open("rb")
+            wakeup = FileWakeup(fh.fileno())
             try:
                 while True:
+                    wakeup.reset()
                     # A constantly growing pane must yield even if EOF is never
                     # reached. Keep byte chunks unchanged for terminal replay.
                     remaining = _TAIL_TICK_BYTES
@@ -378,8 +380,10 @@ class SessionSupervisor:
                     except FileNotFoundError:
                         rotated = False
                     if rotated:
+                        wakeup.close()
                         fh.close()
                         fh = path.open("rb")
+                        wakeup = FileWakeup(fh.fileno())
                         await asyncio.sleep(_TAIL_ACTIVE_SLEEP)
                         continue
                     if ending:
@@ -414,8 +418,15 @@ class SessionSupervisor:
                             continue
                         next_liveness = loop.time() + _TAIL_LIVENESS_INTERVAL
                     active = max(last_output, self._last_input)
-                    await asyncio.sleep(_TAIL_ACTIVE_SLEEP if loop.time() - active < 5 else 0.2)
+                    deadline = next_liveness
+                    if self._screen_pending:
+                        deadline = min(deadline, self._next_screen_scan)
+                    await wakeup.wait(
+                        max(0.001, deadline - loop.time()),
+                        _TAIL_ACTIVE_SLEEP if loop.time() - active < 5 else 0.2,
+                    )
             finally:
+                wakeup.close()
                 fh.close()
         except asyncio.CancelledError:
             detached = True
