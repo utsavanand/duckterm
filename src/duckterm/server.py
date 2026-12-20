@@ -6343,9 +6343,10 @@ class Server:
             return  # one of the owner's own rules answered it
         asked = delegation.asked(note)
         verdict = None
-        # A command off the read-and-test list never reaches the model.
-        if delegation.not_delegated(item, note) is None:
-            row = self.history.session(note["session_key"]) or {}
+        row = self.history.session(note["session_key"]) or {}
+        branch = str(row.get("branch") or "")
+        # A command Oracle may not approve never reaches the model.
+        if delegation.not_delegated(item, note, branch) is None:
             digest = await fleet_questions.digest(self, row, "") if row else ""
             prompt = delegation.decision_prompt(item, note["name"], asked, digest[:6000])
             result = await asyncio.to_thread(summarize, prompt, tier="deep", effort="high")
@@ -6353,10 +6354,23 @@ class Server:
         now = int(time.time() * 1000)
         if note["status"] != "open" or item["status"] != "active" or item["expires_at"] <= now:
             return
-        why = delegation.stays_with_owner(item, note, verdict, now)
+        why = delegation.stays_with_owner(item, note, verdict, now, branch)
         if why is None:
             assert verdict is not None
             by = f"delegation {item['id']}"
+            answer = "Approved." if note["kind"] == "approval" else verdict["answer"]
+            # Recorded before the answer goes out, so decisions being delivered
+            # at the same moment count toward the hourly limits.
+            decision = {
+                "at": now,
+                "did": "decided",
+                "agent": note["name"],
+                "session_key": note["session_key"],
+                "asked": asked,
+                "answer": answer,
+                "why": verdict["why"],
+            }
+            self.delegations.record_decision(item, decision)
             if note["kind"] == "approval":
                 why = await self._relay_settle_approval(note, "approve", by)
             else:
@@ -6370,22 +6384,10 @@ class Server:
                 except APIError as exc:
                     why = str(exc)
             if why is None:
-                answer = "Approved." if note["kind"] == "approval" else verdict["answer"]
                 self.relay.update(note, decided=answer, why=verdict["why"])
                 self._attend(note["session_key"])
-                self.delegations.record_decision(
-                    item,
-                    {
-                        "at": now,
-                        "did": "decided",
-                        "agent": note["name"],
-                        "session_key": note["session_key"],
-                        "asked": asked,
-                        "answer": answer,
-                        "why": verdict["why"],
-                    },
-                )
                 return
+            self.delegations.drop_decision(item, decision)
         if note["status"] == "open":
             self.relay.update(note, delegation_left={"id": item["id"], "why": why})
 

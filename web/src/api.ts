@@ -212,7 +212,7 @@ export interface DelegationHoldup {
   did: "messaged" | "decided" | "asked_owner" | "left";
   why?: string; // left: why no message went
 }
-export type DelegationPermission = "choices" | "disputes" | "commands" | "pushes";
+export type DelegationPermission = "choices" | "disputes" | "commands" | "checks" | "pushes";
 // Something an agent asked the owner that Oracle answered under the delegation.
 export interface DelegationDecision { at: number; agent: string; session_key: string; asked: string; answer: string; why: string }
 // Something Oracle read and left open for the owner, with its reason.

@@ -11,8 +11,9 @@ const STATUS = { messaged: "Messaged", decided: "Decided", asked_owner: "Asked y
 const PERMISSIONS: [DelegationPermission, string, string][] = [
   ["choices", "Everyday choices about how to do the work", "Rebase or merge, what to do first, whether a fix belongs in the same PR."],
   ["disputes", "Disagreements and deadlocks between agents", "Two agents disagree, or each is waiting on the other."],
-  ["commands", "Permission to run read-only and test commands", "git diff, gh pr view, npm test, pytest. Nothing that writes or pushes."],
-  ["pushes", "Pushing a branch and opening a pull request", "Off unless you tick it. Never to main, never a force push."],
+  ["commands", "Permission to run read-only commands", "git log, gh pr view, gh pr checks. Nothing that writes, and nothing that runs the repository's code."],
+  ["checks", "Permission to run tests and checks", "pytest, npm test, linters, git status and diff. This lets the agent run its own code. Off unless you tick it."],
+  ["pushes", "Pushing its own branch and opening a pull request", "Only the branch the agent is on, to origin. Off unless you tick it."],
 ];
 const GIVEN: DelegationPermission[] = ["choices", "disputes", "commands"];
 

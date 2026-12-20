@@ -61,9 +61,9 @@ it("gives a delegation only once a workspace and a goal are chosen, and shows a 
   fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "Nourish" } });
   fireEvent.change(screen.getByLabelText("For"), { target: { value: "7" } });
   // Every kind of decision is given unless the owner keeps one; pushing only when they add it.
-  expect(screen.getAllByRole("checkbox").map(box => (box as HTMLInputElement).checked)).toEqual([true, true, true, false]);
-  fireEvent.click(screen.getByRole("checkbox", { name: /Pushing a branch and opening a pull request/ }));
-  fireEvent.click(screen.getByRole("checkbox", { name: /Permission to run read-only and test commands/ }));
+  expect(screen.getAllByRole("checkbox").map(box => (box as HTMLInputElement).checked)).toEqual([true, true, true, false, false]); // its own code and pushes: only when ticked
+  fireEvent.click(screen.getByRole("checkbox", { name: /Pushing its own branch and opening a pull request/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Permission to run read-only commands/ }));
   fireEvent.click(give);
   await waitFor(() => expect(api.giveDelegation).toHaveBeenCalledWith("Nourish", "Ship the outage fix.", 168, ["choices", "disputes", "pushes"]));
   expect(await screen.findByRole("alert")).toHaveTextContent("Oracle already has a delegation for Nourish.");

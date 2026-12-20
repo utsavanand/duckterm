@@ -738,6 +738,12 @@ def test_a_delegation_answers_what_it_was_given_and_leaves_the_rest_open(
         server,
         owner,
         "/approvals",
+        {"session_key": "pm", "tool_name": "Bash", "tool_input": {"command": "gh pr view 680"}},
+    )[1]["id"]
+    tests = post(
+        server,
+        owner,
+        "/approvals",
         {"session_key": "pm", "tool_name": "Bash", "tool_input": {"command": "pytest -q"}},
     )[1]["id"]
     pushed = post(
@@ -749,7 +755,7 @@ def test_a_delegation_answers_what_it_was_given_and_leaves_the_rest_open(
 
     async def tick():
         item = server.delegations.give("Duckterm", give["goal"], 72, int(time.time() * 1000))
-        for _ in range(3):  # three at a time
+        for _ in range(4):  # three at a time
             server._delegation_tick(int(time.time() * 1000))
             running = [task for _, task in server._delegation_deciding.values()]
             await asyncio.gather(*running, *server._delegation_reviews.values())
@@ -773,14 +779,19 @@ def test_a_delegation_answers_what_it_was_given_and_leaves_the_rest_open(
     )
     assert server.approvals.decision_of(ran) == "approve"
     assert server.approvals.decision_of(pushed) is None
+    assert server.approvals.decision_of(tests) is None  # runs the agent's own code
     assert len(asked) == 3  # the git push never reached the model
     state = dispatch(server, "GET", "/delegations", owner)[1]
     assert sorted((d["asked"], d["answer"]) for d in item["decisions"]) == [
-        ("Permission to use Bash: pytest -q", "Approved."),
+        ("Permission to use Bash: gh pr view 680", "Approved."),
         ("Rebase onto main or merge main in?", "Merge main in."),
     ]
     assert sorted((n["asked"], n["why"]) for n in state["left"]) == [
-        ("Permission to use Bash: git push", "Not a read-only or test command."),
+        ("Permission to use Bash: git push", "Not a command Oracle can approve."),
+        (
+            "Permission to use Bash: pytest -q",
+            "You haven't given Oracle test and check commands.",
+        ),
         ("Shall I push the branch?", delegation.NEVER_WHY),
     ]
 

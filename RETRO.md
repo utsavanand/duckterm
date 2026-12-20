@@ -1,3 +1,28 @@
+## 2026-12-20 — Security review walked through Delegation's command gate a dozen ways
+
+I gated the commands Oracle may approve with two regular expressions and a keyword
+list, and wrote "never to main, never a force push" in the UI. release-dev's review
+pushed to main four ways through the push pattern (`refs/heads/main`, `-f`, `HEAD`,
+`--mirror`), published `~/.ssh/id_rsa` with `gh pr create -F`, wrote `~/.zshrc`
+through `--junitxml` and `eslint -o`, got "rm -rf build/" and a zero-width "p​ush"
+past the keyword list, and showed that on Codex Oracle pressed `y` in whatever
+prompt was on screen, not the one it had judged.
+
+Commands are now parsed into arguments and must be one of the shapes listed in
+`core/delegation_commands.py`: program, subcommand, every flag, every kind of
+argument. A push must name the branch the agent is on. Oracle answers only requests
+the agent's own hook is holding, never a terminal prompt. Question text is folded
+(NFKC, invisible characters removed) and anything that spells out a command, path or
+address stays with the owner. Tests and linters moved to their own permission, off by
+default, labelled as letting the agent run its own code: the agent can write
+conftest.py or a package.json script, so "read-only or test" was never a boundary.
+Decisions are recorded before they are delivered so three in flight can't overshoot
+the hourly limit, and there is a per-agent limit.
+
+Lesson: a pattern for what a safe command looks like fails open; a list of allowed
+shapes fails closed. I tested the patterns with the bypasses I thought of, which is
+the same mind that wrote them. Every bypass the review found is now a test case.
+
 ## 2026-12-20 — Delegation that decided nothing was just the fleet monitor again
 
 The first Delegation build moved work along and brought every decision to the owner,
