@@ -103,3 +103,9 @@
 .rd-kits-sec > .rd-kits-files { margin: 0 14px 10px; }
 .rd-kits-sec > .rd-kits-note { padding: 0 14px 10px; }
 @media (max-width: 640px) { .rd-kits-workspaces { grid-template-columns: minmax(0, 1fr); } .rd-kits-workspaces > .rd-kits-check:nth-child(odd) { border-right: 0; } .rd-kits-fixrow { grid-template-columns: minmax(0, 1fr); } }
+
+/* A session's Flows tab: its own hand-started runs, then what it can start. */
+.rd-flows-head { display: flex; align-items: baseline; gap: 8px; }
+.rd-flows-can { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.rd-flows-cmds { display: flex; flex-wrap: wrap; gap: 8px; }
+.rd-flows-cmd { border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 8px; }

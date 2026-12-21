@@ -648,7 +648,7 @@ function Dashboard() {
             )}
             {view === "flows" && (
               <div className="rd-messages-wrap">
-                {selected ? <FlowsView key={selected.key} project={agentsMdDir} sessionKey={selected.key} context={selected.key} /> : <p className="rd-panel-empty">Select a session to see its flows.</p>}
+                {selected ? <FlowsView key={selected.key} project={agentsMdDir} sessionKey={selected.key} context={selected.key} workspace={selected.group} /> : <p className="rd-panel-empty">Select a session to see its flows.</p>}
               </div>
             )}
             {view === "prs" && (
