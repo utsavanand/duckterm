@@ -11,12 +11,21 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from duckterm.core.session_api import APIError
-from duckterm.persistence.saved_state import resolve_checkpoint
+from duckterm.persistence.saved_state import fingerprint, resolve_checkpoint
 
 if TYPE_CHECKING:
     from duckterm.server import Server
 
 MAX_RECEIPTS = 100
+
+
+def slim(receipt: dict[str, Any]) -> dict[str, Any]:
+    # Older receipts stored the whole selection, plan included (up to 2.5 MB
+    # each), in sessions.restart_json. Only its digest is needed to match a retry.
+    receipt = dict(receipt)
+    if "selection" in receipt:
+        receipt["selection_digest"] = fingerprint(receipt.pop("selection"))
+    return receipt
 
 
 def identifier(value: Any) -> str:
@@ -36,7 +45,10 @@ class CheckpointRequests:
     def _save(self, key: str, receipt: dict[str, Any]) -> None:
         # Read immediately before writing; never overwrite concurrent restart state.
         control = self.server.history.restart_control(key)
-        receipts = dict(control.get("checkpoint_receipts", {}))
+        receipts = {
+            request_id: slim(stored)
+            for request_id, stored in control.get("checkpoint_receipts", {}).items()
+        }
         receipts[receipt["request_id"]] = receipt
         while len(receipts) > MAX_RECEIPTS:
             oldest = next(k for k, v in receipts.items() if v["state"] != "running")
@@ -62,7 +74,7 @@ class CheckpointRequests:
         stored = self._receipts(key).get(request_id)
         if stored is None:
             raise APIError(404, "Checkpoint request not found or receipt expired")
-        receipt: dict[str, Any] = dict(stored)
+        receipt = slim(stored)
         result = self._checkpoint(key, receipt["checkpoint_id"])
         if result is not None:
             # Also recovers a crash after the checkpoint commit but before receipt finalization.
@@ -98,7 +110,9 @@ class CheckpointRequests:
         if previous:
             if previous["label"] != label:
                 raise APIError(409, "Checkpoint request_id already used with a different label")
-            if previous.get("selection") != selection:
+            if slim(previous).get("selection_digest") != (
+                None if selection is None else fingerprint(selection)
+            ):
                 raise APIError(
                     409, "Checkpoint request_id already used with different checkpoint options"
                 )
@@ -114,10 +128,10 @@ class CheckpointRequests:
                 "label": label,
                 "state": "running",
                 "created_at": int(time.time() * 1000),
-                **({"selection": selection} if selection is not None else {}),
+                **({"selection_digest": fingerprint(selection)} if selection is not None else {}),
             }
             self._save(key, receipt)
-            started = asyncio.create_task(self._run(key, row, receipt))
+            started = asyncio.create_task(self._run(key, row, receipt, selection))
             self.tasks[key, request_id] = started
             started.add_done_callback(lambda _: self.tasks.pop((key, request_id), None))
         task = self.tasks.get((key, request_id))
@@ -132,7 +146,13 @@ class CheckpointRequests:
         )
         return 409 if conflict else 500, receipt
 
-    async def _run(self, key: str, row: dict[str, Any], receipt: dict[str, Any]) -> None:
+    async def _run(
+        self,
+        key: str,
+        row: dict[str, Any],
+        receipt: dict[str, Any],
+        selection: dict[str, Any] | None,
+    ) -> None:
         def report(value: dict[str, Any]) -> None:
             receipt["progress"] = {**receipt.get("progress", {}), **value}
             self._save(key, receipt)
@@ -146,7 +166,7 @@ class CheckpointRequests:
                 identity=receipt["checkpoint_id"],
                 request_id=receipt["request_id"],
                 on_progress=report,
-                **({"selection": receipt["selection"]} if "selection" in receipt else {}),
+                **({"selection": selection} if selection is not None else {}),
             )
             receipt = {**receipt, "state": "complete"}
             if result.get("export_reason"):

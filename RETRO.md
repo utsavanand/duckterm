@@ -30,6 +30,115 @@ before counting agents by state. One query (who has mail, what state, when did t
 last stop) found it. Still open: an item is only ever reminded once, and an idle
 notice that reports background tasks also leaves an agent busy.
 
+## 2026-12-20 — An alert could show a token an agent quoted in its question
+
+The new Mac alert shows an agent's question, and so does Ducky's notification. Approval
+text was redacted before it reached a banner, but question text wasn't: a question such
+as "Use token ghp_… for the push?" put the token on the lock screen. Separately, an agent
+with a queued question that was also stuck on an approval alerted as "Question", because
+the alert described the newest open note rather than the one stopping the agent.
+
+Question text now goes through the same redaction as commands, in the one helper both
+the Mac and phone paths use. The alert describes an open approval first. One-tap
+answers that quote a token are no longer offered as buttons.
+
+Lesson: when one surface gets redaction, check every other text that reaches the same
+surface. Security review found this; the tests only covered the text I had thought of.
+
+## 2026-12-21 — A hand edit to AGENTS.md needs a check, not a reminder
+
+Release 0.4.240 added the release-dev merge rule to AGENTS.md by hand and left
+.duckterm-rules.json without it. Every autopilot run on DuckTerm then failed at
+setup with "AGENTS.md differs from the stored rules": four fix-failing-ci runs
+on 2026-12-15 and 12-16. afdbd924 fixed the same drift on 2026-11-30 and nothing
+stopped it coming back. The rule is now in the catalogue, and a unit test
+compares AGENTS.md with the rendered rules, so the next hand edit fails CI
+instead of autopilot.
+
+## 2026-12-20 — Fair output draining must not sleep past retained generations
+
+A 25 ms sleep after every 64 KiB capped the background pane reader at about
+2.6 MB/s. It also jumped straight from its open inode to the current log, skipping
+the still-retained intermediate file after two rotations. Yield with sleep(0)
+at the same byte budget, drain the retained previous inode before the current
+one, and tolerate a replacement disappearing between stat and open. Brief missing
+paths still retry quickly; persistent absence backs off to 200 ms after a second.
+The portable fallback also starts with a short polling grace instead of waiting
+200 ms for its first output. Five regression checks fail before and pass after. Three isolated 3 MiB/400 KB
+rotation runs delivered only 1,556,480 bytes before and all 3,145,728 bytes after;
+heartbeat delay stayed below 5 ms. This does not recover generations already
+overwritten during a long stall: the spool remains bounded to two files. Tmux
+browser output uses its separate control stream; this fix is for the background
+reader's byte history and state detection.
+
+## 2026-12-15 — A receipt only needs to recognize a request, not replay it
+
+Checkpoint receipts in sessions.restart_json were capped at 100 per session, but
+each one kept the full selection plan, up to 2.5 MB. One session's row reached
+13 MB and the table 24.8 MB, and every session list and hook event read it.
+99.98% of that row was the plan, which the receipt used only to compare a retried
+request. Receipts now store the plan's digest, and a session's next receipt
+write converts its old receipts the same way. Before bounding something by
+count, measure what one item weighs.
+
+## 2026-12-20 — Idle terminal readers should wake on output
+
+Adaptive file polling still woke every idle tmux pane five times a second and
+could delay its first output by 200 ms. Use optional stdlib vnode notifications
+on macOS/BSD, armed before reading, with the existing polling fallback elsewhere.
+Clear notifications before reads, not after an awaited liveness probe; otherwise
+output can arrive in that gap and lose its wakeup. Re-arm on rotation, close the
+watch on cancellation, and preserve pending screen-scan and liveness deadlines.
+A rename event can arrive before the replacement exists; retry that missing-path
+gap promptly because creation cannot wake the old inode.
+Measure CPU as well as wakeups: many idle reads do not by themselves explain a
+high system load. Keep completion draining and bounded output yields unchanged.
+
+## 2026-12-20 — Shared menu focus must win the CSS cascade
+
+The generic header focus rule overrode the approved action-menu outline, leaving
+New with a green offset ring. Exclude shared action rows from that generic rule
+and check their computed outline after keyboard navigation in both themes;
+checking focus alone does not verify what the user sees.
+
+## 2026-12-20 — Keep action-menu presentation shared
+
+Float agent introduced an icon directly beside its label while adjacent actions
+were text-only. A standalone toolbar control should use the menu's common
+icon/label layout when it appears in that menu. Use one 16 px outline set and
+aligned content slots across session, workspace and New actions; keep choice
+lists text-based with a selected-state check. Check the composed menu in both
+themes, with disabled actions, keyboard navigation and a short viewport.
+## 2026-12-20 — Retained browser pages must not steer the dashboard
+
+Hiding a browser does not stop its JavaScript. Dashboard-origin navigation must
+cancel inside every isolated page, and only the visible selected page may hand
+that navigation to the app. Share the visibility check with pop-up handling and
+exercise actual WebKit navigation after Back to session, tab and agent switches,
+as well as iframe, active-page and popped-out-page navigation.
+
+## 2026-12-20 — Canonical app links must follow the website
+
+Keep the app website constant aligned with the canonical site. Redirects can
+hide stale links, but do not replace explicit origin validation for signup.
+Update the destination and its regression expectations together.
+
+## 2026-12-20 — One phone's quiet window held back another's, and commands reached the lock screen as typed
+
+Release-dev's re-review of #641 found two gaps. The 30 s window after a "needs you" push
+was kept per agent, so with two phones, one that had questions Off got nothing when an
+approval followed a question the other phone was sent. And a one-line command was pasted
+onto the lock screen with only known credential shapes hidden, so a private path
+(`cat ~/.ssh/id_rsa`) or a token in an unknown shape still showed.
+
+The window is now kept per agent and phone, stamped only for the phones a push went to.
+A command shows as its program and a plain-word subcommand plus any file names
+("Run git push", "Run pytest on test_ducky_push.py"), never its arguments. The Mac's
+desktop alerts word commands the same way.
+
+Lesson: hiding the secrets you can name is a list that never ends. Show only the parts
+that can't be a secret.
+
 ## 2026-12-20 — Replacing link routing must preserve the destination warning
 
 The browser integration replaced xterm's OSC 8 handler even with its flag off,
@@ -281,6 +390,17 @@ Keep the pop-out title synchronized when the source agent changes or is renamed.
 Verify these boundaries with actual WebKit instances, alongside URL policy and
 source-session routing tests; a layout mock cannot verify isolation.
 
+## 2026-12-15 — A push the phone turned off still started the quiet window
+
+With Actionable set Off, an agent's "Needs you" was dropped as asked, but the 30 s
+per-agent window had already started, so its approval a few seconds later was held
+back too: the agent waited with nothing on the phone. The window now starts only when
+a push goes out. A form the agent is stopped on (elicitation_dialog) is gating, not
+actionable, and settings hand-edited into the grants file fall back to the defaults.
+
+Lesson: a rate limit belongs after the filter that can drop the thing it limits.
+Count what was sent, not what was attempted.
+
 ## 2026-12-15 — A Send card didn't say whose words it held
 
 Security's review of #544 noted that the model writing an Oracle message reads the
@@ -525,6 +645,20 @@ missing default branch gets its own message.
 
 Lesson: a check added at save time protects only new records. Run it everywhere the
 saved value is used, and encode any name from an API before putting it in a URL.
+
+## 2026-12-12 — Every notification arrived the same way, wanted or not
+
+The owner sorts notifications into three kinds: gating (an agent is stopped until
+they act), actionable (something to do, nothing stuck) and informational (for their
+information), and wanted to choose how each arrives. Ducky had no settings, so a
+finished turn got the same treatment as a stopped agent unless the code said otherwise.
+
+Ducky's Settings now has On, Quiet or Off for each kind, saved on the iPhone and sent
+to the Mac with the push key. The Mac skips a kind that's Off and sends a Quiet one
+passive; gating can't be Off. A Mac from before this refuses the settings, so the
+phone resends the key alone.
+
+Lesson: a setting that filters notifications has to live where they're sent. iOS can't
 
 ## 2026-12-12 — A lock screen needs stricter redaction than memory
 

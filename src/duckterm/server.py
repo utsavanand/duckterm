@@ -2896,9 +2896,7 @@ class Server:
                 and self._owner_question_pending(str(s["session_key"]))
             ):
                 s["state"] = "waiting"
-            note = (
-                self._newest_open_note(str(s["session_key"])) if s["state"] == "waiting" else None
-            )
+            note = self._alerting_note(str(s["session_key"])) if s["state"] == "waiting" else None
             if note is not None:
                 # What the Mac app's alert says, instead of "waiting on your input".
                 s["waiting_for"] = push.waiting_for(note)
@@ -5592,8 +5590,11 @@ class Server:
             if row["state"] != "waiting":
                 self._mark_question_waiting(key)
 
-    def _newest_open_note(self, key: str) -> dict[str, Any] | None:
-        return next((n for n in reversed(self.relay.open_notes()) if n["session_key"] == key), None)
+    def _alerting_note(self, key: str) -> dict[str, Any] | None:
+        """The open note a waiting alert describes: an approval stops the agent
+        outright, so it wins over a newer question."""
+        notes = [n for n in reversed(self.relay.open_notes()) if n["session_key"] == key]
+        return next((n for n in notes if n["kind"] == "approval"), notes[0] if notes else None)
 
     def _owner_question_pending(self, key: str) -> bool:
         return any(
