@@ -18,7 +18,7 @@ export function SessionActionMenu({ anchor, label, expanded, children, onClose }
     if (expanded) return;
     const place = () => {
       const rect = menu.current?.getBoundingClientRect();
-      setPosition({ left: Math.max(8, Math.min(anchor.x, window.innerWidth - (rect?.width ?? 248) - 8)),
+      setPosition({ left: Math.max(8, Math.min(anchor.x, window.innerWidth - (rect?.width ?? 272) - 8)),
         top: Math.max(8, Math.min(anchor.y, window.innerHeight - (rect?.height ?? 400) - 8)) });
     };
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
@@ -39,7 +39,7 @@ export function SessionActionMenu({ anchor, label, expanded, children, onClose }
     };
   }, [anchor, expanded]);
   return createPortal(<div ref={menu} role="menu" aria-label={`Actions for ${label}`} tabIndex={-1}
-    className="rd-session-menu" style={{ ...position, visibility: expanded ? "hidden" : undefined }}
+    className="rd-session-menu rd-action-popup" style={{ ...position, visibility: expanded ? "hidden" : undefined }}
     onFocusCapture={e => { if (e.target instanceof HTMLButtonElement && menu.current?.contains(e.target)) focused.current = e.target; }}
     onContextMenu={e => e.preventDefault()} onKeyDown={e => {
       if (!e.currentTarget.contains(e.target as Node)) return;
