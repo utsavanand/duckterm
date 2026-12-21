@@ -1,10 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AutopilotPage, WorkspaceFlows } from "./Autopilot";
-import { AutopilotOverview, AutopilotRunDetail } from "./autopilotApi";
+import { AutopilotOverview, AutopilotRunDetail, WorkspaceFlowsData } from "./autopilotApi";
 
 const sent: { method: string; path: string; body: unknown }[] = [];
 let overview: AutopilotOverview;
+let workspaceFlows: WorkspaceFlowsData;
 
 // What GET /api/autopilot/runs/<id> adds to a listed run (runs.detail).
 function detail(id: string): AutopilotRunDetail {
@@ -29,6 +30,16 @@ function detail(id: string): AutopilotRunDetail {
 
 beforeEach(() => {
   sent.length = 0;
+  workspaceFlows = {
+    repos: ["o/duckterm", "o/reports"],
+    automations: [{ id: "autopilot/issue-to-merge", kit: "autopilot", name: "issue-to-merge", description: "Specs and builds a fix.",
+      triggers: ["github-issue"], gated: true },
+    { id: "sample/review-on-pr", kit: "sample", name: "review-on-pr", description: "Reviews each pull request.",
+      triggers: ["github-pr"], gated: false }],
+    commands: ["/build", "/ship"],
+    hand_runs: [{ run_id: "r-9", flow: "autopilot/ship", state: "running", started_at: Date.now() / 1000 - 120,
+      current: { step: "tests" }, steps_done: 2, inputs: { spec: "Release 0.4.244" }, agent: "release-dev" }],
+  };
   overview = {
     flows: [{ id: "autopilot/issue-to-merge", kit: "autopilot", name: "issue-to-merge", description: "Specs and builds a fix.",
       triggers: ["github-issue", "jira-issue", "slack-message"], gated: true }],
@@ -51,6 +62,7 @@ beforeEach(() => {
     const path = String(input), method = init?.method ?? "GET";
     sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const body = path === "/api/autopilot" || path.startsWith("/api/autopilot?workspace=") ? overview
+      : path.startsWith("/api/autopilot/workspace?name=") ? workspaceFlows
       : path === "/api/autopilot/repositories" ? ["o/duckterm", "o/uv-suite"]
       : path === "/folders" ? { folders: ["Team", "Docs"] }
       : method === "POST" && path === "/api/autopilot/autopilots" ? { id: "ap-2" }
@@ -218,12 +230,57 @@ it("a run's spec and changes tabs show the spec it wrote and its diff", async ()
   expect(screen.queryByText(/^index /)).toBeNull();
 });
 
-it("a workspace's Flows tab asks for that workspace only and lists its runs", async () => {
+it("a workspace's Flows tab lists its automations, its agents' hand-started flows and its repos", async () => {
+  overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "duckterm issues", repo: "o/duckterm",
+    workspace: "Team/web", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false },
+    budget_m: 5, max_runs: 2, active: 0, watch: {} }];
   render(<WorkspaceFlows workspace="Team/web" />);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
-  expect(sent.map(r => r.path)).toContain("/api/autopilot?workspace=Team%2Fweb");
-  expect(screen.getByText("Inbox badge stays")).toBeInTheDocument();
-  expect(screen.getByText(/None in this workspace/)).toBeInTheDocument();
+  expect(sent.map(r => r.path)).toEqual(expect.arrayContaining(
+    ["/api/autopilot?workspace=Team%2Fweb", "/api/autopilot/workspace?name=Team%2Fweb"]));
+  const row = screen.getByText("duckterm issues").closest("tr") as HTMLElement;
+  expect(within(row).getByText("duckterm")).toBeInTheDocument();
+  expect(within(row).getByText("GitHub issues labelled autopilot")).toBeInTheDocument();
+  // its newest run (r1, failed) is the last run, and opens it
+  expect(within(row).getByText("Failed")).toBeInTheDocument();
+  expect(within(row).getAllByRole("button").map(b => b.textContent)).toEqual([expect.stringContaining("Failed"), "On", "Run once…", "Edit"]);
+  fireEvent.click(within(row).getByRole("button", { name: "On" }));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(sent.find(r => r.method === "PATCH")?.body).toEqual({ on: false });
+  const hand = screen.getByText("release-dev").closest("tr") as HTMLElement;
+  expect(within(hand).getByText("/ship")).toBeInTheDocument();
+  expect(within(hand).getByText("Release 0.4.244")).toBeInTheDocument();
+  expect(within(hand).getByText("Running · tests")).toBeInTheDocument();
+  expect(screen.getByText("/build /ship")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Git repos" })).toBeInTheDocument();
+  expect(screen.getByText("o/reports")).toBeInTheDocument();
+});
+
+it("New automation picks from the workspace's MetaHarnesses and sets up on its repos only", async () => {
+  render(<WorkspaceFlows workspace="Team/web" />);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  fireEvent.click(screen.getByRole("button", { name: "New automation" }));
+  const picker = screen.getByRole("heading", { name: "New automation" }).closest("div")!.parentElement as HTMLElement;
+  // a trigger DuckTerm doesn't watch yet can't be chosen
+  expect(within(picker).getAllByRole("button", { name: "Choose" })).toHaveLength(1);
+  expect(within(picker).getByText("Soon")).toBeInTheDocument();
+  expect(within(picker).getByText(/enabled in this workspace: autopilot, sample/)).toBeInTheDocument();
+  fireEvent.click(within(picker).getByRole("button", { name: "Choose" }));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(screen.getByRole("heading", { name: "Set up Issue to merge" })).toBeInTheDocument();
+  expect(screen.queryByText("Workspace")).toBeNull();
+  const repo = screen.getByText("Repository").closest("label")!.querySelector("select") as HTMLSelectElement;
+  expect([...repo.options].map(o => o.value)).toEqual(["o/duckterm", "o/reports"]);
+  // the whole account's repositories aren't asked for here
+  expect(sent.map(r => r.path)).not.toContain("/api/autopilot/repositories");
+});
+
+it("a workspace with no automations enabled says so instead of offering New automation", async () => {
+  workspaceFlows.automations = [];
+  render(<WorkspaceFlows workspace="Team/web" />);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(screen.queryByRole("button", { name: "New automation" })).toBeNull();
+  expect(screen.getByText("No MetaHarness enabled here has automations")).toBeInTheDocument();
 });
 
 it("an empty page lists the flows to set up and shows no counts, runs or second call to action", async () => {
