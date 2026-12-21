@@ -461,6 +461,23 @@ def test_a_timed_job_is_measured_and_its_failure_does_not_stop_the_loop(waiting_
     assert stats["runs"] == 2 and stats["max_ms"] >= 0
 
 
+def test_an_agent_compacting_mid_turn_is_not_marked_idle(waiting_session) -> None:
+    # Review's repro: a turn that compacts sends SessionStart while it works,
+    # and Claude Code draws an empty input box under its "esc to interrupt" line.
+    server, sup, history = waiting_session
+    now = int(time.time() * 1000)
+    for minutes, kind in ((10, "UserPromptSubmit"), (8, "PreToolUse"), (3, "SessionStart")):
+        history.record(
+            {"_id": kind, "_ts": now - minutes * 60_000, "event_type": kind, "session_key": "w"}
+        )
+    sup.screen = "✻ Compacting conversation… (2m 10s · esc to interrupt)\n" + CLAUDE_EMPTY
+    asyncio.run(server._clear_stale_busy(now))
+    assert history.session("w")["state"] == "busy"
+    sup.screen = CLAUDE_EMPTY
+    asyncio.run(server._clear_stale_busy(now))
+    assert history.session("w")["state"] == "idle"
+
+
 def test_waiting_badge_stays_while_an_approval_is_pending(waiting_session) -> None:
     server, _, history = waiting_session
     server.approvals.register("w", "Bash", {"command": "ls"}, 1, blocking=True)

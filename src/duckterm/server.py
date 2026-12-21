@@ -8806,7 +8806,11 @@ class Server:
                 continue
             screen = await asyncio.to_thread(sup.visible_screen)
             harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
-            if harness.prompt_is_empty(screen):
+            # Claude Code and Codex keep an empty input box on screen while they
+            # work (compacting mid-turn sends a SessionStart too), so the empty
+            # box counts only when nothing says the turn can be interrupted.
+            working = "esc to interrupt" in plain_screen(screen).lower()
+            if harness.prompt_is_empty(screen) and not working:
                 self.bus.publish(
                     {
                         "event_type": events.NOTIFICATION,
