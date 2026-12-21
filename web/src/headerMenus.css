@@ -19,8 +19,11 @@
 .rd-header-notifications label:has(> select) { display: grid; gap: 6px; justify-content: stretch; }
 .rd-header-notifications label > select { width: 100%; padding: 4px 24px 4px 8px; }
 .rd-header-notifications p { margin: 5px 20px 0 0; font-size: 0.6875rem; color: var(--text-soft); line-height: 1.5; }
-.rd-header-menus :is(button, select, input):focus-visible { outline: 2px solid var(--brand-green); outline-offset: 2px; }
+/* Shared action rows own their quiet inset focus outline. */
+.rd-header-menus :is(button, select, input):not(.rd-action-menu-row):focus-visible { outline: 2px solid var(--brand-green); outline-offset: 2px; }
 @media (max-width: 650px) {
   .rd-header-menus { gap: 14px; }
   .rd-settings-popup { right: -104px; }
 }
+
+.rd-header-new .rd-action-popup { width: 232px; max-width: calc(100vw - 16px); padding: 5px; border-color: var(--border); }

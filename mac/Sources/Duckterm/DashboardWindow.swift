@@ -22,6 +22,8 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private var web: WKWebView?
     private var dashboardLoaded = false
     private var material: DashboardMaterial?
+    private var browserPane: BrowserPaneController?
+    var onBrowserAllowed: (() async throws -> Void)?
     private var glassRequested = false
     private var glassTheme = "dark"
     private var glassTranslucency = 35.0
@@ -60,6 +62,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             "currentTarget": desktopTarget,
             "testBuild": AppIdentity.isTest,
             "canSetWindowAppearance": true,
+            "canBrowseInApp": true,
             "canFloatAgents": desktopTarget == "local",
             "floatingKeys": floatingOwner?.floatingKeys ?? floatingKeys,
             "canCollaborate": true, "canReportBug": true, "canUpdateApp": true,
@@ -87,6 +90,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private func configureDesktop(_ config: WKWebViewConfiguration) {
         config.userContentController.addUserScript(desktopScript())
         config.userContentController.add(self, name: "remoteSession")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "browserPane")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "agentWindow")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "windowAppearance")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "launchRequest")
@@ -130,6 +134,40 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                                didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         let origin = message.frameInfo.securityOrigin
+        if message.name == "browserPane" {
+            guard message.webView === web, message.frameInfo.isMainFrame,
+                  origin.protocol == url.scheme, origin.host == url.host, origin.port == url.port,
+                  let request = BrowserPaneRequest(message.body) else { replyHandler(nil, "Invalid browser request"); return }
+            if request.operation == "disable" {
+                browserPane?.disable(); replyHandler(["ok": true], nil); return
+            }
+            let generation = pageGeneration
+            Task { @MainActor [weak self, weak source = message.webView] in
+                guard let self else { replyHandler(nil, "Window closed"); return }
+                do {
+                    guard let check = self.onBrowserAllowed else { throw LaunchDestination.Failure.message("Browser unavailable") }
+                    try await check()
+                    guard self.pageGeneration == generation, self.web === source else { throw LaunchDestination.Failure.message("Window changed") }
+                    let pane = self.ensureBrowserPane()
+                    switch request.operation {
+                    case "open": if let url = request.url { pane?.open(url, key: request.key, label: request.label) }
+                    case "select": pane?.select(key: request.key, label: request.label)
+                    case "toggle": pane?.select(key: request.key, label: request.label); pane?.toggle()
+                    case "clear":
+                        let alert = NSAlert(); alert.messageText = "Clear browsing data?"
+                        alert.informativeText = "This signs you out of browser-pane websites and closes saved browser tabs. Agent sessions stay open."
+                        alert.addButton(withTitle: "Clear"); alert.addButton(withTitle: "Cancel")
+                        if let host = self.window {
+                            let response = await withCheckedContinuation { continuation in alert.beginSheetModal(for: host) { continuation.resume(returning: $0) } }
+                            if response == .alertFirstButtonReturn { await pane?.clearData() }
+                        }
+                    default: break
+                    }
+                    replyHandler(["ok": true], nil)
+                } catch { self.browserPane?.disable(); replyHandler(nil, "Browser pane is unavailable. Check its feature flag.") }
+            }
+            return
+        }
         if message.name == "agentWindow" {
             guard message.webView === web, message.frameInfo.isMainFrame,
                   origin.protocol == url.scheme, origin.host == url.host, origin.port == url.port,
@@ -341,11 +379,35 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         glassRequested = false
         let material = DashboardMaterial(webView: webView)
         self.material = material
+        browserPane?.disable(); browserPane = nil
         window.contentView = material
         applyWindowAppearance()
     }
 
+    private func ensureBrowserPane() -> BrowserPaneController? {
+        if let browserPane { return browserPane }
+        guard let material, let window else { return nil }
+        let pane = BrowserPaneController(dashboard: material, profile: AppIdentity.profile?.id ?? "full",
+            scope: url.absoluteString, dashboards: { [weak self] in
+                guard let self else { return [] }; return [self.url, URL(string: "http://127.0.0.1:\(AppIdentity.localPort)")!]
+            }, openDashboard: { [weak self] destination in self?.openBrowserDashboard(destination) },
+            allowed: { [weak self] in
+                guard let check = self?.onBrowserAllowed else { throw LaunchDestination.Failure.message("Browser unavailable") }; try await check()
+            })
+        pane.applyTheme(glassTheme)
+        browserPane = pane; window.contentView = pane.root
+        return pane
+    }
+    private func openBrowserDashboard(_ destination: URL) {
+        guard let window else { return }
+        window.makeKeyAndOrderFront(nil)
+        guard let target = BrowserPanePolicy.dashboardDestination(destination, dashboard: url) else { return }
+        if web?.url != target { web?.load(URLRequest(url: target)) }
+        window.makeFirstResponder(web)
+    }
+
     private func applyWindowAppearance() {
+        browserPane?.applyTheme(glassTheme)
         material?.apply(enabled: glassRequested, theme: glassTheme,
                         reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
                         translucency: glassTranslucency)
@@ -606,6 +668,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
 
     func windowWillClose(_ notification: Notification) {
         onClose?()
+        browserPane?.disable(); browserPane = nil
         window = nil  // rebuild fresh next open so it reloads the dashboard
         web = nil
     }
@@ -625,6 +688,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         child.floatingSession = key
         child.desktopHosts = desktopHosts
         child.onLaunchRequest = onLaunchRequest
+        child.onBrowserAllowed = onBrowserAllowed
         child.onReportBug = onReportBug
         floatingWindows[key] = child
         // Flush the main React tree before opening a second native view. Its

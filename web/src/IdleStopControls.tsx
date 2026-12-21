@@ -1,3 +1,4 @@
+import { ActionMenuContent, ActionMenuIcon } from "./ActionMenuContent";
 import { useEffect, useState } from "react";
 import { api, type PulseEvent } from "./api";
 import "./idleStop.css";
@@ -24,7 +25,7 @@ export function IdleStopToggle({ sessionKey, disabled = false }: { sessionKey: s
     <button role="menuitemcheckbox" aria-checked={enabled === true} aria-label="Stop after 30 minutes idle"
       disabled={disabled || saving || enabled === null} onClick={() => void toggle()}
       title="Keeps active work running. Idle stops appear in Pulse; use Resume to continue.">
-      {enabled ? "✓ " : ""}Stop after 30 minutes idle{saving ? " · Saving…" : enabled === null && !error ? " · Loading…" : ""}
+      <ActionMenuContent icon="clock" trailing={enabled ? <ActionMenuIcon name="check" /> : undefined}>Stop after 30 minutes idle{saving ? " · Saving…" : enabled === null && !error ? " · Loading…" : ""}</ActionMenuContent>
     </button>
     {error && <p className="rd-restart-message" role="alert">{error}</p>}
   </>;

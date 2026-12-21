@@ -833,6 +833,26 @@ def test_a_one_line_safe_on_clears_a_secret_but_an_odd_line_break_never_does() -
     assert github_ci.privileged_workflows(files, False) == ["lone-cr.yml"]
 
 
+@pytest.mark.parametrize(
+    "directive",
+    [
+        "%TAG !e! tag:yaml.org,2002:\n",
+        "%TAG ! tag:yaml.org,2002:\n",
+        "%YAML 1.2\n",
+        "\ufeff%TAG !e! tag:yaml.org,2002:\n",
+        "\ufeff%TAG ! tag:yaml.org,2002:\n",
+    ],
+)
+def test_a_yaml_directive_counts_because_it_can_turn_a_local_tag_into_binary(
+    directive: str,
+) -> None:
+    handle = "!e!" if "!e!" in directive else "!"
+    text = (
+        f"{directive}---\non: push\njobs:\n  t:\n    env:\n      K: {handle}binary c2VjcmV0cw==\n"
+    )
+    assert github_ci.privileged_workflows({"w.yml": text}, False) == ["w.yml"]
+
+
 def test_a_workflows_folder_github_lists_as_something_else_counts_and_case_is_ignored() -> None:
     def get(path: str) -> Any:
         if path.endswith("/contents/.github/workflows"):

@@ -1,7 +1,10 @@
 """Continuous terminal output must leave room for other sessions and requests."""
 
 import asyncio
+import select
 from pathlib import Path
+
+import pytest
 
 from duckterm.agents import tmux
 from duckterm.core import events
@@ -42,7 +45,7 @@ def test_large_output_yields_between_bounded_ticks_without_losing_bytes(tmp_path
         monkeypatch.setattr(asyncio, "sleep", sleep)
         await sup._tail_pipe()
         assert b"".join(delivered) == data
-        assert sleeps[0] == (0.025, _TAIL_TICK_BYTES)
+        assert sleeps[0] == (0, _TAIL_TICK_BYTES)
         assert len(sleeps) >= 2
         assert all(
             b[1] - a[1] <= _TAIL_TICK_BYTES for a, b in zip(sleeps, sleeps[1:], strict=False)
@@ -53,6 +56,8 @@ def test_large_output_yields_between_bounded_ticks_without_losing_bytes(tmp_path
 
 def test_liveness_is_not_spawned_on_every_empty_poll(tmp_path, monkeypatch):
     async def scenario():
+        # Exercise the portable fallback after constructing the real event loop.
+        monkeypatch.setattr("duckterm.helpers.file_wakeup.select.kqueue", None, raising=False)
         sup = supervisor(tmp_path)
         Path(sup._pipe_path).write_bytes(b"")
         loop = asyncio.get_running_loop()
@@ -160,5 +165,231 @@ def test_pty_pending_prompt_is_scanned_without_more_output(tmp_path, monkeypatch
         finally:
             os.close(write_fd)
             await task
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(not hasattr(select, "kqueue"), reason="requires vnode notifications")
+def test_idle_tail_waits_for_write_and_cleans_up_on_cancel(tmp_path, monkeypatch):
+    async def scenario():
+        sup = supervisor(tmp_path)
+        path = Path(sup._pipe_path)
+        path.touch()
+        reads = []
+        opened = []
+        original_open = Path.open
+
+        class Reader:
+            def __init__(self, fh):
+                self.fh = fh
+
+            def read(self, size):
+                reads.append(size)
+                return self.fh.read(size)
+
+            def fileno(self):
+                return self.fh.fileno()
+
+            def close(self):
+                self.fh.close()
+
+        def open_file(file, *args, **kwargs):
+            fh = original_open(file, *args, **kwargs)
+            if file == path and args == ("rb",):
+                opened.append(fh)
+                return Reader(fh)
+            return fh
+
+        monkeypatch.setattr(Path, "open", open_file)
+        monkeypatch.setattr(tmux, "session_exists", lambda target: True)
+        # Keep periodic liveness out of this observation window.
+        monkeypatch.setattr("duckterm.core.orchestrator._TAIL_LIVENESS_INTERVAL", 10)
+        task = asyncio.create_task(sup._tail_pipe())
+        try:
+            async with asyncio.timeout(2):
+                while not reads:
+                    await asyncio.sleep(0.01)
+            await asyncio.sleep(0.3)
+            assert len(reads) == 1
+            with original_open(path, "ab") as output:
+                output.write(b"woke on output\r\n")
+            async with asyncio.timeout(0.5):
+                while not sup._byte_tail:
+                    await asyncio.sleep(0.01)
+            assert b"".join(sup._byte_tail) == b"woke on output\r\n"
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert all(fh.closed for fh in opened)
+
+    asyncio.run(scenario())
+
+
+def test_tail_pending_prompt_is_scanned_without_more_output(tmp_path, monkeypatch):
+    async def scenario():
+        sup = supervisor(tmp_path, ClaudeCodeRuntime())
+        path = Path(sup._pipe_path)
+        path.write_bytes(b"initial output\n")
+        monkeypatch.setattr(tmux, "session_exists", lambda target: True)
+        task = asyncio.create_task(sup._tail_pipe())
+        try:
+            await asyncio.sleep(0.03)
+            with path.open("ab") as output:
+                output.write("│ Do you want to proceed?\n│ ❯ 1. Yes\n".encode())
+            async with asyncio.timeout(0.7):
+                while sup._state != "waiting":
+                    await asyncio.sleep(0.01)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(not hasattr(select, "kqueue"), reason="requires vnode notifications")
+def test_rotation_replacement_created_after_notification_is_not_delayed(tmp_path, monkeypatch):
+    async def scenario():
+        sup = supervisor(tmp_path)
+        path = Path(sup._pipe_path)
+        path.write_bytes(b"old\r\n")
+        monkeypatch.setattr(tmux, "session_exists", lambda target: True)
+        monkeypatch.setattr("duckterm.core.orchestrator._TAIL_LIVENESS_INTERVAL", 10)
+        task = asyncio.create_task(sup._tail_pipe())
+        try:
+            async with asyncio.timeout(2):
+                while not sup._byte_tail:
+                    await asyncio.sleep(0.01)
+            path.rename(tmp_path / "previous.log")
+            await asyncio.sleep(0.05)
+            path.write_bytes(b"new\r\n")
+            async with asyncio.timeout(0.5):
+                while b"new\r\n" not in b"".join(sup._byte_tail):
+                    await asyncio.sleep(0.01)
+            assert b"".join(sup._byte_tail) == b"old\r\nnew\r\n"
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    asyncio.run(scenario())
+
+
+def test_two_rotations_drain_previous_before_current(tmp_path, monkeypatch):
+    async def scenario():
+        sup = supervisor(tmp_path)
+        path = Path(sup._pipe_path)
+        path.write_bytes(b"first\r\n")
+        delivered = []
+
+        def record(chunk):
+            delivered.append(chunk)
+            if len(delivered) == 1:
+                path.replace(path.with_suffix(".previous"))
+                path.write_bytes(b"middle\r\n")
+                path.replace(path.with_suffix(".previous"))
+                path.write_bytes(b"last\r\n")
+
+        monkeypatch.setattr(sup, "_record_bytes", record)
+        monkeypatch.setattr(tmux, "session_exists", lambda target: False)
+        await sup._tail_pipe()
+        assert b"".join(delivered) == b"first\r\nmiddle\r\nlast\r\n"
+
+    asyncio.run(scenario())
+
+
+def test_replacement_disappearing_during_open_does_not_end_capture(tmp_path, monkeypatch):
+    async def scenario():
+        sup = supervisor(tmp_path)
+        path = Path(sup._pipe_path)
+        path.write_bytes(b"first\r\n")
+        delivered = []
+        real_open = Path.open
+        opens = 0
+
+        def open_file(file, *args, **kwargs):
+            nonlocal opens
+            if file == path and args == ("rb",):
+                opens += 1
+                if opens == 2:
+                    raise FileNotFoundError("replacement rotated between stat and open")
+            return real_open(file, *args, **kwargs)
+
+        def record(chunk):
+            delivered.append(chunk)
+            if len(delivered) == 1:
+                path.replace(path.with_suffix(".previous"))
+                path.write_bytes(b"last\r\n")
+
+        monkeypatch.setattr(Path, "open", open_file)
+        monkeypatch.setattr(sup, "_record_bytes", record)
+        monkeypatch.setattr(tmux, "session_exists", lambda target: False)
+        await sup._tail_pipe()
+        assert b"".join(delivered) == b"first\r\nlast\r\n"
+
+    asyncio.run(scenario())
+
+
+def test_missing_path_backs_off_after_short_rotation_grace(tmp_path, monkeypatch):
+    async def scenario():
+        sup = supervisor(tmp_path)
+        path = Path(sup._pipe_path)
+        path.write_bytes(b"")
+        loop = asyncio.get_running_loop()
+        clock = [100.0]
+        monkeypatch.setattr(loop, "time", lambda: clock[0])
+        waits = []
+        real_sleep = asyncio.sleep
+
+        class Wakeup:
+            def __init__(self, fd):
+                pass
+
+            def reset(self):
+                pass
+
+            def close(self):
+                pass
+
+            async def wait(self, timeout, fallback):
+                waits.append((clock[0], min(timeout, fallback)))
+                clock[0] += min(timeout, fallback)
+                await real_sleep(0)
+
+        def exists(target):
+            if path.exists():
+                path.rename(path.with_suffix(".previous"))
+            return clock[0] < 104.0
+
+        monkeypatch.setattr("duckterm.core.orchestrator.FileWakeup", Wakeup)
+        monkeypatch.setattr(tmux, "session_exists", exists)
+        await sup._tail_pipe()
+        steady = [delay for at, delay in waits if 102.0 <= at < 104.0]
+        assert steady and max(steady) >= 0.19
+        assert len(steady) <= 14
+
+    asyncio.run(scenario())
+
+
+def test_portable_reader_polls_promptly_before_its_first_output(tmp_path, monkeypatch):
+    async def scenario():
+        sup = supervisor(tmp_path)
+        path = Path(sup._pipe_path)
+        path.write_bytes(b"")
+        waits = []
+        original_sleep = asyncio.sleep
+        monkeypatch.setattr("duckterm.helpers.file_wakeup.select.kqueue", None, raising=False)
+        monkeypatch.setattr(tmux, "session_exists", lambda target: True)
+
+        async def sleep(delay):
+            waits.append(delay)
+            await original_sleep(0)
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(asyncio, "sleep", sleep)
+        with pytest.raises(asyncio.CancelledError):
+            await sup._tail_pipe()
+        assert waits == [0.025]
 
     asyncio.run(scenario())

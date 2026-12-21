@@ -5,6 +5,12 @@ struct Session: Decodable {
     let state: String
     let name: String?
     let source_app: String?
+    let waiting_for: WaitingFor?
+
+    struct WaitingFor: Decodable {
+        let label: String
+        let reason: String
+    }
 
     var label: String { name ?? source_app ?? String(session_key.prefix(8)) }
 }
