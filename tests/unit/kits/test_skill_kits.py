@@ -42,6 +42,44 @@ def _tiny_kit(tmp_path: Path, manifest_toml: str, files: dict[str, str]) -> mani
 # ── manifest and validate ────────────────────────────────────────────────────
 
 
+def test_validate_refuses_symlinks_anywhere_sources_under_git_and_a_second_manifest(tmp_path):
+    """Security MEDIUMs after #676: a symlink nothing names, a hook or team
+    under .git (which kit_digest skips) and a dormant second manifest each let
+    installed content change with the digest unmoved."""
+    (tmp_path / "outside.sh").write_text("#!/bin/sh\n")
+    kit = _tiny_kit(
+        tmp_path,
+        """
+manifest_version = 1
+name = "k"
+description = "d"
+version = "1.0.0"
+teams = [".git/t.toml"]
+
+[[components]]
+kind = "hook"
+command = ".git/h.sh"
+event = "before_tool"
+""",
+        {
+            ".git/h.sh": "#!/bin/sh\n",
+            ".git/t.toml": 'name = "t"\n[roles.a]\ncard = { purpose = "p" }\n',
+        },
+    )
+    (kit.root / "extra").mkdir()
+    (kit.root / "extra" / "link.sh").symlink_to(tmp_path / "outside.sh")
+    (kit.root / manifest.OLD_MANIFESTS[0]).write_text((kit.root / manifest.MANIFEST).read_text())
+    errors = [str(f) for f in validate.validate(kit) if f.level == "error"]
+    assert "error: manifest: extra/link.sh is a symlink; kits ship real files" in errors
+    assert any("is under .git, which the digest never covers" in e and "h.sh" in e for e in errors)
+    assert any(
+        "is under .git, which the digest never covers" in e and "t.toml" in e for e in errors
+    )
+    assert (
+        "error: manifest: more than one manifest (flock.toml, metaharness.toml); keep one" in errors
+    )
+
+
 def test_sample_kit_has_one_of_every_kind_and_validates_clean():
     kit = _kit()
     assert {c.kind for c in kit.components} == set(manifest.KINDS)

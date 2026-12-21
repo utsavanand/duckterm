@@ -64,6 +64,22 @@ def validate(kit: m.Kit) -> list[Finding]:
         return out
     if kit.old_manifest:
         warn("manifest", f"{kit.old_manifest} is the old name; rename it to {m.MANIFEST}")
+    # kit_digest skips symlinks, so anything read through one (the manifest,
+    # under any spelling a case-insensitive disk opens; a hook; a team) could
+    # change outside the kit with the pinned digest unmoved (security on #676).
+    # Every symlink in the tree is refused rather than the names we think of.
+    links = _symlinks(kit.root)
+    for rel in links[:5]:
+        err("manifest", f"{rel} is a symlink; kits ship real files")
+    if len(links) > 5:
+        err("manifest", f"and {len(links) - 5} more symlinks")
+    manifests = sorted(
+        p.name for p in kit.root.iterdir() if p.name.lower() in (m.MANIFEST, *m.OLD_MANIFESTS)
+    )
+    if len(manifests) > 1:
+        # a dormant second manifest would take over after an upgrade with the
+        # digest unchanged
+        err("manifest", f"more than one manifest ({', '.join(manifests)}); keep one")
     if not m.NAME_RE.match(kit.name):
         err("manifest", f"name {kit.name!r} must match [a-z0-9-], 1-64 chars")
     if not m.SEMVER_RE.match(kit.version):
@@ -162,12 +178,27 @@ def validate(kit: m.Kit) -> list[Finding]:
     return out
 
 
+def _symlinks(root: Path) -> list[str]:
+    """Every symlink under the kit, as kit-relative paths. `.git` is not
+    entered: nothing installs from it and kit_digest leaves it out too."""
+    out: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d != ".git"]
+        for name in (*dirnames, *filenames):
+            path = Path(dirpath) / name
+            if path.is_symlink():
+                out.append(path.relative_to(root).as_posix())
+    return sorted(out)
+
+
 def _outside(kit: m.Kit, rel: str) -> str:
     """Why `rel` may not be read as a kit source, or "" when it may: it has to
     stay inside the kit with no symlink anywhere on the way (a symlinked
     folder would let a kit ship files from outside its own tree)."""
     if not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
         return "must stay inside the kit"
+    if any(part.lower() == ".git" for part in Path(rel).parts):
+        return "is under .git, which the digest never covers"
     walk = kit.root
     for part in Path(rel).parts:
         walk = walk / part

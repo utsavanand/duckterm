@@ -830,6 +830,22 @@ def teams() -> dict[str, Any]:
     return {"teams": out}
 
 
+def _refuse_invalid(kit: m.Kit) -> None:
+    """Enable and Create team act on the tree the owner reviewed. A kit whose
+    validate shows errors is not that: a symlinked file among them, which
+    kit_digest cannot see, would let a team template or a source change
+    outside the kit without moving the pinned digest (security on #667)."""
+    errors = [f for f in validate.validate(kit) if f.level == "error"]
+    if errors:
+        shown = "; ".join(f"{f.component}: {f.message}" for f in errors[:3])
+        more = f" and {len(errors) - 3} more" if len(errors) > 3 else ""
+        raise KitApiError(
+            400,
+            f"{kit.name} has validate errors ({shown}{more}); fix them, then review it again "
+            "on the MetaHarnesses page",
+        )
+
+
 def create_team(body: dict[str, Any]) -> dict[str, Any]:
     """The record a team is: the workspace's name, the procedure (roles and
     rules) copied from the kit's template at this moment, and where it came
@@ -889,6 +905,10 @@ def create_team(body: dict[str, Any]) -> dict[str, Any]:
     problems = validate.role_problems(roles, rules)
     if problems:
         raise KitApiError(400, f"team {team_name!r}: " + "; ".join(problems))
+    if body.get("kit_path"):
+        # the whole added kit, after the chosen template's own messages: a
+        # symlinked file is an error kit_digest cannot see (security on #667)
+        _refuse_invalid(kit)
     existing = team_for_folder(folder)
     if existing is not None:
         raise KitApiError(409, f"workspace {folder!r} is already a team ({existing.get('team')})")
@@ -1210,7 +1230,9 @@ def enable(
     policy: dict[str, Any] = (
         {"scope": "all"} if scope == "all" else {"scope": "workspaces", "workspaces": chosen}
     )
-    policy["digest"] = kit_digest(_kit(kit_path).root)  # the tree the review showed
+    kit = _kit(kit_path)
+    _refuse_invalid(kit)
+    policy["digest"] = kit_digest(kit.root)  # the tree the review showed
     options, fallbacks = _options(body.get("options")), _fallbacks(body.get("fallbacks"))
     if options:
         policy["options"] = options

@@ -1,3 +1,29 @@
+## 2026-12-21 — A hand edit to AGENTS.md needs a check, not a reminder
+
+Release 0.4.240 added the release-dev merge rule to AGENTS.md by hand and left
+.duckterm-rules.json without it. Every autopilot run on DuckTerm then failed at
+setup with "AGENTS.md differs from the stored rules": four fix-failing-ci runs
+on 2026-12-15 and 12-16. afdbd924 fixed the same drift on 2026-11-30 and nothing
+stopped it coming back. The rule is now in the catalogue, and a unit test
+compares AGENTS.md with the rendered rules, so the next hand edit fails CI
+instead of autopilot.
+
+## 2026-12-20 — Fair output draining must not sleep past retained generations
+
+A 25 ms sleep after every 64 KiB capped the background pane reader at about
+2.6 MB/s. It also jumped straight from its open inode to the current log, skipping
+the still-retained intermediate file after two rotations. Yield with sleep(0)
+at the same byte budget, drain the retained previous inode before the current
+one, and tolerate a replacement disappearing between stat and open. Brief missing
+paths still retry quickly; persistent absence backs off to 200 ms after a second.
+The portable fallback also starts with a short polling grace instead of waiting
+200 ms for its first output. Five regression checks fail before and pass after. Three isolated 3 MiB/400 KB
+rotation runs delivered only 1,556,480 bytes before and all 3,145,728 bytes after;
+heartbeat delay stayed below 5 ms. This does not recover generations already
+overwritten during a long stall: the spool remains bounded to two files. Tmux
+browser output uses its separate control stream; this fix is for the background
+reader's byte history and state detection.
+
 ## 2026-12-15 — A receipt only needs to recognize a request, not replay it
 
 Checkpoint receipts in sessions.restart_json were capped at 100 per session, but
