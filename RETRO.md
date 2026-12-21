@@ -30,6 +30,14 @@ before counting agents by state. One query (who has mail, what state, when did t
 last stop) found it. Still open: an item is only ever reminded once, and an idle
 notice that reports background tasks also leaves an agent busy.
 
+## 2026-12-21 — A text check has to know what the bytes decoded to
+
+#664's secrets check reads each workflow with .decode(), which accepts UTF-16 or
+UTF-32 without a byte order mark: the result is the workflow with a NUL between
+every letter, so `secrets` never matched and a workflow holding a deploy key
+passed as safe. YAML forbids NUL, so any workflow text containing one now counts
+as one that could leak. Release-dev's re-review of #664 found it.
+
 ## 2026-12-20 — An alert could show a token an agent quoted in its question
 
 The new Mac alert shows an agent's question, and so does Ducky's notification. Approval
