@@ -114,6 +114,35 @@ def test_automations_come_from_every_added_metaharness_as_reviewed(home: Path) -
         catalog.set_added([])
 
 
+@pytest.mark.parametrize(
+    "automation",
+    [
+        [],
+        {"triggers": [{"type": "github-issue"}], "steps": 5},
+        {"triggers": [{"type": "github-issue"}], "steps": [5]},
+        {"triggers": [{"type": "github-issue"}], "steps": [], "inputs": 3},
+    ],
+)
+def test_a_malformed_added_automation_hides_only_its_own_kit(home: Path, automation: Any) -> None:
+    root = _added_kit(home)
+    (root / "automations" / "triage.json").write_text(json.dumps(automation))
+    catalog.set_added([{"name": "mine", "path": str(root)}])
+    try:
+        assert catalog.find("autopilot/issue-to-merge").reviewed
+        assert "mine/triage" not in {f.id for f in catalog.flows()}
+    finally:
+        catalog.set_added([])
+
+
+def test_a_kit_whose_manifest_names_another_kit_is_skipped(home: Path) -> None:
+    root = _added_kit(home)
+    catalog.set_added([{"name": "other", "path": str(root)}])
+    try:
+        assert "mine/triage" not in {f.id for f in catalog.flows()}
+    finally:
+        catalog.set_added([])
+
+
 def _body(**over: Any) -> dict[str, Any]:
     return {
         "flow": FLOW,
