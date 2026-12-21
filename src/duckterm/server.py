@@ -84,6 +84,7 @@ from duckterm.core import (
     ask_intents,
     chat_progress,
     delegation,
+    delegation_commands,
     events,
     fleet_pulse,
     fleet_questions,
@@ -5675,6 +5676,7 @@ class Server:
                     "tool": a.tool_name,
                     "detail": a.detail,
                     "blocking": a.blocking,
+                    "cwd": a.cwd,
                 }
             )
             rule = (
@@ -6185,8 +6187,9 @@ class Server:
             # agent the owner has.
             if not valid_folder(folder) or folder not in self.history.folders():
                 raise ValueError("Pick the workspace Oracle should manage.")
+            origins = await self._delegation_origins(folder) if "pushes" in allow else []
             now = int(time.time() * 1000)
-            given = self.delegations.give(folder, goal, hours, now, allow)
+            given = self.delegations.give(folder, goal, hours, now, allow, origins)
         except (json.JSONDecodeError, AttributeError):
             await _write_json(writer, 400, {"error": "invalid JSON"})
             return
@@ -6335,6 +6338,44 @@ class Server:
         refusal = refusal.removesuffix(" Send it to the inbox instead.")
         return {"did": "left", "why": f"Couldn't message {row['agent']}: {refusal}"}
 
+    async def _delegation_judge(
+        self, item: dict[str, Any], note: dict[str, Any]
+    ) -> tuple[str | None, str] | None:
+        if note["kind"] != "approval" or note.get("tool") != "Bash" or not note.get("blocking"):
+            return None
+        # A kind the owner didn't give needs no look at the repository.
+        kind = delegation_commands.classify(str(note.get("detail") or ""), None)
+        if kind not in item.get("allow", []):
+            return kind, delegation_commands.NOT_LISTED
+        return await asyncio.to_thread(
+            delegation_commands.judge,
+            str(note.get("detail") or ""),
+            str(note.get("cwd") or ""),
+            item.get("origins", []),
+        )
+
+    async def _delegation_origins(self, folder: str) -> list[str]:
+        """Where the workspace's repositories push to right now, as the owner
+        gives a delegation: a push Oracle approves later goes nowhere else."""
+
+        folders = {
+            str(row.get("worktree_path") or row.get("cwd") or "")
+            for row in self.history.sessions()
+            if within(str(row.get("grp") or ""), folder)
+        } - {""}
+
+        def read() -> list[str]:
+            found = set()
+            for where in folders:
+                try:
+                    url = git_review.run(where, "config", "--get", "remote.origin.url")
+                except GitErrorReview:
+                    continue
+                found.add(url.strip())
+            return sorted(found - {""})
+
+        return await asyncio.to_thread(read)
+
     async def _delegation_decide(self, item: dict[str, Any], note: dict[str, Any]) -> None:
         """Answer one thing an agent asked the owner, when the delegation covers
         it; otherwise leave it open with the reason."""
@@ -6344,17 +6385,19 @@ class Server:
         asked = delegation.asked(note)
         verdict = None
         row = self.history.session(note["session_key"]) or {}
-        branch = str(row.get("branch") or "")
         # A command Oracle may not approve never reaches the model.
-        if delegation.not_delegated(item, note, branch) is None:
+        if delegation.not_delegated(item, note, await self._delegation_judge(item, note)) is None:
             digest = await fleet_questions.digest(self, row, "") if row else ""
             prompt = delegation.decision_prompt(item, note["name"], asked, digest[:6000])
             result = await asyncio.to_thread(summarize, prompt, tier="deep", effort="high")
             verdict = delegation.parse_decision(result.text)
+        # Read again: the model took a while, and the agent can change its
+        # repository's settings and branches at any time.
+        judged = await self._delegation_judge(item, note)
         now = int(time.time() * 1000)
         if note["status"] != "open" or item["status"] != "active" or item["expires_at"] <= now:
             return
-        why = delegation.stays_with_owner(item, note, verdict, now, branch)
+        why = delegation.stays_with_owner(item, note, verdict, now, judged)
         if why is None:
             assert verdict is not None
             by = f"delegation {item['id']}"
@@ -6375,9 +6418,7 @@ class Server:
                 why = await self._relay_settle_approval(note, "approve", by)
             else:
                 text = delegation.decision_message(
-                    item,
-                    f"{verdict['answer']} Why: {verdict['why']}",
-                    push=verdict["category"] == "pushes",
+                    item, f"{verdict['answer']} Why: {verdict['why']}"
                 )
                 try:
                     await self._relay_deliver_question(note, text, answered_by=by)
@@ -7728,6 +7769,7 @@ class Server:
             req.get("tool_input") or {},
             int(time.time() * 1000),
             blocking=True,
+            cwd=str(req.get("cwd") or ""),
         )
         self._relay_sync_approvals()
         await _write_json(writer, 200, {"id": approval.id})

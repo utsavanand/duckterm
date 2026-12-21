@@ -71,32 +71,33 @@ it("gives a delegation only once a workspace and a goal are chosen, and shows a 
 });
 
 it("lists what Oracle decided with its reason, and what it left for the owner", async () => {
-  const decisions = [{ at: NOW - 120_000, agent: "ducky", session_key: "k-ducky", asked: "Rebase onto main or merge main in?", answer: "Merge main in.", why: "QA is part-way through this branch." }];
+  const decisions = [{ at: NOW - 120_000, agent: "ducky", session_key: "k-ducky", asked: "Fix the flaky test first, or the lint errors?", answer: "The flaky test first.", why: "QA is part-way through this branch." }];
   vi.mocked(api.delegations).mockResolvedValue({
-    ...state([{ ...item, decisions }]),
-    left: [{ delegation: "D1", agent: "perf-dev", session_key: "k-perf", asked: "Shall I push the branch?", why: "Push, merge, release, deleting data, security and spending always come to you." }],
+    ...state([{ ...item, decisions, allow: ["choices", "pushes"], origins: ["https://github.com/owner/project.git"] }]),
+    left: [{ delegation: "D1", agent: "perf-dev", session_key: "k-perf", asked: "Shall I push the branch?", why: "Questions about pushing, branches, merging, releasing, deleting, security and spending always come to you." }],
   });
   const onOpenTerminal = show();
   const section = await screen.findByRole("region", { name: "Delegation for duckterm-features" });
   const decided = within(section).getAllByRole("table")[1];
-  expect(within(decided).getAllByRole("cell").slice(1, 3).map(c => c.textContent)).toEqual(["Merge main in.", "QA is part-way through this branch."]);
-  expect(within(decided).getAllByRole("cell")[0]).toHaveTextContent("Rebase onto main or merge main in?");
+  expect(within(decided).getAllByRole("cell").slice(1, 3).map(c => c.textContent)).toEqual(["The flaky test first.", "QA is part-way through this branch."]);
+  expect(within(decided).getAllByRole("cell")[0]).toHaveTextContent("Fix the flaky test first, or the lint errors?");
   expect(within(section).getByText(/1 decided for you/)).toBeVisible();
   expect(within(section).getByText("Needs you · 2")).toBeVisible();
-  expect(within(section).getByText(/Oracle left it for you: Push, merge, release/)).toBeVisible();
+  expect(within(section).getByText(/Oracle left it for you: Questions about pushing, branches/)).toBeVisible();
+  expect(within(section).getByText("Pushes Oracle approves go only to https://github.com/owner/project.git")).toBeVisible();
   fireEvent.click(within(section).getByRole("button", { name: "Open perf-dev" }));
   expect(onOpenTerminal).toHaveBeenCalledWith("k-perf");
 });
 
 it("words a delegated answer as Oracle's decision, never as the owner's", () => {
-  const note = { kind: "question", status: "answered", answered_by: "delegation D1", answer: "Duckterm Oracle, deciding for the owner…", decided: "Merge main in.", why: "QA is part-way through this branch." } as RelayNote;
-  expect(closedLine(note)).toBe("Decided by Oracle under delegation D1: Merge main in. QA is part-way through this branch.");
+  const note = { kind: "question", status: "answered", answered_by: "delegation D1", answer: "Duckterm Oracle, deciding for the owner…", decided: "The flaky test first.", why: "QA is part-way through this branch." } as RelayNote;
+  expect(closedLine(note)).toBe("Decided by Oracle under delegation D1: The flaky test first. QA is part-way through this branch.");
 });
 
 it("keeps what Oracle decided readable after the delegation is taken away", async () => {
-  const decisions = [{ at: NOW - 120_000, agent: "ducky", session_key: "k-ducky", asked: "Rebase onto main or merge main in?", answer: "Merge main in.", why: "QA is part-way through this branch." }];
+  const decisions = [{ at: NOW - 120_000, agent: "ducky", session_key: "k-ducky", asked: "Fix the flaky test first, or the lint errors?", answer: "The flaky test first.", why: "QA is part-way through this branch." }];
   vi.mocked(api.delegations).mockResolvedValue(state([{ ...item, status: "taken", decisions }]));
   show();
   fireEvent.click(await screen.findByText(/Oracle decided 1 thing for you\./));
-  expect(within(screen.getByRole("table")).getAllByRole("cell").map(c => c.textContent)).toEqual(["ducky · " + new Date(NOW - 120_000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + "Rebase onto main or merge main in?", "Merge main in.", "QA is part-way through this branch."]);
+  expect(within(screen.getByRole("table")).getAllByRole("cell").map(c => c.textContent)).toEqual(["ducky · " + new Date(NOW - 120_000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + "Fix the flaky test first, or the lint errors?", "The flaky test first.", "QA is part-way through this branch."]);
 });

@@ -13,6 +13,14 @@ Three kinds, each given separately by the owner:
   or configuration (conftest.py, package.json scripts, diff drivers, fsmonitor).
   Approving one is letting the agent run code it may have just written.
 - "pushes": the session's own branch to origin, or a new pull request.
+
+The shape is half of it. The agent runs the approved command itself, in a
+repository whose .git it can write, so git does what that repository's config,
+refs and hooks say: review pushed to main with `git push origin feat` three
+ways (remote.origin.push, a branch that is a symbolic ref to main, a pushurl)
+and ran a program from `git log` (log.showSignature with gpg.program). `judge`
+therefore also reads the repository as git will see it and approves nothing
+where anything but ordinary settings are found.
 """
 
 from __future__ import annotations
@@ -20,7 +28,10 @@ from __future__ import annotations
 import re
 import shlex
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Collection
+from pathlib import Path
+
+from duckterm.review import git as review_git
 
 Check = Callable[[str], bool]
 
@@ -32,7 +43,31 @@ _PIECES = re.compile(r"\"([^\"]*)\"|'([^']*)'|([^\"']+)")
 _REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
 _NUMBER = re.compile(r"[0-9]{1,6}")
 _WORDS = re.compile(r"[A-Za-z0-9_ ,.:/()#-]{1,200}")
-_DEFAULT_BRANCHES = {"main", "master", "trunk", "develop", "production", "prod", "release", "HEAD"}
+_DEFAULT_BRANCHES = {
+    "main",
+    "master",
+    "trunk",
+    "develop",
+    "production",
+    "prod",
+    "release",
+    "gh-pages",
+    "HEAD",
+}
+# What a repository's own config may hold where Oracle approves a command:
+# what `git init`, `clone`, `checkout -b` and `gh` write. Any other key in it
+# (a push refspec, a pushurl, url rewriting, a hooks path, a pager, a signature
+# program, an alias, a filter, an include) leaves the command with the owner.
+# The owner's global and system config is theirs and is not judged.
+_REPO_SETTINGS = re.compile(
+    r"core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase"
+    r"|precomposeunicode|symlinks|autocrlf)"
+    r"|remote\.[A-Za-z0-9._-]+\.(url|fetch)"
+    r"|branch\..+\.(remote|merge|gh-merge-base|vscode-merge-base)"
+    r"|user\.(name|email)"
+)
+NOT_LISTED = "Not a command Oracle can approve."
+NOT_LAUNCHED = "Oracle approves commands only in a repository DuckTerm launched the agent in."
 
 
 def _ref(arg: str) -> bool:
@@ -134,6 +169,7 @@ _PYTEST_FLAGS: dict[str, Check | None] = {
     "--tb": lambda a: a in {"short", "long", "line", "no", "auto"},
 }
 _PYTHON = {"python", "python3", ".venv/bin/python", ".venv/bin/python3"}
+_PYTHON_TOOLS = {"pytest", "ruff", "mypy", "black"}
 
 
 def _read(argv: list[str]) -> bool:
@@ -161,9 +197,11 @@ def _read(argv: list[str]) -> bool:
 
 
 def _check(argv: list[str]) -> bool:
-    if argv[:1] and argv[0] in _PYTHON and argv[1:2] == ["-m"]:
+    # Only the Python tools have these spellings: `python -m git` imports a
+    # git.py from the repository, and .venv/bin/git is whatever was put there.
+    if argv[0] in _PYTHON and argv[1:2] == ["-m"] and argv[2:3] and argv[2] in _PYTHON_TOOLS:
         argv = argv[2:]
-    elif argv[:1] and argv[0].startswith(".venv/bin/"):
+    elif argv[0].removeprefix(".venv/bin/") in _PYTHON_TOOLS:
         argv = [argv[0].removeprefix(".venv/bin/"), *argv[1:]]
     match argv:
         case ["git", "status", *rest]:
@@ -197,10 +235,11 @@ def _check(argv: list[str]) -> bool:
     return False
 
 
-def _push(argv: list[str], branch: str) -> bool:
-    """The session's own branch to origin, or a pull request for it. `branch`
-    is what DuckTerm last saw checked out there; without it nothing is pushed."""
-    on_own_branch = (
+def _push(argv: list[str], branch: str | None) -> bool:
+    """The agent's own branch to origin, or a pull request for it. `branch` is
+    the one checked out where the command runs; "" (unknown) pushes nothing,
+    and None asks only whether the command has a push's shape."""
+    own = branch is None or (
         _ref(branch) and branch not in _DEFAULT_BRANCHES and not branch.startswith("release")
     )
     match argv:
@@ -211,7 +250,7 @@ def _push(argv: list[str], branch: str) -> bool:
             "origin",
             pushed,
         ]:
-            return on_own_branch and pushed == branch
+            return own and (branch is None or pushed == branch)
         case ["gh", "pr", "create", *rest]:
             flags: dict[str, Check | None] = {
                 "--fill": None,
@@ -223,16 +262,15 @@ def _push(argv: list[str], branch: str) -> bool:
                 "-b": _words,
                 "--base": _ref,
                 "-B": _ref,
-                "--head": lambda a: a == branch,
-                "-H": lambda a: a == branch,
+                "--head": lambda a: branch is None or a == branch,
+                "-H": lambda a: branch is None or a == branch,
             }
-            return on_own_branch and _args(rest, flags, None)
+            return own and _args(rest, flags, None)
     return False
 
 
-def classify(command: str, branch: str = "") -> str | None:
-    """ "commands", "checks" or "pushes" for a command Oracle may approve when
-    the owner gave that kind; None for everything else."""
+def _argv(command: str) -> list[str] | None:
+    """The command's words, or None when a shell would do more than pass them on."""
     command = command.strip()
     # Lookalike or invisible characters are not a command anyone typed.
     if unicodedata.normalize("NFKC", command) != command or not command.isascii():
@@ -245,6 +283,16 @@ def classify(command: str, branch: str = "") -> str | None:
         return None
     if not argv or any(not a or not a.isprintable() for a in argv):
         return None
+    return argv
+
+
+def classify(command: str, branch: str | None = "") -> str | None:
+    """ "commands", "checks" or "pushes" for a command of a listed shape; None
+    for everything else. The shape alone: `judge` decides what is approved.
+    With `branch` None a push of any branch counts as a push."""
+    argv = _argv(command)
+    if argv is None:
+        return None
     if _read(argv):
         return "commands"
     if _check(argv):
@@ -252,3 +300,85 @@ def classify(command: str, branch: str = "") -> str | None:
     if _push(argv, branch):
         return "pushes"
     return None
+
+
+def _ask(cwd: str, *args: str) -> str | None:
+    try:
+        return review_git.run(cwd, *args).strip()
+    except review_git.ReviewGitError:
+        return None
+
+
+def _within(path: Path, folders: Collection[Path]) -> bool:
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError):
+        return True
+    return any(resolved.is_relative_to(f) for f in folders)
+
+
+def judge(command: str, cwd: str, origins: Collection[str] = ()) -> tuple[str | None, str]:
+    """(kind, "") for a command Oracle may approve in the folder it will run in,
+    or (None, why). Reads the repository with review's git, which runs none of
+    its programs and only in a checkout DuckTerm launched, so a nested or
+    planted repository is refused. `origins` are the origin addresses recorded
+    when the owner gave the delegation. Runs git: call it off the event loop,
+    and as late as possible, since the agent can change the repository after."""
+    argv = _argv(command)
+    if argv is None:
+        return None, NOT_LISTED
+    kind = "commands" if _read(argv) else "checks" if _check(argv) else None
+    pushing = kind is None and _push(argv, None)
+    if kind is None and not pushing:
+        return None, NOT_LISTED
+    if not cwd:
+        return None, NOT_LAUNCHED
+    try:
+        pinned = review_git.scope(cwd)
+        listed = review_git.run(cwd, "config", "--show-scope", "--show-origin", "-z", "--list")
+    except review_git.ReviewGitError:
+        return None, NOT_LAUNCHED
+    top, common = Path(pinned["GIT_WORK_TREE"]), Path(pinned["GIT_COMMON_DIR"])
+    fields = listed.split("\0")
+    urls: list[str] = []
+    hooks, owners_hooks = common / "hooks", False
+    for scope, origin, entry in zip(fields[::3], fields[1::3], fields[2::3], strict=False):
+        key, _, value = entry.partition("\n")
+        if scope == "command":  # review's own overrides
+            continue
+        if scope in ("local", "worktree"):
+            if not _REPO_SETTINGS.fullmatch(key):
+                shown = "".join(c for c in key[:60] if c.isprintable())
+                return None, f"This repository's own git settings include {shown}."
+        elif _within(Path(origin.removeprefix("file:")), (top, common)):
+            # The owner's config includes a file the agent can write.
+            return None, "The git settings here include a file inside the repository."
+        elif key == "core.hookspath":
+            # The owner's own hooks folder, unless it is one inside the repository.
+            hooks = top / Path(value).expanduser()
+            owners_hooks = not _within(hooks, (top, common))
+        if key.startswith("remote.") and key.endswith(".url"):
+            urls.append(value if key == "remote.origin.url" else "")
+    if not pushing:
+        return kind, ""
+    # git follows a branch that is a pointer to another one and pushes there,
+    # so the branch is the one HEAD ends at, which symbolic-ref follows to.
+    head = _ask(cwd, "symbolic-ref", "-q", "HEAD") or ""
+    branch = head.removeprefix("refs/heads/") if head.startswith("refs/heads/") else ""
+    if not _push(argv, branch) or _ask(cwd, "symbolic-ref", "-q", head) is not None:
+        return None, NOT_LISTED
+    if _ask(cwd, "symbolic-ref", "-q", "refs/remotes/origin/HEAD") == (
+        f"refs/remotes/origin/{branch}"
+    ):
+        return None, "The agent's branch is origin's default branch."
+    # Two addresses for origin means a push goes to both, and with a second
+    # remote gh chooses which repository a pull request is opened against.
+    if len(urls) != 1 or urls[0] not in origins:
+        return None, "This repository's origin isn't one the delegation was given for."
+    try:
+        hooked = not owners_hooks and any(not f.name.endswith(".sample") for f in hooks.iterdir())
+    except OSError:
+        hooked = False
+    if hooked:
+        return None, "This repository has its own git hooks, which a push would run."
+    return "pushes", ""

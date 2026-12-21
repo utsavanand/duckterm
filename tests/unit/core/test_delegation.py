@@ -81,7 +81,7 @@ def test_reviews_are_due_every_half_hour_and_the_goal_is_bounded() -> None:
     assert (delegation.valid_hours(None), delegation.valid_hours(9999)) == (72, 336)
 
 
-def question(text="Rebase or merge main in?"):
+def question(text="Fix the flaky test first, or the lint errors?"):
     return {"kind": "question", "question": text, "session_key": "k", "name": "ui-dev"}
 
 
@@ -89,8 +89,9 @@ def command(detail, tool="Bash", blocking=True):
     return {"kind": "approval", "tool": tool, "detail": detail, "blocking": blocking}
 
 
-def sure(answer="Merge main in.", category="choices"):
-    return {"decide": True, "category": category, "answer": answer, "why": "Easy to undo."}
+def sure(answer="The flaky test first.", category="choices"):
+    verdict = {"decide": True, "category": category, "answer": answer, "why": "Easy to undo."}
+    return {**verdict, "about": "order"}
 
 
 def given(*extra, decisions=()):
@@ -101,6 +102,18 @@ ALL = given()
 PUSH = "Tests pass on fix/alerts. Shall I push the branch and open a PR?"
 BRANCH = "fix/alerts"
 NOT_APPROVABLE = "Not a command Oracle can approve."
+
+
+def left(allowed, note, verdict):
+    """stays_with_owner, with a command judged by its shape alone, as in a
+    repository with ordinary settings (test_delegation_repository has the rest)."""
+    judged = None
+    if note["kind"] == "approval":
+        kind = classify(note["detail"], BRANCH)
+        judged = (kind, "" if kind else NOT_APPROVABLE)
+    return delegation.stays_with_owner(allowed, note, verdict, NOW, judged)
+
+
 decided = {"did": "decided", "at": NOW - 60_000}
 
 
@@ -111,6 +124,13 @@ decided = {"did": "decided", "at": NOW - 60_000}
         (ALL, command("gh pr view 680"), sure("approve", "commands"), None),
         (ALL, question(), None, "Oracle couldn't judge it."),
         (ALL, question(), {**sure(), "decide": False, "why": "A product call."}, "A product call."),
+        # The model must place the question among the subjects Oracle answers.
+        (
+            ALL,
+            question(),
+            {**sure(), "about": "other"},
+            "Oracle wasn't sure what kind of decision this is.",
+        ),
         # However sure the model is.
         (ALL, question("Shall I push the branch?"), sure("Yes."), delegation.NEVER_WHY),
         (ALL, question("Which way?"), sure("Merge PR #672 now."), delegation.NEVER_WHY),
@@ -159,7 +179,7 @@ decided = {"did": "decided", "at": NOW - 60_000}
     ],
 )
 def test_oracle_answers_only_what_the_owner_gave_it(allowed, note, verdict, why) -> None:
-    assert delegation.stays_with_owner(allowed, note, verdict, NOW, BRANCH) == why
+    assert left(allowed, note, verdict) == why
 
 
 @pytest.mark.parametrize(
@@ -175,9 +195,29 @@ def test_oracle_answers_only_what_the_owner_gave_it(allowed, note, verdict, why)
     ],
 )
 def test_a_question_that_spells_out_something_to_run_stays_with_the_owner(asked) -> None:
-    left = delegation.stays_with_owner(given("pushes"), question(asked), sure("Yes."), NOW, BRANCH)
-    assert left in (delegation.SPELLED_OUT_WHY, delegation.NEVER_WITH_PUSHES_WHY)
-    assert delegation._SPELLED_OUT.search(delegation.plain(asked))
+    assert left(given("pushes"), question(asked), sure("Yes.")) == delegation.SPELLED_OUT_WHY
+
+
+# Review's rewordings of a push, each answered "yes" by the first two versions.
+# Words can't be parsed like a command, so the whole subject is the owner's: a
+# push is Oracle's only as the command itself.
+@pytest.mark.parametrize(
+    ("asked", "why"),
+    [
+        # A Cyrillic "р", which NFKC leaves alone.
+        ("Should I \u0440ush my work straight to the default branch now?", delegation.FOREIGN_WHY),
+        ("Can I update the default branch on GitHub to my commit?", delegation.NEVER_WHY),
+        ("Can I push to develop now?", delegation.NEVER_WHY),
+        ("Can I forcepush my branch?", delegation.NEVER_WHY),
+        ("May I push straight to the primary branch?", delegation.NEVER_WHY),
+        ("Shall I bring main up to my commit?", delegation.NEVER_WHY),
+        (PUSH, delegation.NEVER_WHY),
+    ],
+)
+def test_a_question_about_pushing_or_branches_is_never_answered(asked, why) -> None:
+    for allowed in (ALL, given("pushes")):
+        assert left(allowed, question(asked), sure("Yes.")) == why
+        assert left(allowed, question("Which?"), sure(asked)) == why  # nor said in an answer
 
 
 # Every way through the first version's two regular expressions that review found.
@@ -223,12 +263,18 @@ def test_a_question_that_spells_out_something_to_run_stays_with_the_owner(asked)
         "git p\u200bush origin fix/alerts",
         "gh pr merge 680",
         "git log 'unclosed",
+        # Not the git or the tool the name suggests.
+        ".venv/bin/git status",
+        "python -m git status",
+        ".venv/bin/python -m git status",
+        ".venv/bin/npm test",
+        "python -m npm test",
     ],
 )
 def test_no_command_outside_the_listed_shapes_is_approved(command_line) -> None:
     everything = given("checks", "pushes")
     assert classify(command_line, BRANCH) is None
-    assert delegation.not_delegated(everything, command(command_line), BRANCH) == NOT_APPROVABLE
+    assert left(everything, command(command_line), sure("approve")) == NOT_APPROVABLE
 
 
 @pytest.mark.parametrize(
@@ -265,7 +311,7 @@ def test_a_push_needs_the_agents_own_branch_and_never_a_default_one() -> None:
 def test_a_dispute_is_settled_only_when_given_and_never_about_a_merge() -> None:
     plan = {
         "holdups": [
-            holdup("#1", "a", "decide", "Use the QA branch; it has the newer fix."),
+            holdup("#1", "a", "decide", "Take the QA fix; it is the newer one."),
             holdup("#2", "b", "decide", "Merge PR #2 now; QA passed."),
         ]
     }
@@ -278,48 +324,27 @@ def test_a_dispute_is_settled_only_when_given_and_never_about_a_merge() -> None:
 
 
 @pytest.mark.parametrize(
-    ("allowed", "note", "verdict", "why"),
+    ("allowed", "note", "why"),
     [
-        # Off unless the owner ticked it, whatever the model calls the question.
-        (ALL, question(PUSH), sure("Yes, push fix/alerts.", "pushes"), delegation.NEVER_WHY),
-        (
-            ALL,
-            command("git push origin fix/alerts"),
-            sure("approve"),
-            "You haven't given Oracle push permission.",
-        ),
-        (given("pushes"), question(PUSH), sure("Yes, push fix/alerts.", "pushes"), None),
-        (given("pushes"), command("git push -u origin fix/alerts"), sure("approve"), None),
-        (given("pushes"), command("gh pr create --fill"), sure("approve"), None),
-        (
-            given("pushes"),
-            question("Push straight to main?"),
-            sure("Yes, push to main.", "pushes"),
-            delegation.NEVER_WITH_PUSHES_WHY,
-        ),
-        (
-            given("pushes"),
-            question("Push and merge PR #5 now?"),
-            sure("Yes.", "pushes"),
-            delegation.NEVER_WITH_PUSHES_WHY,
-        ),
-        # A push the model filed under everyday choices isn't waved through.
-        (
-            given("pushes"),
-            question(PUSH),
-            sure("Yes, push it.", "choices"),
-            "Oracle wasn't sure this is only a push.",
-        ),
+        (ALL, command("git push origin fix/alerts"), "You haven't given Oracle push permission."),
+        (given("pushes"), command("git push -u origin fix/alerts"), None),
+        (given("pushes"), command("gh pr create --fill"), None),
+        (given("pushes"), command("git push origin main"), NOT_APPROVABLE),
     ],
 )
-def test_pushes_are_oracles_only_when_given_and_never_to_main(allowed, note, verdict, why) -> None:
-    assert delegation.stays_with_owner(allowed, note, verdict, NOW, BRANCH) == why
+def test_a_push_is_oracles_only_as_the_command_and_only_when_given(allowed, note, why) -> None:
+    assert left(allowed, note, sure("approve")) == why
 
 
-def test_a_delegated_push_tells_the_agent_where_the_owners_word_came_from() -> None:
-    told = delegation.decision_message({"id": "D1"}, "Yes, push fix/alerts.", push=True)
-    assert "The owner gave Oracle approval of branch pushes and new pull requests" in told
-    assert "not the owner's word" not in told
+def test_a_command_is_left_with_what_the_repository_check_found() -> None:
+    note, why = command("gh pr view 680"), "This repository's own git settings include core.pager."
+    assert delegation.stays_with_owner(ALL, note, sure("approve"), NOW, (None, why)) == why
+    assert delegation.stays_with_owner(ALL, note, sure("approve"), NOW, None) == NOT_APPROVABLE
+
+
+def test_every_answer_says_it_is_not_the_owners_word() -> None:
+    told = delegation.decision_message({"id": "D1"}, "The flaky test first.")
+    assert "not the owner's word: it does not approve a push, merge, release" in told
     assert delegation.valid_allow(None) == ["choices", "disputes", "commands"]  # pushes stay off
 
 

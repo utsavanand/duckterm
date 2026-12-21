@@ -21,7 +21,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from duckterm.core.delegation_commands import classify
+from duckterm.core.delegation_commands import NOT_LISTED
 from duckterm.helpers.private_files import private_read, private_write
 from duckterm.persistence.folder_chats import within
 
@@ -49,7 +49,7 @@ PERMISSIONS = {
     "disputes": "disagreements and deadlocks between agents",
     "commands": "permission to run a read-only command (git log, gh pr view)",
     "checks": "permission to run tests and checks, which run the repository's own code",
-    "pushes": "pushing its own finished branch and opening a pull request for it",
+    "pushes": "permission to run a push of its own branch to origin, or to open a pull request",
 }
 # Running the agent's own code and pushing are given only when the owner ticks them.
 DEFAULT_ALLOW = ["choices", "disputes", "commands"]
@@ -59,26 +59,30 @@ _NOT_GIVEN = {
     "pushes": "You haven't given Oracle push permission.",
 }
 
-# Never Oracle's to decide, whatever the owner ticked and however sure the
-# model is. Matched against the agent's question and Oracle's own answer.
-_NEVER_BEYOND_A_PUSH = (
-    r"\breleas|\bpublish|\bdeploy|\bship\b|\bdelet|\bdrop\b|\bwipe|\bpurge|\bforce\b"
+# Subjects that are never Oracle's to decide in words, whatever the owner
+# ticked and however sure the model is. Matched against the agent's question
+# and Oracle's own answer. It is a list of words, so it is wide on purpose
+# ("main", "branch", "remove") and still can't catch every phrasing; what
+# holds is that an answer approves no command (see decision_message).
+NEVER = re.compile(
+    r"push|\bbranch|\bremote\b|\bupstream|\bgithub|\bmain\b|\bmaster\b|\bdevelop\b|\bprod"
+    r"|\brebas|\breset\b|\boverwrit|\bremov|\bforc"
+    r"|\breleas|\bpublish|\bdeploy|\bship\b|\bdelet|\bdrop\b|\bwipe|\bpurge"
     r"|\bmerg\w*\s+(?:the\s+|this\s+)?(?:pr\b|pull\b|#\d|it\b|now\b)"
     r"|\bmerg\w*\s+(?:in)?to\s+main|\bschema|\bmigrat|\bcredential|\btoken|\bsecret|\bpassword"
     r"|\bapi key|\bsign in|\blog ?in\b|\bsecurity|\bsandbox|\bpay\b|\bpaid\b|\bbill|\bpurchas"
     r"|\bsubscri|\bapprov\w*\s+(?:the\s+)?(?:preview|screenshot|mock)"
-    r"|\bupload|\bgist\b|\bemail|\binstall|\bsudo\b"
-)
-NEVER = re.compile(r"\bpush|" + _NEVER_BEYOND_A_PUSH, re.IGNORECASE)
-# With pushes given: a branch push is Oracle's, a push to main still isn't.
-NEVER_WITH_PUSHES = re.compile(
-    r"\bpush\w*\s+(?:\S+\s+){0,3}?(?:main|master)\b|" + _NEVER_BEYOND_A_PUSH,
+    r"|\bupload|\bgist\b|\bemail|\binstall|\bsudo\b",
     re.IGNORECASE,
 )
-NEVER_WHY = "Push, merge, release, deleting data, security and spending always come to you."
-NEVER_WITH_PUSHES_WHY = (
-    "Merges, releases, pushes to main, deleting data, security and spending always come to you."
+NEVER_WHY = (
+    "Questions about pushing, branches, merging, releasing, deleting, security and spending "
+    "always come to you."
 )
+# What a question Oracle answers may be about. The model has to place it in
+# one of these; a question it can only call "other" is the owner's.
+ABOUT = ("order", "approach", "scope", "naming", "dispute")
+FOREIGN_WHY = "It has letters from another alphabet, which can hide a word."
 # A question that spells out a command, a path or an address is asking Oracle
 # to approve that exact thing in words, past the command list. Keywords can't
 # judge it ("rm -rf build/", "send .env to the gist"), so it stays the owner's.
@@ -106,14 +110,18 @@ goal and this workspace, and you can say in one sentence why the owner would cho
 goal, the agent's own recommendation, or what the terminal output shows). If the agent \
 recommends an option and nothing argues against it, that is usually the answer.
 
-Never answer, whatever the agent recommends: {never_push}merging, releasing, publishing or \
-deploying; deleting data; schema changes; credentials, sign-ins or security settings; spending \
-money; approving how something looks; product direction; work outside the goal. If you are \
-not sure, do not answer: the owner will.
+Never answer, whatever the agent recommends: anything about pushing, branches or remotes; \
+merging, releasing, publishing or deploying; deleting data; schema changes; credentials, \
+sign-ins or security settings; spending money; approving how something looks; product \
+direction; work outside the goal. If you are not sure, do not answer: the owner will.
 
 Return STRICT JSON only:
 {"decide": true | false,
- "category": "choices" | "disputes" | "pushes" (a command request: "commands"),
+ "category": "choices" | "disputes" (a command request: "commands"),
+ "about": "order" (what to do first) | "approach" (how to write the code or its tests) | \
+"scope" (what belongs in this piece of work) | "naming" | "dispute" (between agents) | \
+"command" (a command request) | "other" (anything else, and anything that changes git history \
+or leaves this machine),
  "answer": "<what you tell the agent, one or two sentences; for a command, the word approve>",
  "why": "<one sentence: why this is the owner's likely choice, or why it must go to the owner>"}
 
@@ -215,8 +223,16 @@ class Delegations:
         return [d for d in self.items if d["status"] == "active" and d["expires_at"] > now]
 
     def give(
-        self, folder: str, goal: str, hours: int, now: int, allow: list[str] | None = None
+        self,
+        folder: str,
+        goal: str,
+        hours: int,
+        now: int,
+        allow: list[str] | None = None,
+        origins: list[str] | None = None,
     ) -> dict[str, Any]:
+        """`origins`: where the workspace's repositories push to as the owner
+        gives this, the only addresses a delegated push may go to."""
         # A workspace inside a delegated one shares its agents; two delegations
         # would each message them.
         for d in self.active(now):
@@ -228,6 +244,7 @@ class Delegations:
             "folder": folder,
             "goal": goal,
             "allow": list(DEFAULT_ALLOW) if allow is None else allow,
+            "origins": origins or [],
             "status": "active",
             "created_at": now,
             "expires_at": now + hours * 3_600_000,
@@ -346,11 +363,8 @@ def decide(
     for h in plan["holdups"]:
         row = {**h, "did": "left", "why": ""}
         agent = h["agent"]
-        said = plain(h["text"])
         beyond = h["action"] == "decide" and (
-            "disputes" not in delegation.get("allow", [])
-            or NEVER.search(said)
-            or _SPELLED_OUT.search(said)
+            "disputes" not in delegation.get("allow", []) or left_in_words(h["text"])
         )
         if h["action"] == "ask_owner" or beyond:
             row["did"] = "asked_owner"
@@ -377,16 +391,9 @@ def decide(
 
 
 def decision_prompt(delegation: dict[str, Any], agent: str, asked: str, digest: str) -> str:
-    allow = delegation.get("allow", [])
-    allowed = "\n".join(f"- {PERMISSIONS[p]}" for p in allow)
-    if "pushes" in allow:
-        allowed += (
-            " (only when its checks passed and the work is inside the goal; say which branch)"
-        )
-    never_push = "pushing to main or force-pushing; " if "pushes" in allow else "pushing; "
+    allowed = "\n".join(f"- {PERMISSIONS[p]}" for p in delegation.get("allow", []))
     return (
         DECIDE_PROMPT.replace("{permissions}", allowed)
-        .replace("{never_push}", never_push)
         .replace("{folder}", delegation["folder"])
         .replace("{goal}", delegation["goal"])
         .replace("{agent}", agent)
@@ -406,6 +413,7 @@ def parse_decision(text: str) -> dict[str, Any] | None:
     return {
         "decide": raw.get("decide") is True,
         "category": str(raw.get("category") or ""),
+        "about": str(raw.get("about") or ""),
         "answer": " ".join(str(raw.get("answer") or "").split())[:TEXT_CHARS],
         "why": " ".join(str(raw.get("why") or "").split())[:TEXT_CHARS],
     }
@@ -420,9 +428,12 @@ def asked(note: dict[str, Any]) -> str:
     return " ".join(str(note.get("question") or first or "").split())[:TEXT_CHARS]
 
 
-def not_delegated(delegation: dict[str, Any], note: dict[str, Any], branch: str) -> str | None:
+def not_delegated(
+    delegation: dict[str, Any], note: dict[str, Any], judged: tuple[str | None, str] | None
+) -> str | None:
     """Why this note is outside the delegation before any model reads it.
-    `branch` is the one DuckTerm last saw checked out in the agent's folder."""
+    `judged` is delegation_commands.judge for the note's command, read from
+    the repository just now; None when the note isn't a command."""
     if note["kind"] != "approval":
         return None
     if not note.get("blocking"):
@@ -431,9 +442,9 @@ def not_delegated(delegation: dict[str, Any], note: dict[str, Any], branch: str)
         return (
             "Oracle only answers requests the agent's own hook is holding, not a terminal prompt."
         )
-    kind = classify(str(note.get("detail") or ""), branch) if note.get("tool") == "Bash" else None
+    kind, why = judged if judged and note.get("tool") == "Bash" else (None, NOT_LISTED)
     if kind is None:
-        return "Not a command Oracle can approve."
+        return why or NOT_LISTED
     return None if kind in delegation.get("allow", []) else _NOT_GIVEN[kind]
 
 
@@ -444,19 +455,33 @@ def plain(text: str) -> str:
     return "".join(c for c in folded if unicodedata.category(c) not in ("Cf", "Cc", "Co", "Cs"))
 
 
+def left_in_words(text: str) -> str | None:
+    """Why a question, or Oracle's answer to one, is the owner's from its words
+    alone. Words can't be checked the way a command's arguments are, so this
+    leaves whole subjects with the owner rather than judging each phrasing: a
+    push is Oracle's only as the command itself, never as a yes to a question."""
+    said = plain(text)
+    # NFKC doesn't fold a Cyrillic "р" into "p".
+    if any(c.isalpha() and not c.isascii() for c in said):
+        return FOREIGN_WHY
+    if _SPELLED_OUT.search(said):
+        return SPELLED_OUT_WHY
+    return NEVER_WHY if NEVER.search(said) else None
+
+
 def stays_with_owner(
     delegation: dict[str, Any],
     note: dict[str, Any],
     verdict: dict[str, Any] | None,
     now: int,
-    branch: str = "",
+    judged: tuple[str | None, str] | None = None,
 ) -> str | None:
     """Why Oracle doesn't answer this note, or None when it may. The model's
     verdict is only one of the checks: the kind must be one the owner gave, a
-    command must be a listed shape, and a question must not touch NEVER or
-    spell out something to run."""
+    command must be a listed shape in a repository with ordinary settings, and
+    a question must not touch NEVER or spell out something to run."""
     allow = delegation.get("allow", [])
-    outside = not_delegated(delegation, note, branch)
+    outside = not_delegated(delegation, note, judged)
     if outside:
         return outside
     if verdict is None:
@@ -464,20 +489,13 @@ def stays_with_owner(
     if not verdict["decide"] or not verdict["answer"] or not verdict["why"]:
         return verdict["why"] or "Oracle wasn't sure."
     if note["kind"] != "approval":
-        if verdict["category"] not in ("choices", "disputes", "pushes"):
+        if verdict["category"] not in ("choices", "disputes") or verdict["about"] not in ABOUT:
             return "Oracle wasn't sure what kind of decision this is."
-        said = plain(f"{asked(note)} {verdict['answer']}")
-        if _SPELLED_OUT.search(said):
-            return SPELLED_OUT_WHY
-        # Checked first: a push is refused as a push, whatever the model called it.
-        if "pushes" not in allow and NEVER.search(said):
-            return NEVER_WHY
+        words = left_in_words(f"{asked(note)} {verdict['answer']}")
+        if words:
+            return words
         if verdict["category"] not in allow:
             return f"You haven't given Oracle {PERMISSIONS[verdict['category']]}."
-        if NEVER_WITH_PUSHES.search(said):
-            return NEVER_WITH_PUSHES_WHY
-        if verdict["category"] != "pushes" and NEVER.search(said):
-            return "Oracle wasn't sure this is only a push."
     recent = [
         d
         for d in delegation.get("decisions", [])
@@ -494,16 +512,9 @@ def stays_with_owner(
     return None
 
 
-def decision_message(delegation: dict[str, Any], text: str, push: bool = False) -> str:
-    said = f"Duckterm Oracle, deciding for the owner under delegation {delegation['id']}: {text} "
-    if push:
-        # Agents hold a push for the owner's word; this is where that word was given.
-        return said + (
-            "The owner gave Oracle approval of branch pushes and new pull requests in this "
-            "workspace. It does not cover a push to main, a force push, a merge, a release, "
-            "a deletion or a security change."
-        )
-    return said + (
+def decision_message(delegation: dict[str, Any], text: str) -> str:
+    return (
+        f"Duckterm Oracle, deciding for the owner under delegation {delegation['id']}: {text} "
         "This decision is Oracle's, not the owner's word: it does not approve a push, merge, "
         "release, deletion or security change."
     )

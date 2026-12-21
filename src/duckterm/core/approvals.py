@@ -71,6 +71,8 @@ class Approval:
     # True when a blocking hook is waiting on this decision (the dashboard is the
     # authority). False for observe-only rows (answer in the terminal).
     blocking: bool = field(default=False)
+    # The folder the tool call runs in, as the agent's hook reported it.
+    cwd: str = field(default="")
 
 
 class ApprovalRegistry:
@@ -88,6 +90,7 @@ class ApprovalRegistry:
         created_at: int,
         *,
         blocking: bool,
+        cwd: str = "",
     ) -> Approval:
         """Create a pending approval (from the blocking hook's POST, or from a
         PermissionRequest event). Returns it with its server-assigned id."""
@@ -98,6 +101,7 @@ class ApprovalRegistry:
             detail=request_detail(tool_input, tool_name),
             created_at=created_at,
             blocking=blocking,
+            cwd=cwd,
         )
         self._pending[approval.id] = approval
         return approval

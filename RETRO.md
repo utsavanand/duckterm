@@ -1,3 +1,32 @@
+## 2026-12-20 — An allowed command still does what the agent's repository tells git to do
+
+Delegation's command list passed review for its shapes and failed on where the command
+runs. The agent runs the approved command itself, in a repository whose `.git` it can
+write. With `remote.origin.push` set, or with its branch made a symbolic ref to main,
+`git push origin feat` updated main. A `pushurl` sent it to another repository. With
+`log.showSignature` and `gpg.program`, `git log -1` ran a program, under the permission
+whose label promised that nothing of the repository's would run. Questions were the same
+problem in words: a Cyrillic letter or a rewording ("update the default branch on GitHub
+to my commit") got past the word list, and with pushes given Oracle's yes was worded as
+the owner's approval.
+
+Oracle now reads the repository as git will, at the moment it decides, through review's
+git (which runs none of the repository's programs and only in a checkout DuckTerm
+launched). It approves nothing where the repository's own config holds any key beyond
+what `git init`, `clone` and `gh` write. A push also needs the branch git says is checked
+out, exactly one remote whose address was recorded when the owner gave the delegation,
+and no hooks of the repository's own. A push is approved only as the command; a question
+about pushing or branches always goes to the owner, the model must place a question
+among five named subjects, and every answer says it is not the owner's word.
+
+Known and kept: the agent can change the repository between the check and its command,
+so the check runs last, after the model. Agents started before launch records existed
+get no commands approved until they are restarted.
+
+Lesson: approving a command is approving what its program will do in that folder, so
+the folder's configuration is part of the request. List what the configuration may
+hold, as with the command, instead of what it may not.
+
 ## 2026-12-20 — Security review walked through Delegation's command gate a dozen ways
 
 I gated the commands Oracle may approve with two regular expressions and a keyword

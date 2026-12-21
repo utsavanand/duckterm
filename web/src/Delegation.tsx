@@ -9,11 +9,11 @@ const list = (names: string[]) => names.length < 2 ? names.join("") : `${names.s
 const STATUS = { messaged: "Messaged", decided: "Decided", asked_owner: "Asked you", left: "Left alone" } as const;
 // Delegating gives Oracle these decisions; the owner unticks what they keep.
 const PERMISSIONS: [DelegationPermission, string, string][] = [
-  ["choices", "Everyday choices about how to do the work", "Rebase or merge, what to do first, whether a fix belongs in the same PR."],
+  ["choices", "Everyday choices about how to do the work", "What to fix first, how to split the work, whether a fix belongs in the same PR. Questions about pushing or branches still come to you."],
   ["disputes", "Disagreements and deadlocks between agents", "Two agents disagree, or each is waiting on the other."],
-  ["commands", "Permission to run read-only commands", "git log, gh pr view, gh pr checks. Nothing that writes, and nothing that runs the repository's code."],
+  ["commands", "Permission to run read-only commands", "git log, gh pr view, gh pr checks. Nothing that writes, and only where the repository's git settings are ordinary, so git runs none of its programs."],
   ["checks", "Permission to run tests and checks", "pytest, npm test, linters, git status and diff. This lets the agent run its own code. Off unless you tick it."],
-  ["pushes", "Pushing its own branch and opening a pull request", "Only the branch the agent is on, to origin. Off unless you tick it."],
+  ["pushes", "Pushing its own branch and opening a pull request", "Only the push command itself, for the branch the agent is on, to the origin its repository has when you give this. Off unless you tick it."],
 ];
 const GIVEN: DelegationPermission[] = ["choices", "disputes", "commands"];
 
@@ -134,6 +134,7 @@ export function Delegation({ agents, active, now, onOpenTerminal }: { agents: To
                 <p className="rd-deleg-meta">
                   Given {ago(now - d.created_at)} ago · ends in {ago(d.expires_at - now)} · {state.reviewing.includes(d.id) ? "Oracle is reviewing now" : reviews[0] ? `last review ${clock(reviews[0].at)}` : "first review starting"} · reviews every {state.review_minutes} min · {sent} {sent === 1 ? "message" : "messages"} sent · {decided.length} decided for you
                 </p>
+                {d.allow?.includes("pushes") && <p className="rd-deleg-meta">{d.origins?.length ? `Pushes Oracle approves go only to ${list(d.origins)}` : "Oracle found no repository to push to in this workspace, so pushes come to you."}</p>}
               </div>
               <button className="rd-btn rd-btn-sm" disabled={busy} onClick={() => void act(() => api.takeDelegation(d.id))}>Take away</button>
             </div>

@@ -3,11 +3,12 @@ reach the right session by the right route, and rules act only as confirmed."""
 
 import asyncio
 import json
+import subprocess
 import time
 
 import pytest
 from tests.runtime.test_oracle import CLAUDE_DRAFT, CLAUDE_EMPTY, FakeSupervisor
-from tests.runtime.test_session_api import dispatch, enroll
+from tests.runtime.test_session_api import Writer, dispatch, enroll
 
 from duckterm.core import delegation
 from duckterm.llm.summarizer import Summary
@@ -699,11 +700,12 @@ def test_a_delegation_messages_only_the_agent_holding_work_up(world, monkeypatch
 
 
 def verdict(answer, why="The agent recommends it and it is easy to undo.", category="choices"):
-    return json.dumps({"decide": True, "category": category, "answer": answer, "why": why})
+    said = {"decide": True, "category": category, "about": "order", "answer": answer, "why": why}
+    return json.dumps(said)
 
 
 def test_a_delegation_answers_what_it_was_given_and_leaves_the_rest_open(
-    world, monkeypatch
+    world, monkeypatch, git_repo
 ) -> None:
     from duckterm.editions import EditionConfig
 
@@ -717,7 +719,7 @@ def test_a_delegation_answers_what_it_was_given_and_leaves_the_rest_open(
         asked.append(prompt)
         # A model sure of itself about a push is still not allowed to answer it.
         return Summary(
-            text=verdict("Yes, push it." if "push the branch" in prompt else "Merge main in."),
+            text=verdict("Yes, push it." if "push the branch" in prompt else "The flaky test."),
             backend="cli",
         )
 
@@ -733,13 +735,11 @@ def test_a_delegation_answers_what_it_was_given_and_leaves_the_rest_open(
             | {"created_at": 1000, "question": question, "options": []}
         )
 
-    choice, push = ask("Rebase onto main or merge main in?"), ask("Shall I push the branch?")
-    ran = post(
-        server,
-        owner,
-        "/approvals",
-        {"session_key": "pm", "tool_name": "Bash", "tool_input": {"command": "gh pr view 680"}},
-    )[1]["id"]
+    choice, push = ask("The flaky test first, or the lint errors?"), ask("Shall I push the branch?")
+    view = {"session_key": "pm", "tool_name": "Bash", "tool_input": {"command": "gh pr view 680"}}
+    ran = post(server, owner, "/approvals", {**view, "cwd": str(git_repo)})[1]["id"]
+    # The same command where DuckTerm can't tell which repository it runs in.
+    nowhere = post(server, owner, "/approvals", view)[1]["id"]
     tests = post(
         server,
         owner,
@@ -766,27 +766,29 @@ def test_a_delegation_answers_what_it_was_given_and_leaves_the_rest_open(
         sup.pasted[0]
         .decode()
         .startswith(
-            "\x1b[200~Duckterm Oracle, deciding for the owner under delegation D1: Merge main in. "
+            "\x1b[200~Duckterm Oracle, deciding for the owner under delegation D1: The flaky test. "
             "Why: The agent recommends it and it is easy to undo. This decision is Oracle's, not "
             "the owner's word"
         )
     )
     assert len(sup.pasted) == 2  # the one answer and its Enter
     assert (choice["status"], choice["answered_by"]) == ("answered", "delegation D1")
-    assert (push["status"], push["delegation_left"]["why"]) == (
-        "open",
-        "Push, merge, release, deleting data, security and spending always come to you.",
-    )
+    assert (push["status"], push["delegation_left"]["why"]) == ("open", delegation.NEVER_WHY)
     assert server.approvals.decision_of(ran) == "approve"
+    assert server.approvals.decision_of(nowhere) is None
     assert server.approvals.decision_of(pushed) is None
     assert server.approvals.decision_of(tests) is None  # runs the agent's own code
     assert len(asked) == 3  # the git push never reached the model
     state = dispatch(server, "GET", "/delegations", owner)[1]
     assert sorted((d["asked"], d["answer"]) for d in item["decisions"]) == [
         ("Permission to use Bash: gh pr view 680", "Approved."),
-        ("Rebase onto main or merge main in?", "Merge main in."),
+        ("The flaky test first, or the lint errors?", "The flaky test."),
     ]
     assert sorted((n["asked"], n["why"]) for n in state["left"]) == [
+        (
+            "Permission to use Bash: gh pr view 680",
+            "Oracle approves commands only in a repository DuckTerm launched the agent in.",
+        ),
         ("Permission to use Bash: git push", "Not a command Oracle can approve."),
         (
             "Permission to use Bash: pytest -q",
@@ -794,6 +796,61 @@ def test_a_delegation_answers_what_it_was_given_and_leaves_the_rest_open(
         ),
         ("Shall I push the branch?", delegation.NEVER_WHY),
     ]
+
+
+def test_a_delegated_push_goes_to_the_origin_recorded_when_the_owner_gave_it(
+    world, monkeypatch, git_repo
+) -> None:
+    from duckterm.editions import EditionConfig
+
+    server, owner, sup, history = world
+    server.edition = EditionConfig(server.edition.name, server.edition.features | {"delegation"})
+    monkeypatch.setattr(
+        "duckterm.server.summarize",
+        lambda prompt, **_kw: Summary(
+            text=verdict("approve", category="commands") if "ASKS:" in prompt else review_reply(),
+            backend="cli",
+        ),
+    )
+    monkeypatch.setattr(sup, "screen_text", lambda lines: "Tests pass.", raising=False)
+    origin = "https://github.com/owner/project.git"
+    for args in (["remote", "add", "origin", origin], ["checkout", "-q", "-b", "feat"]):
+        subprocess.run(["git", "-C", str(git_repo), *args], check=True, capture_output=True)
+    history.record(
+        {"_id": "s2", "_ts": 3, "event_type": "Stop", "session_key": "pm", "cwd": str(git_repo)}
+    )
+    push = {"session_key": "pm", "tool_name": "Bash", "cwd": str(git_repo)} | {
+        "tool_input": {"command": "git push origin feat"}
+    }
+
+    async def apost(path: str, body: dict) -> dict:
+        writer = Writer()
+        sent = json.dumps(body).encode()
+        await server._dispatch("POST", path, asyncio.StreamReader(), writer, owner, sent)
+        return json.loads(writer.data.split(b"\r\n\r\n", 1)[1])
+
+    async def gives_then_pushes() -> tuple[dict, list[str]]:
+        give = {"folder": "Duckterm", "goal": "Keep feature PRs moving to merge."}
+        allow = [*delegation.DEFAULT_ALLOW, "pushes"]
+        given = await apost("/delegations", {**give, "allow": allow})
+        ids = []
+        for setting in (None, "refs/heads/feat:refs/heads/main"):
+            if setting:  # the agent rewrites where its branch is pushed to
+                subprocess.run(
+                    ["git", "-C", str(git_repo), "config", "remote.origin.push", setting],
+                    check=True,
+                )
+            ids.append((await apost("/approvals", push))["id"])
+            while server._delegation_deciding:
+                await asyncio.gather(*[task for _, task in server._delegation_deciding.values()])
+        return given["delegation"], ids
+
+    given, (clean, rewritten) = asyncio.run(gives_then_pushes())
+    assert given["origins"] == [origin]
+    assert server.approvals.decision_of(clean) == "approve"
+    assert server.approvals.decision_of(rewritten) is None
+    [left] = dispatch(server, "GET", "/delegations", owner)[1]["left"]
+    assert left["why"] == "This repository's own git settings include remote.origin.push."
 
 
 def test_a_delegated_question_is_judged_when_it_is_asked_not_on_a_timed_pass(
@@ -805,7 +862,7 @@ def test_a_delegated_question_is_judged_when_it_is_asked_not_on_a_timed_pass(
     server.edition = EditionConfig(server.edition.name, server.edition.features | {"delegation"})
     monkeypatch.setattr(
         "duckterm.server.summarize",
-        lambda prompt, **_kw: Summary(text=verdict("Merge main in."), backend="cli"),
+        lambda prompt, **_kw: Summary(text=verdict("The flaky test."), backend="cli"),
     )
     monkeypatch.setattr(sup, "screen_text", lambda lines: "Asking the owner.", raising=False)
     monkeypatch.setattr(server, "_delegation_tick", lambda now: pytest.fail("waited for a pass"))
@@ -820,7 +877,7 @@ def test_a_delegated_question_is_judged_when_it_is_asked_not_on_a_timed_pass(
 
     async def asks() -> list[dict]:
         asked = [
-            server.relay.add({**question, "question": f"Rebase or merge main in, part {n}?"})
+            server.relay.add({**question, "question": f"Flaky test or lint first, part {n}?"})
             for n in range(4)
         ]
         while server._delegation_deciding:  # three at a time; the fourth follows the first

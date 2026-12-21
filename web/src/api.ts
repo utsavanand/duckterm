@@ -222,6 +222,8 @@ export interface Delegation {
   folder: string;
   goal: string;
   allow?: DelegationPermission[];
+  // Where a push Oracle approves may go: the workspace's origins when it was given.
+  origins?: string[];
   decisions?: DelegationDecision[];
   status: "active" | "taken";
   created_at: number;
