@@ -1,3 +1,13 @@
+## 2026-12-21 — A hand edit to AGENTS.md needs a check, not a reminder
+
+Release 0.4.240 added the release-dev merge rule to AGENTS.md by hand and left
+.duckterm-rules.json without it. Every autopilot run on DuckTerm then failed at
+setup with "AGENTS.md differs from the stored rules": four fix-failing-ci runs
+on 2026-12-15 and 12-16. afdbd924 fixed the same drift on 2026-11-30 and nothing
+stopped it coming back. The rule is now in the catalogue, and a unit test
+compares AGENTS.md with the rendered rules, so the next hand edit fails CI
+instead of autopilot.
+
 ## 2026-12-20 — Fair output draining must not sleep past retained generations
 
 A 25 ms sleep after every 64 KiB capped the background pane reader at about
