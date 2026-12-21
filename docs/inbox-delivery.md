@@ -35,7 +35,6 @@ a restart before the synchronous Stop configuration takes effect.
 
 Owner broadcasts are retained for seven days after delivery, require no reply,
 and are marked read when the recipient fetches its inbox. Owner dashboard reads
-do not mark notices read. The folder broadcast interface is delegated to UI-dev;
-see [backend contract](folder-broadcast.md).
+do not mark notices read.
 
 Runtime contract: [Claude Code Stop hooks](https://code.claude.com/docs/en/hooks#stop-decision-control).

@@ -2,6 +2,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useAppearance } from "./appearance";
 import { Terminal } from "./Terminal";
+import { StaticEdition } from "./edition";
 import type { TerminalSocket } from "./hostTransport";
 const mocks = vi.hoisted(() => ({
   clipboardLive: (() => false) as () => boolean, clipboardDispose: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock("@xterm/xterm", () => ({ Terminal: class {
   resize(cols: number, rows: number) { this.cols = cols; this.rows = rows; mocks.resize(cols, rows); }
   write = mocks.write;
   scrollToBottom() {} scrollLines() {}
+  registerLinkProvider() { return { dispose() {} }; }
   onData() { return { dispose() {} }; } attachCustomKeyEventHandler() {}
 } }));
 let resize: () => void;
@@ -34,6 +36,21 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const frame = () => act(() => { const work = [...frames.values()]; frames.clear(); work.forEach(callback => callback(0)); });
+it("keeps xterm's OSC 8 confirmation when the browser flag is off and restores it without reconnecting", () => {
+  window.__rubbertermDesktop = { currentTarget: "local", targets: [], canBrowseInApp: true };
+  window.webkit = { messageHandlers: { browserPane: { postMessage: vi.fn().mockResolvedValue({ ok: true }) } } };
+  try {
+    const view = render(<StaticEdition features={[]}><Terminal sessionKey="osc-link-fixture" /></StaticEdition>);
+    expect(mocks.options.linkHandler).toBeNull();
+    view.rerender(<StaticEdition features={["browser_pane"]}><Terminal sessionKey="osc-link-fixture" /></StaticEdition>);
+    expect(mocks.options.linkHandler).toMatchObject({ activate: expect.any(Function) });
+    view.rerender(<StaticEdition features={[]}><Terminal sessionKey="osc-link-fixture" /></StaticEdition>);
+    expect(mocks.options.linkHandler).toBeNull();
+    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.socket.close).not.toHaveBeenCalled();
+    view.unmount();
+  } finally { delete window.__rubbertermDesktop; delete window.webkit; }
+});
 it("retries an unmeasurable observer callback without needing a second resize event", () => {
   render(<Terminal sessionKey="resize-fixture" />);
   mocks.fit.mockClear(); vi.mocked(mocks.socket.send).mockClear();

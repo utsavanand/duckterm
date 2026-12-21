@@ -27,9 +27,26 @@ enum ApprovalSigner {
 
         /// Shown in the system prompt as "DuckTerm is trying to …". Built
         /// here from the signed payload, never from text the page supplies.
+        /// The folder says what the approval is for: a workspace folder for a
+        /// release, `autopilot` for an autopilot merge (or, with pr=auto-merge,
+        /// for turning on auto-approve), `autopilot-handoff:<agent>` for a
+        /// hand-off to an agent.
         var reason: String {
-            "approve PR #\(pr) in \(github) at \(head.prefix(7)): merge and release"
+            let at = "PR #\(pr) in \(github) at \(head.prefix(7))"
+            if folder == "autopilot", pr == Self.autoMerge {
+                return "let autopilot merge low-risk PRs in \(github) without asking"
+            }
+            if folder == "autopilot" { return "merge \(at) for autopilot" }
+            if folder.hasPrefix(Self.handoff) {
+                let agent = String(folder.dropFirst(Self.handoff.count))
+                let named = agent.range(of: "^[A-Za-z0-9 ._-]{1,40}\\z", options: .regularExpression) != nil
+                return "hand \(at) to \(named ? agent : "an agent") to merge"
+            }
+            return "approve \(at): merge and release"
         }
+
+        static let autoMerge = "auto-merge"
+        static let handoff = "autopilot-handoff:"
     }
 
     /// Allowing a phone that asked through the account (`ducky claim --json`). The
@@ -84,10 +101,12 @@ enum ApprovalSigner {
             guard !value.isEmpty else { return nil }
             values[name] = value
         }
-        guard let pr = values["pr"], pr.allSatisfy(\.isNumber),
-              let head = values["head"], head.count == 40, head.allSatisfy(\.isHexDigit),
-              let github = values["github"], github.split(separator: "/").count == 2,
-              let folder = values["folder"] else { return nil }
+        // turning on auto-approve signs the setup's sha256, not a pull request's commit
+        guard let pr = values["pr"], let folder = values["folder"] else { return nil }
+        let autoMerge = pr == Request.autoMerge && folder == "autopilot"
+        guard autoMerge || (!pr.isEmpty && pr.allSatisfy(\.isNumber)),
+              let head = values["head"], head.count == (autoMerge ? 64 : 40), head.allSatisfy(\.isHexDigit),
+              let github = values["github"], github.split(separator: "/").count == 2 else { return nil }
         return Request(pr: pr, github: github, head: head, folder: folder)
     }
 

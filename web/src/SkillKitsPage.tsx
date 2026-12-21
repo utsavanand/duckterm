@@ -360,7 +360,7 @@ function ListView({ catalog, error, busy, onAdd, onOpen, onClose, onCreateTeam }
                   {k.policy?.scope === "workspaces" && (k.policy.workspaces ?? []).map((w) => <Pill key={w}>{workspaceLabel(w)}</Pill>)}
                   {!k.policy && <span className="rd-kits-sub">nowhere yet</span>}
                 </div>
-                <div className="rd-kits-pills"><Pill tone={state.tone}>{state.text}</Pill>{(k.flows ?? []).length > 0 && <Pill>{k.flows!.length} flow{k.flows!.length === 1 ? "" : "s"}</Pill>}</div>
+                <div className="rd-kits-pills"><Pill tone={state.tone}>{state.text}</Pill>{(k.automations ?? []).length > 0 && <Pill>{k.automations!.length} automation{k.automations!.length === 1 ? "" : "s"}</Pill>}{(k.flows ?? []).length > 0 && <Pill>{k.flows!.length} flow{k.flows!.length === 1 ? "" : "s"}</Pill>}</div>
                 <Button variant="ghost" size="sm" onClick={() => onOpen(k.name)}>Open</Button>
               </div>
             );
@@ -445,7 +445,9 @@ function KitView({ kit, busy, fromAdd, onEnable, onDisable, onRemove, onVerify, 
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [confirmUninstall, setConfirmUninstall] = useState<string | null>(null);
   const details = kit.details ?? {};
-  const flows = details.flow ?? (kit.flows ?? []).map((f) => ({ name: f }));
+  // automations are flows that start on their triggers; they list with the rest
+  const flows = [...(details.automation ?? (kit.automations ?? []).map((f) => ({ name: f }))),
+    ...(details.flow ?? (kit.flows ?? []).map((f) => ({ name: f })))];
   const runs = kit.runs ?? [];
   const lastRun = (flow: string) => [...runs].sort((a, b) => (a.started_at ?? 0) - (b.started_at ?? 0)).reverse().find((r) => r.flow === `${kit.name}/${flow}`);
   const errors = kit.inventory?.findings.filter((f) => f.level === "error") ?? [];
@@ -486,7 +488,7 @@ function KitView({ kit, busy, fromAdd, onEnable, onDisable, onRemove, onVerify, 
       ))}
       {flows.length > 0 && (
         <div className="rd-kits-card">
-          <div className="rd-flow-head"><strong>Flows</strong><span>Trigger</span><span>Shortcut</span><span>Last run</span></div>
+          <div className="rd-flow-head"><strong>{(details.automation ?? kit.automations ?? []).length ? "Automations and flows" : "Flows"}</strong><span>Trigger</span><span>Shortcut</span><span>Last run</span></div>
           {flows.map((f) => {
             const last = lastRun(f.name);
             return (
@@ -622,8 +624,8 @@ function EnableView({ kit, workspaces, busy, fromAdd, error, onBack, onReview }:
   );
 }
 
-const KIND_TITLES: Record<string, string> = { knowledge: "Knowledge", skill: "Skills", agent: "Agents", hook: "Hooks", permission: "Permissions", tool: "Tools", flow: "Flows", settings: "Settings", team: "Procedures" };
-const KIND_ORDER = ["knowledge", "skill", "agent", "hook", "permission", "tool", "flow", "settings", "team"];
+const KIND_TITLES: Record<string, string> = { knowledge: "Knowledge", skill: "Skills", agent: "Agents", hook: "Hooks", permission: "Permissions", tool: "Tools", flow: "Flows", automation: "Automations", settings: "Settings", team: "Procedures" };
+const KIND_ORDER = ["knowledge", "skill", "agent", "hook", "permission", "tool", "flow", "automation", "settings", "team"];
 
 function describeFix(fix: KitFix): string {
   if (fix.kind === "codex-trust") return `Fix · trust ${fix.projects.length === 1 ? "it" : `all ${fix.projects.length}`} in Codex now`;

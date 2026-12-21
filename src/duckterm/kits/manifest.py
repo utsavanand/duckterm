@@ -15,7 +15,20 @@ MANIFEST = "flock.toml"
 # the names until 2026-12-15 and 2026-11-25; still read, validate asks for a rename
 OLD_MANIFESTS = ("metaharness.toml", "skill-kit.toml")
 LEGACY_MANIFEST = "duckterm-harness.json"
-KINDS = ("knowledge", "tool", "skill", "agent", "hook", "permission", "flow", "settings")
+KINDS = (
+    "knowledge",
+    "tool",
+    "skill",
+    "agent",
+    "hook",
+    "permission",
+    "flow",
+    "automation",
+    "settings",
+)
+# An automation is a flow that starts on its triggers (owner, 2026-12-15): both
+# run the same way, only automations are offered on the Autopilot page.
+FLOW_KINDS = ("flow", "automation")
 HARNESSES = ("claude-code", "codex", "copilot", "opencode")
 NAME_RE = re.compile(r"^[a-z0-9-]{1,64}$")
 # a flow step id names a folder under .duckterm/runs/<run>/, so it is a name, never a path
@@ -94,6 +107,10 @@ class Kit:
 
     def by_kind(self, kind: str) -> list[Component]:
         return [c for c in self.components if c.kind == kind]
+
+    def flows(self) -> list[Component]:
+        """Flows and automations, which install and run alike."""
+        return [c for c in self.components if c.kind in FLOW_KINDS]
 
 
 def component_name(kind: str, fields: dict[str, Any]) -> str:

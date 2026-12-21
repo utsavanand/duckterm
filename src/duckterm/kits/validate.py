@@ -142,7 +142,7 @@ def validate(kit: m.Kit) -> list[Finding]:
             _check_hook(kit, c, cid, err)
         elif c.kind == "permission":
             _check_permission(c, cid, err, warn)
-        elif c.kind == "flow":
+        elif c.kind in m.FLOW_KINDS:
             _check_flow(kit, c, cid, err, warn, skills)
         elif c.kind == "settings":
             if c.fields.get("harness") not in m.HARNESSES:
@@ -366,6 +366,12 @@ def _check_flow(
     if not isinstance(steps, list) or not steps:
         err(cid, "flow needs a non-empty `steps` list")
         return
+    # what starts it decides the kind: a person (/flow) or its triggers (Autopilot)
+    triggered = bool(flow.get("triggers"))
+    if c.kind == "automation" and not triggered:
+        err(cid, 'an automation needs `triggers`; one started by hand is kind = "flow"')
+    if c.kind == "flow" and triggered:
+        err(cid, 'a flow with `triggers` is an automation: use kind = "automation"')
     ids = [str(s.get("id")) for s in steps if isinstance(s, dict)]
     members = [
         (i, str(sub.get("id")))

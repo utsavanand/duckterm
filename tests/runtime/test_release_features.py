@@ -233,7 +233,7 @@ def test_optional_cli_gate_uses_release_flags_over_legacy(isolated, monkeypatch,
     assert cli.main(["kit", "validate", str(sample)]) == (0 if enabled else 1)
     out = capsys.readouterr()
     if enabled:
-        assert "13 components" in out.out
+        assert "14 components" in out.out
         assert not out.err
     else:
         assert "skill_kits is disabled by its feature flag" in out.err
