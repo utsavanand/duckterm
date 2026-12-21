@@ -228,6 +228,8 @@ def _button(choice: str) -> bool:
         and any(unicodedata.category(c)[0] in "LNPS" and c not in _BLANK for c in shown)
         and shown[0] not in "/!#"
         and not any(unicodedata.category(c) in _UNSAFE or c in _BLANK for c in choice)
+        # A button is shown on the lock screen as written; one holding a token isn't.
+        and _hidden(choice) == choice
     )
 
 
