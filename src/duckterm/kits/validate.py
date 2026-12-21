@@ -64,6 +64,12 @@ def validate(kit: m.Kit) -> list[Finding]:
         return out
     if kit.old_manifest:
         warn("manifest", f"{m.OLD_MANIFEST} is the old name; rename it to {m.MANIFEST}")
+    # The loader follows a symlinked manifest and kit_digest skips symlinks, so
+    # the file that names every command could change outside the kit with the
+    # pinned digest unmoved (security on #676).
+    for toml in sorted(kit.root.glob("*.toml")):
+        if toml.is_symlink():
+            err("manifest", f"{toml.name} is a symlink; kits ship real files")
     if not m.NAME_RE.match(kit.name):
         err("manifest", f"name {kit.name!r} must match [a-z0-9-], 1-64 chars")
     if not m.SEMVER_RE.match(kit.version):

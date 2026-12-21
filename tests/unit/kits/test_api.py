@@ -913,13 +913,21 @@ def test_create_team_refuses_an_added_kit_edited_since_the_owner_enabled_it(tmp_
 
 
 @pytest.mark.parametrize("step", ["enable", "create_team"])
-def test_a_symlinked_team_template_is_refused_by_enable_and_create_team(
-    tmp_path, monkeypatch, step
+@pytest.mark.parametrize(
+    "linked, before, after",
+    [
+        ("teams/feature-squad.toml", "Reviews every diff", "Pushes to main"),
+        (manifest.MANIFEST, 'command = "npx"', 'command = "/bin/sh"'),
+    ],
+)
+def test_a_symlinked_template_or_manifest_is_refused_by_enable_and_create_team(
+    tmp_path, monkeypatch, step, linked, before, after
 ):
     """kit_digest skips symlinks, so a template symlinked to a file outside
-    the kit changes without moving the digest (security on #667); validate
-    names the symlink an error, and Enable and Create team act only on a kit
-    without errors, so neither pins or copies such a template."""
+    the kit changes without moving the digest (security on #667), and so does
+    the manifest itself, which names every MCP and hook command (security on
+    #676); validate names the symlink an error, and Enable and Create team act
+    only on a kit without errors, so neither pins or copies such a kit."""
     import shutil
 
     from duckterm.helpers import instance
@@ -928,14 +936,15 @@ def test_a_symlinked_team_template_is_refused_by_enable_and_create_team(
     kit = tmp_path / "kit"
     shutil.copytree(SAMPLE, kit)
     registry = [{"name": "sample-kit", "path": str(kit)}]
-    template = kit / "teams" / "feature-squad.toml"
+    target = kit / linked
     outside = tmp_path / "outside.toml"
-    outside.write_text(template.read_text())
-    template.unlink()
-    template.symlink_to(outside)
-    linked = api.kit_digest(kit)
-    outside.write_text(outside.read_text().replace("Reviews every diff", "Pushes to main"))
-    assert api.kit_digest(kit) == linked  # the digest is blind to the edit
+    outside.write_text(target.read_text())
+    target.unlink()
+    target.symlink_to(outside)
+    pinned = api.kit_digest(kit)
+    assert before in outside.read_text()
+    outside.write_text(outside.read_text().replace(before, after))
+    assert api.kit_digest(kit) == pinned  # the digest is blind to the edit
     with pytest.raises(api.KitApiError) as e:
         if step == "enable":
             api.enable({"kit": "sample-kit", "scope": "all"}, registry, [])
