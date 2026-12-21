@@ -786,6 +786,24 @@ it("Model calls lists each call with the step running at its time, and what a re
   ]);
 });
 
+it("a run that ended at triage shows only tabs with something in them and opens on what triage said", async () => {
+  openDetail({ trigger: "github-ci", state: "declined", outcome: "the runner timed out", spec: "The runner timed out, not the code.",
+    spec_class: undefined, changes: { files: [], patch: "", cut: false } }, [att("triage")]);
+  await mount();
+  await openRow("Badge colour");
+  expect(screen.getAllByRole("tab").map(t => t.textContent)).toEqual(["Steps1", "Cause", "Model calls", "Failure"]);
+  expect(screen.getByRole("tab", { name: "Cause" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByText("The runner timed out, not the code.")).toBeInTheDocument();
+});
+
+it("Changes appears once the run has changed files", async () => {
+  openDetail({ state: "running", changes: { files: [], patch: "", cut: false } }, [att("spec")]);
+  await mount();
+  await openRow("Badge colour");
+  expect(screen.queryByRole("tab", { name: /Changes/ })).toBeNull();
+  expect(screen.getByRole("tab", { name: /Steps/ })).toHaveAttribute("aria-selected", "true");
+});
+
 it("an ended run with no saved calls says older runs did not keep them", async () => {
   openDetail({}, [att("spec")]);
   await mount();

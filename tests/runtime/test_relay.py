@@ -615,3 +615,66 @@ def test_session_end_marks_open_questions_ended_not_answered(world) -> None:
     waiting = question(server)
     server.bus.publish({"event_type": "SessionEnd", "session_key": "pm"})
     assert server.relay.get(waiting["id"])["status"] == "ended"
+
+
+def test_a_standing_order_nudges_idle_agents_and_asks_the_owner_when_they_stall(
+    world, monkeypatch
+) -> None:
+    from duckterm.editions import EditionConfig
+
+    server, owner, sup, history = world
+    words = "Keep Duckterm development moving until 0.4.241 ships"
+    reply = json.dumps(
+        {"kind": "order", "summary": "Keep it moving", "folder": "Duckterm", "text": "do anything"}
+    )
+    monkeypatch.setattr(
+        "duckterm.server.summarize", lambda prompt, **_kw: Summary(text=reply, backend="cli")
+    )
+    # Off by default: the same words are not an order.
+    assert post(server, owner, "/relay/rules/propose", {"text": words})[0] == 422
+    server.edition = EditionConfig(
+        server.edition.name, server.edition.features | {"standing_orders"}
+    )
+    status, body = post(server, owner, "/relay/rules/propose", {"text": words})
+    # Agents are shown the owner's words, never the model's.
+    assert status == 200 and body["rule"]["text"] == words
+    order = post(server, owner, "/relay/rules", {"rule": body["rule"]})[1]["rule"]
+
+    asyncio.run(server._oracle_tick())
+    assert (
+        sup.pasted[0]
+        .decode()
+        .startswith(
+            "\x1b[200~Duckterm Oracle: the owner left a standing order for the Duckterm workspace: "
+            f"“{words}” Carry on with your next step"
+        )
+    )
+    asyncio.run(server._oracle_tick())
+    assert len(sup.pasted) == 2  # the paste and Enter; nothing more within the hour
+
+    # The agent answers each nudge without a tool call and stops again.
+    server.relay.rules[0]["created_at"] = 0
+    for round_ in range(2):
+        history._conn.execute(
+            "UPDATE events SET ts = ts - 7200000 WHERE event_type = 'OracleOrderNudge'"
+        )
+        history._conn.commit()
+        nudged = history.last_event_ts("pm", "OracleOrderNudge")
+        stop = {"_id": f"stop{round_}", "_ts": nudged + 60_000, "event_type": "Stop"}
+        history.record({**stop, "session_key": "pm"})
+        asyncio.run(server._oracle_tick())
+        assert len(sup.pasted) == 4 + 2 * round_
+    history._conn.execute(
+        "UPDATE events SET ts = ts - 7200000 WHERE event_type = 'OracleOrderNudge'"
+    )
+    history._conn.commit()
+    nudged = history.last_event_ts("pm", "OracleOrderNudge")
+    history.record(
+        {"_id": "stop9", "_ts": nudged + 60_000, "event_type": "Stop", "session_key": "pm"}
+    )
+    asyncio.run(server._oracle_tick())
+    assert len(sup.pasted) == 6  # asked the owner instead
+    [note] = [n for n in notes(server) if n.get("order") == order["id"]]
+    assert note["urgency"] == "blocked" and "stopped 3 times" in note["question"]
+    activity = dispatch(server, "GET", "/relay", owner)[1]["rules"][0]["activity"]
+    assert [a["escalated"] for a in activity] == [True, False, False, False]

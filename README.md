@@ -216,9 +216,6 @@ To run the release gate, install the browser test runtime first:
 scripts/gate.sh
 ```
 
-Design docs: [terminal-forward-design.md](docs/terminal-forward-design.md),
-[structured-render-design.md](docs/structured-render-design.md).
-
 ## License
 
 [FSL-1.1-MIT](LICENSE) — the Functional Source License. You can read, run,

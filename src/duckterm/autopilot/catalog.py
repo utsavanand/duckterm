@@ -106,6 +106,8 @@ def _kits(root: Path, added: list[tuple[str, Path]] | None) -> list[tuple[manife
             if not manifest.has_manifest(path):
                 continue  # the registry also holds suites, which have no automations
             kit = manifest.load(path)
+            if kit.name != name:  # a renamed manifest must not stand in for a reviewed kit
+                continue
         except (manifest.ManifestError, OSError, ValueError):
             continue
         out.append((kit, "added"))
@@ -117,7 +119,17 @@ def _automations(kit: manifest.Kit, source: str, reviewed: bool) -> list[Flow]:
     out = []
     for component in kit.by_kind("automation"):
         data = json.loads((kit.root / str(component.path)).read_text())
-        triggers = _triggers(data, f"{kit.name}/{component.name}")
+        where = f"{kit.name}/{component.name}"
+        # an added kit's file is unvalidated: a wrong shape must raise ValueError,
+        # which hides that kit, not a TypeError that takes down every automation
+        steps = data.get("steps") or [] if isinstance(data, dict) else None
+        if not (
+            isinstance(steps, list)
+            and all(isinstance(step, dict) for step in steps)
+            and isinstance(data.get("inputs") or {}, dict)
+        ):
+            raise ValueError(f"{where}: not an automation definition")
+        triggers = _triggers(data, where)
         if triggers:
             out.append(
                 Flow(
@@ -126,7 +138,7 @@ def _automations(kit: manifest.Kit, source: str, reviewed: bool) -> list[Flow]:
                     description=str(data.get("description") or ""),
                     kit_path=kit.root,
                     triggers=triggers,
-                    gated=any("gate" in step for step in data.get("steps") or []),
+                    gated=any("gate" in step for step in steps),
                     inputs=frozenset(data.get("inputs") or {}),
                     source=source,
                     reviewed=reviewed,

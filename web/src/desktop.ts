@@ -4,6 +4,7 @@ export type LaunchDraft = { agent: string; command: string; name: string; prompt
 type Desktop = {
   currentTarget: string;
   canFloatAgents?: boolean;
+  canBrowseInApp?: boolean;
   floatingSession?: string;
   floatingPinned?: boolean;
   floatingKeys?: string[];
@@ -26,6 +27,7 @@ declare global {
     __rubbertermDesktop?: Desktop;
     webkit?: {
       messageHandlers?: {
+        browserPane?: { postMessage: (message: unknown) => Promise<unknown> };
         agentWindow?: { postMessage: (message: unknown) => Promise<unknown> };
         windowAppearance?: { postMessage: (message: { enabled: boolean; theme: "light" | "dark"; translucency: number }) => Promise<{ enabled: boolean; reduceTransparency: boolean }> };
         remoteSession?: { postMessage: (message: unknown) => void };

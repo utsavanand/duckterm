@@ -27,9 +27,7 @@ def test_missing_marker_is_visible_and_inserted_text_is_not_reinterpreted():
     assert "${label}" in rendered
     assert "$required" in rendered
     assert "owner rule" in rendered
-    text = progress.build_prompt(
-        [{"role": "user", "text": "Keep ${goal} literally."}], {}, "$prior"
-    )
+    text = progress.build_prompt("user: Keep ${goal} literally.", {}, "$prior")
     assert "Keep ${goal} literally." in text
     assert "$prior" in text
 

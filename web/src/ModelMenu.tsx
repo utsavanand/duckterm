@@ -1,3 +1,4 @@
+import { ActionMenuIcon } from "./ActionMenuContent";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ModelChoice } from "./api";
@@ -33,7 +34,7 @@ export function ModelMenu({ anchor, choices, current, loading, error, retry, sel
       document.removeEventListener("pointerdown", outside);
     };
   }, [anchor, choices, loading, error, close]);
-  return createPortal(<div ref={menu} className="rd-model-menu" role="menu" aria-label="Choose model" tabIndex={-1} style={position} onKeyDown={e => {
+  return createPortal(<div ref={menu} className="rd-model-menu rd-action-popup" role="menu" aria-label="Choose model" tabIndex={-1} style={position} onKeyDown={e => {
     const options = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
     const index = options.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
@@ -48,7 +49,7 @@ export function ModelMenu({ anchor, choices, current, loading, error, retry, sel
     {loading && <p role="status">Loading available models…</p>}
     {error && <div><p role="alert">{error}</p><button role="menuitem" onClick={retry}>Retry model list</button></div>}
     {!loading && !error && choices.map(choice => <button key={choice.id} role="menuitemradio" aria-checked={choice.id === current} onClick={() => select(choice.id)}>
-      <span>{choice.label}{choice.id === current && <small>Current</small>}</span><code>{choice.id}</code>
+      <span>{choice.label}{choice.id === current && <ActionMenuIcon name="check" />}</span><code>{choice.id}</code>
     </button>)}
   </div>, document.body);
 }
