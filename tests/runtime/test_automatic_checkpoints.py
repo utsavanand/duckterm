@@ -224,8 +224,8 @@ def test_a_stale_saved_copy_is_not_checkpointed_as_current(memory_rig, monkeypat
     server, calls = rig(memory_rig, monkeypatch)
     real = memory_continuity.capture
 
-    async def fallback(server, key, captured):
-        captured = await real(server, key, captured)
+    async def fallback(server, key, captured, **options):
+        captured = await real(server, key, captured, **options)
         captured["memory_sources"] = [
             {**s, "retained_fallback": True} if s["kind"] == "conversation" else s
             for s in captured["memory_sources"]

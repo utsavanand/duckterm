@@ -297,7 +297,7 @@ class Memory:
         return loaded
 
     def materialize(
-        self, catalog: dict[str, Any]
+        self, catalog: dict[str, Any], *, retain: bool = False
     ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
         key = catalog["session"]
         available, unavailable = [], []
@@ -309,7 +309,12 @@ class Memory:
             try:
                 if source.get("unavailable"):
                     raise APIError(409, source["unavailable"])
-                if source["kind"] == "conversation":
+                if source["kind"] == "conversation" and retain:
+                    # A checkpoint verifies every conversation now, bypassing the cache, and
+                    # retains the live one in the same pass instead of reading it again.
+                    # Its result names a snapshot, so it stays out of the shared cache.
+                    available.append(memory_sources.read_native(key, source, retain=True))
+                elif source["kind"] == "conversation":
                     loaded = self._read_native(key, source)
                     available.append(loaded)
                 elif source["kind"] == "artifact":
@@ -335,6 +340,8 @@ class Memory:
                     )
                 else:
                     available.append(source)
+            except memory_sources.RetentionFailed:
+                raise
             except (APIError, OSError, UnicodeError) as exc:
                 unavailable.append({"id": source["id"], "reason": str(exc)})
                 # Search can still expose a clearly versioned saved checkpoint

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import time
 import uuid
 from typing import Any
 
-from duckterm import checkpoint_settings, memory_continuity, memory_sources, memory_spans
+from duckterm import checkpoint_settings, memory_continuity, memory_spans
 from duckterm.core import memory_folding
 from duckterm.core.session_api import APIError
 from duckterm.persistence.saved_state import checkpoint_marker, conversation, transaction
@@ -89,29 +88,19 @@ async def freeze(
     order: str | None = None,
     automatic: bool = False,
 ) -> dict[str, Any]:
-    captured = await memory_continuity.capture(server, key, captured)
+    captured = await memory_continuity.capture(server, key, captured, retain=True)
     if selection is not None and (captured.get("memory_gaps") or "memory_sources" not in captured):
         raise APIError(409, "Selected history is unavailable; refresh the checkpoint dialog")
     if "memory_sources" not in captured:
         return captured
-    sources = []
-    for source in captured["memory_sources"]:
-        if source.get("retained_fallback"):
-            # The live conversation could not be read, so memory substituted an
-            # older saved copy. That is fine for search, but a checkpoint of it
-            # would present old work as current.
-            raise APIError(409, "Conversation changed while capturing checkpoint")
-        if source["kind"] == "conversation":
-            saved = await asyncio.to_thread(memory_sources.read_native, key, source, retain=True)
-            if saved["version"] != source["version"]:
-                raise APIError(409, "Conversation changed while capturing checkpoint")
-            source = {
-                **source,
-                "snapshot": saved["snapshot"],
-                "records_sha256": saved["records_sha256"],
-            }
-        sources.append(source)
-    captured = {**captured, "memory_sources": sources, "checkpoint_settings": dict(settings)}
+    # capture(retain=True) read every conversation fresh and retained the live one
+    # in that same read, so each carries a verified snapshot and records digest.
+    if any(source.get("retained_fallback") for source in captured["memory_sources"]):
+        # The live conversation could not be read, so memory substituted an
+        # older saved copy. That is fine for search, but a checkpoint of it
+        # would present old work as current.
+        raise APIError(409, "Conversation changed while capturing checkpoint")
+    captured = {**captured, "checkpoint_settings": dict(settings)}
     # Native messages contain conversation and failure text; hook copies, cards,
     # tasks and mail remain retrievable, without crowding recent conversation out.
     rows = memory_spans.original_rows(captured)

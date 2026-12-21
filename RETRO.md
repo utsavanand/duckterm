@@ -1,3 +1,18 @@
+## 2026-12-20 — Verifying a read by reading again doubles the cost it checks
+
+Every checkpoint read the live conversation in full to build its memory view,
+then read the whole file again with retention on, only to confirm the bytes had
+not changed and to write the retained copy. On a 261 MiB synthetic rollout that
+was two full reads and parses per checkpoint. The checkpoint now retains during
+its one read, so the records it summarizes and the copy it keeps come from the
+same pass. On synthetic 261 MiB (compaction-heavy) and 52 MiB-text rollouts,
+freeze went from 1.29 s to 0.75 s and 0.86 s to 0.58 s, with peak RSS 62 and 58
+MiB lower; the memory lock is held about 0.15 s longer because retention now
+runs inside it. A failed retention write still fails the checkpoint with its
+own error. When a second
+pass exists only to prove the first, check whether the first pass can do the
+work itself.
+
 ## 2026-12-20 — Canonical app links must follow the website
 
 Keep the app website constant aligned with the canonical site. Redirects can

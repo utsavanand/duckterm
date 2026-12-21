@@ -54,14 +54,16 @@ def original_catalog(catalog: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def capture(server: Any, key: str, captured: dict[str, Any]) -> dict[str, Any]:
+async def capture(
+    server: Any, key: str, captured: dict[str, Any], *, retain: bool = False
+) -> dict[str, Any]:
     """Read originals off-loop. Mechanical/unsupported sources keep legacy diagnostics."""
     if not captured.get("fence") or not hasattr(server, "memory"):
         return captured
     # Projections must never recursively become fresh evidence.
     catalog = original_catalog(server.memory.catalog(key))
     async with server.memory.locks.setdefault(key, asyncio.Lock()):
-        sources, gaps = await asyncio.to_thread(server.memory.materialize, catalog)
+        sources, gaps = await asyncio.to_thread(server.memory.materialize, catalog, retain=retain)
     if any(
         s.get("current") and s.get("fence") != captured["fence"]["version"]
         for s in sources

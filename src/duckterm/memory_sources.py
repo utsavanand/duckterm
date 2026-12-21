@@ -34,6 +34,10 @@ NORMALIZATION = "native-blocks-v2"
 RECORDS_FORMAT = "records-v1"
 
 
+class RetentionFailed(APIError):
+    """The conversation was read, but its retained copy could not be written."""
+
+
 def location(key: str) -> Path:
     """Where a session's memory is kept, without creating it."""
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", key) or key in {".", ".."}:
@@ -557,11 +561,12 @@ def read_native(key: str, source: dict[str, Any], *, retain: bool = False) -> di
         version = digest.hexdigest()
         if snapshot is not None and version != snapshot:
             raise APIError(409, "Retained conversation checksum does not match")
-        bound = (
-            _retain_records(key, source, version, size, attachments, records, prefixes)
-            if retaining
-            else None
-        )
+        bound = None
+        if retaining:
+            try:
+                bound = _retain_records(key, source, version, size, attachments, records, prefixes)
+            except OSError as exc:
+                raise RetentionFailed(409, "Conversation could not be read or retained") from exc
         return {
             **source,
             "version": version,
