@@ -165,7 +165,7 @@ def test_codex_working_past_its_question_is_not_waiting_until_its_turn_ends(serv
         ),
         (
             {"kind": "approval", "tool": "Bash", "detail": "git push origin main"},
-            {"label": "Approve", "reason": "Run git push origin main"},
+            {"label": "Approve", "reason": "Run git push"},
         ),
     ],
 )
