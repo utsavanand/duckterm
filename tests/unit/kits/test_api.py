@@ -26,7 +26,7 @@ def test_plan_returns_the_inventory_and_the_dry_run(tmp_path):
     assert {k: len(v) for k, v in inv["components"].items()}["skill"] == 2
     assert inv["procedures"][0]["name"] == "feature-squad"
     assert set(inv["procedures"][0]["roles"]) == {"dev", "reviewer"}
-    assert inv["options"]["persona"]["choices"] == ["professional", "sport"]
+    assert inv["options"]["style"]["choices"] == ["professional", "sport"]
     rows = {r["component"]: r for r in out["plan"]["rows"]}
     assert rows["sample-kit/skill/review-diff"]["harnesses"] == {"claude-code": "installed"}
     assert out["plan"]["conflicts"] == []
@@ -425,19 +425,19 @@ def test_enable_keeps_options_and_fixes_for_the_sessions_that_install_later(tmp_
         {
             "kit": "sample-kit",
             "scope": "all",
-            "options": {"persona": "sport"},
+            "options": {"style": "sport"},
             "fallbacks": ["sample-kit/knowledge/api-conventions"],
         },
         registry,
         [],
     )
     policy = api.policies()["sample-kit"]
-    assert policy["options"] == {"persona": "sport"}
+    assert policy["options"] == {"style": "sport"}
     assert policy["fallbacks"] == ["sample-kit/knowledge/api-conventions"]
     later = _git_project(tmp_path, "later")
     assert api.apply_policies(registry, "anything", str(later)) == ["sample-kit"]
     record = api.planning.load_record(later)["kits"]["sample-kit"]
-    assert record["options"] == {"persona": "sport"}
+    assert record["options"] == {"style": "sport"}
     assert (later / "AGENTS.md").read_text().count("api-conventions") >= 1
 
 
