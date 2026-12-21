@@ -80,6 +80,7 @@ from duckterm.agents.terminal import available_terminals, open_in_terminal
 from duckterm.autopilot import api as ap_api
 from duckterm.autopilot import catalog as ap_catalog
 from duckterm.autopilot import store as ap_store
+from duckterm.autopilot import workspace as ap_workspace
 from duckterm.core import (
     ask_intents,
     chat_progress,
@@ -486,6 +487,8 @@ _ROUTES: list[Route] = [
     # Routes match the raw path, query included: one workspace's flows and runs.
     Route("GET", "", lambda s, r, w, h, b, seg: s._autopilot(
         w, ap_api.overview, urllib.parse.unquote(seg)), prefix="/api/autopilot?workspace="),
+    Route("GET", "", lambda s, r, w, h, b, seg: s._workspace_flows(w, urllib.parse.unquote(seg)),
+          prefix="/api/autopilot/workspace?name="),
     Route("GET", "/api/autopilot/summary",
           lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.summary)),
     Route("GET", "/api/autopilot/repositories",
@@ -6634,6 +6637,14 @@ class Server:
             # the save itself answers with its own error
             await self._autopilot(writer, fn, *args, body=body)
             return
+        if result["workspace"] and (not args or result["repo"] != entry["repo"]):
+            # a workspace's automations work only on the repositories its sessions run in
+            sessions = self.history.workspace_sessions(result["workspace"])
+            if result["repo"] not in await asyncio.to_thread(ap_workspace.repos, sessions):
+                await _write_json(
+                    writer, 400, {"error": "Choose one of this workspace's repositories"}
+                )
+                return
         if result["merge_by"] == "agent":
             target = self._merge_target(result["workspace"], result["merge_agent"]["key"])
             if target is None:
@@ -6645,6 +6656,10 @@ class Server:
             req["merge_agent"] = {"key": target["session_id"], "name": target["name"]}
             body = json.dumps(req).encode()
         await self._autopilot(writer, fn, *args, body=body)
+
+    async def _workspace_flows(self, writer: asyncio.StreamWriter, workspace: str) -> None:
+        sessions = self.history.workspace_sessions(workspace)
+        await self._autopilot(writer, lambda: ap_workspace.flows(workspace, sessions))
 
     def _merge_target(self, workspace: str, key: str) -> dict[str, Any] | None:
         targets = self.history.session_api.broadcast_targets(workspace) if workspace else []

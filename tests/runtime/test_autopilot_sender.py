@@ -10,6 +10,7 @@ from tests.runtime.test_session_api import call, dispatch, enroll
 
 from duckterm.autopilot import api as ap_api
 from duckterm.autopilot import store as ap_store
+from duckterm.autopilot import workspace as ap_workspace
 from duckterm.core.session_api import APIError
 from duckterm.editions import EditionConfig
 from duckterm.persistence.history import HistoryStore
@@ -64,6 +65,7 @@ def test_a_hand_off_reaches_the_agent_labelled_as_autopilot_not_the_owner(
 def server(store: HistoryStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Server:
     monkeypatch.setenv("DUCKTERM_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(ap_api, "create", ap_store.create)  # skips the GitHub checks
+    monkeypatch.setattr(ap_workspace, "repos", lambda sessions: ["o/r"])
     enroll(store, "b")
     server = Server(history=store)
     server.edition = EditionConfig(server.edition.name, server.edition.features | {"autopilot"})
@@ -114,7 +116,40 @@ def test_a_hand_off_agent_outside_the_workspace_inbox_is_refused(server: Server)
     assert _save(server, {"merge_by": "autopilot", "workspace": "other"}, saved["id"])[0] == 200
 
 
+def test_an_automation_works_only_on_its_workspaces_repositories(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = {
+        "flow": "autopilot/issue-to-merge",
+        "workspace": "work",
+        "triggers": {"github-issue": {"labels": ["autopilot"]}},
+    }
+    refused = (400, "Choose one of this workspace's repositories")
+    status, result = _save(server, {**body, "repo": "o/elsewhere"})
+    assert (status, result.get("error")) == refused
+    status, saved = _save(server, {**body, "repo": "o/r"})
+    assert status == 200
+    assert (lambda r: (r[0], r[1].get("error")))(
+        _save(server, {"repo": "o/x"}, saved["id"])
+    ) == refused
+    # a setup saved before the rule keeps working when its repo isn't touched
+    monkeypatch.setattr(ap_workspace, "repos", lambda sessions: [])
+    assert _save(server, {"name": "renamed"}, saved["id"])[0] == 200
+
+
 def test_no_session_can_take_the_autopilot_senders_key(store: HistoryStore) -> None:
     store.record({"_id": "x", "_ts": 1, "event_type": "SessionStart", "session_key": "autopilot"})
     with pytest.raises(APIError):
         store.session_api.enroll("autopilot", {"root": "work"})
+
+
+def test_the_workspace_flows_route_answers_for_one_workspace(server: Server) -> None:
+    status, shown = dispatch(
+        server,
+        "GET",
+        "/api/autopilot/workspace?name=work%2Fbackend",
+        {"x-duckterm-token": server.token},
+        b"",
+    )
+    assert status == 200
+    assert (shown["repos"], shown["automations"], shown["hand_runs"]) == (["o/r"], [], [])

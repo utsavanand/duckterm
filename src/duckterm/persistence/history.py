@@ -1398,6 +1398,16 @@ class HistoryStore:
                 (ts, key),
             )
 
+    def workspace_sessions(self, folder: str) -> list[dict[str, Any]]:
+        """Every non-test session of a workspace and its subfolders, any
+        state, with only the fields that say where it ran."""
+        rows = self._conn.execute(
+            "SELECT session_key, name, repo_path, worktree_path, cwd FROM sessions "
+            "WHERE test = 0 AND (grp = ? OR substr(grp, 1, ?) = ?) ORDER BY session_key",
+            (folder, len(folder) + 1, folder + "/"),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     def analysis_sessions(
         self,
         folder: str | None = None,
