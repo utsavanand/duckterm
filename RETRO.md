@@ -1,3 +1,35 @@
+## 2026-12-20 — Idle agents sat "busy" for weeks, so Oracle never told them of their mail
+
+The owner noticed idle agents not reading their inboxes. On their Mac 13 live agents
+had unanswered mail and only one was "idle"; ten of the 18 "busy" agents had done
+nothing since a SessionStart event. Claude Code sends SessionStart again inside a
+live session when it compacts an idle conversation, about 55 minutes after the last
+turn. DuckTerm counted that as busy, no turn followed so no Stop did either, and the
+agent stayed "busy" (one for 540 hours). Oracle only reminds idle agents.
+
+SessionStart no longer turns an idle session busy. A session that is busy only
+because it started, with nothing since and an empty prompt, is marked idle after two
+minutes, which also repairs the ones already stuck.
+
+Review then showed that repair marking a working agent idle: a turn that compacts
+sends SessionStart mid-turn, and Claude Code and Codex both keep an empty input box
+on screen while they work. The repair now also needs the screen not to say "esc to
+interrupt". Lesson: an empty input box is not evidence that an agent is idle.
+
+The reminder is now driven by events, per the owner's rule: an agent stops, or mail
+arrives, and Oracle looks at that one agent and tells it when it is idle, has mail and
+the owner isn't typing there. The five-minute wait after every turn is gone (20
+seconds, for the prompt to draw). What I first called "needs polling" was time
+passing for one agent (the owner going quiet, a failed reminder's retry), so each look
+sets one timer for that agent when a wait held it back. The walk over every agent ran
+every minute; it now runs once after start and every 15 minutes, as a safety net for
+a hook that never fires.
+
+Lesson: I answered "why don't they read mail" from the reminder rules for a while
+before counting agents by state. One query (who has mail, what state, when did they
+last stop) found it. Still open: an item is only ever reminded once, and an idle
+notice that reports background tasks also leaves an agent busy.
+
 ## 2026-12-21 — A text check has to know what the bytes decoded to
 
 #664's secrets check reads each workflow with .decode(), which accepts UTF-16 or
