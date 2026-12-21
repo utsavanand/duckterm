@@ -489,6 +489,7 @@ _ROUTES: list[Route] = [
         w, ap_api.overview, urllib.parse.unquote(seg)), prefix="/api/autopilot?workspace="),
     Route("GET", "", lambda s, r, w, h, b, seg: s._workspace_flows(w, urllib.parse.unquote(seg)),
           prefix="/api/autopilot/workspace?name="),
+    Route("GET", "/api/autopilot/hand-runs", lambda s, r, w, h, b, seg: s._active_hand_runs(w)),
     Route("GET", "/api/autopilot/summary",
           lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.summary)),
     Route("GET", "/api/autopilot/repositories",
@@ -6660,6 +6661,10 @@ class Server:
     async def _workspace_flows(self, writer: asyncio.StreamWriter, workspace: str) -> None:
         sessions = self.history.workspace_sessions(workspace)
         await self._autopilot(writer, lambda: ap_workspace.flows(workspace, sessions))
+
+    async def _active_hand_runs(self, writer: asyncio.StreamWriter) -> None:
+        sessions = self.history.grouped_sessions()
+        await self._autopilot(writer, lambda: ap_workspace.active_hand_runs(sessions))
 
     def _merge_target(self, workspace: str, key: str) -> dict[str, Any] | None:
         targets = self.history.session_api.broadcast_targets(workspace) if workspace else []

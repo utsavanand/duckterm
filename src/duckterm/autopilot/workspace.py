@@ -80,22 +80,35 @@ def enabled(workspace: str) -> set[str]:
     }
 
 
-def flows(workspace: str, sessions: list[dict[str, Any]]) -> dict[str, Any]:
-    kits = enabled(workspace)
-    names = {str(r["session_key"]): str(r.get("name") or "") for r in sessions}
-    hand = []
+def hand_runs(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Kit runs in the sessions' folders that one of them started, newest
+    first, each with its agent's name and workspace."""
+    by_key = {str(r["session_key"]): r for r in sessions}
+    out = []
     for folder in sorted({_root(r) for r in sessions if _root(r)}):
         if not Path(folder).is_dir():
             continue
         for run in runner.list_runs(Path(folder)):
-            if run.get("session") in names:
-                hand.append({**run, "agent": names[run["session"]] or run["session"]})
-    hand.sort(key=lambda r: r.get("started_at") or 0, reverse=True)
+            row = by_key.get(str(run.get("session")))
+            if row is not None:
+                agent = str(row.get("name") or row["session_key"])
+                out.append({**run, "agent": agent, "workspace": str(row.get("grp") or "")})
+    out.sort(key=lambda r: r.get("started_at") or 0, reverse=True)
+    return out
+
+
+def active_hand_runs(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """For the Autopilot page: hand-started runs still going, in any workspace."""
+    return [r for r in hand_runs(sessions) if r.get("state") in ("running", "waiting_gate")]
+
+
+def flows(workspace: str, sessions: list[dict[str, Any]]) -> dict[str, Any]:
+    kits = enabled(workspace)
     return {
         "repos": repos(sessions),
         "automations": [f.public() for f in catalog.flows() if f.kit in kits],
         "commands": sorted(
             f"/{n}" for kit, ns in catalog.manual().items() if kit in kits for n in ns
         ),
-        "hand_runs": hand[:HAND_RUNS],
+        "hand_runs": hand_runs(sessions)[:HAND_RUNS],
     }

@@ -1,11 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AutopilotPage, WorkspaceFlows } from "./Autopilot";
-import { AutopilotOverview, AutopilotRunDetail, WorkspaceFlowsData } from "./autopilotApi";
+import { AutopilotOverview, AutopilotRunDetail, HandRun, WorkspaceFlowsData } from "./autopilotApi";
 
 const sent: { method: string; path: string; body: unknown }[] = [];
 let overview: AutopilotOverview;
 let workspaceFlows: WorkspaceFlowsData;
+let handRuns: HandRun[];
 
 // What GET /api/autopilot/runs/<id> adds to a listed run (runs.detail).
 function detail(id: string): AutopilotRunDetail {
@@ -30,6 +31,7 @@ function detail(id: string): AutopilotRunDetail {
 
 beforeEach(() => {
   sent.length = 0;
+  handRuns = [];
   workspaceFlows = {
     repos: ["o/duckterm", "o/reports"],
     automations: [{ id: "autopilot/issue-to-merge", kit: "autopilot", name: "issue-to-merge", description: "Specs and builds a fix.",
@@ -63,6 +65,7 @@ beforeEach(() => {
     sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const body = path === "/api/autopilot" || path.startsWith("/api/autopilot?workspace=") ? overview
       : path.startsWith("/api/autopilot/workspace?name=") ? workspaceFlows
+      : path === "/api/autopilot/hand-runs" ? handRuns
       : path === "/api/autopilot/repositories" ? ["o/duckterm", "o/uv-suite"]
       : path === "/folders" ? { folders: ["Team", "Docs"] }
       : method === "POST" && path === "/api/autopilot/autopilots" ? { id: "ap-2" }
@@ -85,17 +88,32 @@ async function mount() {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
 }
 
+// Automations are set up in a workspace's Flows tab, from what its MetaHarnesses offer.
+async function mountWorkspace() {
+  workspaceFlows.automations = overview.flows;
+  workspaceFlows.repos = ["o/duckterm", "o/uv-suite"];
+  render(<WorkspaceFlows workspace="Team" />);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+}
+
+async function setUp(flow = "Issue to merge") {
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "New automation" })); });
+  const item = screen.getAllByRole("heading", { level: 3 }).find(h => h.textContent === flow)!.closest(".ap-item") as HTMLElement;
+  await act(async () => { fireEvent.click(within(item).getByRole("button", { name: "Choose" })); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+}
+
 it("sets up a listed flow with only the triggers that exist, and labels as a list", async () => {
   overview.defaults = { path_rules: ["*auth*", "*.sql"] };
-  await mount();
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Set up" })); });
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  await mountWorkspace();
+  await setUp();
   expect(screen.getByRole("checkbox", { name: /GitHub issues/ })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: /Jira issues/ })).toBeDisabled();
   expect(screen.getByRole("checkbox", { name: /Slack messages/ })).toBeDisabled();
-  expect(screen.queryByText(/by hand/i)).toBeNull();
-  fireEvent.change(screen.getByLabelText("Code repository"), { target: { value: "o/uv-suite" } });
-  fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "Team" } });
+  const dialog = screen.getByRole("heading", { name: "Set up Issue to merge" }).closest("div")!.parentElement as HTMLElement;
+  expect(within(dialog).queryByText(/by hand/i)).toBeNull();
+  expect(screen.queryByLabelText("Workspace")).toBeNull();  // the tab's own workspace
+  fireEvent.change(screen.getByLabelText(/^Repository/), { target: { value: "o/uv-suite" } });
   fireEvent.change(screen.getByLabelText("Labels"), { target: { value: "autopilot, bug ," } });
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Next" })); });
   expect(screen.getByText("GitHub issues labelled autopilot, bug")).toBeInTheDocument();
@@ -113,10 +131,9 @@ it("takes issues from another repository and warns when another autopilot would 
   overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "duckterm issues", repo: "o/duckterm",
     workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false },
     budget_m: 5, max_runs: 2, active: 0, watch: {} }];
-  await mount();
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Set up" })); });
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
-  fireEvent.change(screen.getByLabelText("Code repository"), { target: { value: "o/uv-suite" } });
+  await mountWorkspace();
+  await setUp();
+  fireEvent.change(screen.getByLabelText(/^Repository/), { target: { value: "o/uv-suite" } });
   fireEvent.change(screen.getByLabelText("Issues from"), { target: { value: "o/duckterm" } });
   expect(screen.getByText(/duckterm issues also watches o\/duckterm for “autopilot”/)).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Labels"), { target: { value: "uv" } });
@@ -132,16 +149,15 @@ it("a save refused for an empty code repository goes back and shows why under th
   const answer = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation(async (input, init) => init?.method === "POST"
     ? new Response(JSON.stringify({ error: refusal }), { status: 400 }) : answer(input, init));
-  await mount();
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Set up" })); });
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
-  fireEvent.change(screen.getByLabelText("Code repository"), { target: { value: "o/uv-suite" } });
+  await mountWorkspace();
+  await setUp();
+  fireEvent.change(screen.getByLabelText(/^Repository/), { target: { value: "o/uv-suite" } });
   expect(screen.getByText("Issues in o/uv-suite with any of these labels, labelled from now on.")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Issues from"), { target: { value: "o/duckterm" } });
   expect(screen.getByText("Issues in o/duckterm with any of these labels, labelled from now on.")).toBeInTheDocument();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Next" })); });
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Turn on" })); });
-  const field = screen.getByText("Code repository").closest("label")!;
+  const field = screen.getByText("Repository").closest("label")!;
   expect(within(field).getByRole("alert")).toHaveTextContent(refusal);
   expect(screen.getAllByRole("alert")).toHaveLength(1);
   fireEvent.change(within(field).getByRole("combobox"), { target: { value: "o/duckterm" } });
@@ -154,7 +170,7 @@ it("an edit that changes the labels asks whether open issues that now match shou
   overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "kaho reports", repo: "o/duckterm",
     workspace: "", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false },
     budget_m: 5, max_runs: 2, active: 0, watch: {} }];
-  await mount();
+  await mountWorkspace();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Edit" })); });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Next" })); });
@@ -172,8 +188,8 @@ it("an edit that changes the labels asks whether open issues that now match shou
 });
 
 it("cannot go past triggers with none turned on", async () => {
-  await mount();
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Set up" })); });
+  await mountWorkspace();
+  await setUp();
   fireEvent.click(screen.getByRole("checkbox", { name: /GitHub issues/ }));
   expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
   expect(screen.getByText("Turn on at least one trigger")).toBeInTheDocument();
@@ -283,34 +299,34 @@ it("a workspace with no automations enabled says so instead of offering New auto
   expect(screen.getByText("No MetaHarness enabled here has automations")).toBeInTheDocument();
 });
 
-it("an empty page lists the flows to set up and shows no counts, runs or second call to action", async () => {
+it("an empty page sets nothing up: it says automations are added in a workspace", async () => {
   overview.runs = [];
-  overview.summary = { available: true, active: 0, waiting_gate: 0, done_today: 0, merged_today: 0, failed_today: 0, tokens_today: 0 };
   await mount();
-  expect(screen.getByRole("heading", { name: "Flows" })).toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: /Issue to merge/ })).toBeInTheDocument();
-  expect(screen.getAllByRole("button", { name: "Set up" })).toHaveLength(1);
-  expect(screen.queryByRole("heading", { name: /On autopilot/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Set up|New automation/ })).toBeNull();
   expect(screen.queryByRole("heading", { name: "Runs" })).toBeNull();
-  expect(screen.queryByRole("region", { name: "Filter runs" })).toBeNull();
-  expect(screen.queryByText(/Put a flow on autopilot/)).toBeNull();
+  expect(screen.getByText(/Automations are set up in a workspace/)).toBeInTheDocument();
 });
 
-it("a page in use leads with counts, the waiting count marked, and lists each autopilot with its actions", async () => {
-  overview.summary = { available: true, active: 1, waiting_gate: 2, done_today: 3, merged_today: 0, failed_today: 1, tokens_today: 0 };
+it("the page watches by workspace: what needs you, what runs, what's watching, with a way to each workspace", async () => {
+  const opened: string[] = [];
   overview.autopilots = [{ id: "ap-1", on: true, created_at: 0, flow: "autopilot/issue-to-merge", name: "duckterm issues", repo: "o/duckterm",
     workspace: "Team", triggers: { "github-issue": { labels: ["autopilot"] } }, approvals: { spec_on_visible: false },
-    budget_m: 5, max_runs: 2, active: 0, watch: { checked_at: Date.now() - 60_000 } }];
-  await mount();
-  const cards = within(screen.getByRole("region", { name: "Filter runs" })).getAllByRole("button");
-  expect(cards.map(c => c.textContent)).toEqual(["2Needs you", "1Running", "0Merged today", "1Failed today", "0Tokens today"]);
-  expect(cards[0]).toHaveClass("ap-stat-wait");
-  expect(cards[3]).toHaveClass("ap-stat-bad");
-  const row = screen.getByRole("heading", { name: /duckterm issues/ }).closest(".ap-item") as HTMLElement;
-  expect(within(row).getByText("GitHub issues labelled autopilot")).toBeInTheDocument();
-  expect(within(row).getAllByRole("button").map(b => b.textContent)).toEqual(["Run once…", "Pause", "Edit"]);
-  await act(async () => { fireEvent.click(within(row).getByRole("button", { name: "Pause" })); });
-  expect(sent.find(r => r.method === "PATCH")).toMatchObject({ path: "/api/autopilot/autopilots/ap-1", body: { on: false } });
+    budget_m: 5, max_runs: 2, active: 0, watch: { checked_at: Date.now() - 60_000 } },
+  { id: "ap-3", on: false, created_at: 0, flow: "autopilot/issue-to-merge", name: "paused one", repo: "o/x",
+    workspace: "Team", triggers: {}, approvals: { spec_on_visible: false }, budget_m: 5, max_runs: 2, active: 0, watch: {} }];
+  handRuns = [{ run_id: "r-9", flow: "autopilot/ship", state: "running", started_at: Date.now() / 1000, current: { step: "tests" },
+    steps_done: 2, inputs: { spec: "Release 0.4.244" }, agent: "release-dev", workspace: "Docs" }];
+  render(<AutopilotPage onOpenWorkspace={ws => opened.push(ws)} />);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(screen.getByText("need you", { exact: false }).closest(".ap-counts")).toHaveTextContent("0 need you1 running1 automation on");
+  const team = screen.getByRole("region", { name: "Team" });
+  expect(within(team).getByText("duckterm issues").closest("tr")).toHaveTextContent("Watchingduckterm issuesducktermchecked 1 min ago");
+  expect(within(team).queryByText("paused one")).toBeNull();
+  const docs = screen.getByRole("region", { name: "Docs" });
+  expect(within(docs).getByText("/ship").closest("tr")).toHaveTextContent("Running · tests/shipby release-devRelease 0.4.244");
+  expect(screen.queryByRole("button", { name: /Set up|Edit|Run once|Pause/ })).toBeNull();
+  fireEvent.click(within(team).getByRole("button", { name: "Automations in this workspace" }));
+  expect(opened).toEqual(["Team"]);
 });
 
 function waitingRun() {
@@ -470,10 +486,8 @@ function ciFlow() {
 
 it("setting up Fix failing CI asks for the branch and says every merge is yours", async () => {
   ciFlow();
-  await mount();
-  const card = screen.getByRole("heading", { name: /Fix failing CI/ }).closest(".ap-item") as HTMLElement;
-  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Set up" })); });
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  await mountWorkspace();
+  await setUp("Fix failing CI");
   expect(screen.getByRole("checkbox", { name: /Failed CI runs/ })).toBeChecked();
   expect(screen.getByLabelText("Branch")).toHaveValue("main");
   fireEvent.change(screen.getByLabelText("Branch"), { target: { value: " release " } });
@@ -495,8 +509,8 @@ it("Run once on a CI autopilot fixes its branch without asking for an issue", as
   overview.autopilots = [{ id: "ap-2", on: true, created_at: 0, flow: "autopilot/fix-failing-ci", name: "duckterm CI", repo: "o/duckterm",
     workspace: "", triggers: { "github-ci": { branch: "main" } }, approvals: { spec_on_visible: false },
     budget_m: 5, max_runs: 2, active: 0, watch: {} }];
-  await mount();
-  const row = screen.getByRole("heading", { name: /duckterm CI/ }).closest(".ap-item") as HTMLElement;
+  await mountWorkspace();
+  const row = screen.getByText("duckterm CI").closest("tr") as HTMLElement;
   expect(within(row).getByText("Failed CI on main")).toBeInTheDocument();
   // fixing CI never earns auto-merge, so there is no shadow count to show
   expect(row).toHaveTextContent("you merge every fix");
@@ -544,7 +558,7 @@ function earnedAutopilot() {
 }
 
 async function openEditConfirm() {
-  await mount();
+  await mountWorkspace();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Edit" })); });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Next" })); });
@@ -612,15 +626,14 @@ it("a run waiting at the spec gate shows it amber, and a failed run drops the st
   expect(screen.getByRole("row", { name: /Inbox badge stays/ })).toHaveTextContent("Docker is not running");
 });
 
-it("a stat card filters the runs and a second click clears it; search narrows by issue number", async () => {
+it("Show filters the runs and All clears it; search narrows by issue number", async () => {
   await mount();
-  const failed = screen.getByRole("button", { name: /Failed today/ });
+  const failed = screen.getByRole("button", { name: "Failed" });
   await act(async () => { fireEvent.click(failed); });
   expect(failed).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByRole("button", { name: "Failed" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByRole("row", { name: /Badge colour/ })).toBeNull();
   expect(screen.getByRole("row", { name: /Inbox badge stays/ })).toBeInTheDocument();
-  await act(async () => { fireEvent.click(failed); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "All" })); });
   expect(screen.getByRole("row", { name: /Badge colour/ })).toBeInTheDocument();
   fireEvent.change(screen.getByRole("searchbox", { name: "Search runs" }), { target: { value: "#42" } });
   expect(screen.queryByRole("row", { name: /Inbox badge stays/ })).toBeNull();
@@ -633,7 +646,8 @@ function openDetail(extra: Partial<AutopilotRunDetail>, attempts: AutopilotRunDe
   vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     sent.push({ method: init?.method ?? "GET", path, body: undefined });
-    const body = path === "/api/autopilot/runs/r2" ? { ...detail("r2"), attempts, ...extra } : overview;
+    const body = path === "/api/autopilot/runs/r2" ? { ...detail("r2"), attempts, ...extra }
+      : path === "/api/autopilot/hand-runs" ? handRuns : overview;
     return new Response(JSON.stringify(body), { status: 200 });
   });
 }
@@ -710,7 +724,8 @@ it("who merges: handing to an agent picks one of the workspace's sessions that h
   vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input), method = init?.method ?? "GET";
     sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    const body = path === "/api/autopilot" ? overview : path === "/folders" ? { folders: ["Team"] }
+    const body = path === "/api/autopilot" || path.startsWith("/api/autopilot?workspace=") ? overview
+      : path.startsWith("/api/autopilot/workspace?name=") ? workspaceFlows : path === "/folders" ? { folders: ["Team"] }
       : path === "/folders/Team/broadcast" ? { targets: [{ session_id: "9e0f", name: "release-dev", state: "idle", eligible: true, reason: null },
         { session_id: "a1b2", name: "loose-dev", state: "idle", eligible: false, reason: "not enrolled in a shared folder" }] }
       : path === "/api/autopilot/repositories" ? ["o/duckterm"] : {};
@@ -733,7 +748,8 @@ it("who merges: clearing the agent and saving asks for one instead of keeping th
   vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input), method = init?.method ?? "GET";
     sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    const body = path === "/api/autopilot" ? overview : path === "/folders" ? { folders: ["Team"] }
+    const body = path === "/api/autopilot" || path.startsWith("/api/autopilot?workspace=") ? overview
+      : path.startsWith("/api/autopilot/workspace?name=") ? workspaceFlows : path === "/folders" ? { folders: ["Team"] }
       : path === "/folders/Team/broadcast" ? { targets: [{ session_id: "9e0f", name: "release-dev", state: "idle", eligible: true, reason: null }] }
       : path === "/api/autopilot/repositories" ? ["o/duckterm"] : {};
     return new Response(JSON.stringify(body), { status: 200 });
@@ -752,7 +768,8 @@ it("Check repo fills the test command with the first command found and offers th
   vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input), method = init?.method ?? "GET";
     sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    const body = path === "/api/autopilot" ? overview : path === "/api/autopilot/check-repo"
+    const body = path === "/api/autopilot" || path.startsWith("/api/autopilot?workspace=") ? overview
+      : path.startsWith("/api/autopilot/workspace?name=") ? workspaceFlows : path === "/api/autopilot/check-repo"
       ? { candidates: [{ command: "python -m pytest -q", source: ".github/workflows/ci.yml" }, { command: "npm test", source: "package.json" }], note: "" }
       : path === "/folders" ? { folders: [] } : path === "/api/autopilot/repositories" ? ["o/duckterm"] : {};
     return new Response(JSON.stringify(body), { status: 200 });
@@ -885,7 +902,7 @@ it("Open in a terminal warns that agents wrote the code, then starts a shell in 
     const path = String(input), method = init?.method ?? "GET";
     sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const body = path === "/api/autopilot/runs/r2" ? { ...detail("r2"), state, clone_path: "/Users/o/.duckterm/autopilot/runs/r2/repo" }
-      : path === "/sessions/launch" ? { session_key: "s-77" } : overview;
+      : path === "/sessions/launch" ? { session_key: "s-77" } : path === "/api/autopilot/hand-runs" ? [] : overview;
     return new Response(JSON.stringify(body), { status: 200 });
   });
   render(<AutopilotPage onOpenTerminal={opened} />);

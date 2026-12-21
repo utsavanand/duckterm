@@ -97,3 +97,23 @@ def test_a_workspace_lists_its_repos_enabled_automations_and_its_agents_runs(
     # a workspace the MetaHarness isn't enabled for offers none of it
     elsewhere = workspace.flows("ws2", sessions)
     assert (elsewhere["automations"], elsewhere["commands"]) == ([], [])
+
+
+def test_the_autopilot_page_sees_only_hand_runs_still_going_with_their_workspace(
+    home: Path,
+) -> None:
+    repo = _repo(home / "r", "https://github.com/o/r")
+    sessions = [
+        {"session_key": "a", "name": "release-dev", "grp": "DT", "cwd": str(repo)},
+        {"session_key": "b", "name": "", "grp": "Kaho", "cwd": str(repo)},
+    ]
+    _run(repo, "r-1", "a", 100)
+    _run(repo, "r-2", "b", 200)
+    _run(repo, "r-3", "a", 300)
+    state = repo / ".duckterm" / "runs" / "r-3" / "run.json"
+    state.write_text(state.read_text().replace('"running"', '"succeeded"'))
+    going = workspace.active_hand_runs(sessions)
+    assert [(r["run_id"], r["agent"], r["workspace"]) for r in going] == [
+        ("r-2", "b", "Kaho"),
+        ("r-1", "release-dev", "DT"),
+    ]

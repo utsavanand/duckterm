@@ -264,6 +264,7 @@ export type HandRun = {
   steps_done: number;
   inputs: Record<string, unknown>;
   agent: string;
+  workspace?: string;
 };
 
 export type WorkspaceFlowsData = {
@@ -281,6 +282,8 @@ export const autopilotApi = {
   // MetaHarnesses offer, and the flows its agents started by hand.
   workspace: (name: string) =>
     call<WorkspaceFlowsData>("GET", `/api/autopilot/workspace?name=${encodeURIComponent(name)}`),
+  // Hand-started flows still going, in every workspace.
+  handRuns: () => call<HandRun[]>("GET", "/api/autopilot/hand-runs"),
   summary: () => call<AutopilotSummary>("GET", "/api/autopilot/summary"),
   repositories: () => call<string[]>("GET", "/api/autopilot/repositories"),
   create: (draft: AutopilotDraft) => call<AutopilotEntry>("POST", "/api/autopilot/autopilots", draft),

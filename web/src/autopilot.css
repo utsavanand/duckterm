@@ -352,3 +352,13 @@
   .ap-col.ap-ws { grid-template-columns: minmax(0, 1fr); }
   .ap-ws-side { border-left: 0; padding-left: 0; border-top: 1px solid var(--border); padding-top: 16px; }
 }
+
+/* The Autopilot page watches across workspaces (mock Bjfh9FeD board 6). */
+.ap-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+.ap-counts { display: flex; gap: 20px; font-size: 0.8125rem; color: var(--text-soft); flex-wrap: wrap; }
+.ap-counts b { color: var(--text); font-weight: 600; }
+.ap-count-wait b { color: var(--amber-text); }
+.ap-tower td { vertical-align: middle; }
+.ap-tower td:first-child { width: 110px; white-space: nowrap; }
+.ap-tower td:nth-child(2) { width: 220px; }
+.ap-tower td:nth-child(3) { width: 200px; white-space: nowrap; }

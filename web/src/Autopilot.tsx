@@ -70,25 +70,23 @@ function triggerLine(kind: TriggerType, settings: TriggerSettings | undefined): 
   return TRIGGERS[kind].name;
 }
 
-function TriggerChips({ entry }: { entry: AutopilotEntry }) {
-  return <div className="ap-chips">
-    {(Object.keys(entry.triggers) as TriggerType[]).map(kind => <span key={kind} className="ap-chip">
-      {triggerLine(kind, entry.triggers[kind])}
-    </span>)}
-  </div>;
-}
-
-export function AutopilotPage({ onOpenTerminal }: { onOpenTerminal?: (key: string) => void } = {}) {
+// The Autopilot page watches; it sets nothing up (owner, 2026-12-21, mock
+// Bjfh9FeD board 6). Everything going on, grouped by the workspace each
+// automation or agent belongs to; an automation is added in its workspace.
+export function AutopilotPage({ onOpenTerminal, onOpenWorkspace }: {
+  onOpenTerminal?: (key: string) => void; onOpenWorkspace?: (workspace: string) => void;
+} = {}) {
   const [data, setData] = useState<AutopilotOverview | null>(null);
+  const [hand, setHand] = useState<HandRun[]>([]);
   const [error, setError] = useState("");
-  const [setup, setSetup] = useState<{ flow: AutopilotFlow; editing: AutopilotEntry | null } | null>(null);
-  const [runOnce, setRunOnce] = useState<AutopilotEntry | null>(null);
   const [openRun, setOpenRun] = useState<OpenRun | null>(null);
   const [filter, setFilter] = useState<RunFilter>("all");
 
   const load = useCallback(async () => {
     try {
-      setData(await autopilotApi.overview());
+      const [next, going] = await Promise.all([autopilotApi.overview(), autopilotApi.handRuns()]);
+      setData(next);
+      setHand(going);
       setError("");
     } catch (e) {
       setError((e as Error).message);
@@ -106,92 +104,68 @@ export function AutopilotPage({ onOpenTerminal }: { onOpenTerminal?: (key: strin
     return () => { stopped = true; clearTimeout(timer); };
   }, [load]);
 
-  async function toggle(entry: AutopilotEntry) {
-    try {
-      await autopilotApi.update(entry.id, { on: !entry.on });
-      await load();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-
   if (!data) return <div className="ap-page"><div className="ap-col"><h1>Autopilot</h1><p className="ap-muted">{error || "Loading…"}</p></div></div>;
   if (openRun) return <div className="ap-page"><div className="ap-col">
     <RunDetail id={openRun.id} tab={openRun.tab} back="Autopilot" onBack={() => setOpenRun(null)} onOpenTerminal={onOpenTerminal} />
   </div></div>;
-  const on = data.autopilots.filter(a => a.on).length;
-  const paused = data.autopilots.length - on;
-  const flowsById = new Map(data.flows.map(f => [f.id, f]));
-  const inUse = data.autopilots.length > 0 || data.runs.length > 0;
+  const live = data.runs.filter(r => r.state === "running" || r.state === "starting");
+  const needs = data.runs.filter(r => r.state === "waiting_gate").length + hand.filter(r => r.state === "waiting_gate").length;
+  const on = data.autopilots.filter(a => a.on);
+  const inUse = data.autopilots.length > 0 || data.runs.length > 0 || hand.length > 0;
+  const workspaces = [...new Set([...on, ...live, ...hand].map(x => x.workspace ?? ""))]
+    .sort((x, y) => (x === "" ? 1 : 0) - (y === "" ? 1 : 0) || x.localeCompare(y));
 
   return <div className="ap-page"><div className="ap-col">
-    <h1>Autopilot</h1>
+    <div className="ap-head">
+      <h1>Autopilot</h1>
+      {inUse && <div className="ap-counts">
+        <span className={needs ? "ap-count-wait" : ""}><b>{needs}</b> need you</span>
+        <span><b>{live.length + hand.filter(r => r.state === "running").length}</b> running</span>
+        <span><b>{on.length}</b> automation{on.length === 1 ? "" : "s"} on</span>
+      </div>}
+    </div>
     {error && <p className="ap-error" role="alert">{error}</p>}
     {data.problems.length > 0 && <p className="ap-warn">Runs can't start yet: {data.problems.join("; ")}.</p>}
 
-    {data.autopilots.length > 0 && <section className="ap-sec">
-      <h2>On autopilot <small>{on} on{paused ? ` · ${paused} paused` : ""}</small></h2>
-      <div className="ap-list">{data.autopilots.map(entry => <AutopilotRow key={entry.id} entry={entry} flowsById={flowsById}>
-        <button type="button" className="ap-link" onClick={() => setRunOnce(entry)}>Run once…</button>
-        <button type="button" className="ap-link" onClick={() => void toggle(entry)}>{entry.on ? "Pause" : "Resume"}</button>
-        <Button size="sm" variant="ghost" disabled={!flowsById.has(entry.flow)}
-          onClick={() => setSetup({ flow: flowsById.get(entry.flow)!, editing: entry })}>Edit</Button>
-      </AutopilotRow>)}</div>
-    </section>}
-
-    {inUse && <StatCards summary={data.summary} filter={filter} onFilter={setFilter} />}
     {inUse && <Waiting runs={data.runs} onAnswered={load} onOpen={setOpenRun} showEmpty />}
 
-    {inUse && <section className="ap-sec">
+    {workspaces.map(ws => <section key={ws || "-"} className="ap-sec" aria-label={ws || "No workspace"}>
+      <div className="ap-sec-head">
+        <h2>{ws || "No workspace"}</h2>
+        {ws && onOpenWorkspace && <button type="button" className="ap-link" onClick={() => onOpenWorkspace(ws)}>Automations in this workspace</button>}
+      </div>
+      <div className="ap-table-wrap"><table className="ap-table ap-tower"><tbody>
+        {live.filter(r => (r.workspace ?? "") === ws).map(run => <tr key={run.id} className="ap-row" tabIndex={0}
+          onClick={() => setOpenRun({ id: run.id })} onKeyDown={e => { if (e.key === "Enter") setOpenRun({ id: run.id }); }}>
+          <td><RunState run={run} /></td><td className="ap-strong">{run.autopilot_name}</td>
+          <td className="ap-mono">{itemLabel(run)}</td><td className="ap-meta">{runNote(run)}</td>
+        </tr>)}
+        {hand.filter(r => r.workspace === ws).map(run => <tr key={run.run_id}>
+          <td><HandState run={run} /></td><td className="ap-mono">/{run.flow.split("/").pop()}</td>
+          <td>by {run.agent}</td><td className="ap-meta">{handInput(run)}</td>
+        </tr>)}
+        {on.filter(e => (e.workspace ?? "") === ws && !live.some(r => r.autopilot === e.id)).map(entry => <tr key={entry.id}>
+          <td className="ap-muted">Watching</td><td className="ap-strong">{entry.name}</td>
+          <td className="ap-mono">{entry.repo.split("/")[1] ?? entry.repo}</td>
+          <td className="ap-meta">{entry.watch.error ? <span className="ap-error-text">{entry.watch.error}</span>
+            : entry.watch.checked_at ? `checked ${ago(entry.watch.checked_at)}` : "not checked yet"}</td>
+        </tr>)}
+      </tbody></table></div>
+    </section>)}
+
+    {data.runs.length > 0 && <section className="ap-sec">
       <h2>Runs</h2>
-      {data.runs.length === 0
-        ? <p className="ap-muted">No runs yet. A run starts when an issue gets the autopilot's label, or from Run once.</p>
-        : <RunList runs={data.runs} filter={filter} onFilter={setFilter} onOpen={id => setOpenRun({ id })} />}
+      <RunList runs={data.runs} filter={filter} onFilter={setFilter} onOpen={id => setOpenRun({ id })} />
     </section>}
 
-    <section className="ap-sec">
-      <h2>Flows</h2>
-      {data.flows.length === 0
-        ? <p className="ap-muted">No flows declare triggers yet.</p>
-        : <div className="ap-list">{data.flows.map(flow => <div key={flow.id} className="ap-item">
-          <div className="ap-item-main">
-            <h3>{flowTitle(flow.name)} <span className="ap-src">{flowTitle(flow.kit)} kit</span></h3>
-            {flow.description && <div className="ap-meta">{flow.description}</div>}
-            <div className="ap-chips">{flow.triggers.map(k => <span key={k} className={`ap-chip${data.triggers[k]?.available ? "" : " ap-chip-off"}`}>
-              {TRIGGERS[k].name}{data.triggers[k]?.available ? "" : " · soon"}
-            </span>)}</div>
-          </div>
-          <div className="ap-acts"><Button size="sm" variant="ghost"
-            onClick={() => setSetup({ flow, editing: null })}>Set up</Button></div>
-        </div>)}</div>}
-    </section>
-
-    {setup && <SetupDialog overview={data} flow={setup.flow} editing={setup.editing} onClose={() => setSetup(null)}
-      onSaved={() => { setSetup(null); void load(); }} />}
-    {runOnce && <RunOnceDialog entry={runOnce} onClose={() => setRunOnce(null)}
-      onStarted={() => { setRunOnce(null); void load(); }} />}
+    <p className="ap-muted">{inUse ? "To add an automation, open its workspace."
+      : "Nothing is running. Automations are set up in a workspace: open one and go to its Flows tab."}</p>
   </div></div>;
 }
 
-function AutopilotRow({ entry, flowsById, workspace, children }: {
-  entry: AutopilotEntry; flowsById: Map<string, AutopilotFlow>; workspace?: string; children?: ReactNode;
-}) {
-  const where = entry.workspace && entry.workspace !== workspace ? <> · in {entry.workspace}</> : null;
-  const status = entry.watch.error ? <span className="ap-error-text">{entry.watch.error}</span>
-    : entry.active ? `${entry.active} running` : entry.watch.checked_at ? `checked ${ago(entry.watch.checked_at)}` : "not checked yet";
-  // a flow without gates (fixing CI) never merges alone: every merge is the owner's
-  const merges = flowsById.get(entry.flow)?.gated === false ? "you merge every fix"
-    : entry.merge_by === "owner" ? "you merge on GitHub"
-    : entry.merge_by === "agent" ? `hands pull requests to ${entry.merge_agent?.name || "an agent"}`
-    : entry.auto_merge === "on" ? "merges low-risk changes alone" : "asks before every merge";
-  return <div className="ap-item">
-    <div className="ap-item-main">
-      <h3>{entry.name} <span className={entry.on ? "ap-on" : "ap-paused"}>{entry.on ? "On" : "Paused"}</span></h3>
-      <div className="ap-meta">{flowTitle(flowsById.get(entry.flow)?.name ?? entry.flow)} · <b>{entry.repo}</b>{issueRepo(entry) !== entry.repo && <> · issues from <b>{issueRepo(entry)}</b></>}{where} · {status} · {merges}</div>
-      <TriggerChips entry={entry} />
-    </div>
-    {children && <div className="ap-acts">{children}</div>}
-  </div>;
+function itemLabel(run: AutopilotRun): string {
+  const repo = (run.issue_repo ?? run.repo).split("/")[1] ?? run.repo;
+  return run.item.number ? `${repo} #${run.item.number}` : run.item.sha ? `${repo} ${run.item.sha.slice(0, 7)}` : repo;
 }
 
 type RunFilter = "all" | "needs" | "running" | "done" | "failed";
@@ -203,24 +177,6 @@ const FILTER_STATES: Record<Exclude<RunFilter, "all">, AutopilotRun["state"][]> 
   done: ["succeeded", "merged", "ended", "rejected", "needs_info", "declined", "cancelled"],
   failed: ["failed", "interrupted"],
 };
-
-// The counts double as filters for the runs list below them.
-function StatCards({ summary, filter, onFilter }: {
-  summary: AutopilotSummary; filter: RunFilter; onFilter: (f: RunFilter) => void;
-}) {
-  const card = (f: RunFilter, n: ReactNode, label: string, tone = "") =>
-    <button type="button" className={`ap-stat${tone}${filter === f ? " ap-stat-on" : ""}`} aria-pressed={filter === f}
-      onClick={() => onFilter(filter === f ? "all" : f)}><strong>{n}</strong>{label}</button>;
-  // tokens count every run, so its card shows all of them; it is never the one picked out
-  const all = <button type="button" className="ap-stat" onClick={() => onFilter("all")}><strong>{tokens(summary.tokens_today)}</strong>Tokens today</button>;
-  return <section className="ap-stats" aria-label="Filter runs">
-    {card("needs", summary.waiting_gate, "Needs you", summary.waiting_gate ? " ap-stat-wait" : "")}
-    {card("running", summary.active, "Running")}
-    {card("done", summary.merged_today ?? 0, "Merged today")}
-    {card("failed", summary.failed_today, "Failed today", summary.failed_today ? " ap-stat-bad" : "")}
-    {all}
-  </section>;
-}
 
 function RunList({ runs, filter, onFilter, onOpen }: {
   runs: AutopilotRun[]; filter: RunFilter; onFilter: (f: RunFilter) => void; onOpen: (id: string) => void;
@@ -1730,7 +1686,7 @@ export function WorkspaceFlows({ workspace }: { workspace: string }) {
             <tbody>{data.autopilots.map(entry => {
               const run = lastRun(entry);
               return <tr key={entry.id}>
-                <td><b className="ap-strong">{entry.name}</b></td>
+                <td><b className="ap-strong">{entry.name}</b><div className="ap-small ap-muted">{mergeLine(entry, flowsById)}</div></td>
                 <td className="ap-mono">{entry.repo.split("/")[1] ?? entry.repo}</td>
                 <td className="ap-meta">{(Object.keys(entry.triggers) as TriggerType[]).map(k => triggerLine(k, entry.triggers[k])).join("; ")}</td>
                 <td className="ap-nowrap">{run
@@ -1782,6 +1738,14 @@ export function WorkspaceFlows({ workspace }: { workspace: string }) {
     {runOnce && <RunOnceDialog entry={runOnce} onClose={() => setRunOnce(null)}
       onStarted={() => { setRunOnce(null); void load(); }} />}
   </div></div>;
+}
+
+function mergeLine(entry: AutopilotEntry, flowsById: Map<string, AutopilotFlow>): string {
+  // a flow without gates (fixing CI) never merges alone: every merge is the owner's
+  return flowsById.get(entry.flow)?.gated === false ? "you merge every fix"
+    : entry.merge_by === "owner" ? "you merge on GitHub"
+    : entry.merge_by === "agent" ? `hands pull requests to ${entry.merge_agent?.name || "an agent"}`
+    : entry.auto_merge === "on" ? "merges low-risk changes alone" : "asks before every merge";
 }
 
 // A hand-started run's first input, which for /ship or /pr-review names what it's about.
