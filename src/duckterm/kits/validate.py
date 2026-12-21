@@ -68,11 +68,11 @@ def validate(kit: m.Kit) -> list[Finding]:
     # under any spelling a case-insensitive disk opens; a hook; a team) could
     # change outside the kit with the pinned digest unmoved (security on #676).
     # Every symlink in the tree is refused rather than the names we think of.
-    links = _symlinks(kit.root)
-    for rel in links[:5]:
-        err("manifest", f"{rel} is a symlink; kits ship real files")
-    if len(links) > 5:
-        err("manifest", f"and {len(links) - 5} more symlinks")
+    problems = _tree_problems(kit.root)
+    for text in problems[:5]:
+        err("manifest", text)
+    if len(problems) > 5:
+        err("manifest", f"and {len(problems) - 5} more")
     manifests = sorted(
         p.name for p in kit.root.iterdir() if p.name.lower() in (m.MANIFEST, m.OLD_MANIFEST)
     )
@@ -179,16 +179,28 @@ def validate(kit: m.Kit) -> list[Finding]:
     return out
 
 
-def _symlinks(root: Path) -> list[str]:
-    """Every symlink under the kit, as kit-relative paths. `.git` is not
-    entered: nothing installs from it and kit_digest leaves it out too."""
+def _tree_problems(root: Path) -> list[str]:
+    """What in the kit tree the digest cannot cover, as kit-relative messages:
+    every symlink, and a `.git` anywhere below the root. The root's own `.git`
+    is left out of the digest and never installed; one inside a component
+    folder would be copied into the project, which refuses it with a 409 that
+    says nothing about why."""
     out: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d != ".git"]
+        here = Path(dirpath)
+        for name in [d for d in dirnames if d.lower() == ".git"]:
+            dirnames.remove(name)
+            if here != root:
+                rel = (here / name).relative_to(root).as_posix()
+                out.append(
+                    f"{rel} is a repository inside the kit; a MetaHarness ships files, not a .git"
+                )
         for name in (*dirnames, *filenames):
-            path = Path(dirpath) / name
+            path = here / name
             if path.is_symlink():
-                out.append(path.relative_to(root).as_posix())
+                out.append(
+                    f"{path.relative_to(root).as_posix()} is a symlink; kits ship real files"
+                )
     return sorted(out)
 
 

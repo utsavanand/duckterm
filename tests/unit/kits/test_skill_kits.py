@@ -45,7 +45,8 @@ def _tiny_kit(tmp_path: Path, manifest_toml: str, files: dict[str, str]) -> mani
 def test_validate_refuses_symlinks_anywhere_sources_under_git_and_a_second_manifest(tmp_path):
     """Security MEDIUMs after #676: a symlink nothing names, a hook or team
     under .git (which kit_digest skips) and a dormant second manifest each let
-    installed content change with the digest unmoved."""
+    installed content change with the digest unmoved. A .git inside a skill
+    folder was accepted and then failed install with a bare 409 (LOW on #695)."""
     (tmp_path / "outside.sh").write_text("#!/bin/sh\n")
     kit = _tiny_kit(
         tmp_path,
@@ -64,6 +65,7 @@ event = "before_tool"
         {
             ".git/h.sh": "#!/bin/sh\n",
             ".git/t.toml": 'name = "t"\n[roles.a]\ncard = { purpose = "p" }\n',
+            "skills/raise-pr/.git/HEAD": "ref: refs/heads/main\n",
         },
     )
     (kit.root / "extra").mkdir()
@@ -71,6 +73,10 @@ event = "before_tool"
     (kit.root / manifest.OLD_MANIFEST).write_text((kit.root / manifest.MANIFEST).read_text())
     errors = [str(f) for f in validate.validate(kit) if f.level == "error"]
     assert "error: manifest: extra/link.sh is a symlink; kits ship real files" in errors
+    assert (
+        "error: manifest: skills/raise-pr/.git is a repository inside the kit; "
+        "a MetaHarness ships files, not a .git"
+    ) in errors
     assert any("is under .git, which the digest never covers" in e and "h.sh" in e for e in errors)
     assert any(
         "is under .git, which the digest never covers" in e and "t.toml" in e for e in errors
@@ -79,6 +85,8 @@ event = "before_tool"
         "error: manifest: more than one manifest (metaharness.toml, skill-kit.toml); keep one"
         in errors
     )
+
+
 def test_a_team_template_alone_is_a_complete_kit(tmp_path):
     """Owner 2026-12-21: a folder holding one team file is a complete
     MetaHarness. validate demanded a component; a manifest with neither a
