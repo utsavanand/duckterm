@@ -150,9 +150,11 @@ public final class DuckyClient {
         return result
     }
     /// Hands the Mac the key it seals this phone's pushes under, over the pinned connection.
-    public func registerPushKey(_ key: String) async throws {
+    public func registerPushKey(_ key: String, notify: NotificationSettings?) async throws {
         struct Answer: Decodable { let push: Bool }
-        let _: Answer = try await request(path: "/v2/push-key", body: JSONSerialization.data(withJSONObject: ["key": key]))
+        var body: [String: Any] = ["key": key]
+        if let notify { body["notify"] = notify.payload }
+        let _: Answer = try await request(path: "/v2/push-key", body: JSONSerialization.data(withJSONObject: body))
     }
     public func receipt(requestID: String, sessionID: String) async throws -> MessageReceipt {
         let result: ReceiptResponse = try await request(path: "/v2/messages", query: [URLQueryItem(name: "request_id", value: requestID)])

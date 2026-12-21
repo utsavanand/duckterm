@@ -157,6 +157,144 @@ def test_receipt_replays_same_selection_but_rejects_changed_count(memory_rig, mo
     asyncio.run(run())
 
 
+def test_receipt_stores_selection_digest_not_plan(memory_rig, monkeypatch):
+    from duckterm.persistence.saved_state import fingerprint
+
+    server, _, _, tmp = memory_rig
+    history(tmp, 3)
+    model_provider(monkeypatch)
+
+    async def run():
+        plan = await checkpoint_plan.preview(server, "agent")
+        await submit(server, plan, 1)
+        stored = server.history.restart_control("agent")["checkpoint_receipts"]["test-plan"]
+        assert "selection" not in stored
+        assert stored["selection_digest"] == fingerprint(
+            {"plan": plan["selection_plan"], "records": 1}
+        )
+
+    asyncio.run(run())
+
+
+def test_legacy_receipt_with_full_selection_still_replays_and_conflicts(memory_rig, monkeypatch):
+    server, _, _, tmp = memory_rig
+    history(tmp, 3)
+    calls, _ = model_provider(monkeypatch)
+
+    async def run():
+        plan = await checkpoint_plan.preview(server, "agent")
+        _, first = await submit(server, plan, 1)
+        control = server.history.restart_control("agent")
+        legacy = dict(control["checkpoint_receipts"]["test-plan"])
+        legacy.pop("selection_digest")
+        legacy["selection"] = {"plan": plan["selection_plan"], "records": 1}
+        server.history.set_restart_control(
+            "agent", {**control, "checkpoint_receipts": {"test-plan": legacy}}
+        )
+        count = len(calls)
+        status, replay = await submit(server, plan, 1)
+        assert status == 200 and replay["id"] == first["id"] and len(calls) == count
+        assert "selection" not in server.checkpoint_requests.receipt("agent", "test-plan")
+        with pytest.raises(APIError, match="different checkpoint options"):
+            await submit(server, plan, 2)
+
+    asyncio.run(run())
+
+
+def test_next_save_converts_every_legacy_receipt_to_a_digest(memory_rig, monkeypatch):
+    from duckterm.persistence.saved_state import fingerprint
+
+    server, _, _, tmp = memory_rig
+    history(tmp, 3)
+    calls, _ = model_provider(monkeypatch)
+
+    async def run():
+        plan = await checkpoint_plan.preview(server, "agent")
+        _, first = await submit(server, plan, 1)
+        control = server.history.restart_control("agent")
+        done = dict(control["checkpoint_receipts"]["test-plan"])
+        done["selection"] = {"plan": plan["selection_plan"], "records": 1}
+        del done["selection_digest"]
+        # A legacy receipt left running by a server that stopped mid-checkpoint.
+        running = {
+            **done,
+            "request_id": "old-run",
+            "checkpoint_id": "never-saved",
+            "state": "running",
+            "selection": {"plan": plan["selection_plan"], "records": 2},
+        }
+        server.history.set_restart_control(
+            "agent",
+            {**control, "checkpoint_receipts": {"test-plan": done, "old-run": running}},
+        )
+        await submit(server, plan, 1, request="new-run")
+        stored = server.history.restart_control("agent")["checkpoint_receipts"]
+        assert not any("selection" in r for r in stored.values())
+        assert [stored["test-plan"]["state"], stored["old-run"]["state"]] == [
+            "complete",
+            "interrupted",
+        ]
+        assert stored["test-plan"]["selection_digest"] == fingerprint(done["selection"])
+        assert stored["old-run"]["selection_digest"] == fingerprint(running["selection"])
+
+        count = len(calls)
+        status, replay = await submit(server, plan, 1)
+        assert status == 200 and replay["id"] == first["id"] and len(calls) == count
+        status, interrupted = await submit(server, plan, 2, request="old-run")
+        assert status == 409 and interrupted["state"] == "interrupted"
+        with pytest.raises(APIError, match="different checkpoint options"):
+            await submit(server, plan, 1, request="old-run")
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("committed", [False, True])
+def test_recovered_receipt_preserves_selection_identity(memory_rig, monkeypatch, legacy, committed):
+    from duckterm.checkpoint_requests import CheckpointRequests
+    from duckterm.persistence.saved_state import fingerprint
+
+    server, _, _, tmp = memory_rig
+    history(tmp, 3)
+    calls, _ = model_provider(monkeypatch)
+
+    async def run():
+        plan = await checkpoint_plan.preview(server, "agent")
+        _, first = await submit(server, plan, 1)
+        control = server.history.restart_control("agent")
+        stored = dict(control["checkpoint_receipts"]["test-plan"])
+        if legacy:
+            stored.pop("selection_digest")
+            stored["selection"] = {"plan": plan["selection_plan"], "records": 1}
+        stored["state"] = "running"
+        if not committed:
+            stored["checkpoint_id"] = "not-committed"
+        server.checkpoint_requests._save("agent", stored)
+        server.checkpoint_requests = CheckpointRequests(server)
+        before = len(calls)
+
+        # Polling after a restart persists recovery state; that write must keep
+        # the retry identity, converting a legacy selection to its digest.
+        response = server.checkpoint_requests.receipt("agent", "test-plan")
+        assert "selection" not in response
+        recovered = server.checkpoint_requests._receipts("agent")["test-plan"]
+        assert "selection" not in recovered
+        assert recovered["selection_digest"] == fingerprint(
+            {"plan": plan["selection_plan"], "records": 1}
+        )
+        status, replay = await submit(server, plan, 1)
+        assert status == (200 if committed else 409)
+        if committed:
+            assert replay["id"] == first["id"]
+        else:
+            assert replay["state"] == "interrupted"
+        with pytest.raises(APIError, match="different checkpoint options"):
+            await submit(server, plan, 2)
+        assert len(calls) == before
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("count", [0, -1, 1001, True, None, [], "20"])
 def test_invalid_count_rejected_before_receipt(memory_rig, count):
     server, _, _, _ = memory_rig

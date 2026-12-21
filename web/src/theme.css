@@ -33,6 +33,10 @@
   --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --ui-condensed: "Avenir Next Condensed", "Arial Narrow", var(--ui);
   --radius: 0;
+  /* Approved action menus float above the flat workspace. */
+  --menu-radius: 4px;
+  --menu-row-radius: 2px;
+  --menu-shadow: 0 8px 24px #0002;
   /* Circles convey status/loading, not the shape of a panel or button. */
   --radius-round: 50%;
   --scrim: rgba(0,0,0,.55);
@@ -3326,3 +3330,7 @@ select {
   --glass-reading: rgba(var(--glass-reading-rgb), var(--glass-reading-opacity));
   background: transparent;
 }
+
+/* Menu shapes are shared here, alongside the rest of the visual vocabulary. */
+.rd-session-menu.rd-action-popup, .rd-model-menu.rd-action-popup, .rd-header-new .rd-action-popup { border-radius: var(--menu-radius); box-shadow: var(--menu-shadow); }
+:is(.rd-session-menu, .rd-model-menu) button, .rd-action-menu-row { border-radius: var(--menu-row-radius); }
