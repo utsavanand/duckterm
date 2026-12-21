@@ -190,6 +190,19 @@ export function SkillKitsPage({
     }
   }
 
+  async function update(kit: KitEntry) {
+    setBusy(true);
+    try {
+      const out = await api.kitsUpdate(kit.name, sessionKey);
+      toast(out.kept ? `${kit.name} ${out.from_version} replaced with the bundled ${out.version}; the old folder is kept at ${out.kept}. Review it and enable it again.` : `${kit.name} already matches the bundled copy`, "ok");
+      await refresh();
+    } catch (e) {
+      toast(`Update refused: ${(e as Error).message}`, "err");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function disable(kit: KitEntry) {
     setBusy(true);
     try {
@@ -273,6 +286,7 @@ export function SkillKitsPage({
             fromAdd={!!view.fromAdd}
             onEnable={() => setView({ name: "enable", kit: current.name, fromAdd: view.fromAdd })}
             onDisable={() => disable(current)}
+            onUpdate={() => update(current)}
             onRemove={() => remove(current.name)}
             onVerify={verify}
             onUninstall={(project) => uninstall(current.name, project)}
@@ -314,7 +328,10 @@ function kitState(kit: KitEntry): { text: string; tone: string } {
   if (kit.error) return { text: "cannot be read", tone: "bad" };
   const errors = kit.inventory?.findings.filter((f) => f.level === "error").length ?? 0;
   if (errors) return { text: `${errors} manifest error${errors === 1 ? "" : "s"}`, tone: "bad" };
+  const failed = Object.keys(kit.failed ?? {}).length;
+  if (failed) return { text: `install failed in ${failed} repositor${failed === 1 ? "y" : "ies"}`, tone: "bad" };
   if (kit.changed) return { text: "changed since enabled", tone: "warn" };
+  if (kit.bundled) return { text: kit.bundled.newer ? `this app bundles ${kit.bundled.version}` : "differs from the bundled copy", tone: "warn" };
   if (kit.installed_in.length === 0) return kit.policy ? { text: "waiting for a first session", tone: "warn" } : { text: "not enabled", tone: "mute" };
   const drifted = kit.installed_in.filter((i) => i.verify.ok === false).length;
   if (drifted) return { text: `drift in ${drifted} of ${kit.installed_in.length}`, tone: "bad" };
@@ -437,8 +454,8 @@ function AddView({ busy, onCancel, onAdd }: { busy: boolean; onCancel: () => voi
   );
 }
 
-function KitView({ kit, busy, fromAdd, onEnable, onDisable, onRemove, onVerify, onUninstall, onCreateTeam, onDone }: {
-  kit: KitEntry; busy: boolean; fromAdd: boolean; onEnable: () => void; onDisable: () => void; onRemove: () => void;
+function KitView({ kit, busy, fromAdd, onEnable, onDisable, onUpdate, onRemove, onVerify, onUninstall, onCreateTeam, onDone }: {
+  kit: KitEntry; busy: boolean; fromAdd: boolean; onEnable: () => void; onDisable: () => void; onUpdate: () => void; onRemove: () => void;
   onVerify: (project: string) => void; onUninstall: (project: string) => void;
   onCreateTeam: (kit: KitEntry, team: string) => void; onDone: () => void;
 }) {
@@ -464,6 +481,7 @@ function KitView({ kit, busy, fromAdd, onEnable, onDisable, onRemove, onVerify, 
         </div>
         <div className="rd-kits-actions">
           {!fromAdd && <Button onClick={onEnable} disabled={!canEnable}>{kit.policy ? "Change workspaces…" : "Enable for workspaces…"}</Button>}
+          {!fromAdd && kit.bundled && <Button onClick={onUpdate} disabled={busy}>Update to the bundled {kit.bundled.version}</Button>}
           {!fromAdd && kit.policy && <Button variant="ghost" onClick={onDisable} disabled={busy}>Disable</Button>}
           {!fromAdd && (!confirmRemove ? <Button variant="ghost" onClick={() => setConfirmRemove(true)}>Remove from this app…</Button> : <Button variant="danger" onClick={onRemove} disabled={busy}>Confirm remove</Button>)}
         </div>
@@ -474,11 +492,13 @@ function KitView({ kit, busy, fromAdd, onEnable, onDisable, onRemove, onVerify, 
         <Pill tone={kit.policy ? "ok" : "mute"}>{policyText(kit)}</Pill>
         {(kit.pending ?? []).length > 0 && <Pill tone="warn">{kit.pending!.map(workspaceLabel).join(", ")}: installs at the first session</Pill>}
         {kit.changed && <Pill tone="warn">the MetaHarness folder changed since it was enabled: nothing new installs until you enable it again</Pill>}
+        {kit.bundled && <Pill tone="warn">{kit.bundled.newer ? `this app bundles version ${kit.bundled.version}; this copy is ${kit.version}` : `this copy differs from the bundled ${kit.bundled.version}`}: Update replaces it, keeps the old folder, and then you review and enable it again</Pill>}
         {kit.inventory && <Pill tone={errors.length ? "bad" : "ok"}>{errors.length ? `${errors.length} manifest errors` : "validate ok"}{warnings ? ` · ${warnings} warnings` : ""}</Pill>}
         {kit.inventory && <Pill>{kit.inventory.component_count} components</Pill>}
         {kit.inventory && Object.keys(kit.inventory.options).length > 0 && <Pill>options: {Object.keys(kit.inventory.options).join(", ")}</Pill>}
       </div>
       {errors.map((f) => <div key={f.component + f.message} className="rd-kits-error">{f.component}: {f.message}</div>)}
+      {Object.entries(kit.failed ?? {}).map(([project, f]) => <div key={project} className="rd-kits-error">install failed in {project}: {f.error}</div>)}
       {(kit.procedures ?? []).map((p) => (
         <div className="rd-kits-card" key={p.name} style={{ borderColor: "var(--brand-green)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}><strong>Team: {p.name}</strong><Button size="sm" onClick={() => onCreateTeam(kit, p.name)} disabled={busy}>Create team</Button></div>

@@ -468,6 +468,7 @@ _ROUTES: list[Route] = [
     Route("POST", "/kits/unregister", lambda s, r, w, h, b, seg: s._kits(w, "unregister", b)),
     Route("POST", "/kits/enable", lambda s, r, w, h, b, seg: s._kits(w, "enable", b)),
     Route("POST", "/kits/disable", lambda s, r, w, h, b, seg: s._kits(w, "disable", b)),
+    Route("POST", "/kits/update", lambda s, r, w, h, b, seg: s._kits(w, "update", b)),
     Route("POST", "/kits/plan", lambda s, r, w, h, b, seg: s._kits(w, "plan", b)),
     Route("POST", "/kits/review", lambda s, r, w, h, b, seg: s._kits(w, "review", b)),
     Route("POST", "/kits/fix", lambda s, r, w, h, b, seg: s._kits(w, "fix", b)),
@@ -3079,7 +3080,7 @@ class Server:
         tracker = _FlowStepTracker(self, asyncio.get_running_loop())
         # The history store is bound to this thread, so everything it answers
         # is gathered here; only the kit engine's file work runs in a thread.
-        needs_registry = action in ("catalog", "enable", "review")
+        needs_registry = action in ("catalog", "enable", "review", "update")
         registry = [dict(r) for r in self.history.harnesses()] if needs_registry else []
         workspaces = self._kit_workspaces() if needs_registry else []
         if action == "unregister":
@@ -3100,6 +3101,7 @@ class Server:
             "register": lambda: kits_api.register(payload),
             "enable": lambda: kits_api.enable(payload, registry, workspaces),
             "disable": lambda: kits_api.disable(payload),
+            "update": lambda: kits_api.update_from_bundle(payload, registry),
             "runs": lambda: kits_api.runs(payload.get("project")),
             "run": lambda: kits_api.run_detail(
                 payload.get("project"), str(payload.get("run_id") or "")

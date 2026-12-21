@@ -616,6 +616,78 @@ def test_a_session_start_installs_enabled_kits_into_its_repository(tmp_path, mon
     assert api.apply_policies(registry, "team-x", str(repo)) == []
 
 
+def test_a_session_start_that_cannot_install_says_so_on_the_card_until_one_can(
+    tmp_path, monkeypatch
+):
+    """apply_policies runs in the background at session start and dropped its
+    failures, so a copy of autopilot that a newer DuckTerm refused stopped
+    installing with nobody told (autopilot, 2026-12-21). The reason now sits
+    in the policy per repository and the catalog shows it; a later success
+    clears it."""
+    from duckterm.helpers import instance
+
+    monkeypatch.setattr(instance, "home", lambda: tmp_path / "home")
+    root = _registry_kit(tmp_path)
+    repo = tmp_path / "repo"
+    (repo / ".claude" / "skills").mkdir(parents=True)
+    (repo / ".claude" / "skills" / "judge").write_text("not a folder")  # in the kit's way
+    registry = [{"name": "regkit", "path": str(root)}]
+    workspaces = [{"name": "team-x", "repositories": [str(repo)]}]
+    api.enable({"kit": "regkit", "scope": "workspaces", "workspaces": ["team-x"]}, registry, [])
+    assert api.apply_policies(registry, "team-x", str(repo)) == []
+    noted = api.policies()["regkit"]["failed"]
+    assert list(noted) == [str(repo)] and noted[str(repo)]["error"]
+    entry = api.catalog(registry, workspaces)["kits"][0]
+    assert entry["failed"] == noted
+    (repo / ".claude" / "skills" / "judge").unlink()
+    assert api.apply_policies(registry, "team-x", str(repo)) == ["regkit"]
+    assert "failed" not in api.policies()["regkit"]
+    assert api.catalog(registry, workspaces)["kits"][0]["failed"] == {}
+
+
+def test_a_registered_copy_of_a_bundled_kit_updates_from_the_build_and_needs_review_again(
+    tmp_path, monkeypatch
+):
+    """The registry holds a copy of a bundled kit; an upgrade moves the bundle
+    on and the copy goes stale. The catalog says so, Update swaps the folder
+    for the bundled tree (old one kept), and the pinned digest no longer
+    matches, so the owner reviews and enables the new tree."""
+    import shutil
+
+    from duckterm.helpers import instance
+
+    monkeypatch.setattr(instance, "home", lambda: tmp_path / "home")
+    root = _registry_kit(tmp_path)
+    bundled = tmp_path / "bundled"
+    shutil.copytree(root, bundled / "regkit")
+    monkeypatch.setattr(api, "BUNDLED_KITS", bundled)
+    manifest_file = root / "skill-kit.toml"
+    manifest_file.write_text(
+        manifest_file.read_text().replace('version = "2.0.0"', 'version = "1.0.0"')
+    )
+    registry = [{"name": "regkit", "path": str(root)}]
+    api.enable({"kit": "regkit", "scope": "all"}, registry, [])
+    entry = api.catalog(registry, [])["kits"][0]
+    assert entry["version"] == "1.0.0" and entry["bundled"] == {"version": "2.0.0", "newer": True}
+    out = api.update_from_bundle({"kit": "regkit"}, registry)
+    assert out["from_version"] == "1.0.0" and out["version"] == "2.0.0"
+    kept = Path(out["kept"])
+    assert kept.parent == tmp_path / "home" / "kits" / "replaced" and kept.name.startswith(
+        "regkit-1.0.0-"
+    )
+    assert 'version = "1.0.0"' in (kept / "skill-kit.toml").read_text()
+    assert 'version = "2.0.0"' in manifest_file.read_text()
+    entry = api.catalog(registry, [])["kits"][0]
+    assert entry["bundled"] is None and entry["changed"] is True  # review and enable again
+    assert api.update_from_bundle({"kit": "regkit"}, registry)["kept"] is None  # nothing to do
+    # the bundled folder itself, registered directly, is never "updated" over itself
+    with pytest.raises(api.KitApiError) as e:
+        api.update_from_bundle(
+            {"kit": "regkit"}, [{"name": "regkit", "path": str(bundled / "regkit")}]
+        )
+    assert e.value.status == 400 and "bundled copy itself" in str(e.value)
+
+
 def test_a_session_start_installs_only_the_kit_tree_the_owner_enabled(tmp_path, monkeypatch):
     from duckterm.helpers import instance
 
