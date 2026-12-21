@@ -11,6 +11,28 @@ gap promptly because creation cannot wake the old inode.
 Measure CPU as well as wakeups: many idle reads do not by themselves explain a
 high system load. Keep completion draining and bounded output yields unchanged.
 
+## 2026-12-20 — Canonical app links must follow the website
+
+Keep the app website constant aligned with the canonical site. Redirects can
+hide stale links, but do not replace explicit origin validation for signup.
+Update the destination and its regression expectations together.
+
+## 2026-12-20 — One phone's quiet window held back another's, and commands reached the lock screen as typed
+
+Release-dev's re-review of #641 found two gaps. The 30 s window after a "needs you" push
+was kept per agent, so with two phones, one that had questions Off got nothing when an
+approval followed a question the other phone was sent. And a one-line command was pasted
+onto the lock screen with only known credential shapes hidden, so a private path
+(`cat ~/.ssh/id_rsa`) or a token in an unknown shape still showed.
+
+The window is now kept per agent and phone, stamped only for the phones a push went to.
+A command shows as its program and a plain-word subcommand plus any file names
+("Run git push", "Run pytest on test_ducky_push.py"), never its arguments. The Mac's
+desktop alerts word commands the same way.
+
+Lesson: hiding the secrets you can name is a list that never ends. Show only the parts
+that can't be a secret.
+
 ## 2026-12-20 — Replacing link routing must preserve the destination warning
 
 The browser integration replaced xterm's OSC 8 handler even with its flag off,
@@ -262,6 +284,17 @@ Keep the pop-out title synchronized when the source agent changes or is renamed.
 Verify these boundaries with actual WebKit instances, alongside URL policy and
 source-session routing tests; a layout mock cannot verify isolation.
 
+## 2026-12-15 — A push the phone turned off still started the quiet window
+
+With Actionable set Off, an agent's "Needs you" was dropped as asked, but the 30 s
+per-agent window had already started, so its approval a few seconds later was held
+back too: the agent waited with nothing on the phone. The window now starts only when
+a push goes out. A form the agent is stopped on (elicitation_dialog) is gating, not
+actionable, and settings hand-edited into the grants file fall back to the defaults.
+
+Lesson: a rate limit belongs after the filter that can drop the thing it limits.
+Count what was sent, not what was attempted.
+
 ## 2026-12-15 — A Send card didn't say whose words it held
 
 Security's review of #544 noted that the model writing an Oracle message reads the
@@ -506,6 +539,20 @@ missing default branch gets its own message.
 
 Lesson: a check added at save time protects only new records. Run it everywhere the
 saved value is used, and encode any name from an API before putting it in a URL.
+
+## 2026-12-12 — Every notification arrived the same way, wanted or not
+
+The owner sorts notifications into three kinds: gating (an agent is stopped until
+they act), actionable (something to do, nothing stuck) and informational (for their
+information), and wanted to choose how each arrives. Ducky had no settings, so a
+finished turn got the same treatment as a stopped agent unless the code said otherwise.
+
+Ducky's Settings now has On, Quiet or Off for each kind, saved on the iPhone and sent
+to the Mac with the push key. The Mac skips a kind that's Off and sends a Quiet one
+passive; gating can't be Off. A Mac from before this refuses the settings, so the
+phone resends the key alone.
+
+Lesson: a setting that filters notifications has to live where they're sent. iOS can't
 
 ## 2026-12-12 — A lock screen needs stricter redaction than memory
 
