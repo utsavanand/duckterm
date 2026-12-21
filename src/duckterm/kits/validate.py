@@ -84,8 +84,9 @@ def validate(kit: m.Kit) -> list[Finding]:
         err("manifest", f"name {kit.name!r} must match [a-z0-9-], 1-64 chars")
     if not m.SEMVER_RE.match(kit.version):
         err("manifest", f"version {kit.version!r} is not semver")
-    if not kit.components:
-        err("manifest", "a kit lists at least one component")
+    if not kit.components and not kit.teams:
+        # a folder holding one team template is a complete kit (owner, 2026-12-21)
+        err("manifest", "a kit lists at least one component or team template")
     for key in ("permissions_summary", "signature"):
         if key in kit.raw:
             warn("manifest", f"`{key}` is reserved and ignored")

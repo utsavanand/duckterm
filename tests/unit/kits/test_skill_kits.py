@@ -79,13 +79,38 @@ event = "before_tool"
         "error: manifest: more than one manifest (metaharness.toml, skill-kit.toml); keep one"
         in errors
     )
+def test_a_team_template_alone_is_a_complete_kit(tmp_path):
+    """Owner 2026-12-21: a folder holding one team file is a complete
+    MetaHarness. validate demanded a component; a manifest with neither a
+    component nor a team is still an error."""
+    root = tmp_path / "team-kit"
+    (root / "teams").mkdir(parents=True)
+    (root / manifest.MANIFEST).write_text(
+        'manifest_version = 1\nname = "team-kit"\ndescription = "A review pair"\n'
+        'version = "0.1.0"\nteams = ["teams/pair.toml"]\n'
+    )
+    (root / "teams" / "pair.toml").write_text(
+        'name = "pair"\ndescription = "Implementer and reviewer"\n\n'
+        '[roles.implementer]\ncard = { purpose = "Builds the change" }\n\n'
+        '[roles.reviewer]\ncard = { purpose = "Reviews every change" }\n'
+    )
+    kit = manifest.load(root)
+    assert kit.components == [] and kit.teams == ["teams/pair.toml"]
+    assert [str(f) for f in validate.validate(kit) if f.level == "error"] == []
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    (empty / manifest.MANIFEST).write_text(
+        'manifest_version = 1\nname = "empty"\ndescription = "x"\nversion = "0.1.0"\n'
+    )
+    errors = [str(f) for f in validate.validate(manifest.load(empty)) if f.level == "error"]
+    assert errors == ["error: manifest: a kit lists at least one component or team template"]
 
 
 def test_sample_kit_has_one_of_every_kind_and_validates_clean():
     kit = _kit()
     assert {c.kind for c in kit.components} == set(manifest.KINDS)
     assert kit.teams == ["teams/feature-squad.toml"]
-    assert kit.default_options() == {"persona": "professional"}
+    assert kit.default_options() == {"style": "professional"}
     assert [str(f) for f in validate.validate(kit) if f.level == "error"] == []
 
 
@@ -414,7 +439,7 @@ blocking = true
 
 
 def test_an_option_selects_components_and_settings_merge_for_their_harness(tmp_path):
-    p = plan.build(_kit(), tmp_path / "proj", ["claude-code"], {"persona": "sport"})
+    p = plan.build(_kit(), tmp_path / "proj", ["claude-code"], {"style": "sport"})
     sport = [x for x in p.placements if x.component == "sample-kit/settings/sport"]
     assert [x.op for x in sport] == ["json-merge"]
     assert sport[0].data == {"statusLine": {"type": "command", "command": "echo 'sport mode'"}}
@@ -681,30 +706,30 @@ name = "whenkit"
 description = "when lists"
 version = "1.0.0"
 
-[options.persona]
+[options.style]
 default = "a"
 choices = ["a", "b", "c"]
 
 [[components]]
 kind = "knowledge"
 path = "knowledge/notes.md"
-when = { persona = ["a", "b"] }
+when = { style = ["a", "b"] }
 
 [[components]]
 kind = "knowledge"
 path = "knowledge/other.md"
-when = { persona = ["a", "zzz"] }
+when = { style = ["a", "zzz"] }
 """,
         {"knowledge/notes.md": "# notes\n", "knowledge/other.md": "# other\n"},
     )
     notes, other = kit.components
-    assert notes.applies("claude-code", {"persona": "a"})
-    assert notes.applies("claude-code", {"persona": "b"})
-    assert not notes.applies("claude-code", {"persona": "c"})
+    assert notes.applies("claude-code", {"style": "a"})
+    assert notes.applies("claude-code", {"style": "b"})
+    assert not notes.applies("claude-code", {"style": "c"})
     messages = [str(f) for f in validate.validate(kit)]
-    assert any("when.persona='zzz' is not a choice" in m for m in messages)
+    assert any("when.style='zzz' is not a choice" in m for m in messages)
     inactive = _statuses(
-        plan.build(kit, tmp_path / "p", ["claude-code"], {"persona": "c"}),
+        plan.build(kit, tmp_path / "p", ["claude-code"], {"style": "c"}),
         "whenkit/knowledge/notes",
     )
     assert inactive == {"claude-code": "not applicable"}
@@ -719,7 +744,7 @@ name = "optkit"
 description = "hooks and permissions behind an option"
 version = "1.0.0"
 
-[options.persona]
+[options.style]
 default = "pro"
 choices = ["pro", "sport"]
 
@@ -731,22 +756,22 @@ match = "shell"
 command = "hooks/guard.sh"
 blocking = true
 timeout = 5
-when = { persona = ["pro"] }
+when = { style = ["pro"] }
 
 [[components]]
 kind = "permission"
 name = "rules_pro"
-when = { persona = "pro" }
+when = { style = "pro" }
 rules = [ { tool = "shell", match = "rm -rf *", decision = "deny" } ]
 """,
         {"hooks/guard.sh": "#!/bin/sh\nexit 0\n"},
     )
     (kit.root / "hooks" / "guard.sh").chmod(0o755)
-    pro = plan.build(kit, tmp_path / "p", ["claude-code"], {"persona": "pro"})
+    pro = plan.build(kit, tmp_path / "p", ["claude-code"], {"style": "pro"})
     assert _statuses(pro, "optkit/hook/guard") == {"claude-code": "installed"}
     assert _statuses(pro, "optkit/permission/rules_pro") == {"claude-code": "installed"}
     assert any(p.path == ".claude/hooks/optkit/guard.sh" for p in pro.files())
-    sport = plan.build(kit, tmp_path / "p", ["claude-code"], {"persona": "sport"})
+    sport = plan.build(kit, tmp_path / "p", ["claude-code"], {"style": "sport"})
     assert _statuses(sport, "optkit/hook/guard") == {"claude-code": "not applicable"}
     assert not any("optkit/guard.sh" in p.path for p in sport.files())
 

@@ -443,6 +443,8 @@ def test_agents_finishing_together_make_one_quiet_push_and_one_that_needs_you_is
         (["Yes\ud800", "No"], None),
         (["\u0301\u0301", "No"], None),
         (["\u2800", "No"], None),
+        # A choice that quotes a token would put it on the lock screen.
+        (["ghp_" + "a" * 36, "No"], None),
     ],
 )
 def test_a_question_with_a_few_short_choices_offers_them_as_answers(app, options, choices):
