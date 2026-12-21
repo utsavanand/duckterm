@@ -11,6 +11,11 @@ SessionStart no longer turns an idle session busy. A session that is busy only
 because it started, with nothing since and an empty prompt, is marked idle after two
 minutes, which also repairs the ones already stuck.
 
+Review then showed that repair marking a working agent idle: a turn that compacts
+sends SessionStart mid-turn, and Claude Code and Codex both keep an empty input box
+on screen while they work. The repair now also needs the screen not to say "esc to
+interrupt". Lesson: an empty input box is not evidence that an agent is idle.
+
 The reminder is now driven by events, per the owner's rule: an agent stops, or mail
 arrives, and Oracle looks at that one agent and tells it when it is idle, has mail and
 the owner isn't typing there. The five-minute wait after every turn is gone (20
