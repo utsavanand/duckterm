@@ -1,3 +1,13 @@
+## 2026-12-15 — A receipt only needs to recognize a request, not replay it
+
+Checkpoint receipts in sessions.restart_json were capped at 100 per session, but
+each one kept the full selection plan, up to 2.5 MB. One session's row reached
+13 MB and the table 24.8 MB, and every session list and hook event read it.
+99.98% of that row was the plan, which the receipt used only to compare a retried
+request. Receipts now store the plan's digest, and a session's next receipt
+write converts its old receipts the same way. Before bounding something by
+count, measure what one item weighs.
+
 ## 2026-12-20 — Idle terminal readers should wake on output
 
 Adaptive file polling still woke every idle tmux pane five times a second and
