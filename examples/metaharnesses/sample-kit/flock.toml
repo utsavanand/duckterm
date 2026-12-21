@@ -7,7 +7,7 @@ license     = "MIT"
 conflicts_with = []
 teams = ["teams/feature-squad.toml"]
 
-[options.persona]
+[options.style]
 default = "professional"
 choices = ["professional", "sport"]
 
@@ -92,4 +92,4 @@ path = "automations/review-on-pr.json"
 kind = "settings"
 harness = "claude-code"
 path = "harness/claude-code/sport.json"
-when = { persona = "sport" }
+when = { style = "sport" }

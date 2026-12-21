@@ -1,3 +1,18 @@
+## 2026-12-20 — An alert could show a token an agent quoted in its question
+
+The new Mac alert shows an agent's question, and so does Ducky's notification. Approval
+text was redacted before it reached a banner, but question text wasn't: a question such
+as "Use token ghp_… for the push?" put the token on the lock screen. Separately, an agent
+with a queued question that was also stuck on an approval alerted as "Question", because
+the alert described the newest open note rather than the one stopping the agent.
+
+Question text now goes through the same redaction as commands, in the one helper both
+the Mac and phone paths use. The alert describes an open approval first. One-tap
+answers that quote a token are no longer offered as buttons.
+
+Lesson: when one surface gets redaction, check every other text that reaches the same
+surface. Security review found this; the tests only covered the text I had thought of.
+
 ## 2026-12-21 — A hand edit to AGENTS.md needs a check, not a reminder
 
 Release 0.4.240 added the release-dev merge rule to AGENTS.md by hand and left
