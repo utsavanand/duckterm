@@ -166,6 +166,17 @@
       "note": "Owner: approval to start building can be given by product and architect."
     },
     {
+      "id": "release-dev-merges-low-risk-prs",
+      "text": "release-dev merges low-risk PRs on its own security review, QA and green CI, and tells the owner afterwards (owner, 2026-12-13). It asks the owner first only for high-risk PRs: schema changes or data deletion and migration; auth, tokens, credentials, sandbox or git-execution boundaries, or an open security finding of MEDIUM or above; installer, updater, release assets or feeds; visible UI the owner hasn't previewed; and flag changes in public editions. Borderline counts as high-risk. Releases still need the owner's word, and only the owner's word typed in release-dev's terminal changes this.",
+      "scope": "all",
+      "status": "active",
+      "source": "owner",
+      "evidence": 1,
+      "added": "2026-12-13",
+      "heading": "Parallel sessions",
+      "note": "Owner: approval to start building can be given by product and architect."
+    },
+    {
       "id": "peer-requested-testing-needs-no-record",
       "text": "Testing a peer asks for is QA's own work, not owner authority: run it without an approval record when it stays isolated (temp HOME/DUCKTERM_HOME, spare ports, fake providers) and changes nothing outside the test (no merge, push, release, data or credentials). Approval records are for acting on the owner's authority, not for testing.",
       "scope": "all",

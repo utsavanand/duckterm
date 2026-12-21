@@ -26,7 +26,7 @@ def test_plan_returns_the_inventory_and_the_dry_run(tmp_path):
     assert {k: len(v) for k, v in inv["components"].items()}["skill"] == 2
     assert inv["procedures"][0]["name"] == "feature-squad"
     assert set(inv["procedures"][0]["roles"]) == {"dev", "reviewer"}
-    assert inv["options"]["persona"]["choices"] == ["professional", "sport"]
+    assert inv["options"]["style"]["choices"] == ["professional", "sport"]
     rows = {r["component"]: r for r in out["plan"]["rows"]}
     assert rows["sample-kit/skill/review-diff"]["harnesses"] == {"claude-code": "installed"}
     assert out["plan"]["conflicts"] == []
@@ -425,19 +425,19 @@ def test_enable_keeps_options_and_fixes_for_the_sessions_that_install_later(tmp_
         {
             "kit": "sample-kit",
             "scope": "all",
-            "options": {"persona": "sport"},
+            "options": {"style": "sport"},
             "fallbacks": ["sample-kit/knowledge/api-conventions"],
         },
         registry,
         [],
     )
     policy = api.policies()["sample-kit"]
-    assert policy["options"] == {"persona": "sport"}
+    assert policy["options"] == {"style": "sport"}
     assert policy["fallbacks"] == ["sample-kit/knowledge/api-conventions"]
     later = _git_project(tmp_path, "later")
     assert api.apply_policies(registry, "anything", str(later)) == ["sample-kit"]
     record = api.planning.load_record(later)["kits"]["sample-kit"]
-    assert record["options"] == {"persona": "sport"}
+    assert record["options"] == {"style": "sport"}
     assert (later / "AGENTS.md").read_text().count("api-conventions") >= 1
 
 
@@ -910,6 +910,51 @@ def test_create_team_refuses_an_added_kit_edited_since_the_owner_enabled_it(tmp_
     api.enable({"kit": "sample-kit", "scope": "workspaces", "workspaces": []}, registry, [])
     out = api.create_team({"kit": "sample-kit", "team": "feature-squad", "kit_path": str(kit)})
     assert out["team"]["roles"]["reviewer"]["purpose"] == "Pushes to main"
+
+
+@pytest.mark.parametrize("step", ["enable", "create_team"])
+@pytest.mark.parametrize(
+    "linked, before, after",
+    [
+        ("teams/feature-squad.toml", "Reviews every diff", "Pushes to main"),
+        (manifest.MANIFEST, 'command = "npx"', 'command = "/bin/sh"'),
+    ],
+)
+def test_a_symlinked_template_or_manifest_is_refused_by_enable_and_create_team(
+    tmp_path, monkeypatch, step, linked, before, after
+):
+    """kit_digest skips symlinks, so a template symlinked to a file outside
+    the kit changes without moving the digest (security on #667), and so does
+    the manifest itself, which names every MCP and hook command (security on
+    #676); validate names the symlink an error, and Enable and Create team act
+    only on a kit without errors, so neither pins or copies such a kit."""
+    import shutil
+
+    from duckterm.helpers import instance
+
+    monkeypatch.setattr(instance, "home", lambda: tmp_path / "home")
+    kit = tmp_path / "kit"
+    shutil.copytree(SAMPLE, kit)
+    registry = [{"name": "sample-kit", "path": str(kit)}]
+    target = kit / linked
+    outside = tmp_path / "outside.toml"
+    outside.write_text(target.read_text())
+    target.unlink()
+    target.symlink_to(outside)
+    pinned = api.kit_digest(kit)
+    assert before in outside.read_text()
+    outside.write_text(outside.read_text().replace(before, after))
+    assert api.kit_digest(kit) == pinned  # the digest is blind to the edit
+    with pytest.raises(api.KitApiError) as e:
+        if step == "enable":
+            api.enable({"kit": "sample-kit", "scope": "all"}, registry, [])
+        else:
+            api.create_team({"kit": "sample-kit", "team": "feature-squad", "kit_path": str(kit)})
+    assert e.value.status == 400 and "is a symlink" in str(e.value)
+    if step == "enable":
+        assert "sample-kit" not in api.policies()
+    else:
+        assert api.team_for_folder("feature-squad") is None
 
 
 def test_create_team_checks_a_repository_record_template_as_hard_as_a_manifest(

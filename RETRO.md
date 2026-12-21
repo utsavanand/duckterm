@@ -6,6 +6,31 @@ every letter, so `secrets` never matched and a workflow holding a deploy key
 passed as safe. YAML forbids NUL, so any workflow text containing one now counts
 as one that could leak. Release-dev's re-review of #664 found it.
 
+## 2026-12-20 — An alert could show a token an agent quoted in its question
+
+The new Mac alert shows an agent's question, and so does Ducky's notification. Approval
+text was redacted before it reached a banner, but question text wasn't: a question such
+as "Use token ghp_… for the push?" put the token on the lock screen. Separately, an agent
+with a queued question that was also stuck on an approval alerted as "Question", because
+the alert described the newest open note rather than the one stopping the agent.
+
+Question text now goes through the same redaction as commands, in the one helper both
+the Mac and phone paths use. The alert describes an open approval first. One-tap
+answers that quote a token are no longer offered as buttons.
+
+Lesson: when one surface gets redaction, check every other text that reaches the same
+surface. Security review found this; the tests only covered the text I had thought of.
+
+## 2026-12-21 — A hand edit to AGENTS.md needs a check, not a reminder
+
+Release 0.4.240 added the release-dev merge rule to AGENTS.md by hand and left
+.duckterm-rules.json without it. Every autopilot run on DuckTerm then failed at
+setup with "AGENTS.md differs from the stored rules": four fix-failing-ci runs
+on 2026-12-15 and 12-16. afdbd924 fixed the same drift on 2026-11-30 and nothing
+stopped it coming back. The rule is now in the catalogue, and a unit test
+compares AGENTS.md with the rendered rules, so the next hand edit fails CI
+instead of autopilot.
+
 ## 2026-12-20 — Fair output draining must not sleep past retained generations
 
 A 25 ms sleep after every 64 KiB capped the background pane reader at about
