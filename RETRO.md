@@ -1,3 +1,13 @@
+## 2026-12-21 — Content from an added MetaHarness is input, not code
+
+#672 lists automations from every MetaHarness the owner adds, next to the
+bundled ones, in one list. It read each automation file as if it had passed the
+validator, and caught only OSError and ValueError per kit. An automation file
+that was [] or had "steps": 5 raised TypeError out of the whole listing, which
+took down the bundled automations with it. Release-dev's review caught it.
+Anything read from an added kit now has its shape checked, and a bad shape
+raises the one error the per-kit catch hides.
+
 ## 2026-12-20 — Fair output draining must not sleep past retained generations
 
 A 25 ms sleep after every 64 KiB capped the background pane reader at about
