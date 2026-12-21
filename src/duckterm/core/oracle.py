@@ -146,6 +146,97 @@ def reminder(mail: list[dict[str, Any]], now_ms: int) -> str:
     )
 
 
+# ── Standing orders ──
+# The owner tells Oracle to keep a workspace moving ("keep DuckTerm development
+# going until 0.4.241 ships"). Oracle then wakes idle agents there with the
+# owner's own words. It never answers for the owner: an agent that has asked
+# the owner something is left alone, and one that keeps stopping without
+# doing anything goes to the owner instead of being nagged.
+ORDER_SETTLE_MS = 10 * 60_000  # longer than SETTLE_MS: no mail is waiting
+ORDER_RENUDGE_MS = 60 * 60_000
+ORDER_STALL_LIMIT = 3  # nudges in a row answered without a single tool call
+ORDER_HOURS = 72
+ORDER_MAX_HOURS = 14 * 24
+
+
+@dataclass(frozen=True)
+class OrderNudge:
+    at_ms: int
+    # Earlier nudges in a row that the agent answered without using a tool.
+    stalls: int = 0
+    # The owner was told this agent stalled; Oracle waits for them.
+    escalated: bool = False
+
+
+def order_for(rules: list[dict[str, Any]], folder: str, now_ms: int) -> dict[str, Any] | None:
+    """The newest live standing order covering a session's folder."""
+    for r in reversed(rules):
+        if r.get("kind") != "order" or int(r.get("expires_at") or 0) <= now_ms:
+            continue
+        scope = r.get("folder")
+        if not scope or folder == scope or folder.startswith(scope + "/"):
+            return r
+    return None
+
+
+def order_step(
+    *,
+    state: str,
+    turn_ended_ms: int,
+    last_owner_input_ms: int,
+    prompt_empty: bool,
+    has_mail: bool,
+    owner_asked: bool,
+    previous: OrderNudge | None,
+    tools_since_previous: int,
+    now_ms: int,
+) -> str | None:
+    """ "nudge", "escalate" (tell the owner once instead), or None.
+
+    Mail and questions to the owner have their own paths, so this only covers
+    an agent that stopped with nothing waiting on it or on the owner."""
+    if state != "idle" or not prompt_empty or turn_ended_ms <= 0 or has_mail or owner_asked:
+        return None
+    if now_ms - last_owner_input_ms < TYPING_QUIET_MS or now_ms - turn_ended_ms < ORDER_SETTLE_MS:
+        return None
+    # The owner typing into the agent since the last nudge starts it afresh.
+    if previous is None or last_owner_input_ms > previous.at_ms:
+        return "nudge"
+    if previous.escalated or now_ms - previous.at_ms < ORDER_RENUDGE_MS:
+        return None
+    # Only a turn that ended after the nudge answered it; a paste that never
+    # started a turn is retried after the hour without counting as a stall.
+    if turn_ended_ms > previous.at_ms and tools_since_previous == 0:
+        return "escalate" if previous.stalls + 1 >= ORDER_STALL_LIMIT else "nudge"
+    return "nudge"
+
+
+def next_stalls(previous: OrderNudge | None, turn_ended_ms: int, tools: int, owner_ms: int) -> int:
+    if previous is None or owner_ms > previous.at_ms or turn_ended_ms <= previous.at_ms:
+        return 0
+    return previous.stalls + 1 if tools == 0 else 0
+
+
+def order_reminder(order: dict[str, Any]) -> str:
+    scope = f"the {order['folder']} workspace" if order.get("folder") else "every workspace"
+    return (
+        f"Duckterm Oracle: the owner left a standing order for {scope}: "
+        f"\u201c{order['text']}\u201d Carry on with your next step toward it. "
+        "Push, merge, release, delete data or change security only as your own "
+        "rules already allow. If something needs the owner's decision, say in one "
+        "line what you would do, then carry on with the rest. If the goal is done "
+        "or you are blocked, say so in one line."
+    )
+
+
+def stall_question(name: str, order: dict[str, Any]) -> str:
+    return (
+        f"{name} has stopped {ORDER_STALL_LIMIT} times without doing anything under your "
+        f"standing order {order['id']} (\u201c{order['summary'] or order['text']}\u201d), "
+        "so Oracle stopped nudging it. What should it do?"
+    )
+
+
 # ── Ask Oracle chat log ──
 # One conversation per instance, in a private file beside the DB rather than a
 # table: no schema bump, and every client (browser, Mac app) sees the same log.

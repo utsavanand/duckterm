@@ -50,6 +50,31 @@ def test_sample_kit_has_one_of_every_kind_and_validates_clean():
     assert [str(f) for f in validate.validate(kit) if f.level == "error"] == []
 
 
+@pytest.mark.parametrize(
+    ("kind", "triggers", "error"),
+    [
+        ("flow", [{"type": "github-issue"}], "a flow with `triggers` is an automation"),
+        ("automation", [], "an automation needs `triggers`"),
+        ("flow", [], None),
+        ("automation", [{"type": "github-issue"}], None),
+    ],
+)
+def test_what_starts_a_flow_decides_its_kind(tmp_path, kind, triggers, error):
+    kit = _tiny_kit(
+        tmp_path,
+        'manifest_version = 1\nname = "k"\ndescription = "d"\nversion = "1.0.0"\n'
+        f'[[components]]\nkind = "{kind}"\npath = "f.json"\n',
+        {
+            "f.json": json.dumps(
+                {"name": "f", "triggers": triggers, "steps": [{"id": "w", "wait": 1}]}
+            )
+        },
+    )
+    errors = [str(f) for f in validate.validate(kit) if f.level == "error"]
+    about = [e for e in errors if "trigger" in e]
+    assert len(about) == (error is not None) and all(error in e for e in about)
+
+
 def test_validate_names_the_authoring_rule_that_was_broken(tmp_path):
     kit = _tiny_kit(
         tmp_path,
@@ -595,7 +620,7 @@ def test_kit_cli_is_behind_the_skill_kits_flag(tmp_path, monkeypatch, capsys):
     (tmp_path / "flags.json").write_text(json.dumps({"enabled": ["skill_kits"]}))
     assert cli.main(["kit", "validate", str(SAMPLE)]) == 0
     assert cli.main(["metaharness", "validate", str(SAMPLE)]) == 0  # the name; kit is its alias
-    assert "13 components" in capsys.readouterr().out
+    assert "14 components" in capsys.readouterr().out
     project = tmp_path / "proj"
     project.mkdir()
     assert (
@@ -848,12 +873,12 @@ def _overlap_kit(tmp_path: Path, name: str, skill: str, flow: str) -> manifest.K
         f'manifest_version = 1\nname = "{name}"\ndescription = "d"\nversion = "0.0.1"\n'
         f'[[components]]\nkind = "skill"\npath = "skills/{skill}"\neffects = "workspace"\n'
         'outputs = { spec = { file = "spec.md" } }\n'
-        f'[[components]]\nkind = "flow"\npath = "flows/{flow}.json"\n',
+        f'[[components]]\nkind = "automation"\npath = "automations/{flow}.json"\n',
         {
             f"skills/{skill}/SKILL.md": (
                 f"---\nname: {skill}\ndescription: Writes the spec.\n---\nbody\n"
             ),
-            f"flows/{flow}.json": json.dumps(
+            f"automations/{flow}.json": json.dumps(
                 {
                     "name": flow,
                     "inputs": {"issue": "text"},
@@ -876,7 +901,10 @@ def test_two_kits_doing_the_same_job_under_other_names_overlap_but_both_install(
     p = plan.build(second, project, ["claude-code"])
     assert [(c.kind, c.detail) for c in p.conflicts] == [
         ("overlap", "skill 'spec' and first's 'write-spec' both produce 'spec'"),
-        ("overlap", "flow 'issue-to-pr' and first's 'from-issue' both start on github-issue"),
+        (
+            "overlap",
+            "automation 'issue-to-pr' and first's 'from-issue' both start on github-issue",
+        ),
     ]
     install.apply(p)
     assert set(plan.load_record(project)["kits"]) == {"first", "second"}

@@ -248,7 +248,7 @@ def details(kit: m.Kit) -> dict[str, list[dict[str, Any]]]:
                     for r in rules
                 ]
             )
-        elif c.kind == "flow" and c.path:
+        elif c.kind in m.FLOW_KINDS and c.path:
             try:
                 flow = json.loads((kit.root / c.path).read_text())
                 steps = flow.get("steps", []) if isinstance(flow, dict) else []
@@ -365,6 +365,9 @@ def overview(project_value: Any) -> dict[str, Any]:
                     "drifted": report.drifted if report else [],
                 },
                 "flows": [c.split("/", 2)[2] for c in components if c.split("/")[1:2] == ["flow"]],
+                "automations": [
+                    c.split("/", 2)[2] for c in components if c.split("/")[1:2] == ["automation"]
+                ],
                 "skills": {
                     str(n): {
                         "description": str(v.get("description", "")),
@@ -494,6 +497,7 @@ def catalog(entries: list[dict[str, Any]], workspaces: list[dict[str, Any]]) -> 
         entry["details"] = details(kit)
         entry["procedures"] = procedures(kit)
         entry["flows"] = [Path(str(c.path)).stem for c in kit.by_kind("flow")]
+        entry["automations"] = [Path(str(c.path)).stem for c in kit.by_kind("automation")]
         entry["runs"] = []
         entry["policy"] = policies().get(kit.name)
         entry["changed"] = bool(entry["policy"]) and entry["policy"].get("digest") != kit_digest(
@@ -851,6 +855,18 @@ def create_team(body: dict[str, Any]) -> dict[str, Any]:
         kit = _kit(body.get("kit_path"))
         if kit.name != kit_name:
             raise KitApiError(400, f"{body.get('kit_path')} holds {kit.name!r}, not {kit_name!r}")
+        # Enable pinned the tree the owner reviewed and installs only that tree
+        # (apply_policies); the role cards are read from the folder as it is
+        # now, so a folder edited since offers no team until the owner enables
+        # it again (security on #518).
+        pinned = (policies().get(kit_name) or {}).get("digest")
+        if pinned and kit_digest(kit.root) != pinned:
+            raise KitApiError(
+                409,
+                f"{kit_name}'s folder has changed since it was enabled, so its team template "
+                "is not the one you reviewed; on the MetaHarnesses page, open it and enable "
+                "it again, then create the team",
+            )
         version = kit.version
         offered = procedures(kit)
     elif project:
@@ -1041,7 +1057,10 @@ def forget_launch(session_key: str) -> None:
 
 def _read_launch(path: Path) -> dict[str, str] | None:
     """A launch record, read without following a symlink: records sit under
-    the DuckTerm home, which agents can write to."""
+    the DuckTerm home, which agents can write to. Records aren't signed: a
+    process that can write a forged one here can also read the owner token
+    beside it and ask POST /sessions/launch for a real record of any folder
+    (security LOW on #591 after merge, kept)."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd) as f:

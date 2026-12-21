@@ -1,0 +1,10 @@
+{
+  "name": "review-on-pr",
+  "description": "Review a pull request's diff when it opens",
+  "inputs": { "pr": { "description": "The pull request that opened" } },
+  "triggers": [{ "type": "github-pr", "input": "pr" }],
+  "steps": [
+    { "id": "verdict", "decide": "review-diff", "with": { "diff": "workspace.diff" },
+      "routes": { "approve": "end", "revise": "fail", "reject": "fail" }, "default": "reject" }
+  ]
+}

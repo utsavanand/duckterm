@@ -1,3 +1,4 @@
+import { ActionMenuContent } from "./ActionMenuContent";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { desktop } from "./desktop";
@@ -36,9 +37,9 @@ export function FloatButton({ session, menu = false, onDone }: { session: Sessio
   const enabled = useFeature("floating_agents"), keys = useFloatingKeys(), toast = useToast();
   if (!enabled || !desktop()?.canFloatAgents || !window.webkit?.messageHandlers?.agentWindow || !session.ptyOwned || ["archived", "merged"].includes(session.state)) return null;
   const floated = keys.includes(session.key), label = floated ? "Show floating window" : "Float agent";
-  return <button role={menu ? "menuitem" : undefined} aria-label={label} title={label} onClick={() => {
+  return <button role={menu ? "menuitem" : undefined} aria-label={label} title={menu ? undefined : label} onClick={() => {
     void agentWindow(floated ? "focus" : "open", session.key).then(onDone).catch(error => toast(String(error.message), "err"));
-  }}><FloatIcon />{menu && label}</button>;
+  }}>{menu ? <ActionMenuContent icon="float">{label}</ActionMenuContent> : <FloatIcon />}</button>;
 }
 export function FloatingMarker({ sessionKey }: { sessionKey: string }) {
   return useFloatedAway(sessionKey) ? <span className="rd-floating-marker" title="Open in a floating window" aria-label="Floating window"><FloatIcon /></span> : null;

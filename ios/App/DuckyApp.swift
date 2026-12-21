@@ -50,7 +50,7 @@ struct DuckyApp: App {
         // when each connection starts so signing in or out applies to the next one.
         let devices = SessionModel(makeTransport: { host in
             try DuckyClient(host: host, relay: RelayRoute(cloudURL: cloudURL, session: try? AccountStore().load()))
-        }, pushKey: { try? PushKeyStore().ensure() })
+        }, pushKey: { try? PushKeyStore().ensure() }, notifications: { NotificationSettingsStore().load() })
         _model = StateObject(wrappedValue: devices)
         _account = StateObject(wrappedValue: AccountModel(cloudURL: cloudURL, devices: devices))
     }

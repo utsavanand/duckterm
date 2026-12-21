@@ -83,7 +83,7 @@ def test_display_name_changes_do_not_change_update_asset_identity(monkeypatch, e
     assert status["reason"] == (
         "Use Update & restart in the installed app to retain its workspace."
     )
-    assert status["release_url"] == "https://duckteams.utsava.dev/"
+    assert status["release_url"] == "https://duckworks.utsava.dev/"
     monkeypatch.delenv("DUCKTERM_RELEASE_CHECK")
     assets = []
     monkeypatch.setattr(
@@ -94,7 +94,7 @@ def test_display_name_changes_do_not_change_update_asset_identity(monkeypatch, e
         ),
     )
     assert "A matching Example Edition app" in update_status.status()["reason"]
-    assert update_status.status()["release_url"] == "https://duckteams.utsava.dev/"
+    assert update_status.status()["release_url"] == "https://duckworks.utsava.dev/"
     assets.append({"name": f"DuckTerm-{edition.capitalize()}-0.4.999-macos-arm64.zip"})
     assert update_status.status()["release_url"].endswith(
         f"/DuckTerm-{edition.capitalize()}-0.4.999-macos-arm64.zip"

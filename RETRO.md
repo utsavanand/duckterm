@@ -8,6 +8,214 @@ request. Receipts now store the plan's digest, and a session's next receipt
 write converts its old receipts the same way. Before bounding something by
 count, measure what one item weighs.
 
+## 2026-12-20 — Idle terminal readers should wake on output
+
+Adaptive file polling still woke every idle tmux pane five times a second and
+could delay its first output by 200 ms. Use optional stdlib vnode notifications
+on macOS/BSD, armed before reading, with the existing polling fallback elsewhere.
+Clear notifications before reads, not after an awaited liveness probe; otherwise
+output can arrive in that gap and lose its wakeup. Re-arm on rotation, close the
+watch on cancellation, and preserve pending screen-scan and liveness deadlines.
+A rename event can arrive before the replacement exists; retry that missing-path
+gap promptly because creation cannot wake the old inode.
+Measure CPU as well as wakeups: many idle reads do not by themselves explain a
+high system load. Keep completion draining and bounded output yields unchanged.
+
+## 2026-12-20 — Shared menu focus must win the CSS cascade
+
+The generic header focus rule overrode the approved action-menu outline, leaving
+New with a green offset ring. Exclude shared action rows from that generic rule
+and check their computed outline after keyboard navigation in both themes;
+checking focus alone does not verify what the user sees.
+
+## 2026-12-20 — Keep action-menu presentation shared
+
+Float agent introduced an icon directly beside its label while adjacent actions
+were text-only. A standalone toolbar control should use the menu's common
+icon/label layout when it appears in that menu. Use one 16 px outline set and
+aligned content slots across session, workspace and New actions; keep choice
+lists text-based with a selected-state check. Check the composed menu in both
+themes, with disabled actions, keyboard navigation and a short viewport.
+## 2026-12-20 — Retained browser pages must not steer the dashboard
+
+Hiding a browser does not stop its JavaScript. Dashboard-origin navigation must
+cancel inside every isolated page, and only the visible selected page may hand
+that navigation to the app. Share the visibility check with pop-up handling and
+exercise actual WebKit navigation after Back to session, tab and agent switches,
+as well as iframe, active-page and popped-out-page navigation.
+
+## 2026-12-20 — Canonical app links must follow the website
+
+Keep the app website constant aligned with the canonical site. Redirects can
+hide stale links, but do not replace explicit origin validation for signup.
+Update the destination and its regression expectations together.
+
+## 2026-12-20 — One phone's quiet window held back another's, and commands reached the lock screen as typed
+
+Release-dev's re-review of #641 found two gaps. The 30 s window after a "needs you" push
+was kept per agent, so with two phones, one that had questions Off got nothing when an
+approval followed a question the other phone was sent. And a one-line command was pasted
+onto the lock screen with only known credential shapes hidden, so a private path
+(`cat ~/.ssh/id_rsa`) or a token in an unknown shape still showed.
+
+The window is now kept per agent and phone, stamped only for the phones a push went to.
+A command shows as its program and a plain-word subcommand plus any file names
+("Run git push", "Run pytest on test_ducky_push.py"), never its arguments. The Mac's
+desktop alerts word commands the same way.
+
+Lesson: hiding the secrets you can name is a list that never ends. Show only the parts
+that can't be a secret.
+
+## 2026-12-20 — Replacing link routing must preserve the destination warning
+
+The browser integration replaced xterm's OSC 8 handler even with its flag off,
+removing the confirmation that exposes an otherwise hidden hyperlink target.
+Keep the default handler when disabled and the same destination warning before
+in-app or modified-click navigation. Native pages must also disable automatic
+pop-ups, and hidden pages must not take over the session. Test both the disabled
+feature and rejected navigation, not just successful link routing.
+
+## 2026-12-20 — Native layout tests must use the actual window size
+
+AppKit clamps a newly shown window to the available display. The browser layout
+test requested 1200 pixels, but CI had a 1024-pixel display, so fixed-width
+assertions failed despite the browser filling the window. Compare the page and
+retained dashboard against the actual content size, keep exact toolbar-height
+and resize checks, and exercise native tests on CI before merging.
+
+## 2026-12-19 — Bounded readers still need fast scanning and complete error handling
+
+The checkpoint streaming reader reduced memory but its byte regex scanned large
+compaction records slowly. Split valid UTF-8 chunks with the built-in splitlines
+and preserve byte matching for invalid or partial UTF-8. Chunk limits bound the
+temporary decode/split allocations; parity tests cover Unicode separators and
+oversized prefixes. A synthetic 280 MiB scan fell from median 2.45 s to 0.16 s
+over three warm scans, without changing line counts or byte totals; this is not
+end-to-end checkpoint timing. Also test every reader consumer: fork merging
+must report an oversized record as 413, and display excerpt encoding must not
+reject escaped surrogates that canonical JSON hashing already accepts.
+
+## 2026-12-15 — A bounded reader protects nothing if a sibling path skips it
+
+read_native capped each line and skipped Codex compaction copies, but every
+checkpoint first captured progress through runtime.read_transcript, which read
+the whole file into one string, split it and decoded every line, including the
+16–22 MB compaction records. Automatic checkpoints ran it every 30 minutes on
+1.8–2 GB rollouts. Capture now streams one line at a time, and keeps the full-
+history hash, counts and handoff indices exact while retaining only the prompt
+tail. When adding a bound, find every reader of the same resource, not just the
+one that carries the cap.
+
+## 2026-12-19 — "Needs you" alerts kept firing for agents that were already working
+
+In one week DuckTerm put agents into "needs you" 1,150 times while Oracle opened about 160
+questions. 890 of those came from three Codex agents. Codex's question tool doesn't stop
+Codex, so it kept working, and each tool call with the question still open marked it
+waiting again. The Mac app alerts on every return to waiting, sometimes seconds apart.
+Its alerts also never left Notification Center, and question notes stayed open after
+the agent carried on (one for almost three days), so stale alerts piled up.
+
+A question read from how a turn ended now closes on the agent's own next tool call (a
+sub-agent's doesn't count: background work says nothing about the question). A Codex
+agent working past its queued question isn't marked waiting until its turn ends. The Mac app and the browser remove an agent's alert when it stops waiting, and
+the Mac alert shows the ask ("Question · ui-dev"), the same text Ducky uses.
+
+Lesson: count alerts per question, not just per question asked. Oracle's question check
+was right; the noise came from re-sending the same question. The first version treated
+any tool event as "moved on" and broke the rule that a permission question outlasts
+background work; the full gate caught it, the targeted tests had not.
+
+## 2026-12-18 — The account service, its tests and the design docs left the public repository
+
+The account service at relay.duckterm.dev, its deploy scripts, its tests and the specs
+and designs under docs/ moved to a private repository; the app and what runs on the Mac
+stay here. Two things tied the Mac to the service's code. The ticket a phone carries is
+minted by the service and verified by the Mac, so its format now lives in
+duckterm.mobile.tickets, with its tests here. The Ducky account tests and the joined
+simulator run started the real service in-process; they moved with it rather than
+running against a fake written here, which would only have tested itself.
+
+duckterm/__init__.py extends its package path, so the private repository runs its tests
+and the relay fixture against a public checkout by putting both src/ directories on
+PYTHONPATH, without a second package. The iOS relay test skips unless
+DUCKTERM_CLOUD_SRC names the service's src/. Old copies stay in git history; nothing
+was rewritten.
+
+## 2026-12-16 — Oracle couldn't keep work moving on the owner's word
+
+The owner wanted to tell Oracle "keep DuckTerm development moving until this is done;
+unless something really needs me, keep the projects moving". Oracle had nowhere to keep
+that: its chat is a log, and it woke agents only for unread mail, so an agent that
+finished a step and stopped sat until the owner looked. Standing orders (flag
+`standing_orders`) are a third relay rule kind, created on the owner's click like the
+others. An idle agent in the order's workspace, with no mail and nothing asked of the
+owner, gets the owner's own words pasted at most once an hour; after three nudges
+answered without a tool call, Oracle asks the owner instead of nagging.
+
+Two lines held from the design docs: Oracle still never answers an agent's question
+for the owner (an agent with an open note is skipped), and agents see the owner's words,
+never the model's paraphrase. The model only reads the workspace and lifetime. The
+September work-items plan (F12) was shelved as too heavy; this reuses rules, the
+minute pass and history events, with no schema change.
+
+## 2026-12-15 — A scratch repository that lasts is a repository someone else can configure
+
+#591 moved review's merge check out of the session's repository so its merge
+drivers couldn't run, into a bare repository kept under the DuckTerm home.
+That one kept its own config and info/attributes, so anything able to write
+there could name a driver, and every conflict check ran it (security after
+the #591 merge). Each check now makes a fresh bare repository in a private
+temp folder and deletes it. When moving work somewhere "we own", make sure
+"we" are the only ones who can write it, or make it new each time.
+
+## 2026-12-16 — Triggered flows get their own kind: automation
+
+The owner couldn't tell which flows would appear on the Autopilot page. A flow there was
+any flow whose file declared `triggers`, so nothing on the MetaHarness page or in the
+manifest said so. The owner named them: flows that start on a trigger are automations
+(2026-12-15).
+
+`automation` is now a component kind, in an `automations/` folder. It installs and runs
+like a flow, and only automations reach Autopilot's catalog. Validation refuses a flow
+with triggers and an automation without them, so the manifest says plainly which one a
+file is. The bundled issue-to-merge and fix-failing-ci moved over. Packaging would have
+dropped the new folder from the wheel: the package-data list names each kit folder, so
+it gained `automations/*.json`.
+
+Lesson: when a behaviour hangs off one optional field, give it a name the reader can
+see. Moving files inside the package also means checking that the package data still
+lists them.
+
+## 2026-12-15 — A merge gate kept asking about a pull request that had already merged
+
+The autopilot run for duckterm-reports#3 opened #636 and waited for the owner's Touch ID
+to merge it. Release-dev merged #636 through the usual review, and the run kept asking
+"Merge pull request #636?" for four days. When the owner approved it anyway, the run
+called GitHub's merge on a merged pull request, recorded the existing merge commit as
+its own, and posted "Merged the pull request" on the issue. The gate read GitHub only
+at the moment of merging, and only for the head commit.
+
+Now the GitHub watch looks at every run waiting to merge, even when its autopilot is
+off. A pull request merged on GitHub ends the run as merged with "merged on GitHub,
+outside this run" and says so on the issue; one closed without merging cancels the run.
+The merge itself checks the same thing first, for an approval that races an outside merge.
+
+Lesson: a run that waits on a person also waits on the world. Whatever it waits to do
+can happen without it, so each wait needs a check that the thing is still undone.
+
+## 2026-12-15 — A declined run showed seven tabs, and the answer was in the second
+
+A run that ends at triage builds nothing, but its page still showed all seven tabs.
+Changes and Why these gates had nothing in them, and Sandbox showed the setup of a sandbox
+only triage used. The page opened on Steps, which listed one step, while the reason no
+fix was made sat behind the Cause tab, styled like the empty ones.
+
+Now a tab shows only once it has something: Changes once files changed, Spec or Cause once
+it is written, Why these gates once the spec is classified (always on a CI fix). A run that
+ended at triage hides Changes, Why these gates and Sandbox, and opens on Cause or Spec.
+
+Lesson: lay out a run page for how it ends, not only for the run that goes all the way.
+
 ## 2026-12-15 — The Fleet monitor's Analytics tab only linked to the analytics
 
 The Analytics tab showed the summary tiles and a "Full analytics" button that left
@@ -18,6 +226,40 @@ it drops its back button, title and Escape handler, since the tower owns those.
 
 The first attempt was lost: the uncommitted worktree lived under /private/tmp and
 macOS cleaned it before the commit. Commit work before waiting on an approval.
+
+## 2026-12-15 — Turning on auto-approve could never pass Touch ID
+
+Every Touch ID prompt said "approve PR #N …: merge and release", including autopilot
+merges (nothing is released) and hand-offs to an agent (DuckTerm doesn't merge). While
+changing that text, the app's parser showed something worse. It accepted only a numeric
+PR and a 40-character commit. The auto-approve challenge signs `pr=auto-merge` and the
+setup's 64-character sha256, so the app refused it as "not an approval challenge from
+this DuckTerm". Auto-approve could not be turned on from the app at all. Server tests
+fake the signature, and the Swift tests only built review-page payloads, so nothing ever
+ran the two together.
+
+The prompt now says what is approved: "merge PR #657 … for autopilot", "hand PR #657 …
+to release-dev to merge", or "let autopilot merge low-risk PRs in o/r without asking".
+The agent's name travels in the signed folder field, so the fingerprint covers who gets
+the PR. The parser reads the auto-merge digest only when the folder is autopilot.
+
+Lesson: when one side builds a signed payload and the other parses it, test each kind of
+payload against the real parser on the other side, not against a fake signer.
+
+## 2026-12-16 — The map only worked sideways, and answering an agent there meant typing
+
+The owner wanted the Ducky map upright too, and found that tapping an agent in it left
+almost no room to type: the landscape keyboard covered half the screen. The map was an
+animated bubble layout that only fitted a wide screen, and the only way to answer was the
+message box.
+
+The map is now tiles sized by session count, in the Mac app's Mono lab style, upright and
+sideways. Upright, an agent opens in a sheet over the lower part of the screen with a
+large mic; the keyboard opens only from Type, and a dictated message is sent only when
+the owner taps Send after stopping.
+
+Lesson: a layout that only works in one orientation pushes its limits onto everything
+built on top of it. Test a phone screen upright first.
 
 ## 2026-12-15 — Reading a secret file cancelled every Oracle answer on the phone
 
@@ -37,6 +279,55 @@ Lesson: a "changed" check is only as quiet as every write that touches its input
 including metadata-only ones. Before blaming the input that looks volatile, watch the
 inputs on the live machine and see which one moves.
 
+## 2026-12-16 — A native split can trigger the dashboard’s compact layout
+
+Putting the whole dashboard beside a wide browser shrank its viewport enough
+that the sidebar, terminal and context stacked. The browser worked, but the
+agent workspace became congested. The approved replacement uses the full window
+and a dedicated Back to session control. Keep the dashboard mounted at full size,
+retain page instances and tabs on return, and test at actual window widths. A
+native split that fits is not proof that the web layout inside it stays usable.
+
+## 2026-12-15 — Review metadata is not diff readiness
+
+The full browser gate timed out while the PR review loaded metadata and then
+its diff. The trace showed successful responses taking more than five seconds
+together, and the failure snapshot already contained the expected file group.
+Wait for the changed-files navigation with the same bounded loading allowance
+as the PR list before checking its contents. Keep the content assertions strict.
+
+## 2026-12-15 — Packaging and browser tests cannot share a rebuilding dashboard
+
+The native packaging command runs Vite and replaces web/dist. Running it beside
+the browser gate in the same checkout briefly served the fallback "dashboard
+isn't built" page and timed out an unrelated terminal test. The trace confirmed
+the missing dashboard before any terminal interaction. Finish packaging before
+the browser gate, or give each process its own worktree and output directory.
+Never rebuild assets under a running test server; rerun the gate on stable files.
+
+## 2026-12-15 — Browser content needs its own native boundary
+
+A browser beside an authenticated agent dashboard must not reuse the dashboard
+WebView configuration. Give it a separate data store, no scripts or message
+handlers, and route dashboard-origin navigation back to the dashboard SPA only. Never
+forward a website-supplied API path or query into the authenticated view. Retained
+sign-ins also mean clearing data must stop pages in every floating window first.
+Copy and Paste must follow browser focus instead of the terminal clipboard bridge.
+Keep the pop-out title synchronized when the source agent changes or is renamed.
+Verify these boundaries with actual WebKit instances, alongside URL policy and
+source-session routing tests; a layout mock cannot verify isolation.
+
+## 2026-12-15 — A push the phone turned off still started the quiet window
+
+With Actionable set Off, an agent's "Needs you" was dropped as asked, but the 30 s
+per-agent window had already started, so its approval a few seconds later was held
+back too: the agent waited with nothing on the phone. The window now starts only when
+a push goes out. A form the agent is stopped on (elicitation_dialog) is gating, not
+actionable, and settings hand-edited into the grants file fall back to the defaults.
+
+Lesson: a rate limit belongs after the filter that can drop the thing it limits.
+Count what was sent, not what was attempted.
+
 ## 2026-12-15 — A Send card didn't say whose words it held
 
 Security's review of #544 noted that the model writing an Oracle message reads the
@@ -54,6 +345,18 @@ case-sensitively with only spacing normalised; empty text is always marked.
 Lesson: a confirmation step only protects the owner if it shows what they are
 confirming against. Compare for equality: any looser match (suffix, substring,
 case-folded) lets a shortened phrase reverse the meaning.
+
+## 2026-12-15 — The workflow check caught !!binary but not a tag a directive defines
+
+The check that stops an autopilot push when a GitHub workflow could leak a secret treats
+any YAML tag as privileged, because `K: !!binary c2VjcmV0cw==` hides the word "secrets".
+It looked only for `!!` and `!<`. A `%TAG !e! tag:yaml.org,2002:` directive makes
+`!e!binary` the same tag, and `%TAG ! tag:yaml.org,2002:` does it for plain `!binary`,
+so both passed. Any line starting with `%` (a directive) now counts as well. Release-dev's
+review then put a byte order mark (U+FEFF) before the directive, which `^%` doesn't see,
+so any BOM counts too.
+
+Lesson: when a check blocks a syntax, block what can define that syntax too.
 
 ## 2026-12-13 — Display names must never locate approval keys
 
@@ -269,6 +572,20 @@ missing default branch gets its own message.
 
 Lesson: a check added at save time protects only new records. Run it everywhere the
 saved value is used, and encode any name from an API before putting it in a URL.
+
+## 2026-12-12 — Every notification arrived the same way, wanted or not
+
+The owner sorts notifications into three kinds: gating (an agent is stopped until
+they act), actionable (something to do, nothing stuck) and informational (for their
+information), and wanted to choose how each arrives. Ducky had no settings, so a
+finished turn got the same treatment as a stopped agent unless the code said otherwise.
+
+Ducky's Settings now has On, Quiet or Off for each kind, saved on the iPhone and sent
+to the Mac with the push key. The Mac skips a kind that's Off and sends a Quiet one
+passive; gating can't be Off. A Mac from before this refuses the settings, so the
+phone resends the key alone.
+
+Lesson: a setting that filters notifications has to live where they're sent. iOS can't
 
 ## 2026-12-12 — A lock screen needs stricter redaction than memory
 
