@@ -89,8 +89,12 @@ class SessionSupervisor:
         env: dict[str, str] | None = None,
         history: HistoryStore | None = None,
         tail_liveness: TailLiveness | None = None,
+        on_screen: Callable[[str], None] | None = None,
     ) -> None:
         self.bus = bus
+        # Told (at most a few times a second) that this terminal drew something.
+        self._on_screen = on_screen
+        self._next_screen_notice = 0.0
         self.runtime = runtime
         self.session_key = session_key
         self.cwd = cwd
@@ -372,6 +376,7 @@ class SessionSupervisor:
                         self._record_bytes(chunk)
                         for raw_line in chunk.decode(errors="replace").splitlines():
                             self._observe_output(raw_line + "\n")
+                        self._screen_drew(last_output)
                     self._scan_pending_output(loop.time())
                     if not remaining:
                         # Yield fairly without capping throughput at 64 KiB / 25 ms.
@@ -523,6 +528,7 @@ class SessionSupervisor:
                 for line in lines:
                     self._observe_output(line + "\n")
                 self._scan_pending_output(loop.time())
+                self._screen_drew(loop.time())
                 remaining -= len(raw)
                 if remaining <= 0:
                     await asyncio.sleep(0)
@@ -544,6 +550,11 @@ class SessionSupervisor:
                 with contextlib.suppress(asyncio.CancelledError):
                     await exited
             await self._finish()
+
+    def _screen_drew(self, now: float) -> None:
+        if self._on_screen is not None and now >= self._next_screen_notice:
+            self._next_screen_notice = now + _SCREEN_SCAN_INTERVAL
+            self._on_screen(self.session_key)
 
     def _observe_output(self, line: str) -> None:
         self._record_output(line)
@@ -948,8 +959,13 @@ class Orchestrator:
         self.worktrees = worktrees if worktrees is not None else WorktreeManager()
         self.history = history
         self.on_completed: Callable[[str], None] | None = None
+        # Set by the server: a session's terminal drew something.
+        self.on_screen: Callable[[str], None] = lambda key: None
         self._supervisors: dict[str, SessionSupervisor] = {}
         self._tail_liveness = TailLiveness()
+
+    def _screen_drew(self, key: str) -> None:
+        self.on_screen(key)
 
     async def reconcile(self) -> list[str]:
         """On startup, re-adopt tmux sessions that outlived a previous server
@@ -994,6 +1010,7 @@ class Orchestrator:
                 cwd=cwd,
                 history=self.history,
                 tail_liveness=self._tail_liveness,
+                on_screen=self._screen_drew,
             )
             self._supervisors[key] = supervisor
             try:
@@ -1090,6 +1107,7 @@ class Orchestrator:
             env=agent_env,
             history=self.history,
             tail_liveness=self._tail_liveness,
+            on_screen=self._screen_drew,
         )
         self._supervisors[key] = supervisor
         try:

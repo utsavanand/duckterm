@@ -1,3 +1,24 @@
+## 2026-12-20 — Reading the screen when it changes, and measuring the timed loop before retiring it
+
+Two jobs read agents' screens on timers: a watch that looked for a Codex approval
+prompt every two seconds for ten minutes per request, and a once-a-minute pass that
+cleared "waiting" badges on agents sitting at an empty prompt. The owner asked for
+events instead of polling.
+
+The terminal supervisor now reports that a screen drew something (at most four times
+a second, from both the PTY reader and the tmux pipe tail). For a session someone is
+waiting on, the server reads the screen one second after it stops changing and
+settles both questions then. The timed jobs still run: every job of the 20-second
+loop is timed, and each finding is counted as made by an event or by the timer, in
+~/.duckterm/timer-loop-stats.json. The timers come out when that file shows they
+find nothing the events missed.
+
+Lesson: my first screen-event test failed because launched agents run under tmux
+and are read by a different loop than the one I had changed. A test that starts a
+real agent found in a minute what reading the code had not. Also noted for whoever
+owns terminal performance: the tmux tail itself polls each session's output file 5
+to 40 times a second.
+
 ## 2026-12-20 — Idle agents sat "busy" for weeks, so Oracle never told them of their mail
 
 The owner noticed idle agents not reading their inboxes. On their Mac 13 live agents
