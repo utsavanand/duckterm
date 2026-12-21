@@ -1,3 +1,16 @@
+## 2026-12-20 — Idle terminal readers should wake on output
+
+Adaptive file polling still woke every idle tmux pane five times a second and
+could delay its first output by 200 ms. Use optional stdlib vnode notifications
+on macOS/BSD, armed before reading, with the existing polling fallback elsewhere.
+Clear notifications before reads, not after an awaited liveness probe; otherwise
+output can arrive in that gap and lose its wakeup. Re-arm on rotation, close the
+watch on cancellation, and preserve pending screen-scan and liveness deadlines.
+A rename event can arrive before the replacement exists; retry that missing-path
+gap promptly because creation cannot wake the old inode.
+Measure CPU as well as wakeups: many idle reads do not by themselves explain a
+high system load. Keep completion draining and bounded output yields unchanged.
+
 ## 2026-12-20 — Shared menu focus must win the CSS cascade
 
 The generic header focus rule overrode the approved action-menu outline, leaving
