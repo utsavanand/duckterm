@@ -1,3 +1,19 @@
+## 2026-12-20 — Fair output draining must not sleep past retained generations
+
+A 25 ms sleep after every 64 KiB capped the background pane reader at about
+2.6 MB/s. It also jumped straight from its open inode to the current log, skipping
+the still-retained intermediate file after two rotations. Yield with sleep(0)
+at the same byte budget, drain the retained previous inode before the current
+one, and tolerate a replacement disappearing between stat and open. Brief missing
+paths still retry quickly; persistent absence backs off to 200 ms after a second.
+The portable fallback also starts with a short polling grace instead of waiting
+200 ms for its first output. Five regression checks fail before and pass after. Three isolated 3 MiB/400 KB
+rotation runs delivered only 1,556,480 bytes before and all 3,145,728 bytes after;
+heartbeat delay stayed below 5 ms. This does not recover generations already
+overwritten during a long stall: the spool remains bounded to two files. Tmux
+browser output uses its separate control stream; this fix is for the background
+reader's byte history and state detection.
+
 ## 2026-12-20 — Idle terminal readers should wake on output
 
 Adaptive file polling still woke every idle tmux pane five times a second and

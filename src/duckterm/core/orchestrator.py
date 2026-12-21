@@ -349,9 +349,12 @@ class SessionSupervisor:
             # File notifications wake quiet panes on output. Platforms without
             # vnode events retain the adaptive polling fallback. Liveness and
             # pending screen scans keep their own deadlines in either mode.
-            last_output = 0.0
-            next_liveness = 0.0
             loop = asyncio.get_running_loop()
+            # Give the portable reader a short polling grace at startup too;
+            # an immediate burst must not wait for the idle 200 ms interval.
+            last_output = loop.time()
+            next_liveness = 0.0
+            missing_since = None
             fh = path.open("rb")
             wakeup = FileWakeup(fh.fileno())
             try:
@@ -371,10 +374,12 @@ class SessionSupervisor:
                             self._observe_output(raw_line + "\n")
                     self._scan_pending_output(loop.time())
                     if not remaining:
-                        await asyncio.sleep(_TAIL_ACTIVE_SLEEP)
+                        # Yield fairly without capping throughput at 64 KiB / 25 ms.
+                        # Fixed sleeps let the writer rotate past unread output.
+                        await asyncio.sleep(0)
                         continue
-                    # The bounded writer rotates by rename. Drain the old inode,
-                    # then follow the replacement without replaying the old file.
+                    # Drain the open inode, then any retained intermediate
+                    # generation before following the current file.
                     missing = False
                     try:
                         rotated = path.stat().st_ino != os.fstat(fh.fileno()).st_ino
@@ -382,12 +387,27 @@ class SessionSupervisor:
                         rotated = False
                         missing = True
                     if rotated:
-                        wakeup.close()
-                        fh.close()
-                        fh = path.open("rb")
-                        wakeup = FileWakeup(fh.fileno())
-                        await asyncio.sleep(_TAIL_ACTIVE_SLEEP)
-                        continue
+                        replacement = None
+                        inode = os.fstat(fh.fileno()).st_ino
+                        for candidate in (path.with_suffix(".previous"), path):
+                            try:
+                                opened = candidate.open("rb")
+                            except FileNotFoundError:
+                                continue  # another rotation can race stat/open
+                            if os.fstat(opened.fileno()).st_ino == inode:
+                                opened.close()
+                                continue
+                            replacement = opened
+                            break
+                        if replacement is not None:
+                            wakeup.close()
+                            fh.close()
+                            fh = replacement
+                            wakeup = FileWakeup(fh.fileno())
+                            missing_since = None
+                            await asyncio.sleep(0)
+                            continue
+                        missing = True
                     if ending:
                         if writer_finished:
                             self._scan_pending_output(loop.time(), force=True)
@@ -421,16 +441,19 @@ class SessionSupervisor:
                         next_liveness = loop.time() + _TAIL_LIVENESS_INTERVAL
                     active = max(last_output, self._last_input)
                     deadline = next_liveness
+                    poll_delay = _TAIL_ACTIVE_SLEEP if loop.time() - active < 5 else 0.2
                     if missing:
-                        # The replacement can be created after the rename event;
-                        # creation will not notify the old inode's watcher.
-                        deadline = min(deadline, loop.time() + _TAIL_ACTIVE_SLEEP)
+                        # The old inode cannot announce creation of its replacement.
+                        # Retry a brief rename gap quickly, then back off if absent.
+                        if missing_since is None:
+                            missing_since = loop.time()
+                        poll_delay = _TAIL_ACTIVE_SLEEP if loop.time() - missing_since < 1 else 0.2
+                        deadline = min(deadline, loop.time() + poll_delay)
+                    else:
+                        missing_since = None
                     if self._screen_pending:
                         deadline = min(deadline, self._next_screen_scan)
-                    await wakeup.wait(
-                        max(0.001, deadline - loop.time()),
-                        _TAIL_ACTIVE_SLEEP if loop.time() - active < 5 else 0.2,
-                    )
+                    await wakeup.wait(max(0.001, deadline - loop.time()), poll_delay)
             finally:
                 wakeup.close()
                 fh.close()
