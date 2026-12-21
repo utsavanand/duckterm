@@ -79,7 +79,13 @@ final class FakeTransport: DuckyTransport {
         return try (snapshots.isEmpty ? .success(makeSnapshot(host: host.hostID)) : snapshots.removeFirst()).get()
     }
     var pushKeys: [String] = []
-    func registerPushKey(_ key: String) async throws { pushKeys.append(key) }
+    var notifySent: [NotificationSettings?] = []
+    var refusesNotify = false
+    func registerPushKey(_ key: String, notify: NotificationSettings?) async throws {
+        notifySent.append(notify)
+        if refusesNotify && notify != nil { throw DuckyError.unavailable(400) }
+        pushKeys.append(key)
+    }
     var chat: [OracleExchange] = []
     var asked: [(String, String)] = []
     func oracleChat() async throws -> OracleChat { OracleChat(hostID: host.hostID, messages: chat) }
