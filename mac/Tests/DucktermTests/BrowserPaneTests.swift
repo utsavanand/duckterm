@@ -100,6 +100,77 @@ final class BrowserPaneTests: XCTestCase {
         if #available(macOS 14.0, *) { try? await WKWebsiteDataStore.remove(forIdentifier: BrowserPanePolicy.storeIdentifier(profile: profile)) }
     }
 
+    @MainActor func testOnlyVisibleSelectedPagesCanReturnToDashboard() async throws {
+        _ = NSApplication.shared
+        let profile = "browser-routing-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: profile)!
+        let dashboardURL = URL(string: "http://127.0.0.1:4366/#sessions")!
+        let preview = URL(string: "http://127.0.0.1:1/preview")!
+        var routed: [URL] = []
+        let dashboard = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        let pane = BrowserPaneController(dashboard: dashboard, profile: profile, scope: "test", defaults: defaults,
+            dashboards: { [dashboardURL] }, openDashboard: { routed.append($0) }, allowed: {})
+        let window = NSWindow(contentRect: dashboard.frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = pane.root
+        window.makeKeyAndOrderFront(nil)
+        defer { pane.disable(); window.close(); defaults.removePersistentDomain(forName: profile) }
+        func descendants(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(descendants) }
+        pane.open(preview, key: "agent-a", label: "Agent A")
+        let page = try XCTUnwrap(descendants(pane.root).compactMap { $0 as? WKWebView }.first)
+        page.stopLoading()
+        let probe = BrowserNavigationProbe(pane: pane)
+        page.navigationDelegate = probe
+        let loaded = expectation(description: "local page loaded")
+        probe.onFinish = { loaded.fulfill() }
+        page.loadHTMLString("<html><body>Routing test</body></html>", baseURL: URL(string: "https://routing-test.invalid"))
+        await fulfillment(of: [loaded], timeout: 10)
+        probe.onFinish = nil
+
+        for scenario in ["hidden", "other-tab", "other-session", "iframe", "visible", "pop-out"] {
+            pane.select(key: "agent-a", label: "Agent A")
+            let originalTab = try XCTUnwrap(descendants(pane.root).compactMap { $0 as? NSButton }.first {
+                $0.tag == 0 && $0.toolTip?.hasPrefix("Agent A — ") == true
+            })
+            originalTab.performClick(nil)
+            if !dashboard.isHidden { pane.toggle() }
+            XCTAssertTrue(descendants(pane.root).contains { $0 === page })
+            routed.removeAll()
+            switch scenario {
+            case "hidden": pane.returnToSession()
+            case "other-tab": pane.open(URL(string: "http://127.0.0.1:1/other")!, key: "agent-a", label: "Agent A")
+            case "other-session": pane.select(key: "agent-b", label: "Agent B")
+            case "pop-out":
+                let button = try XCTUnwrap(descendants(pane.root).compactMap { $0 as? NSButton }.first { $0.toolTip == "Pop out or dock browser" })
+                button.performClick(nil)
+                XCTAssertTrue(page.window?.isVisible == true)
+                XCTAssertFalse(page.window === window)
+            default: break
+            }
+            let wasHidden = dashboard.isHidden
+            let decided = expectation(description: "dashboard navigation policy: " + scenario)
+            probe.onDecision = { url, policy in
+                guard url == dashboardURL else { return }
+                XCTAssertEqual(policy, .cancel, "Dashboard URLs never load inside isolated pages")
+                decided.fulfill()
+            }
+            let script = scenario == "iframe"
+                ? "const frame = document.createElement('iframe'); frame.src = '\(dashboardURL.absoluteString)'; document.body.appendChild(frame); void 0"
+                : "location.href = '\(dashboardURL.absoluteString)'; void 0"
+            _ = try await page.evaluateJavaScript(script)
+            await fulfillment(of: [decided], timeout: 10)
+            probe.onDecision = nil
+            if scenario == "visible" || scenario == "pop-out" {
+                XCTAssertEqual(routed, [dashboardURL], scenario)
+                XCTAssertFalse(dashboard.isHidden, scenario)
+            } else {
+                XCTAssertTrue(routed.isEmpty, scenario + " must not change the dashboard route")
+                XCTAssertEqual(dashboard.isHidden, wasHidden, scenario + " must not change the active view")
+            }
+        }
+        pane.disable()
+        if #available(macOS 14.0, *) { try? await WKWebsiteDataStore.remove(forIdentifier: BrowserPanePolicy.storeIdentifier(profile: profile)) }
+    }
+
     @MainActor func testNativePanelLayoutAndDashboardRouting() async throws {
         _ = NSApplication.shared
         let profile = "browser-layout-" + UUID().uuidString
@@ -205,4 +276,21 @@ final class BrowserPaneTests: XCTestCase {
         if #available(macOS 14.0, *) { try? await WKWebsiteDataStore.remove(forIdentifier: BrowserPanePolicy.storeIdentifier(profile: profile)) }
     }
 
+}
+
+/// Observe real WebKit navigation after the production delegate has handled it.
+@MainActor private final class BrowserNavigationProbe: NSObject, WKNavigationDelegate {
+    let pane: BrowserPaneController
+    var onDecision: ((URL?, WKNavigationActionPolicy) -> Void)?
+    var onFinish: (() -> Void)?
+    init(pane: BrowserPaneController) { self.pane = pane }
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        var result: WKNavigationActionPolicy?
+        pane.webView(webView, decidePolicyFor: action) { policy in
+            result = policy
+            decisionHandler(policy)
+        }
+        if let result { onDecision?(action.request.url, result) }
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { onFinish?() }
 }

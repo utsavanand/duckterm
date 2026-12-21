@@ -1,3 +1,4 @@
+import { ActionMenuContent } from "./ActionMenuContent";
 import { FloatingMarker } from "./floatingAgents";
 import { sameSiblings, useSidebarOrder } from "./sidebarOrder";
 import { useSidebarDrag, type SidebarDrag } from "./useSidebarDrag";
@@ -448,20 +449,20 @@ function GroupHeader({
           <button className="rd-group-more" title="Workspace actions" aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={menu !== null}
             onClick={e => {
               const rect = e.currentTarget.getBoundingClientRect();
-              setMenu({ key: name, x: rect.right - 248, y: rect.bottom + 4, trigger: e.currentTarget });
+              setMenu({ key: name, x: rect.right - 272, y: rect.bottom + 4, trigger: e.currentTarget });
             }}>⋯</button>
         </div>
       </div>
       {menu && <SessionActionMenu anchor={menu} label={name} expanded={false} onClose={closeMenu}>
-        {onOpenInbox && <button role="menuitem" onClick={() => run(onOpenInbox)}>Interactions</button>}
-        <button role="menuitem" onClick={() => run(onOpenGrid)}>Open terminals in grid</button>
+        {onOpenInbox && <button role="menuitem" onClick={() => run(onOpenInbox)}><ActionMenuContent icon="inbox">Interactions</ActionMenuContent></button>}
+        <button role="menuitem" onClick={() => run(onOpenGrid)}><ActionMenuContent icon="grid">Open terminals in grid</ActionMenuContent></button>
         <hr />
-        <button role="menuitem" title={theme ? `Terminal colors: ${theme}` : "Terminal colors"} onClick={() => run(onOpenAppearance)}>Appearance</button>
-        <button role="menuitem" onClick={() => run(onRename)}>Rename workspace</button>
-        <button role="menuitem" onClick={() => run(onNewSubfolder)}>New nested workspace</button>
-        {onUnnest && <button role="menuitem" onClick={() => run(onUnnest)}>Move to top level</button>}
+        <button role="menuitem" title={theme ? `Terminal colors: ${theme}` : "Terminal colors"} onClick={() => run(onOpenAppearance)}><ActionMenuContent icon="appearance">Appearance</ActionMenuContent></button>
+        <button role="menuitem" onClick={() => run(onRename)}><ActionMenuContent icon="rename">Rename workspace</ActionMenuContent></button>
+        <button role="menuitem" onClick={() => run(onNewSubfolder)}><ActionMenuContent icon="folder">New nested workspace</ActionMenuContent></button>
+        {onUnnest && <button role="menuitem" onClick={() => run(onUnnest)}><ActionMenuContent icon="up">Move to top level</ActionMenuContent></button>}
         <hr />
-        <button role="menuitem" className="rd-btn-danger" onClick={() => run(onDelete)}>Delete workspace…</button>
+        <button role="menuitem" className="rd-btn-danger" onClick={() => run(onDelete)}><ActionMenuContent icon="delete">Delete workspace…</ActionMenuContent></button>
       </SessionActionMenu>}
       {!collapsed && <div className="rd-group-body">{children}</div>}
     </div>

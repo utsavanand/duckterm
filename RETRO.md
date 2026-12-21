@@ -14,6 +14,16 @@ overwritten during a long stall: the spool remains bounded to two files. Tmux
 browser output uses its separate control stream; this fix is for the background
 reader's byte history and state detection.
 
+## 2026-12-15 — A receipt only needs to recognize a request, not replay it
+
+Checkpoint receipts in sessions.restart_json were capped at 100 per session, but
+each one kept the full selection plan, up to 2.5 MB. One session's row reached
+13 MB and the table 24.8 MB, and every session list and hook event read it.
+99.98% of that row was the plan, which the receipt used only to compare a retried
+request. Receipts now store the plan's digest, and a session's next receipt
+write converts its old receipts the same way. Before bounding something by
+count, measure what one item weighs.
+
 ## 2026-12-20 — Idle terminal readers should wake on output
 
 Adaptive file polling still woke every idle tmux pane five times a second and
@@ -26,6 +36,29 @@ A rename event can arrive before the replacement exists; retry that missing-path
 gap promptly because creation cannot wake the old inode.
 Measure CPU as well as wakeups: many idle reads do not by themselves explain a
 high system load. Keep completion draining and bounded output yields unchanged.
+
+## 2026-12-20 — Shared menu focus must win the CSS cascade
+
+The generic header focus rule overrode the approved action-menu outline, leaving
+New with a green offset ring. Exclude shared action rows from that generic rule
+and check their computed outline after keyboard navigation in both themes;
+checking focus alone does not verify what the user sees.
+
+## 2026-12-20 — Keep action-menu presentation shared
+
+Float agent introduced an icon directly beside its label while adjacent actions
+were text-only. A standalone toolbar control should use the menu's common
+icon/label layout when it appears in that menu. Use one 16 px outline set and
+aligned content slots across session, workspace and New actions; keep choice
+lists text-based with a selected-state check. Check the composed menu in both
+themes, with disabled actions, keyboard navigation and a short viewport.
+## 2026-12-20 — Retained browser pages must not steer the dashboard
+
+Hiding a browser does not stop its JavaScript. Dashboard-origin navigation must
+cancel inside every isolated page, and only the visible selected page may hand
+that navigation to the app. Share the visibility check with pop-up handling and
+exercise actual WebKit navigation after Back to session, tab and agent switches,
+as well as iframe, active-page and popped-out-page navigation.
 
 ## 2026-12-20 — Canonical app links must follow the website
 
