@@ -45,6 +45,9 @@ import WebKit
         }
     }
     private var current: WKWebView? { state.selected.flatMap { views[$0] } }
+    private func isVisibleCurrentPage(_ page: WKWebView) -> Bool {
+        enabled && !panel.isHidden && (state.visible || popup?.isVisible == true) && page === current
+    }
 
     init(dashboard: NSView, profile: String, scope: String, defaults: UserDefaults = .standard,
          dashboards: @escaping () -> [URL], openDashboard: @escaping (URL) -> Void,
@@ -312,14 +315,19 @@ import WebKit
         if url.absoluteString == "about:blank" { decisionHandler(.allow); return }
         guard BrowserPanePolicy.webURL(url.absoluteString) != nil else { decisionHandler(.cancel); return }
         if BrowserPanePolicy.isDashboard(url, dashboards: dashboards()) {
-            decisionHandler(.cancel); if action.targetFrame?.isMainFrame != false { returnToSession(); openDashboard(url) }; return
+            decisionHandler(.cancel)
+            // Retained tabs keep running after Back to session or a tab/session
+            // switch. Only the page the user is viewing may change app navigation.
+            if isVisibleCurrentPage(webView), action.targetFrame?.isMainFrame != false {
+                returnToSession(); openDashboard(url)
+            }
+            return
         }
         if action.modifierFlags.contains(.command), action.navigationType == .linkActivated { NSWorkspace.shared.open(url); decisionHandler(.cancel); return }
         decisionHandler(action.shouldPerformDownload ? .download : .allow)
     }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        guard enabled, !panel.isHidden, state.visible || popup?.isVisible == true,
-              webView === current, state.tabs.count < 32,
+        guard isVisibleCurrentPage(webView), state.tabs.count < 32,
               let url = action.request.url, url.absoluteString == "about:blank" || BrowserPanePolicy.webURL(url.absoluteString) != nil else { return nil }
         if BrowserPanePolicy.isDashboard(url, dashboards: dashboards()) { returnToSession(); openDashboard(url); return nil }
         // WebKit's configuration preserves window.opener for sign-in flows. The
