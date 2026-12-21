@@ -316,7 +316,9 @@ workspace is enabled for the MetaHarness (pinned to the tree the MetaHarness pag
 so its first session installs it. The team template is read from the MetaHarness
 folder as it is now, so when the folder no longer hashes to the digest Enable pinned
 (a `git pull`, an edit under ~/Downloads) Create team refuses with 409 and names the
-way back: enable it again on the MetaHarnesses page, then create the team. New ▾ › New team and the MetaHarness card's
+way back: enable it again on the MetaHarnesses page, then create the team. Enable and
+Create team also refuse a MetaHarness whose validate shows errors (400, naming up to
+three): a symlinked file, the manifest included, is one such error, and the digest cannot see a symlink's target. New ▾ › New team and the MetaHarness card's
 Create team open the same dialog: the team templates of every added
 MetaHarness (name, description, roles), the workspace name, and the folder the
 team works in (the MetaHarness's installed repository when there is one); with
