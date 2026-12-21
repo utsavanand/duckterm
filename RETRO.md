@@ -1,3 +1,11 @@
+## 2026-12-21 — A text check has to know what the bytes decoded to
+
+#664's secrets check reads each workflow with .decode(), which accepts UTF-16 or
+UTF-32 without a byte order mark: the result is the workflow with a NUL between
+every letter, so `secrets` never matched and a workflow holding a deploy key
+passed as safe. YAML forbids NUL, so any workflow text containing one now counts
+as one that could leak. Release-dev's re-review of #664 found it.
+
 ## 2026-12-20 — Fair output draining must not sleep past retained generations
 
 A 25 ms sleep after every 64 KiB capped the background pane reader at about
