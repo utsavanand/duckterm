@@ -5,6 +5,9 @@ server thread, which owns the database."""
 
 from __future__ import annotations
 
+import os
+import re
+import stat
 import time
 from pathlib import Path
 from typing import Any
@@ -12,9 +15,16 @@ from typing import Any
 from duckterm.autopilot import catalog
 from duckterm.kits import api as kits_api
 from duckterm.kits import runner
-from duckterm.review import git as review_git
 
 HAND_RUNS = 50
+# An agent controls its checkout's .git, so a file read there is capped.
+MAX_GIT_FILE = 64 * 1024
+# Only a remote on github.com itself names a GitHub repository:
+# https://evil.example/github.com/o/r is not o/r.
+_GITHUB = re.compile(
+    r"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
+    r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$"
+)
 # A workspace's folders keep their origin for minutes at a time, and the tab
 # polls; asking git for every folder on every poll costs a process each.
 _SLUG_SECONDS = 60
@@ -34,7 +44,8 @@ def _slug(folder: str) -> str | None:
         url = _origin(Path(folder))
     except (OSError, UnicodeDecodeError):
         url = None
-    slug = review_git.slug_from_url(url) if url else None
+    match = _GITHUB.match(url.strip()) if url else None
+    slug = f"{match[1]}/{match[2]}" if match else None
     _slugs[folder] = (now, slug)
     return slug
 
@@ -49,22 +60,38 @@ def _origin(folder: Path) -> str | None:
             config = dot / "config"
             break
         if dot.is_file():  # a linked worktree: its git dir, then the shared one
-            gitdir = d / dot.read_text().strip().removeprefix("gitdir:").strip()
+            gitdir = d / _small_text(dot).strip().removeprefix("gitdir:").strip()
             common = gitdir / "commondir"
             if common.is_file():
-                gitdir = gitdir / common.read_text().strip()
+                gitdir = gitdir / _small_text(common).strip()
             config = gitdir / "config"
             break
     else:
         return None
     section = ""
-    for line in config.read_text().splitlines():
+    for line in _small_text(config).splitlines():
         line = line.strip()
         if line.startswith("["):
             section = line
         elif section == '[remote "origin"]' and line.split("=")[0].strip() == "url":
             return line.split("=", 1)[1].strip()
     return None
+
+
+def _small_text(path: Path) -> str:
+    """A git metadata file's text: a regular file, not a link, at most
+    MAX_GIT_FILE. A FIFO would block a worker thread and /dev/zero never
+    ends, so neither is read."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"{path} is not a regular file")
+        data = os.read(fd, MAX_GIT_FILE + 1)
+    finally:
+        os.close(fd)
+    if len(data) > MAX_GIT_FILE:
+        raise OSError(f"{path} is larger than {MAX_GIT_FILE} bytes")
+    return data.decode()
 
 
 def repos(sessions: list[dict[str, Any]]) -> list[str]:
@@ -80,6 +107,19 @@ def enabled(workspace: str) -> set[str]:
     }
 
 
+def placement_error(entry: dict[str, Any], sessions: list[dict[str, Any]]) -> str:
+    """Why an automation can't be saved where it says it is, or ""."""
+    workspace = str(entry.get("workspace") or "")
+    if not workspace:
+        return "Set an automation up from a workspace's Flows tab"
+    if entry["repo"] not in repos(sessions):
+        return "Choose one of this workspace's repositories"
+    kit = str(entry["flow"]).split("/")[0]
+    if kit not in enabled(workspace):
+        return f"The {kit} MetaHarness isn't enabled in this workspace"
+    return ""
+
+
 def hand_runs(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Kit runs in the sessions' folders that one of them started, newest
     first, each with its agent's name and workspace."""
@@ -89,7 +129,9 @@ def hand_runs(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not Path(folder).is_dir():
             continue
         for run in runner.list_runs(Path(folder)):
-            row = by_key.get(str(run.get("session")))
+            # the session named in a run file counts only when DuckTerm wrote that
+            # file (its ledger matches); an agent can write any run.json
+            row = by_key.get(str(run.get("session"))) if run.get("recorded") else None
             if row is not None:
                 agent = str(row.get("name") or row["session_key"])
                 out.append({**run, "agent": agent, "workspace": str(row.get("grp") or "")})

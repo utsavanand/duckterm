@@ -109,7 +109,8 @@ export function AutopilotPage({ onOpenTerminal, onOpenWorkspace }: {
     <RunDetail id={openRun.id} tab={openRun.tab} back="Autopilot" onBack={() => setOpenRun(null)} onOpenTerminal={onOpenTerminal} />
   </div></div>;
   const live = data.runs.filter(r => r.state === "running" || r.state === "starting");
-  const needs = data.runs.filter(r => r.state === "waiting_gate").length + hand.filter(r => r.state === "waiting_gate").length;
+  // what the Needs you section lists; a hand-started flow waiting shows in its workspace's group
+  const needs = data.runs.filter(r => r.state === "waiting_gate").length;
   const on = data.autopilots.filter(a => a.on);
   const inUse = data.autopilots.length > 0 || data.runs.length > 0 || hand.length > 0;
   const workspaces = [...new Set([...on, ...live, ...hand].map(x => x.workspace ?? ""))]

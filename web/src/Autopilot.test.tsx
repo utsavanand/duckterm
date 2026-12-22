@@ -315,10 +315,14 @@ it("the page watches by workspace: what needs you, what runs, what's watching, w
   { id: "ap-3", on: false, created_at: 0, flow: "autopilot/issue-to-merge", name: "paused one", repo: "o/x",
     workspace: "Team", triggers: {}, approvals: { spec_on_visible: false }, budget_m: 5, max_runs: 2, active: 0, watch: {} }];
   handRuns = [{ run_id: "r-9", flow: "autopilot/ship", state: "running", started_at: Date.now() / 1000, current: { step: "tests" },
-    steps_done: 2, inputs: { spec: "Release 0.4.244" }, agent: "release-dev", workspace: "Docs" }];
+    steps_done: 2, inputs: { spec: "Release 0.4.244" }, agent: "release-dev", workspace: "Docs" },
+  // waiting at a gate in its session: shown in its group, not counted as Needs you, which lists autopilot gates
+  { run_id: "r-8", flow: "autopilot/build", state: "waiting_gate", started_at: Date.now() / 1000, current: { step: "signoff" },
+    steps_done: 1, inputs: {}, agent: "autopilot-dev", workspace: "Docs" }];
   render(<AutopilotPage onOpenWorkspace={ws => opened.push(ws)} />);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   expect(screen.getByText("need you", { exact: false }).closest(".ap-counts")).toHaveTextContent("0 need you1 running1 automation on");
+  expect(screen.getByText("/build").closest("tr")).toHaveTextContent("Needs you");
   const team = screen.getByRole("region", { name: "Team" });
   expect(within(team).getByText("duckterm issues").closest("tr")).toHaveTextContent("Watchingduckterm issuesducktermchecked 1 min ago");
   expect(within(team).queryByText("paused one")).toBeNull();

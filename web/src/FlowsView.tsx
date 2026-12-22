@@ -68,7 +68,8 @@ export function FlowsView({ project, sessionKey, context = "", workspace }: {
   if (!project) return <p className="rd-panel-empty">Select a session to see its flows.</p>;
   if (error) return <div className="rd-kits-error">{error}</div>;
   if (runs === null) return <p className="rd-panel-empty">Reading runs…</p>;
-  const mine = runs.filter((r) => r.session === sessionKey).sort((a, b) => (b.started_at ?? 0) - (a.started_at ?? 0));
+  // the session a run file names counts only if DuckTerm wrote that file; an agent can write any run.json
+  const mine = runs.filter((r) => r.session === sessionKey && r.recorded !== false).sort((a, b) => (b.started_at ?? 0) - (a.started_at ?? 0));
   return (
     <div className="rd-run">
       <div className="rd-flows-head"><strong>Started by this agent</strong>{mine.length > 0 && <span className="rd-kits-sub">{mine.length}</span>}</div>
@@ -112,10 +113,7 @@ function RunBox({ summary, project, context, open, onChange }: { summary: KitRun
 
   const [kit, flow] = summary.flow.split("/");
   const inputs = Object.entries(summary.inputs ?? {}).map(([k, v]) => `${k}="${v}"`).join(" ");
-  // a run file this machine did not write (a clone's, a commit's) is shown but
-  // offers no gate: the server refuses to resume it, so there is nothing to answer
-  const foreign = summary.recorded === false;
-  const gate = foreign ? null : (detail?.run.gates.find((g) => g.response === null) ?? null);
+  const gate = detail?.run.gates.find((g) => g.response === null) ?? null;
   const attemptsOf = (id: string) => (detail?.run.attempts ?? []).filter((a) => a.step === id);
   const stepState = (id: string): { text: string; tone: string } => {
     const atts = attemptsOf(id);
@@ -133,7 +131,6 @@ function RunBox({ summary, project, context, open, onChange }: { summary: KitRun
       <summary>
         <div>
           <strong>{flow}</strong> <span className="rd-kits-mono" style={{ color: "var(--text-soft)" }}>{kit} · {summary.run_id}</span>
-          {foreign && <span className="rd-kits-sub"> · not started on this machine</span>}
           <div className="rd-kits-sub">{ago(summary.started_at)} · <span className="rd-kits-mono">/{flow}{inputs ? ` ${inputs}` : ""}</span>{summary.current ? ` · step ${summary.current.step}` : ""}</div>
         </div>
         <span className={`rd-kit-pill ${tone(summary.state)}`}>{label(summary.state)}</span>

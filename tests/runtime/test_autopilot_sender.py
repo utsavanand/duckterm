@@ -66,6 +66,7 @@ def server(store: HistoryStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("DUCKTERM_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(ap_api, "create", ap_store.create)  # skips the GitHub checks
     monkeypatch.setattr(ap_workspace, "repos", lambda sessions: ["o/r"])
+    monkeypatch.setattr(ap_workspace, "enabled", lambda workspace: {"autopilot"})
     enroll(store, "b")
     server = Server(history=store)
     server.edition = EditionConfig(server.edition.name, server.edition.features | {"autopilot"})
@@ -116,7 +117,7 @@ def test_a_hand_off_agent_outside_the_workspace_inbox_is_refused(server: Server)
     assert _save(server, {"merge_by": "autopilot", "workspace": "other"}, saved["id"])[0] == 200
 
 
-def test_an_automation_works_only_on_its_workspaces_repositories(
+def test_an_automation_lives_in_a_workspace_on_its_repos_from_its_metaharnesses(
     server: Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     body = {
@@ -124,17 +125,32 @@ def test_an_automation_works_only_on_its_workspaces_repositories(
         "workspace": "work",
         "triggers": {"github-issue": {"labels": ["autopilot"]}},
     }
-    refused = (400, "Choose one of this workspace's repositories")
-    status, result = _save(server, {**body, "repo": "o/elsewhere"})
-    assert (status, result.get("error")) == refused
+
+    def refused(result: tuple) -> str:
+        assert result[0] == 400
+        return str(result[1]["error"])
+
+    assert refused(_save(server, {**body, "repo": "o/elsewhere"})) == (
+        "Choose one of this workspace's repositories"
+    )
+    assert refused(_save(server, {**body, "workspace": "", "repo": "o/r"})).startswith(
+        "Set an automation up from a workspace"
+    )
     status, saved = _save(server, {**body, "repo": "o/r"})
     assert status == 200
-    assert (lambda r: (r[0], r[1].get("error")))(
-        _save(server, {"repo": "o/x"}, saved["id"])
-    ) == refused
-    # a setup saved before the rule keeps working when its repo isn't touched
+    # moving it to a workspace whose repos don't include it (release-dev's repro on #696)
     monkeypatch.setattr(ap_workspace, "repos", lambda sessions: [])
-    assert _save(server, {"name": "renamed"}, saved["id"])[0] == 200
+    assert refused(_save(server, {"workspace": "marketing"}, saved["id"])) == (
+        "Choose one of this workspace's repositories"
+    )
+    assert refused(_save(server, {"workspace": ""}, saved["id"])).startswith("Set an automation")
+    # one saved before the rule still pauses and renames while it stays put
+    assert _save(server, {"on": False, "name": "renamed"}, saved["id"])[0] == 200
+    monkeypatch.setattr(ap_workspace, "repos", lambda sessions: ["o/r"])
+    monkeypatch.setattr(ap_workspace, "enabled", lambda workspace: set())
+    assert refused(_save(server, {**body, "repo": "o/r"})) == (
+        "The autopilot MetaHarness isn't enabled in this workspace"
+    )
 
 
 def test_no_session_can_take_the_autopilot_senders_key(store: HistoryStore) -> None:
@@ -152,4 +168,8 @@ def test_the_workspace_flows_route_answers_for_one_workspace(server: Server) -> 
         b"",
     )
     assert status == 200
-    assert (shown["repos"], shown["automations"], shown["hand_runs"]) == (["o/r"], [], [])
+    assert (shown["repos"], shown["hand_runs"]) == (["o/r"], [])
+    assert {a["id"] for a in shown["automations"]} == {
+        "autopilot/issue-to-merge",
+        "autopilot/fix-failing-ci",
+    }

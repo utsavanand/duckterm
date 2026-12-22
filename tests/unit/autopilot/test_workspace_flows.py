@@ -2,6 +2,7 @@
 of the MetaHarnesses enabled for it, and flows its own agents started."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -9,6 +10,8 @@ import pytest
 
 from duckterm.autopilot import workspace
 from duckterm.kits import api as kits_api
+from duckterm.kits import runner
+from duckterm.kits.plan import sha256
 
 
 @pytest.fixture
@@ -25,7 +28,8 @@ def _repo(path: Path, origin: str) -> Path:
     return path
 
 
-def _run(project: Path, run_id: str, session: str, started: int) -> None:
+def _run(project: Path, run_id: str, session: str, started: int, recorded: bool = True) -> None:
+    """A run file, and (as DuckTerm writes it) its ledger entry in DuckTerm's home."""
     run = project / ".duckterm" / "runs" / run_id
     run.mkdir(parents=True)
     state = {
@@ -37,6 +41,10 @@ def _run(project: Path, run_id: str, session: str, started: int) -> None:
         "attempts": [],
     }
     (run / "run.json").write_text(json.dumps(state))
+    if recorded:
+        ledger = runner._ledger(project, run_id)
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text(sha256((run / "run.json").read_bytes()))
 
 
 def test_a_workspace_lists_its_repos_enabled_automations_and_its_agents_runs(
@@ -112,8 +120,51 @@ def test_the_autopilot_page_sees_only_hand_runs_still_going_with_their_workspace
     _run(repo, "r-3", "a", 300)
     state = repo / ".duckterm" / "runs" / "r-3" / "run.json"
     state.write_text(state.read_text().replace('"running"', '"succeeded"'))
+    runner._ledger(repo, "r-3").write_text(sha256(state.read_bytes()))
     going = workspace.active_hand_runs(sessions)
     assert [(r["run_id"], r["agent"], r["workspace"]) for r in going] == [
         ("r-2", "b", "Kaho"),
         ("r-1", "release-dev", "DT"),
     ]
+
+
+def test_a_run_file_duckterm_did_not_write_is_nobodys(home: Path) -> None:
+    repo = _repo(home / "r", "https://github.com/o/r")
+    sessions = [{"session_key": "a", "name": "release-dev", "grp": "DT", "cwd": str(repo)}]
+    _run(repo, "r-1", "a", 100, recorded=False)  # an agent wrote it naming session a
+    assert workspace.hand_runs(sessions) == []
+
+
+@pytest.mark.parametrize(
+    ("origin", "slug"),
+    [
+        ("git@github.com:o/r.git", "o/r"),
+        ("https://github.com/o/r", "o/r"),
+        ("https://token@github.com/o/r.git", "o/r"),
+        ("ssh://git@github.com/o/r", "o/r"),
+        ("https://evil.example/github.com/victim/repo", None),
+        ("https://github.com.evil.example/o/r", None),
+    ],
+)
+def test_only_a_remote_on_github_itself_names_a_repo(home: Path, origin: str, slug: str) -> None:
+    repo = _repo(home / "r", origin)
+    assert workspace.repos([{"session_key": "a", "cwd": str(repo)}]) == ([slug] if slug else [])
+
+
+def test_a_fifo_or_huge_git_file_is_skipped_not_read(home: Path) -> None:
+    fifo = home / "fifo"
+    gitdir = home / "gd"
+    gitdir.mkdir()
+    os.mkfifo(gitdir / "config")
+    (fifo).mkdir()
+    (fifo / ".git").write_text(f"gitdir: {gitdir}\n")
+    huge = home / "huge"
+    huge.mkdir()
+    (huge / ".git").write_text("gitdir: " + "x" * (workspace.MAX_GIT_FILE + 10))
+    # returns at once (a blocking read would hang the test) and names nothing
+    assert (
+        workspace.repos(
+            [{"session_key": "a", "cwd": str(fifo)}, {"session_key": "b", "cwd": str(huge)}]
+        )
+        == []
+    )

@@ -6638,13 +6638,15 @@ class Server:
             # the save itself answers with its own error
             await self._autopilot(writer, fn, *args, body=body)
             return
-        if result["workspace"] and (not args or result["repo"] != entry["repo"]):
-            # a workspace's automations work only on the repositories its sessions run in
+        placed = (result["workspace"], result["repo"], result["flow"])
+        if not args or placed != (entry.get("workspace") or "", entry["repo"], entry["flow"]):
+            # An automation lives in a workspace, on one of its repositories, from a
+            # MetaHarness enabled there: checked whenever any of the three changes,
+            # so pausing or renaming one saved before the rule still works.
             sessions = self.history.workspace_sessions(result["workspace"])
-            if result["repo"] not in await asyncio.to_thread(ap_workspace.repos, sessions):
-                await _write_json(
-                    writer, 400, {"error": "Choose one of this workspace's repositories"}
-                )
+            refused = await asyncio.to_thread(ap_workspace.placement_error, result, sessions)
+            if refused:
+                await _write_json(writer, 400, {"error": refused})
                 return
         if result["merge_by"] == "agent":
             target = self._merge_target(result["workspace"], result["merge_agent"]["key"])
