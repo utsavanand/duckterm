@@ -201,6 +201,8 @@ class SessionAPI:
     ) -> None:
         self.edition = edition or editions.configured()
         self.before_retire: Callable[[], None] = lambda: None
+        # Set by the server: mail was just stored for this session's inbox.
+        self.on_mail: Callable[[str], None] = lambda recipient: None
         self._next_retire_at = 0.0
         self.conn = conn
         self.credential_dir = credential_dir
@@ -455,6 +457,7 @@ class SessionAPI:
                             priority,
                         ),
                     )
+                    self.on_mail(key)
                     result["message_id"] = notice_id
                 results.append(result)
             response = {
@@ -559,6 +562,7 @@ class SessionAPI:
                     int(priority),
                 ),
             )
+            self.on_mail(key)
             if assignment is not None:
                 assignment(notice_id)
         return notice_id
@@ -1280,6 +1284,7 @@ class SessionAPI:
                     digest,
                 ),
             )
+            self.on_mail(target)
         return 202, self._question(key, request_id)
 
     def _transition(

@@ -348,6 +348,8 @@ folder on the MetaHarnesses page, then enable again. `kit-policy.json` is writte
 and never through a symlink. A MetaHarness's name is unique in the registry;
 registering a second MetaHarness or suite of that name is refused.
 
+When a session start cannot install an enabled MetaHarness (a conflicting file, a manifest that a newer DuckTerm refuses), the reason is kept per repository in the policy and the MetaHarnesses page shows it on the card; it clears when an install there succeeds. A registered folder that is a copy of a bundled MetaHarness and no longer matches the copy this build ships (an upgrade moved the bundle on, or the folder was edited) gets an Update button: the old folder is kept under `kits/replaced` in the DuckTerm home, the bundled tree is copied in, and the card then says "changed since enabled" until you review it and enable it again.
+
 The server routes are `POST /kits/catalog | register | unregister | enable |
 disable | overview | review | fix
 | plan | install | uninstall | verify | run | runs | run-detail | gate | teams

@@ -21,7 +21,10 @@ from duckterm.helpers.private_files import private_read, private_write
 
 # Both were 10 minutes until 2026-09-26. Agents answered about 3 minutes after
 # a nudge, so the delay before the nudge was the part worth shortening.
-SETTLE_MS = 5 * 60_000  # idle this long before a nudge: the owner may be about to type
+# The owner's rule (2026-12-20): the agent stopped, it has mail, the owner isn't
+# typing there, so tell it. This wait only lets the finished turn draw its
+# prompt; TYPING_QUIET_MS is what protects the owner. It was 5 minutes.
+SETTLE_MS = 20_000
 PEER_WAIT_MS = 5 * 60_000  # grace for non-idle mail selection; idle agents skip this
 # A draft always shows on screen, and prompt_empty already checks the screen.
 # Keystrokes only matter while someone may be typing right now.
@@ -97,6 +100,20 @@ def should_nudge(
             continue
         result.append(m)
     return result
+
+
+def look_again_in(
+    now_ms: int, turn_ended_ms: int, last_owner_input_ms: int, previous: Nudge | None
+) -> int | None:
+    """How long until a wait that held should_nudge back runs out, or None when
+    time alone won't change the answer (a draft in the prompt, mail already
+    reminded). Waits are the only part of a reminder that isn't an event."""
+    waits = [
+        TYPING_QUIET_MS - (now_ms - last_owner_input_ms),
+        SETTLE_MS - (now_ms - turn_ended_ms),
+        RENUDGE_MS - (now_ms - previous.at_ms) if previous and previous.undelivered else 0,
+    ]
+    return max(waits) + 1000 if max(waits) > 0 else None
 
 
 def record_nudge(

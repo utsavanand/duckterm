@@ -456,6 +456,27 @@ def test_codex_request_becomes_a_note_once_its_prompt_shows_and_approve_presses_
     assert server.approvals.pending() == []
 
 
+def test_codex_prompt_is_noticed_when_its_screen_settles_not_by_the_watch(codex_world) -> None:
+    server, _, sup = codex_world
+    server._RELAY_WATCH_EVERY_S = 60  # the two-second watch never gets a turn
+    server._SCREEN_SETTLES_S = 0.01
+
+    async def scenario():
+        request(server)
+        await asyncio.sleep(0.03)
+        assert server.relay.notes == []
+        sup.screen = CODEX_APPROVAL
+        server._screen_drew("cx")
+        await asyncio.sleep(0.05)
+        await asyncio.gather(*server._screen_checks)
+
+    asyncio.run(scenario())
+    assert [(n["kind"], n["detail"]) for n in notes(server)] == [
+        ("approval", "touch probe-file.txt")
+    ]
+    assert server._loop_stats["found"]["approval prompt"] == {"event": 1, "timer": 0}
+
+
 def test_codex_approval_answered_after_its_prompt_left_presses_nothing(
     codex_world, monkeypatch
 ) -> None:
