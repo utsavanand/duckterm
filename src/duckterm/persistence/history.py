@@ -133,8 +133,7 @@ CREATE TABLE IF NOT EXISTS subagents (
 CREATE INDEX IF NOT EXISTS idx_subagents_session ON subagents(session_key);
 -- Annotations a user makes on an agent's rendered response (HTML-annotation
 -- mode): a quoted span + the user's note. Stored so they persist and so the
--- note can be sent back to the agent as a follow-up. See
--- docs/structured-render-design.md.
+-- note can be sent back to the agent as a follow-up.
 CREATE TABLE IF NOT EXISTS message_pins (
     session_key TEXT NOT NULL,
     message_key TEXT NOT NULL,

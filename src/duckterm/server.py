@@ -1972,7 +1972,7 @@ class Server:
         query: dict[str, list[str]],
         body: bytes,
     ) -> None:
-        """Review workspace routes (docs/pr-review-platform-spec.md §9)."""
+        """Review workspace routes."""
         from duckterm.review import workspace
 
         if not security.token_valid(headers, self.token):
@@ -2284,8 +2284,7 @@ class Server:
         return {**record, "task": {k: task[k] for k in ("status", "note", "updated_at")}}
 
     async def _review_approval(self, target: Any, part: str, payload: dict[str, Any]) -> Any:
-        """Approve = merge and release, signed with Touch ID in the Mac app
-        (docs/specs/pr-widget-approve-delta-spec.md)."""
+        """Approve = merge and release, signed with Touch ID in the Mac app."""
         from duckterm.review import approvals, workspace
 
         number = target.pr["number"] if target.pr else None
@@ -2519,7 +2518,7 @@ class Server:
         target: str,
         query: str,
     ) -> None:
-        """Pull request rows for one session or one folder (docs/pr-review-platform-spec.md)."""
+        """Pull request rows for one session or one folder."""
         from duckterm.review import approvals
         from duckterm.review import lists as review_lists
 

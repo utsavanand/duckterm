@@ -94,7 +94,7 @@ DuckTerm is distributed through [GitHub Releases](https://github.com/utsavanand/
 not currently PyPI; `pipx install duckterm` is not a supported installation path.
 
 The browser path remains supported for Intel Macs and Linux. On Windows, use
-[WSL 2 and a Windows browser](WINDOWS.md); Windows support remains untested.
+WSL 2 and a Windows browser; Windows support remains untested.
 The Mac app does not require this separate CLI installation.
 
 ## Upgrade
