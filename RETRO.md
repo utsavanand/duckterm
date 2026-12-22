@@ -1,3 +1,14 @@
+## 2026-12-22 — Preserve browser selection while offering comments
+
+Messages immediately focused the comment textarea after selecting response text,
+clearing the native selection. Saved comment highlighting also unwrapped and
+replaced live text nodes when equivalent comment props were refreshed, moving
+selection endpoints. Generate highlights in a detached element and let React
+leave unchanged markup alone; focus the comment input only when the owner chooses
+it. Regression tests select a word and drag across inline markup, with and without
+saved comments. Lesson: assert the browser's actual selection as well as the
+quoted comment text; a correct quote can hide a broken selection.
+
 ## 2026-12-21 — A duckterm/ folder in a session's repository ran as the owner
 
 Companion shells and pane logs start `python -m duckterm.helpers...` with the

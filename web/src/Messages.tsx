@@ -331,7 +331,6 @@ export function Messages({ sessionKey, sessionName = "Messages", active = true, 
         >
           <div className="rd-annotate-quote">“{sel.quote.slice(0, 80)}”</div>
           <textarea
-            autoFocus
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="note to send back to the agent…"
