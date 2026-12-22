@@ -2,7 +2,7 @@ import DuckyCore
 import SwiftUI
 import UIKit
 
-/// Mono lab, as in DuckTeams and DuckWorks (docs/design/design-system.md): flat, square,
+/// Mono lab, as in DuckTeams and DuckWorks: flat, square,
 /// untinted greys; colour only for status.
 private enum Sky {
     static let background = Mono.background

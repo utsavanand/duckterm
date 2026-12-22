@@ -69,8 +69,6 @@ The candidate supports reviewed project copy/clone and Move to remote for stoppe
 sessions with supported exact conversation IDs. Candidate live VM validation
 and user acceptance remain required before promotion.
 
-See [remote workspace operations](../docs/remote-workspace-operations.md).
-
 ## Build requirements and checks
 
 Build on Apple Silicon with a Swift toolchain and macOS SDK, preferably full

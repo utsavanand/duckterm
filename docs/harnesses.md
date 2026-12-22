@@ -60,8 +60,7 @@ The one place a MetaHarness script runs is a flow's `exec` step, at run time, an
 a script the install on this machine recorded (see Flows and the runner); a
 MetaHarness's hooks are installed only at the MetaHarness digest reviewed at Enable. Both
 pins are the owner's decision of 2026-11-22.
-The format is the MetaHarness Specification (`docs/specs/skill-kit-protocol-spec.md`
-on the spec branch); `examples/metaharnesses/sample-kit` holds one of every
+The format is the MetaHarness Specification; `examples/metaharnesses/sample-kit` holds one of every
 component kind and is the MetaHarness the installer is tried on.
 
 The manifest is `metaharness.toml` at the root (`skill-kit.toml`, the name until 2026-11-25, is still read and validate asks for the rename; a direct path to any `*.toml` also works, as `metaharness.fast.toml` beside the main one):

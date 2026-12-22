@@ -1,6 +1,6 @@
 // Oracle voice mode: short spoken announcements ("architect needs your
 // input", "main-dev is complete") so the owner can leave the screen.
-// Requirements: docs/oracle-voice-spec.md (owner decisions, 2026-09-29).
+// Requirements: owner decisions, 2026-09-29.
 // Design: architect's "Design — Oracle voice mode". Speech goes through
 // window.speechSynthesis, so it only speaks while a dashboard is open.
 

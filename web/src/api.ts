@@ -464,9 +464,8 @@ export interface Artifact {
 export interface FolderArtifact extends Artifact { session_name: string; session_state: string; folder: string }
 export interface ArtifactContent extends Artifact { content_base64: string }
 
-// Pull request rows for the session PRs tab and the folder Pull requests tab
-// (docs/pr-review-platform-spec.md §3). Rows come from GET /sessions/:key/prs
-// and GET /folders/:path/prs; status is derived server-side.
+// Pull request rows for the session PRs tab and the folder Pull requests tab.
+// Rows come from GET /sessions/:key/prs and GET /folders/:path/prs; status is derived server-side.
 export type PrStatus = "unpushed" | "pushed" | "draft" | "open" | "changes_requested" | "ci_failing" | "conflict" | "ready" | "merged" | "closed";
 export interface PrSummary { number: number; title: string; body: string; url: string; state: "open" | "merged" | "closed"; draft: boolean; author: string; head: string; head_sha: string; base: string; merge_commit_sha: string | null; merged_at: string | null; updated_at: string | null; created_at: string | null }
 export interface PrRow {
@@ -479,7 +478,7 @@ export interface PrRow {
   updated_at: number | null; compare_url: string | null;
   approval?: ApprovalRecord | null;
 }
-// Touch ID approval = merge and release (docs/specs/pr-widget-approve-delta-spec.md).
+// Touch ID approval = merge and release.
 export interface ApprovalRecord {
   pr: number; head_sha: string; task_id: string; message_id: string; approved_at: number; fingerprint: string | null;
   release: { key: string; name: string; folder: string };
