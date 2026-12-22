@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import threading
@@ -148,6 +149,25 @@ def start(autopilot: dict[str, Any], trigger: str, item: dict[str, Any]) -> str:
     return run_id
 
 
+def _reviewed_copy(flow: catalog.Flow, root: Path) -> Path:
+    """The kit folder a run installs from. An added kit's folder can change
+    between the digest check and the install, so the run copies it into its
+    own folder and checks the copy, which nothing else writes."""
+    if flow.source != "added":
+        return flow.kit_path
+    copy = root / "kit"
+    shutil.rmtree(copy, ignore_errors=True)
+    shutil.copytree(flow.kit_path, copy, ignore=_unhashed)
+    if not catalog.reviewed_at(flow.kit, copy):
+        raise RuntimeError(catalog.changed(flow))
+    return copy
+
+
+def _unhashed(folder: str, names: list[str]) -> set[str]:
+    """What plan.kit_digest leaves out, so the copy holds only what it hashed."""
+    return {n for n in names if n == ".git" or os.path.islink(os.path.join(folder, n))}
+
+
 def _at_failed_commit(project: Path, meta: dict[str, Any], item: dict[str, Any]) -> None:
     """Start a CI fix from the commit whose CI failed, not from wherever the
     branch has moved since, so the fix is for the failure it was given."""
@@ -175,11 +195,9 @@ def _execute(meta: dict[str, Any], item: dict[str, Any]) -> None:
         if meta["trigger"] == "github-ci":
             _at_failed_commit(dirs.project, meta, item)
         _update(root, base_sha=_git_out(dirs.project, "rev-parse", "HEAD"))
-        kit = kit_manifest.load(flow.kit_path)
+        kit = kit_manifest.load(_reviewed_copy(flow, root))
         # Codex reviews what Claude Code builds, so the kit goes in for both.
         install.apply(plan.build(kit, dirs.project, [HARNESS, "codex"]))
-        if flow.source == "added" and not catalog.find(flow.id).reviewed:
-            raise RuntimeError(catalog.changed(flow))  # changed while it installed
         executor.hide_install(dirs)
         inputs = (
             {flow.triggers[meta["trigger"]]: json.dumps(item)}
@@ -555,8 +573,8 @@ def check_workflows(project: Path, meta: dict[str, Any], base_sha: str, token: s
             files[name] = (
                 None if mode == "120000" else _git_out(project, "show", f"{base_sha}:{path}")
             )
-        except subprocess.CalledProcessError:
-            files[name] = None
+        except (subprocess.CalledProcessError, UnicodeDecodeError):
+            files[name] = None  # refused by name, like any workflow it can't read
     get = github_watch.api(token)
     base = meta.get("base") or str(
         (get(f"/repos/{meta['repo']}") or {}).get("default_branch") or ""

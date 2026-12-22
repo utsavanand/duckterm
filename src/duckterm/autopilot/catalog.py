@@ -81,8 +81,17 @@ MAX_AUTOMATION_BYTES = 256 * 1024
 
 
 def flows(root: Path = KITS, added: list[tuple[str, Path]] | None = None) -> list[Flow]:
+    return load(root, added)[0]
+
+
+def load(
+    root: Path = KITS, added: list[tuple[str, Path]] | None = None
+) -> tuple[list[Flow], dict[str, str]]:
+    """Every automation, and why each added MetaHarness that has none listed
+    failed to load, so a broken one doesn't just vanish."""
     bundled = [manifest.load(p) for p in sorted(root.iterdir()) if manifest.has_manifest(p)]
     out = [f for kit in bundled for f in _automations(kit, "bundled", True)]
+    errors: dict[str, str] = {}
     names = {kit.name for kit in bundled}
     for name, path in _added if added is None else added:
         if name in names:  # a bundled MetaHarness keeps its name
@@ -92,14 +101,16 @@ def flows(root: Path = KITS, added: list[tuple[str, Path]] | None = None) -> lis
                 continue  # the registry also holds suites, which have no automations
             kit = manifest.load(path)
             if kit.name != name:  # a renamed manifest must not stand in for a reviewed kit
+                errors[name] = f"its manifest now names it {kit.name!r}"
                 continue
             out += _automations(kit, "added", _reviewed(kit))
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             # An added kit's files are input: a bad shape, a 200k-deep JSON
             # or TOML (RecursionError), any error hides only that kit's automations.
+            errors[name] = (str(exc) or type(exc).__name__)[:300]
             continue
         names.add(kit.name)
-    return out
+    return out, errors
 
 
 def _automations(kit: manifest.Kit, source: str, reviewed: bool) -> list[Flow]:
@@ -140,10 +151,14 @@ def _automations(kit: manifest.Kit, source: str, reviewed: bool) -> list[Flow]:
 
 def _reviewed(kit: manifest.Kit) -> bool:
     """Enabled, and its folder still hashes as the tree the owner reviewed."""
+    return reviewed_at(kit.name, kit.root)
+
+
+def reviewed_at(name: str, folder: Path) -> bool:
     from duckterm.kits import api as kits_api  # heavy, and only added kits need it
 
-    policy = kits_api.policies().get(kit.name)
-    return bool(policy and policy.get("digest") == kit_plan.kit_digest(kit.root))
+    policy = kits_api.policies().get(name)
+    return bool(policy and policy.get("digest") == kit_plan.kit_digest(folder))
 
 
 def changed(flow: Flow) -> str:
