@@ -4,7 +4,7 @@ import { api, KitCatalog, KitEntry, KitPlan, KitReview } from "./api";
 import { SkillKitsPage } from "./SkillKitsPage";
 
 vi.mock("./api", () => ({
-  api: { browse: vi.fn(), kitsCatalog: vi.fn(), kitsRegister: vi.fn(), kitsUnregister: vi.fn(), kitsPlan: vi.fn(), kitsReview: vi.fn(), kitsFix: vi.fn(), kitsEnable: vi.fn(), kitsDisable: vi.fn(), kitsUninstall: vi.fn(), kitsVerify: vi.fn(), kitsCreateTeam: vi.fn(), harnessPreferences: vi.fn() },
+  api: { browse: vi.fn(), kitsCatalog: vi.fn(), kitsRegister: vi.fn(), kitsUnregister: vi.fn(), kitsPlan: vi.fn(), kitsReview: vi.fn(), kitsFix: vi.fn(), kitsEnable: vi.fn(), kitsDisable: vi.fn(), kitsUpdate: vi.fn(), kitsUninstall: vi.fn(), kitsVerify: vi.fn(), kitsCreateTeam: vi.fn(), harnessPreferences: vi.fn() },
 }));
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
@@ -269,4 +269,25 @@ it("does not hide catalog failures that happen to mention unavailable in", async
   render(<SkillKitsPage onClose={() => {}} fallback={<div>legacy</div>} />);
   expect(await screen.findByText("Repository unavailable in this checkout")).toBeVisible();
   expect(screen.queryByText("legacy")).toBeNull();
+});
+
+it("shows why a session start could not install, per repository", async () => {
+  const failed = { ...uvSuite, installed_in: [], failed: { "/ws/duckterm": { error: "metaharness.toml: a flow with triggers is an automation", at: 1 } } };
+  vi.mocked(api.kitsCatalog).mockResolvedValue({ ...catalog, kits: [failed] });
+  render(<SkillKitsPage onClose={() => {}} fallback={<div>legacy</div>} />);
+  expect(await screen.findByText("install failed in 1 repository")).toBeVisible();
+  fireEvent.click((await screen.findAllByRole("button", { name: "Open" }))[0]);
+  expect(await screen.findByText(/install failed in \/ws\/duckterm: metaharness.toml: a flow with triggers is an automation/)).toBeVisible();
+});
+
+it("offers to update a registered copy that the bundled MetaHarness has moved past", async () => {
+  const stale = { ...uvSuite, version: "0.2.0", bundled: { version: "0.3.0", newer: true } };
+  vi.mocked(api.kitsCatalog).mockResolvedValue({ ...catalog, kits: [stale] });
+  vi.mocked(api.kitsUpdate).mockResolvedValue({ kit: "uv-suite", from_version: "0.2.0", version: "0.3.0", kept: "/home/kits/replaced/uv-suite-0.2.0" });
+  render(<SkillKitsPage onClose={() => {}} fallback={<div>legacy</div>} />);
+  expect(await screen.findByText("this app bundles 0.3.0")).toBeVisible();
+  fireEvent.click((await screen.findAllByRole("button", { name: "Open" }))[0]);
+  expect(await screen.findByText(/this app bundles version 0.3.0; this copy is 0.2.0/)).toBeVisible();
+  fireEvent.click(screen.getByText("Update to the bundled 0.3.0"));
+  await waitFor(() => expect(api.kitsUpdate).toHaveBeenCalledWith("uv-suite", expect.anything()));
 });

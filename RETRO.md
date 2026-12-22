@@ -1,3 +1,64 @@
+## 2026-12-20 — Reading the screen when it changes, and measuring the timed loop before retiring it
+
+Two jobs read agents' screens on timers: a watch that looked for a Codex approval
+prompt every two seconds for ten minutes per request, and a once-a-minute pass that
+cleared "waiting" badges on agents sitting at an empty prompt. The owner asked for
+events instead of polling.
+
+The terminal supervisor now reports that a screen drew something (at most four times
+a second, from both the PTY reader and the tmux pipe tail). For a session someone is
+waiting on, the server reads the screen one second after it stops changing and
+settles both questions then. The timed jobs still run: every job of the 20-second
+loop is timed, and each finding is counted as made by an event or by the timer, in
+~/.duckterm/timer-loop-stats.json. The timers come out when that file shows they
+find nothing the events missed.
+
+Lesson: my first screen-event test failed because launched agents run under tmux
+and are read by a different loop than the one I had changed. A test that starts a
+real agent found in a minute what reading the code had not. Also noted for whoever
+owns terminal performance: the tmux tail itself polls each session's output file 5
+to 40 times a second.
+
+## 2026-12-20 — Idle agents sat "busy" for weeks, so Oracle never told them of their mail
+
+The owner noticed idle agents not reading their inboxes. On their Mac 13 live agents
+had unanswered mail and only one was "idle"; ten of the 18 "busy" agents had done
+nothing since a SessionStart event. Claude Code sends SessionStart again inside a
+live session when it compacts an idle conversation, about 55 minutes after the last
+turn. DuckTerm counted that as busy, no turn followed so no Stop did either, and the
+agent stayed "busy" (one for 540 hours). Oracle only reminds idle agents.
+
+SessionStart no longer turns an idle session busy. A session that is busy only
+because it started, with nothing since and an empty prompt, is marked idle after two
+minutes, which also repairs the ones already stuck.
+
+Review then showed that repair marking a working agent idle: a turn that compacts
+sends SessionStart mid-turn, and Claude Code and Codex both keep an empty input box
+on screen while they work. The repair now also needs the screen not to say "esc to
+interrupt". Lesson: an empty input box is not evidence that an agent is idle.
+
+The reminder is now driven by events, per the owner's rule: an agent stops, or mail
+arrives, and Oracle looks at that one agent and tells it when it is idle, has mail and
+the owner isn't typing there. The five-minute wait after every turn is gone (20
+seconds, for the prompt to draw). What I first called "needs polling" was time
+passing for one agent (the owner going quiet, a failed reminder's retry), so each look
+sets one timer for that agent when a wait held it back. The walk over every agent ran
+every minute; it now runs once after start and every 15 minutes, as a safety net for
+a hook that never fires.
+
+Lesson: I answered "why don't they read mail" from the reminder rules for a while
+before counting agents by state. One query (who has mail, what state, when did they
+last stop) found it. Still open: an item is only ever reminded once, and an idle
+notice that reports background tasks also leaves an agent busy.
+
+## 2026-12-21 — A text check has to know what the bytes decoded to
+
+#664's secrets check reads each workflow with .decode(), which accepts UTF-16 or
+UTF-32 without a byte order mark: the result is the workflow with a NUL between
+every letter, so `secrets` never matched and a workflow holding a deploy key
+passed as safe. YAML forbids NUL, so any workflow text containing one now counts
+as one that could leak. Release-dev's re-review of #664 found it.
+
 ## 2026-12-20 — An alert could show a token an agent quoted in its question
 
 The new Mac alert shows an agent's question, and so does Ducky's notification. Approval

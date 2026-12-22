@@ -586,6 +586,7 @@ export interface KitReview { inventory: KitInventory; plan: KitPlan; repositorie
 export interface KitEnableResult { kit: string; policy: KitPolicy; installed: { workspace: string; project: string }[]; already: { workspace: string; project: string }[]; failed: { workspace: string; project: string; error: string }[]; pending: string[] }
 export interface KitEntry {
   name: string; path: string; installed_in: KitInstall[]; error?: string; policy?: KitPolicy | null; pending?: string[]; changed?: boolean;
+  failed?: Record<string, { error: string; at: number }>; bundled?: { version: string; newer: boolean } | null;
   version?: string; description?: string; inventory?: KitInventory; details?: Record<string, KitDetail[]>; procedures?: KitProcedure[]; flows?: string[]; automations?: string[]; runs?: KitRunSummary[];
 }
 export interface KitWorkspace { name: string; repositories: string[] }
@@ -896,6 +897,7 @@ export const api = {
   kitsReview: (body: { kit: string; scope: "all" | "workspaces"; workspaces?: string[]; options?: Record<string, string>; fallbacks?: string[] }, context?: string) => post<KitReview>("/kits/review", body, context),
   kitsFix: (body: { kind: "codex-trust"; projects: string[] }, context?: string) => post<{ kind: string; trusted: string[] }>("/kits/fix", body, context),
   kitsDisable: (kit: string, context?: string) => post<{ kit: string; policy: null }>("/kits/disable", { kit }, context),
+  kitsUpdate: (kit: string, context?: string) => post<{ kit: string; version: string; from_version?: string; kept: string | null }>("/kits/update", { kit }, context),
   kitsOverview: (project: string, context?: string) =>
     post<KitsOverview>("/kits/overview", { project }, context),
   kitsPlan: (body: KitPlanRequest, context?: string) =>

@@ -239,6 +239,12 @@ def derive_state(event: Event, prev: SessionState | None) -> SessionState:
             return "busy"
         case "PermissionRequest" | "Notification":
             return "waiting"
+        case "SessionStart" if prev == "idle":
+            # Claude Code sends SessionStart again inside a live session when it
+            # compacts an idle conversation, about an hour after the last turn.
+            # No turn follows, so no Stop does either: counting it as busy left
+            # idle agents "busy" for weeks, and Oracle never told them of mail.
+            return prev
         case "PreToolUse" | "PostToolUse" | "UserPromptSubmit" | "SessionStart":
             # PostToolUse means a tool just finished — the agent is still mid-turn.
             # Only `Stop` (turn ended) is idle. Treating PostToolUse as idle made
