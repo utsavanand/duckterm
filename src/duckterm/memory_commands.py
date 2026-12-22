@@ -190,21 +190,41 @@ _WORD = re.compile(r"[a-z][a-z-]{0,23}")
 # lowercase one that starts with a host name is a schemeless URL. A looser
 # pattern kept tokens and webhook paths verbatim (security review of #596).
 _PATH = re.compile(
-    r"(?:\.{1,2}/|~/|/)[\w.@/+-]*|[a-z0-9_.-]+(?:/[a-z0-9_.@-]+)+"
+    r"\.{1,2}|(?:\.{1,2}/|~/|/)[\w.@/+-]*|[a-z0-9_.-]+(?:/[a-z0-9_.@-]+)+(?:::[A-Za-z_]\w*)*"
     r"|@[a-z0-9_.-]+/[a-z0-9_.-]+(?:@[\w.-]+)?"
 )
 _HOST = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}")
-# One path segment that looks like a key: a known prefix, or long and mixed.
+# One path segment that looks like a key: a known prefix, long and mixed, or
+# short with upper, lower and digits (/run/secrets/Pa55w0rdXyZ).
 _KEY_SEGMENT = re.compile(
     r"(?:AKIA|ASIA|AIza|xox[abposr]-|ghp_|gho_|ghs_|github_pat_|glpat-|sk-|hooks\.slack)\S*"
     r"|(?=[^/]*\d)(?=[^/]*[A-Za-z])[^/]{20,}"
+    r"|(?=[^/]*\d)(?=[^/]*[a-z])(?=[^/]*[A-Z])[^/]{8,}"
 )
 _OPERATOR = re.compile(r"\|\|?|&&?|;|[0-9]?>>?|<|2>&1|--")
-_SECRET_FLAG = re.compile(
-    r"-[pkuaH]|-d|--(?:password|passwd|pass|key|api-key|token|secret|auth|user|header|data|"
-    r"cookie|body)"
+# An env assignment names a variable in upper or snake case. Anything else
+# ending in "=" (base64, a key followed by =x) is a value (security review).
+_ASSIGNMENT = re.compile(r"(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)=.*", re.S)
+_SECRET_WORD = re.compile(
+    r"secret|passw|passphrase|token|api_?key|apikey|credential|auth|private", re.I
 )
-_SECRET_WORD = re.compile(r"secret|passw|token|api_?key|credential|auth", re.I)
+# Single-letter flags that carry a secret in mysql, curl, redis-cli, sshpass...
+_SECRET_SHORT = re.compile(r"-[pkuaHd]")
+_SECRET_LONG = re.compile(r"--(?:key|user|header|data|cookie|body|pass)")
+# In these programs a short flag is a port, upstream, app or tag, never a
+# password, and a short lowercase value after it is kept (docker login aside).
+_PLAIN_SHORT_FLAGS = frozenset(
+    "git docker ssh scp rsync pip pip3 npm npx yarn pnpm make terraform fly flyctl "
+    "xcodebuild kubectl pytest python python3 uv cargo go gh tar grep rg".split()
+)
+# A value after a flag that isn't secret: a region, port mapping, app or tag.
+_PLAIN_VALUE = re.compile(
+    r"[a-z][a-z-]*[0-9]{0,2}|[0-9]{1,5}(?::[0-9]{1,5}){0,2}"
+    r"|[a-z][a-z0-9_.-]*:(?:[a-z][a-z-]*|v?[0-9]+(?:\.[0-9]+)*(?:-[a-z]+)?)"
+)
+# Positional values kept anywhere: file names and script names (test:unit).
+_PLAIN_ARG = re.compile(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.[a-z]{1,5}|[a-z][a-z-]*:[a-z][a-z-]*")
+_METHOD = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 
 
 def _safe_path(token: str) -> str:
@@ -215,6 +235,19 @@ def _safe_path(token: str) -> str:
     if token[0] not in "/.~@" and _HOST.fullmatch(head):
         return head + ("/<value>" if rest else "")
     return token
+
+
+def _url(token: str) -> str:
+    """scheme://host with the userinfo, path and query dropped."""
+    scheme, rest = token.split("://", 1)
+    # A password may hold "/" or "@", so the host follows the LAST "@";
+    # splitting on "/" first leaked postgres://admin:hun/ter2@db (review).
+    host = rest.rsplit("@", 1)[-1].split("/", 1)[0].split("?", 1)[0]
+    if not re.fullmatch(r"[a-z][a-z0-9+.-]{0,15}", scheme):
+        scheme = "<value>"
+    if not re.fullmatch(r"[a-z0-9.-]+(?::[0-9]{1,5})?", host) or _KEY_SEGMENT.fullmatch(host):
+        host = "<value>"
+    return f"{scheme}://{host}" + ("/<value>" if len(host) < len(rest) else "")
 
 
 def scrub(command: str) -> str:
@@ -232,38 +265,63 @@ def scrub(command: str) -> str:
     # After a secret word (gh secret set, aws_secret_access_key), every flag's
     # value is hidden too: --body and -a carried secrets past the allowlist.
     secret_context = False
+    program: str | None = None
+    plain_flags = False
+    after_flag = False
     for token in tokens:
         if hide_next:
             out.append("<value>")
-            hide_next = False
+            hide_next = after_flag = False
             continue
+        value_of_flag, after_flag = after_flag, False
         if _OPERATOR.fullmatch(token):
             out.append(token)
-            secret_context = False
-        elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", token, re.S):
+            secret_context = plain_flags = False
+            program = None
+            continue
+        is_program = program is None and not _ASSIGNMENT.fullmatch(token)
+        if is_program:
+            program = token.rsplit("/", 1)[-1]
+            plain_flags = program in _PLAIN_SHORT_FLAGS
+        elif program == "docker" and token == "login":
+            plain_flags = False
+        if _ASSIGNMENT.fullmatch(token) and not _KEY_SEGMENT.fullmatch(token.split("=", 1)[0]):
             out.append(token.split("=", 1)[0] + "=<value>")
-        elif token.startswith("-"):
+        elif token.startswith("-") and len(token) > 1:
             flag = token.split("=", 1)[0]
-            if re.fullmatch(r"-[A-Za-z].+", flag):
+            single = not flag.startswith("--")
+            if single and plain_flags and re.fullmatch(r"-[A-Za-z][A-Za-z0-9-]{0,23}", flag):
+                pass  # -j8, -auto-approve, -scheme: no attached secret here
+            elif single and len(flag) > 2:
                 flag = flag[:2]  # -phunter2 is -p with an attached value
             out.append(flag + ("=<value>" if "=" in token else ""))
-            hide_next = (
-                "=" not in token
-                and len(flag) == len(token)
-                and (secret_context or bool(_SECRET_FLAG.fullmatch(flag)))
-            )
+            secret = bool(_SECRET_WORD.search(flag) or _SECRET_LONG.fullmatch(flag))
+            if single and len(flag) == 2 and not plain_flags:
+                secret = secret or bool(_SECRET_SHORT.fullmatch(flag))
+            whole = "=" not in token and len(flag) == len(token)
+            hide_next = whole and (secret_context or secret)
+            after_flag = whole and not hide_next
         elif "://" in token:
-            scheme, rest = token.split("://", 1)
-            host = rest.split("/", 1)[0].rsplit("@", 1)[-1].split("?", 1)[0]
-            out.append(f"{scheme}://{host}" + ("/<value>" if "/" in rest else ""))
-        elif _WORD.fullmatch(token):
+            out.append(_url(token))
+        elif (
+            token in _METHOD
+            or _WORD.fullmatch(token)
+            or (is_program and re.fullmatch(r"[a-z][a-z0-9_.+-]{0,23}", token))
+        ):
             out.append(token)
         elif _PATH.fullmatch(token):
             out.append(_safe_path(token))
+        elif not _SECRET_WORD.search(token) and (
+            _PLAIN_ARG.fullmatch(token)
+            or (value_of_flag and not secret_context and _PLAIN_VALUE.fullmatch(token))
+        ):
+            out.append(token)
         else:
             out.append("<value>")
         if not token.startswith("-") and "=" not in token and _SECRET_WORD.search(token):
-            hide_next = secret_context = True
+            secret_context = True
+            # gh auth login: a subcommand word, not a credential's name.
+            hide_next = not (plain_flags and _WORD.fullmatch(token))
     return " ".join(out)
 
 

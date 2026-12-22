@@ -1,3 +1,14 @@
+## 2026-12-21 — A third redaction hole, and a third unread review
+
+Release-dev's 12-12 re-review of #596 found two more leaks in command scrubbing: any
+token ending in "=" counted as an env assignment, so a base64 key or AKIA...=x kept
+its "name", and a URL password holding "/" survived because the host was cut at the
+first "/" before looking for "@". The same "/" bug sat in transcript redaction. The
+review then sat queued for nine days, after I'd told the owner the inbox was empty:
+I had listed the inbox but read only the truncated tail. An env name is upper or
+snake case and never a key; a URL's host follows the last "@". Read every queued
+message in full, not the first screen of a listing.
+
 ## 2026-12-20 — Reading the screen when it changes, and measuring the timed loop before retiring it
 
 Two jobs read agents' screens on timers: a watch that looked for a Codex approval

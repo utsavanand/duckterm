@@ -17,6 +17,7 @@ from duckterm import (
     memory_reconcile,
     memory_running,
     memory_spans,
+    memory_summary_input,
 )
 
 __all__ = ["memory_rig"]
@@ -256,6 +257,19 @@ def test_reads_edits_loops_and_duckterm_state_are_not_procedures(command, kept):
         ("redis-cli -a correct-horse-battery -h db", "redis-cli -a <value> -h db"),
         ("gh secret set DEPLOY_KEY --body correct-horse-battery", None),
         ("cat /tmp/ghp_hunter2abcdefghijklmnopqrstuvwxyz0123/x", "cat <value>"),
+        # Third review: names ending in "=", URL passwords with "/", secret long flags.
+        ("mycli aHVudGVyMmh1bnRlcjJodW50ZXIy=", "mycli <value>"),
+        ("mycli ghp_hunter2abcdefghijklmnopqrstuvwxyz0123=", "mycli <value>"),
+        ("mycli AKIAIOSFODNN7EXAMPLE=x", "mycli <value>"),
+        ("psql postgres://admin:hun/ter2@db/prod", "psql postgres://db/<value>"),
+        ("mycli --client-secret correct-horse-battery", "mycli --client-secret <value>"),
+        ("mycli --access-token correct-horse-battery", None),
+        ("mycli --apiKey correct-horse-battery", None),
+        ("mycli --private-key correct-horse-battery", None),
+        ("mycli --passphrase correct-horse-battery", None),
+        ("cat /run/secrets/Hunter2XyZ", "cat <value>"),
+        ("curl T000hunter2://host", "curl <value>://host"),
+        ("docker login -p hunter2 registry.example.com", None),
     ],
 )
 def test_commands_keep_their_shape_and_lose_every_argument_value(command, expected):
@@ -265,6 +279,34 @@ def test_commands_keep_their_shape_and_lose_every_argument_value(command, expect
         assert scrubbed == expected
     for secret in ("hunter2", "correct-horse", "wJalr", "AKIA", "AIza", "T000", "admin"):
         assert secret not in scrubbed
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push -u origin main",
+        "pip install -r requirements.txt",
+        "docker run -d -p 8080:80 nginx",
+        "docker build -t myapp:latest .",
+        "npm run test:unit",
+        "fly deploy -a myapp",
+        "terraform apply -auto-approve",
+        "make -j8",
+        "pytest -q tests/x.py::TestFoo",
+        "gh auth login",
+        "curl -X POST https://api.example.com",
+        "python3 manage.py migrate",
+        "gcloud run deploy --region us-central1",
+    ],
+)
+def test_procedure_commands_keep_their_plain_arguments(command):
+    # A procedure memory of "git push -u <value> main" can't be followed again.
+    assert memory_commands.scrub(command) == command
+
+
+def test_a_url_password_with_a_slash_is_redacted_in_message_text():
+    redacted = memory_summary_input.redact("ran psql postgres://admin:hun/ter2@db/prod")
+    assert redacted == "ran psql postgres://<redacted>@db/prod"
 
 
 def test_running_memory_is_never_called_with_the_flag_off(memory_rig, monkeypatch):
