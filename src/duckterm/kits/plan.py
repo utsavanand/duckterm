@@ -447,7 +447,10 @@ def _overlaps(kit: m.Kit, installed: dict[str, Any]) -> list[Conflict]:
 def _materialise(p: adapters.Placement) -> list[tuple[str, bytes]]:
     """(project-relative path, bytes) for every file a placement writes.
     Symlinks are never followed: validate refuses them, and a kit that slipped
-    one past it still cannot read outside its own tree here."""
+    one past it still cannot read outside its own tree here. Folders the digest
+    leaves out (m.UNDIGESTED) are never copied: an unchecked-hash .pyc planted
+    under a skill's __pycache__ after Enable left the pinned digest unmoved and
+    ran in place of the reviewed module (HIGH on #700)."""
     if p.op == "write":
         return [(p.path, p.content or b"")]
     if p.op == "copy-tree" and p.source is not None and not p.source.is_symlink():
@@ -455,7 +458,9 @@ def _materialise(p: adapters.Placement) -> list[tuple[str, bytes]]:
             return [(p.path, p.source.read_bytes())]
         out = []
         for folder, dirs, files in os.walk(p.source, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if not Path(folder, d).is_symlink())
+            dirs[:] = sorted(
+                d for d in dirs if d not in m.UNDIGESTED and not Path(folder, d).is_symlink()
+            )
             for name in sorted(files):
                 f = Path(folder, name)
                 if f.is_file() and not f.is_symlink():
