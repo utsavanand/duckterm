@@ -62,8 +62,8 @@ class Component:
     @property
     def when(self) -> dict[str, list[str]]:
         """option → the choices this component installs for. A manifest may
-        write one choice (`when = { persona = "sport" }`) or several
-        (`when = { persona = ["professional", "auto"] }`)."""
+        write one choice (`when = { style = "sport" }`) or several
+        (`when = { style = ["professional", "auto"] }`)."""
         when = self.fields.get("when")
         if not isinstance(when, dict):
             return {}
@@ -184,7 +184,7 @@ def _from_raw(raw: dict[str, Any], root: Path) -> Kit:
         raise ManifestError(f"{MANIFEST}: missing {', '.join(missing)}")
     if raw["manifest_version"] != 1:
         raise ManifestError(f"{MANIFEST}: manifest_version {raw['manifest_version']!r} unknown")
-    entries = raw.get("components")
+    entries = raw.get("components", [])  # absent in a kit that ships only a team template
     if not isinstance(entries, list):
         raise ManifestError(f"{MANIFEST}: `components` must be an array of tables")
     components: list[Component] = []

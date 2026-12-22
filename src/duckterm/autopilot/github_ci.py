@@ -170,11 +170,14 @@ def privileged_workflows(files: dict[str, str | None], write: bool) -> list[str]
     autopilot/** branch or its pull request. A CI log, or an issue, can steer
     what a run pushes, so such a workflow could be made to leak. A false
     alarm only stops a push, with the workflow named."""
+    # A file saved as UTF-16/32 without a BOM decodes as UTF-8 with a NUL
+    # between letters, which no pattern here matches; YAML forbids NUL, so it counts.
     return [
         name
         for name, text in files.items()
         if text is None
         or _ODD_BREAK.search(text)
+        or "\x00" in text
         or ((write or _privileged(text)) and runs_for_a_run(text))
     ]
 

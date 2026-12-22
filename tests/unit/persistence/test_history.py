@@ -19,6 +19,9 @@ def test_session_key_falls_back_through_aliases() -> None:
 
 def test_derive_state_transitions() -> None:
     assert derive_state({"event_type": "SessionStart"}, None) == "busy"
+    # Claude Code restarts an idle session to compact it; no turn follows.
+    assert derive_state({"event_type": "SessionStart"}, "idle") == "idle"
+    assert derive_state({"event_type": "SessionStart"}, "stopped") == "busy"
     assert derive_state({"event_type": "PreToolUse"}, "idle") == "busy"
     # A tool finishing keeps the agent busy (mid-turn); only Stop is idle.
     assert derive_state({"event_type": "PostToolUse"}, "busy") == "busy"

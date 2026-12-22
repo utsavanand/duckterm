@@ -874,6 +874,18 @@ def test_a_workflows_folder_github_lists_as_something_else_counts_and_case_is_ig
     assert github_ci.secret_workflows(get, "o/r", "") == ["ci.YML"]
 
 
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"])
+def test_a_workflow_saved_as_utf16_or_utf32_counts(encoding: str) -> None:
+    def get(path: str) -> Any:
+        if path.endswith("/contents/.github/workflows"):
+            return [{"name": "deploy.yml"}]
+        if path.endswith("/deploy.yml"):
+            return {"content": base64.b64encode(DEPLOY.encode(encoding)).decode()}
+        return {"default_workflow_permissions": "read"}
+
+    assert github_ci.secret_workflows(get, "o/r", "") == ["deploy.yml"]
+
+
 def test_privileged_workflows_are_read_at_the_given_commit_and_named(tmp_path: Path) -> None:
     gh = FakeBranch()
     gh.workflows = {
