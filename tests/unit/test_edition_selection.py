@@ -56,7 +56,6 @@ def test_invalid_saved_selection_never_falls_back_to_full(home, value):
 @pytest.mark.parametrize(
     "command",
     [
-        ["voice", "install"],
         ["connector-run", "github"],
         ["connector-serve"],
         ["connector-service"],
@@ -71,7 +70,6 @@ def test_removed_cli_capabilities_block_before_optional_handler(home, monkeypatc
         "lite",
         editions.EditionConfig("lite", editions.LITE.features - {"connectors"}),
     )
-    monkeypatch.setattr(cli, "_voice", lambda *args: pytest.fail("voice ran"))
     assert cli.main(command) == 1
     assert "unavailable in DuckTeams" in capsys.readouterr().err
     assert list(home.iterdir()) == [home / "edition.json"]
@@ -118,16 +116,6 @@ def test_restart_rejects_bad_saved_edition_before_stopping_server(home, monkeypa
     assert not (home / "state.sqlite").exists()
 
 
-@pytest.mark.parametrize("saved, inherited", [(editions.LITE, "full"), (editions.CODE, "full")])
-def test_old_full_terminal_cannot_run_voice_after_switching_edition(
-    home, monkeypatch, saved, inherited
-):
-    editions.remember(saved)
-    monkeypatch.setenv("DUCKTERM_EDITION", inherited)
-    monkeypatch.setattr(cli, "_voice", lambda *args: pytest.fail("excluded voice ran"))
-    assert cli.main(["voice", "install"]) == 1
-
-
 def test_checkpoint_uses_saved_lite_despite_inherited_full(home, monkeypatch):
     editions.remember(editions.LITE)
     monkeypatch.setenv("DUCKTERM_EDITION", "full")
@@ -151,6 +139,6 @@ def test_old_lite_terminal_uses_current_full_edition_in_standalone_handler(home,
     editions.remember(editions.FULL)
     monkeypatch.setenv("DUCKTERM_EDITION", "lite")
     observed = []
-    monkeypatch.setattr(cli, "_voice", lambda *args: observed.append(editions.configured()) or 0)
-    assert cli.main(["voice", "status"]) == 0
+    monkeypatch.setattr(cli, "_snapshot", lambda: observed.append(editions.configured()) or 0)
+    assert cli.main(["snapshot"]) == 0
     assert observed == [editions.FULL]

@@ -36,7 +36,6 @@ it("settles to idle 30 seconds after a turn ends, not 5 minutes", () => {
   const done = fold([ev("SessionStart", 0), ev("Stop", 1000)]);
   expect(effectiveState(done, 1000 + 29_000)).toBe("busy");
   expect(effectiveState(done, 1000 + 30_000)).toBe("idle");
-  expect(effectiveState(done, 1000 + 30_000, 90_000)).toBe("busy"); // voice's longer hold
 });
 
 function Probe({ id, raised }: { id: string | null; raised: boolean }) {

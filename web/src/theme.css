@@ -3254,19 +3254,6 @@ select {
 }
 :root:not([data-theme="dark"]) .rd-context-pane { background: var(--bg-soft); }
 
-/* Oracle voice mode: header picker and the "just said" toast */
-.rd-voice-menu { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; color: var(--muted); }
-.rd-voice-menu select { font: inherit; background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); padding: 2px 4px; }
-.rd-voice-toast { position: fixed; right: 16px; bottom: 16px; z-index: 60; display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 32px); padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--card); box-shadow: none; font-size: 0.8125rem; }
-.rd-voice-toast-text { font-weight: 500; overflow-wrap: anywhere; }
-.rd-voice-picker { display: grid; gap: 6px; margin-top: 6px; }
-.rd-voice-picker-label { font-weight: 500; font-size: 0.75rem; }
-.rd-voice-picker-list { display: grid; gap: 2px; max-height: 180px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 4px; }
-.rd-voice-picker-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.78125rem; }
-.rd-voice-picker-row label { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
-.rd-voice-picker-hint { margin: 0; font-size: 0.75rem; color: var(--muted); }
-.rd-voice-natural { display: grid; gap: 6px; margin-top: 8px; justify-items: start; }
-.rd-voice-fallback { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.75rem; color: var(--muted); border: 1px solid var(--border); border-radius: var(--radius); padding: 2px 8px; }
 
 .st-unknown { color: var(--text-soft); }
 .st-unknown .dot { background: var(--text-soft); }
