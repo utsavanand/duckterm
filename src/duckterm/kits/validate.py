@@ -181,11 +181,14 @@ def validate(kit: m.Kit) -> list[Finding]:
 
 def _tree_problems(root: Path) -> list[str]:
     """What in the kit tree the digest cannot cover, as kit-relative messages:
-    every symlink, and a `.git` anywhere below the root. The root's own `.git`
-    is left out of the digest and never installed; one inside a component
-    folder would be copied into the project, which refuses it with a 409 that
-    says nothing about why."""
+    every symlink, a `.git` (folder or gitfile) anywhere below the root, and
+    compiled Python (`__pycache__`, `*.pyc`) anywhere, except in the copy pip
+    installed under BUNDLED_KITS, where pip wrote it. The root's own `.git` is
+    left out of the digest and never installed; a `.git` inside a component
+    folder would reach the project, which refuses it with a 409 that says
+    nothing about why. A `.pyc` is code the review never showed."""
     out: list[str] = []
+    bundled = root.resolve().is_relative_to(m.BUNDLED_KITS)
     for dirpath, dirnames, filenames in os.walk(root):
         here = Path(dirpath)
         for name in [d for d in dirnames if d.lower() == ".git"]:
@@ -195,6 +198,19 @@ def _tree_problems(root: Path) -> list[str]:
                 out.append(
                     f"{rel} is a repository inside the kit; a MetaHarness ships files, not a .git"
                 )
+        for name in [f for f in filenames if f.lower() == ".git" and here != root]:
+            rel = (here / name).relative_to(root).as_posix()
+            out.append(
+                f"{rel} is a repository inside the kit; a MetaHarness ships files, not a .git"
+            )
+        if not bundled:
+            for name in [d for d in dirnames if d == "__pycache__"]:
+                dirnames.remove(name)
+                rel = (here / name).relative_to(root).as_posix()
+                out.append(f"{rel} is compiled Python the review cannot show; delete it")
+            for name in [f for f in filenames if f.endswith(".pyc")]:
+                rel = (here / name).relative_to(root).as_posix()
+                out.append(f"{rel} is compiled Python the review cannot show; delete it")
         for name in (*dirnames, *filenames):
             path = here / name
             if path.is_symlink():
