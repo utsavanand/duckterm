@@ -36,14 +36,6 @@ async function sharedFolder(action: "create" | "move" | "delete", old: string, n
   return { pending: result.pending, created: next, moved: old, to: next, deleted: old };
 }
 
-// Oracle's optional local neural voice (Kokoro), from GET /voice/status.
-export type LocalVoiceStatus =
-  | { state: "unsupported"; reason: string }
-  | { state: "absent"; size: string }
-  | { state: "installing"; step: string; done: number; size: string }
-  | { state: "ready"; voices: { id: string; label: string; accent: string }[] }
-  | { state: "failed"; reason: string; size: string };
-
 // One Ask Oracle exchange, as stored server-side (at = epoch ms).
 // GET /checkpoint-health: agents active in the last 7 days, problems first.
 export interface AgentMemoryHealth {
@@ -791,28 +783,6 @@ export const api = {
   homePulse: () => get<{ events: PulseEvent[] }>("/home/pulse"),
   fleetMail: () => get<{ messages: PeerMail[] }>("/fleet/mail"),
   relay: (signal?: AbortSignal) => get<RelayState>("/relay", undefined, { signal }),
-  voiceStatus: () => get<LocalVoiceStatus>("/voice/status"),
-  voiceInstall: async (): Promise<LocalVoiceStatus> => {
-    const res = await fetch("/voice/install", { method: "POST", headers: authHeaders() });
-    return (await res.json()) as LocalVoiceStatus;
-  },
-  // A WAV of the line, or an error the caller answers with a macOS voice.
-  voiceSay: async (text: string, voice: string): Promise<Blob> => {
-    const res = await fetch("/voice/say", {
-      method: "POST",
-      cache: "no-store",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ text, voice }),
-    });
-    if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
-    return res.blob();
-  },
-  voiceWarm: () => fetch("/voice/warm", { method: "POST", headers: authHeaders() }).then(() => undefined),
-  voiceStop: () => fetch("/voice/stop", { method: "POST", headers: authHeaders() }).then(() => undefined),
-  voiceRemove: async (): Promise<LocalVoiceStatus> => {
-    const res = await fetch("/voice", { method: "DELETE", headers: authHeaders() });
-    return (await res.json()) as LocalVoiceStatus;
-  },
   relayCount: (signal?: AbortSignal) => get<{ open: number }>("/relay/count", undefined, { signal }),
   relayAnswer: (id: string, answer: string | number) =>
     post<{ note: RelayNote }>(`/relay/${encodeURIComponent(id)}/answer`, { answer }),
