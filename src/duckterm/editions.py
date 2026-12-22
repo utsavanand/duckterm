@@ -252,7 +252,6 @@ def _path_feature(method: str, path: str, body: bytes) -> str | None:
         ("/support", "support"),
         ("/account/plan", "paid_plans"),
         ("/relay", "oracle"),
-        ("/voice", "oracle"),
         ("/snapshots", "checkpoints"),
         ("/broadcasts", "inbox"),
     ):
