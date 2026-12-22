@@ -1,3 +1,14 @@
+## 2026-12-21 — An allow rule approves every argument
+
+The autopilot MetaHarness's permission component, labelled read-only,
+auto-approved `find *`, `awk *`, `sed -n *`, `rg *`, `git diff *`, test runners
+and more. A prefix rule matches the whole command line, so `find *` approved
+`find -exec`, `awk *` approved `system()`, `rg *` approved `--pre`, and
+`git diff *` approved `--output` to any path. It surfaced while checking what
+enabling the kit for the Duckterm workspace would install. An allow rule now
+names only commands that are safe with any argument, and a test checks the
+list against commands known to escape.
+
 ## 2026-12-20 — Reading the screen when it changes, and measuring the timed loop before retiring it
 
 Two jobs read agents' screens on timers: a watch that looked for a Codex approval
