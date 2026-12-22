@@ -210,8 +210,9 @@ def _outside(kit: m.Kit, rel: str) -> str:
     folder would let a kit ship files from outside its own tree)."""
     if not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
         return "must stay inside the kit"
-    if any(part.lower() == ".git" for part in Path(rel).parts):
-        return "is under .git, which the digest never covers"
+    skipped = [part for part in Path(rel).parts if part.lower() in m.UNDIGESTED]
+    if skipped:
+        return f"is under {skipped[0]}, which the digest never covers"
     walk = kit.root
     for part in Path(rel).parts:
         walk = walk / part

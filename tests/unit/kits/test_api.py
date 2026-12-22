@@ -661,6 +661,9 @@ def test_a_registered_copy_of_a_bundled_kit_updates_from_the_build_and_needs_rev
     bundled = tmp_path / "bundled"
     shutil.copytree(root, bundled / "regkit")
     monkeypatch.setattr(api, "BUNDLED_KITS", bundled)
+    # pip byte-compiles the bundled kit's scripts; a derived file is not drift
+    (bundled / "regkit" / "scripts" / "__pycache__").mkdir(parents=True)
+    (bundled / "regkit" / "scripts" / "__pycache__" / "x.cpython-313.pyc").write_bytes(b"\x00")
     manifest_file = root / "skill-kit.toml"
     manifest_file.write_text(
         manifest_file.read_text().replace('version = "2.0.0"', 'version = "1.0.0"')
