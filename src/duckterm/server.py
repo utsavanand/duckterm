@@ -47,6 +47,7 @@ import asyncio
 import contextlib
 import fcntl
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -60,7 +61,7 @@ import time
 import traceback
 import urllib.parse
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -126,6 +127,8 @@ from duckterm.llm.suggest import Correction, suggest_rules
 from duckterm.llm.summarizer import summarize as summarize
 from duckterm.memory import Memory
 from duckterm.memory_preparation import MemoryPreparation
+from duckterm.mobile import plan as paid_plan
+from duckterm.mobile import push
 from duckterm.persistence import backup_sync, mail_analytics, opencode_launch
 from duckterm.persistence.artifacts import MAX_REQUEST_BYTES as MAX_ARTIFACT_REQUEST_BYTES
 from duckterm.persistence.artifacts import ArtifactError
@@ -218,6 +221,9 @@ class _FlowStepTracker:
     def begin(self, child_key: str, info: dict[str, Any]) -> dict[str, str]:
         cwd = str(info.get("cwd") or "")
         flow = str(info.get("flow") or "").split("/")[-1]
+        # DuckTerm runs the step in this folder, so its repository is launched
+        # and Autopilot's PRs keep their review rows.
+        self.server._remember_launch(child_key, cwd)
         self._publish(
             {
                 "event_type": events.SESSION_START,
@@ -412,6 +418,12 @@ _ROUTES: list[Route] = [
     Route("GET", "/oracle/chat", lambda s, r, w, h, b, seg: s._oracle_chat(w)),
     Route("POST", "/support/ask", lambda s, r, w, h, b, seg: s._support_ask(w, b)),
     Route("GET", "/support/chat", lambda s, r, w, h, b, seg: s._support_chat(w)),
+    Route("GET", "/account/plan", lambda s, r, w, h, b, seg: s._account_plan(w)),
+    Route(
+        "POST",
+        "/account/plan/refresh",
+        lambda s, r, w, h, b, seg: s._account_plan(w, refresh=True),
+    ),
     Route("DELETE", "/support/chat", lambda s, r, w, h, b, seg: s._support_chat(w, clear=True)),
     Route("GET", "/control-tower", lambda s, r, w, h, b, seg: s._control_tower(w)),
     Route("GET", "/fleet/pulse", lambda s, r, w, h, b, seg: s._fleet_pulse(w)),
@@ -456,6 +468,7 @@ _ROUTES: list[Route] = [
     Route("POST", "/kits/unregister", lambda s, r, w, h, b, seg: s._kits(w, "unregister", b)),
     Route("POST", "/kits/enable", lambda s, r, w, h, b, seg: s._kits(w, "enable", b)),
     Route("POST", "/kits/disable", lambda s, r, w, h, b, seg: s._kits(w, "disable", b)),
+    Route("POST", "/kits/update", lambda s, r, w, h, b, seg: s._kits(w, "update", b)),
     Route("POST", "/kits/plan", lambda s, r, w, h, b, seg: s._kits(w, "plan", b)),
     Route("POST", "/kits/review", lambda s, r, w, h, b, seg: s._kits(w, "review", b)),
     Route("POST", "/kits/fix", lambda s, r, w, h, b, seg: s._kits(w, "fix", b)),
@@ -636,6 +649,9 @@ class Server:
         self._oracle_lock = asyncio.Lock()
         self._merge_lock = asyncio.Lock()
         self._oracle_kick: asyncio.Task[None] | None = None
+        # One pending look per agent, and the looks in flight (kept so they aren't collected).
+        self._oracle_timers: dict[str, asyncio.TimerHandle] = {}
+        self._oracle_looks: set[asyncio.Task[None]] = set()
         self._tokens = TokenLedger(
             Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude"))) / "projects",
             Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "sessions",
@@ -643,10 +659,21 @@ class Server:
         # The ledger isn't thread-safe; one scan at a time.
         self._tokens_lock = asyncio.Lock()
         self.relay = Relay(paths.home() / "relay.json")
+        # Mail arriving is an event: an idle recipient hears of it now.
+        self.history.session_api.on_mail = self._oracle_look_soon
         self.voice = LocalVoice(paths.home() / "voice")
         self._voice_warming: asyncio.Task[None] | None = None
         self._relay_confirmed: set[str] = set()  # approvals seen asking on screen
         self._relay_watching: set[str] = set()
+        # Sessions whose screen can settle something: a "waiting" badge that may
+        # be stale, or an auto-reviewed request that may yet show its prompt.
+        self._screen_watch: set[str] = set()
+        self._screen_timers: dict[str, asyncio.TimerHandle] = {}
+        self._screen_checks: set[asyncio.Task[None]] = set()
+        self.orchestrator.on_screen = self._screen_drew
+        # What the timed loop costs and how often it, not an event, found
+        # something: the evidence for retiring its jobs (timer-loop-stats.json).
+        self._loop_stats: dict[str, Any] = {"since": int(time.time() * 1000), "jobs": {}}
         self._relay_logged: set[str] = set()  # requests whose screen was logged
         # Per-session (last digest ts, event_count) — debounces progress refreshes.
         # Durable digest archive (deliverables/learnings/next actions as rows).
@@ -738,6 +765,14 @@ class Server:
                 # polling. Clear it so it doesn't linger in "Needs human".
                 self.approvals.drop_abandoned_blocking(str(key), ts, _BLOCKING_POLL_MS)
         self._relay_observe(event)
+        if event.get("event_type") == events.STOP and not event.get("agent_id"):
+            key = event.get("session_key") or event.get("session_id")
+            if key:
+                self._oracle_look_soon(str(key))  # it just finished: it may have mail waiting
+        if event.get("event_type") in (events.NOTIFICATION, events.PERMISSION_REQUEST):
+            key = event.get("session_key") or event.get("session_id")
+            if key and not event.get("reconciled"):
+                self._screen_watch_for(str(key))
         if hasattr(self, "restarts"):
             self.restarts.observe(event)
 
@@ -2044,8 +2079,9 @@ class Server:
             live.sort(key=lambda r: r.get("branch") != branch)
 
             def find() -> dict[str, Any] | None:
+                launched = git_review.launched_roots()
                 for candidate in live:
-                    if lists._worktree_branch(candidate) == (repo, branch):
+                    if lists._worktree_branch(candidate, launched) == (repo, branch):
                         return candidate
                 return None
 
@@ -2864,10 +2900,20 @@ class Server:
                 else []
             )
             await self._reconcile_waiting(s)
-            if s["state"] not in AT_REST_STATES and self._owner_question_pending(
-                str(s["session_key"])
+            carrying_on = (
+                s["state"] == "busy"
+                and not self._relay_harness(str(s["session_key"])).owner_prompt_blocks
+            )
+            if (
+                s["state"] not in AT_REST_STATES
+                and not carrying_on
+                and self._owner_question_pending(str(s["session_key"]))
             ):
                 s["state"] = "waiting"
+            note = self._alerting_note(str(s["session_key"])) if s["state"] == "waiting" else None
+            if note is not None:
+                # What the Mac app's alert says, instead of "waiting on your input".
+                s["waiting_for"] = push.waiting_for(note)
             # Restart context is server-only and can be many megabytes. Keep it
             # through enrichment/binding checks, but never serialize it into
             # the dashboard's recurring session-list response.
@@ -3056,7 +3102,7 @@ class Server:
         tracker = _FlowStepTracker(self, asyncio.get_running_loop())
         # The history store is bound to this thread, so everything it answers
         # is gathered here; only the kit engine's file work runs in a thread.
-        needs_registry = action in ("catalog", "enable", "review")
+        needs_registry = action in ("catalog", "enable", "review", "update")
         registry = [dict(r) for r in self.history.harnesses()] if needs_registry else []
         workspaces = self._kit_workspaces() if needs_registry else []
         if action == "unregister":
@@ -3077,6 +3123,7 @@ class Server:
             "register": lambda: kits_api.register(payload),
             "enable": lambda: kits_api.enable(payload, registry, workspaces),
             "disable": lambda: kits_api.disable(payload),
+            "update": lambda: kits_api.update_from_bundle(payload, registry),
             "runs": lambda: kits_api.runs(payload.get("project")),
             "run": lambda: kits_api.run_detail(
                 payload.get("project"), str(payload.get("run_id") or "")
@@ -3130,16 +3177,49 @@ class Server:
             )
         return flags
 
-    def _remember_launch(self, key: str, folder: object) -> None:
-        """The launcher is the only writer of where a session lives (kits)."""
-        if not folder or not self.edition.includes("skill_kits"):
+    def _remember_launch(
+        self, key: str, folder: object, facts: tuple[str, str] | None = None
+    ) -> None:
+        """The launcher is the only writer of where a session lives. Kits
+        install only there, and the review platform runs git only in launched
+        repositories, so it is recorded in every edition, with the main
+        repository and git common dir. `facts` is that pair from the owner's
+        launch request (_owner_facts) or a forked parent's record. Otherwise
+        it is copied from an earlier record for the same folder, and never
+        read from the folder: a flow step runs in its parent's folder, whose
+        .git the parent agent can rewrite (security on #591)."""
+        if not folder:
             return
         from duckterm.kits import api as kits_api
 
+        # The first launch is the record.
+        if kits_api.launch_folder(key) is not None:
+            return
+        main, common = facts or kits_api.launch_facts_for(str(folder)) or (None, None)
         try:
-            kits_api.remember_launch(key, str(folder))
+            kits_api.remember_launch(key, str(folder), main, common)
         except (OSError, kits_api.KitApiError) as exc:  # never fail a launch over it
             print(f"[duckterm] launch record for {key}: {exc}", file=sys.stderr)
+
+    @staticmethod
+    def _owner_facts(folder: str) -> tuple[str, str] | None:
+        """Main repository and git common dir for the folder the owner picked
+        in a launch request, read before the new session's agent runs. A
+        folder DuckTerm already launched a session in keeps that record's
+        pair: an agent may have worked there since and rewritten its .git."""
+        from duckterm.kits import api as kits_api
+
+        return kits_api.launch_facts_for(folder) or git_review.launch_facts(folder)
+
+    @staticmethod
+    def _worktree_source(folder: str) -> tuple[str, str] | None:
+        """_owner_facts for a folder `git worktree add` will run in, when git
+        there still reads them: worktree add writes a branch and worktrees/
+        entry into whichever git dir the folder's .git names, and an agent
+        may have pointed a launched folder's .git at another repository
+        (security on #591 at a8fb7006)."""
+        facts = Server._owner_facts(folder)
+        return facts if facts and git_review.launch_facts(folder) == facts else None
 
     def _apply_kit_policies(self, event: dict[str, Any], before: dict[str, Any] | None) -> None:
         """A session started: kits enabled for its workspace (or for all) are
@@ -3362,6 +3442,19 @@ class Server:
                 await _write_json(writer, 400, {"error": str(e)})
                 return
 
+        # Read before the agent starts in it.
+        if repo_path:
+            facts = await asyncio.to_thread(self._worktree_source, repo_path)
+            if facts is None:
+                await _write_json(
+                    writer,
+                    400,
+                    {"error": f"{repo_path} isn't a git checkout DuckTerm can branch from"},
+                )
+                return
+        else:
+            facts = await asyncio.to_thread(self._owner_facts, cwd or ".")
+
         # Headless: Duckterm supervises the agent invisibly (automation / CI).
         if os.environ.get("DUCKTERM_HOSTED") or not req.get("in_terminal", True):
             try:
@@ -3388,7 +3481,8 @@ class Server:
                     key, name=name, notes=req.get("notes"), group=req.get("group")
                 )
             launched = self.history.session(key) or {}
-            self._remember_launch(key, launched.get("worktree_path") or repo_path or cwd)
+            made = launched.get("worktree_path")
+            self._remember_launch(key, made or repo_path or cwd, facts)
             await _write_json(writer, 200, {"session_key": key, "opened_in_terminal": False})
             return
 
@@ -3454,7 +3548,7 @@ class Server:
                 "command": command,
             }
         )
-        self._remember_launch(key, run_cwd)
+        self._remember_launch(key, run_cwd, facts)
         opened = open_in_terminal(
             str(run_cwd),
             argv,
@@ -3478,8 +3572,23 @@ class Server:
         if parent is None:
             await _write_json(writer, 404, {"error": f"no session {parent_key}"})
             return
-        if not parent.get("repo_path") or not parent.get("branch"):
-            await _write_json(writer, 400, {"error": "parent has no worktree to fork from"})
+        from duckterm.kits import api as kits_api
+
+        # The repository comes from the parent's launch record: its row's
+        # repo_path follows hook events (security on #591).
+        launch = kits_api.launch_record(parent_key) or {}
+        if not launch.get("repo") or not launch.get("common") or not parent.get("branch"):
+            await _write_json(
+                writer,
+                400,
+                {"error": "DuckTerm didn't launch the parent in a repository to fork from"},
+            )
+            return
+        facts = (launch["repo"], launch["common"])
+        if not self._checkout_of(launch["repo"], launch["common"]):
+            await _write_json(
+                writer, 409, {"error": "The parent's repository no longer matches its launch"}
+            )
             return
         try:
             req: Any = json.loads(body or b"{}")
@@ -3488,7 +3597,7 @@ class Server:
             return
         is_test = bool(parent.get("test")) or req.get("test") is True
         command = req.get("command") or "claude"
-        repo = Path(str(parent["repo_path"]))
+        repo = Path(launch["repo"])
         branch = req.get("branch") or f"fork/{parent_key[:8]}"
         base = str(parent["branch"])
 
@@ -3519,6 +3628,9 @@ class Server:
             except (GitError, ValueError) as e:
                 await _write_json(writer, 400, {"error": str(e)})
                 return
+            self._remember_launch(
+                key, (self.history.session(key) or {}).get("worktree_path"), facts
+            )
             self._inherit_group(parent, key)
             await _write_json(
                 writer,
@@ -3584,7 +3696,7 @@ class Server:
                 "command": shlex.join(argv),
             }
         )
-        self._remember_launch(child_key, str(worktree.path))
+        self._remember_launch(child_key, worktree.path, facts)
         opened = open_in_terminal(
             str(worktree.path),
             argv,
@@ -3632,6 +3744,11 @@ class Server:
             await _write_json(writer, 400, {"error": "session has no directory to branch from"})
             return
         repo = Path(str(repo_dir))
+        if await asyncio.to_thread(self._worktree_source, str(repo)) is None:
+            await _write_json(
+                writer, 400, {"error": f"{repo} isn't a git checkout DuckTerm can branch from"}
+            )
+            return
         branch = req.get("branch") or _branch_name(row.get("name") or session_key)
         base = req.get("base") or None
         try:
@@ -4329,6 +4446,12 @@ class Server:
                 await asyncio.to_thread(tmux.kill_session, tmux.target_for(session_key))
             self._remove_worktree(row)
             deleted = self.history.delete_session(session_key, now=int(time.time() * 1000))
+            if deleted:
+                from duckterm.kits import api as kits_api
+
+                # Its folder no longer counts as launched (security on #591).
+                with contextlib.suppress(OSError):
+                    kits_api.forget_launch(session_key)
             self.approvals.drop_session(session_key)
             self.digests.delete_session(session_key)
             return deleted
@@ -4565,8 +4688,10 @@ class Server:
     @staticmethod
     def _progress_transcript(
         source: MessageSource, sup: SessionSupervisor | None
-    ) -> list[dict[str, str]]:
-        """Read files or terminal output using inputs captured on the owner thread."""
+    ) -> Iterable[dict[str, str]]:
+        """Read files or terminal output using inputs captured on the owner thread.
+
+        Native files stream one record at a time; callers that need a list build it."""
         if isinstance(source, NativeSnapshot):
             from duckterm.memory_sources import flatten
 
@@ -4580,9 +4705,10 @@ class Server:
             runtime_name, cwd, session_id = source
             if cwd and session_id:
                 runtime = _build_runtime(runtime_name, "")
-                records = runtime.read_transcript(cwd=Path(cwd), session_id=session_id)
-                if records:
-                    return records
+                records = iter(runtime.iter_transcript(cwd=Path(cwd), session_id=session_id))
+                first = next(records, None)
+                if first is not None:
+                    return itertools.chain((first,), records)
         if sup is not None:
             screen = sup.screen_text(120)
             if screen:
@@ -5425,6 +5551,14 @@ class Server:
             # only a submitted prompt (the answer, or one that discards it)
             # or the session ending (below) closes that note.
             self.relay.close_for_session(key, {"choice"}, "handled", now)
+        if et == events.PRE_TOOL_USE and not event.get("agent_id"):
+            # A question note is read from how a turn ended; the agent's own
+            # tool call means it carried on without an answer (a background
+            # task or a peer woke it). Left open, it kept the agent in Needs
+            # you for days. A sub-agent still running proves nothing.
+            for n in self.relay.open_notes():
+                if n["session_key"] == key and n["kind"] == "question" and n["created_at"] < now:
+                    self.relay.close(n, "handled", closed_at=now, moved_on=True)
         if et in (events.SESSION_END, events.SESSION_START):
             # A new or finished conversation means nobody answered these.
             self.relay.close_for_session(key, {"question", "choice"}, "ended", now)
@@ -5454,10 +5588,28 @@ class Server:
                 loop.create_task(self._relay_detect_question(key, now, final, str(event["_id"])))
         self._relay_sync_approvals()
         row = self.history.session(key)
-        if row and row["state"] not in AT_REST_STATES and self._owner_question_pending(key):
+        # A Codex question doesn't stop Codex, so while it works it isn't
+        # waiting on the owner. Marking it on each tool call flipped it
+        # busy -> waiting and the Mac app alerted every time (1,150 in a week).
+        working = not harness.owner_prompt_blocks and et in (
+            events.PRE_TOOL_USE,
+            events.POST_TOOL_USE,
+        )
+        if (
+            row
+            and not working
+            and row["state"] not in AT_REST_STATES
+            and self._owner_question_pending(key)
+        ):
             event["owner_waiting"] = True
             if row["state"] != "waiting":
                 self._mark_question_waiting(key)
+
+    def _alerting_note(self, key: str) -> dict[str, Any] | None:
+        """The open note a waiting alert describes: an approval stops the agent
+        outright, so it wins over a newer question."""
+        notes = [n for n in reversed(self.relay.open_notes()) if n["session_key"] == key]
+        return next((n for n in notes if n["kind"] == "approval"), notes[0] if notes else None)
 
     def _owner_question_pending(self, key: str) -> bool:
         return any(
@@ -5567,6 +5719,7 @@ class Server:
         except RuntimeError:
             return
         self._relay_watching.add(approval_id)
+        self._screen_watch_for(key)
         loop.create_task(self._relay_watch_approval(approval_id, key))
 
     async def _relay_watch_approval(self, approval_id: str, key: str) -> None:
@@ -5586,6 +5739,8 @@ class Server:
                     return
                 screen = await asyncio.to_thread(sup.visible_screen)
                 if harness.approval_prompt_visible(screen):
+                    if approval_id not in self._relay_confirmed:
+                        self._found("approval prompt", "timer")
                     self._relay_confirm(approval_id, key)
                     return
         finally:
@@ -5634,6 +5789,7 @@ class Server:
                 continue
             screen = await asyncio.to_thread(sup.visible_screen)
             if harness.approval_prompt_visible(screen):
+                self._found("approval prompt", "timer")
                 self._relay_confirm(a.id, a.session_key)
             elif harness.detect_state(screen) != "busy" and a.id not in self._relay_logged:
                 self._relay_logged.add(a.id)
@@ -5879,7 +6035,10 @@ class Server:
                     }
                     for note in older_open + self.relay.notes[-200:]
                 ],
-                "rules": self.relay.rules,
+                "rules": [
+                    {**r, "activity": self._order_activity(r)} if r["kind"] == "order" else r
+                    for r in self.relay.rules
+                ],
                 "open": len(self.relay.needs_you()),
             },
         )
@@ -5989,6 +6148,11 @@ class Server:
         prompt = RULE_PROMPT.replace("{folders}", folders).replace("{text}", text)
         result = await asyncio.to_thread(summarize, prompt, tier="fast")
         raw = parse_rule_reply(result.text)
+        if raw is not None and raw.get("kind") == "order":
+            if not self.edition.includes("standing_orders"):
+                raw = None
+            else:
+                raw["text"] = text
         if raw is None:
             await _write_json(
                 writer,
@@ -6014,6 +6178,9 @@ class Server:
             return
         except ValueError as exc:
             await _write_json(writer, 422, {"error": str(exc)})
+            return
+        if rule["kind"] == "order" and not self.edition.includes("standing_orders"):
+            await _write_json(writer, 422, {"error": "Standing orders aren't turned on."})
             return
         await _write_json(writer, 200, {"rule": self.relay.add_rule(rule, int(time.time() * 1000))})
 
@@ -6201,8 +6368,6 @@ class Server:
             merged_from=merged_from,
             priority=priority,
         )
-        if priority:
-            self._oracle_soon()  # an idle agent shouldn't wait for the next pass
         reply: dict[str, Any] = {"delivered": "inbox", "message_id": message_id}
         if chat:
             # Sent from Ask Oracle: keep it in the chat history like a
@@ -6417,6 +6582,23 @@ class Server:
             return
         exchange = oracle.append_chat(chat_path, question, result.text, int(time.time() * 1000))
         await _write_json(writer, 200, {"exchange": exchange, "backend": result.backend})
+
+    async def _account_plan(self, writer: asyncio.StreamWriter, *, refresh: bool = False) -> None:
+        # Settings → Plan refreshes on opening; the background loop refreshes every 15 min.
+        read = paid_plan.refresh if refresh else paid_plan.current
+        plan = await asyncio.to_thread(read, instance.home())
+        features = paid_plan.features(plan, self.edition.name)
+        await _write_json(writer, 200, {"plan": plan, "features": features})
+
+    async def _paid_plan_loop(self) -> None:
+        while True:
+            try:
+                await asyncio.to_thread(paid_plan.refresh, instance.home())
+            except Exception:
+                traceback.print_exc()
+            await asyncio.sleep(self._PLAN_REFRESH_S)
+
+    _PLAN_REFRESH_S = 15 * 60
 
     async def _support_chat(self, writer: asyncio.StreamWriter, *, clear: bool = False) -> None:
         path = paths.home() / "support-chat.json"
@@ -7767,15 +7949,43 @@ class Server:
             },
         )
 
+    @staticmethod
+    def _checkout_of(folder: str, common: str | None) -> bool:
+        """Whether `folder` is, by review's scope, a work tree of its own using
+        the recorded common dir: a launched root alone isn't enough when the
+        record came from a folder an agent could rewrite, and git in a
+        subfolder reports paths from the work tree's root (QA on #591)."""
+        try:
+            pinned = git_review.scope(folder)
+        except GitErrorReview:
+            return False
+        return (
+            bool(common)
+            and pinned["GIT_COMMON_DIR"] == common
+            and Path(pinned["GIT_WORK_TREE"]) == Path(folder).resolve()
+        )
+
     async def _spotlight(self, writer: asyncio.StreamWriter, session_key: str) -> None:
-        row = self.history.session(session_key)
-        if row is None or not row.get("worktree_path") or not row.get("repo_path"):
+        from duckterm.kits import api as kits_api
+
+        # Both folders come from the launch record, not the row's hook-reported
+        # paths: spotlight writes to the main repository (security on #591).
+        launch = kits_api.launch_record(session_key) or {}
+        if not launch.get("repo") or Path(launch["folder"]) == Path(launch["repo"]):
             await _write_json(writer, 400, {"error": "session has no worktree/repo"})
             return
-        try:
-            files = spotlight_to_main(
-                repo=Path(str(row["repo_path"])), worktree=Path(str(row["worktree_path"]))
+        if not all(
+            self._checkout_of(folder, launch.get("common"))
+            for folder in (launch["repo"], launch["folder"])
+        ):
+            await _write_json(
+                writer,
+                409,
+                {"error": "The worktree or its repository no longer matches its launch"},
             )
+            return
+        try:
+            files = spotlight_to_main(repo=Path(launch["repo"]), worktree=Path(launch["folder"]))
         except GitError as e:
             await _write_json(writer, 400, {"error": str(e)})
             return
@@ -8120,6 +8330,11 @@ class Server:
                 writer, 400, {"error": "repo_path and a non-empty variants list are required"}
             )
             return
+        if await asyncio.to_thread(self._worktree_source, str(repo_path)) is None:
+            await _write_json(
+                writer, 400, {"error": f"{repo_path} isn't a git checkout DuckTerm can branch from"}
+            )
+            return
         group = req.get("group") or f"cmp-{int(time.time() * 1000)}"
         keys = []
         try:
@@ -8193,6 +8408,9 @@ class Server:
                 },
             )
             return
+        # No launch record here: the original one stands, and a session that
+        # had none (hook-only) was never launched by DuckTerm, so its reported
+        # folder isn't made a launched repository (security on #591).
         # `--resume` needs the harness's OWN conversation id, not Duckterm's
         # session_key. Resolve it (same as conversation-fork); if there's nothing
         # resumable, restore_command_for falls back to a fresh launch.
@@ -8406,6 +8624,11 @@ class Server:
                 if self.edition.includes("cross_computer_collaboration")
                 else None
             )
+            plan_worker = (
+                asyncio.create_task(self._paid_plan_loop())
+                if self.edition.includes("paid_plans")
+                else None
+            )
             async with server:
                 from duckterm.mobile.manager import Manager as MobileManager
 
@@ -8428,6 +8651,8 @@ class Server:
                         workers.append(autopilot_worker)
                     if collaboration_worker is not None:
                         workers.append(collaboration_worker)
+                    if plan_worker is not None:
+                        workers.append(plan_worker)
                     for worker in workers:
                         worker.cancel()
                     from duckterm.agents.tmux_stream import close_viewers
@@ -8530,63 +8755,65 @@ class Server:
             ticks += 1
             from duckterm.merge_closing import recover as recover_merge_closures
 
-            try:
-                await recover_merge_closures(self)
-            except Exception:
-                traceback.print_exc()
+            await self._timed("finish interrupted merges", recover_merge_closures(self))
+            now = int(time.time() * 1000)
             if ticks % 3 == 0:
-                try:
-                    await self._relay_check_stuck(int(time.time() * 1000))
-                except Exception:
-                    traceback.print_exc()
-            if ticks % 3 == 0 and (
-                not self.edition.includes("oracle") or os.environ.get("DUCKTERM_ORACLE") == "off"
-            ):
-                try:
-                    await self._clear_stale_waiting(int(time.time() * 1000))
-                except Exception:
-                    traceback.print_exc()
+                await self._timed("late approval prompts", self._relay_check_stuck(now))
+                await self._timed("stale waiting badges", self._clear_stale_waiting(now))
+            # Agents hear of mail from events (a turn ending, mail arriving,
+            # _oracle_look_soon). This walk over every agent is the safety net
+            # for a hook that never fired: once a minute after start, then
+            # every 15 minutes.
             if (
-                ticks % 3 == 0
+                (ticks == 3 or ticks % 45 == 0)
                 and self.edition.includes("oracle")
                 and os.environ.get("DUCKTERM_ORACLE") != "off"
             ):
-                # An exception here would end this loop, silently stopping both
-                # Oracle and the dead-session sweep below.
-                try:
-                    await self._oracle_tick()
-                except Exception:
-                    traceback.print_exc()
-            now = int(time.time() * 1000)
-            for key in self.history.sweep_dead(now, stale_after_ms=60_000):
-                self._archive_swept(key)
-            for w in self.history.live_watched():
-                if not _pid_alive(int(w["agent_pid"])):
-                    self._archive_swept(str(w["session_key"]))
+                await self._timed("oracle walk over every agent", self._oracle_tick())
+            await self._timed("archive sessions whose terminal is gone", self._sweep_dead(now))
+            if ticks % 45 == 0:
+                private_write(
+                    paths.home() / "timer-loop-stats.json",
+                    json.dumps({**self._loop_stats, "at": now}, indent=1),
+                )
 
-    async def _clear_stale_waiting(self, now: int) -> None:
-        """Clear "waiting" badges on sessions that are really idle. A real wait
-        (a permission request or a menu question) draws a menu whose selected
-        line starts with the prompt marker, e.g. "❯ 1. Yes"; an idle session
-        shows an empty prompt. Badges set by Claude's idle notice before the
-        hook forwarded its type stayed "waiting" for days otherwise."""
-        waiting_on_approval = {a.session_key for a in self.approvals.pending()}
+    async def _sweep_dead(self, now: int) -> None:
+        for key in self.history.sweep_dead(now, stale_after_ms=60_000):
+            self._archive_swept(key)
+        for w in self.history.live_watched():
+            if not _pid_alive(int(w["agent_pid"])):
+                self._archive_swept(str(w["session_key"]))
+
+    async def _clear_stale_busy(self, now: int) -> None:
+        """Mark idle a session that is "busy" only because it started: nothing
+        since its SessionStart, and an empty prompt on screen. Sessions stuck
+        this way before derive_state stopped trusting a mid-session
+        SessionStart never came back, and a launched agent with no prompt yet
+        is idle too."""
         for row in self.history.sessions():
             key = str(row["session_key"])
-            if (
-                row.get("state") != "waiting"
-                or key in waiting_on_approval
-                or self._owner_question_pending(key)
+            if row.get("state") != "busy" or row.get("last_event_type") not in (
+                events.SESSION_START,
+                "SubagentStop",
             ):
                 continue
-            if now - int(row.get("updated_at") or now) < 60_000:
-                continue  # a dialog may still be drawing
+            last = self.history.latest_turn_event(key)
+            if (
+                last is None
+                or last.get("event_type") != events.SESSION_START
+                or now - int(last.get("_ts") or now) < 2 * 60_000
+            ):
+                continue
             sup = self.orchestrator.get(key)
             if sup is None or not await asyncio.to_thread(getattr, sup, "running"):
                 continue
             screen = await asyncio.to_thread(sup.visible_screen)
             harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
-            if harness.prompt_is_empty(screen):
+            # Claude Code and Codex keep an empty input box on screen while they
+            # work (compacting mid-turn sends a SessionStart too), so the empty
+            # box counts only when nothing says the turn can be interrupted.
+            working = "esc to interrupt" in plain_screen(screen).lower()
+            if harness.prompt_is_empty(screen) and not working:
                 self.bus.publish(
                     {
                         "event_type": events.NOTIFICATION,
@@ -8595,6 +8822,126 @@ class Server:
                         "reconciled": True,
                     }
                 )
+
+    async def _clear_stale_waiting(self, now: int) -> None:
+        """Clear "waiting" badges on sessions that are really idle. A real wait
+        (a permission request or a menu question) draws a menu whose selected
+        line starts with the prompt marker, e.g. "❯ 1. Yes"; an idle session
+        shows an empty prompt. Badges set by Claude's idle notice before the
+        hook forwarded its type stayed "waiting" for days otherwise."""
+        for row in self.history.sessions():
+            if await self._stale_waiting(row, now):
+                self._found("stale waiting badge", "timer")
+
+    async def _stale_waiting(self, row: dict[str, Any], now: int) -> bool:
+        """Clear one session's "waiting" badge if it is really idle."""
+        key = str(row["session_key"])
+        if (
+            row.get("state") != "waiting"
+            or any(a.session_key == key for a in self.approvals.pending())
+            or self._owner_question_pending(key)
+        ):
+            return False
+        if now - int(row.get("updated_at") or now) < self._DIALOG_DRAWS_MS:
+            return False  # a dialog may still be drawing
+        sup = self.orchestrator.get(key)
+        if sup is None or not await asyncio.to_thread(getattr, sup, "running"):
+            return False
+        screen = await asyncio.to_thread(sup.visible_screen)
+        harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
+        if not harness.prompt_is_empty(screen):
+            return False
+        self.bus.publish(
+            {
+                "event_type": events.NOTIFICATION,
+                "notification_type": "idle_prompt",
+                "session_key": key,
+                "reconciled": True,
+            }
+        )
+        return True
+
+    _DIALOG_DRAWS_MS = 60_000
+    _SCREEN_SETTLES_S = 1.0
+
+    def _screen_watch_for(self, key: str) -> None:
+        """Start reading this session's screen as it changes, and once when a
+        dialog has had time to draw even if nothing more is drawn."""
+        self._screen_watch.add(key)
+        self._screen_check_in(key, self._DIALOG_DRAWS_MS / 1000 + 1)
+
+    def _screen_drew(self, key: str) -> None:
+        # Called for every terminal several times a second: nothing but this
+        # lookup for one nobody is waiting on.
+        if key in self._screen_watch:
+            self._screen_check_in(key, self._SCREEN_SETTLES_S)
+
+    def _screen_check_in(self, key: str, seconds: float) -> None:
+        with contextlib.suppress(RuntimeError):  # no running loop (tests, worker threads)
+            loop = asyncio.get_running_loop()
+            waiting = self._screen_timers.pop(key, None)
+            if waiting is not None:
+                waiting.cancel()
+            self._screen_timers[key] = loop.call_later(seconds, self._screen_settled, key)
+
+    def _screen_settled(self, key: str) -> None:
+        self._screen_timers.pop(key, None)
+        check = asyncio.get_running_loop().create_task(self._screen_check(key))
+        self._screen_checks.add(check)
+        check.add_done_callback(self._screen_checks.discard)
+
+    async def _screen_check(self, key: str) -> None:
+        """This session's screen stopped changing: does it now show the prompt
+        an auto-reviewed request was waiting to show, or an empty prompt under
+        a "waiting" badge? The timed loop asks the same of every session."""
+        asked = [
+            a
+            for a in self.approvals.pending()
+            if a.session_key == key and not a.blocking and a.id not in self._relay_confirmed
+        ]
+        harness = self._relay_harness(key)
+        sup = self.orchestrator.get(key)
+        if asked and harness.auto_approves_requests and sup is not None:
+            screen = await asyncio.to_thread(sup.visible_screen)
+            if harness.approval_prompt_visible(screen):
+                for a in asked:
+                    self._found("approval prompt", "event")
+                    self._relay_confirm(a.id, key)
+                asked = []
+        row = self.history.session(key)
+        now = int(time.time() * 1000)
+        if row is not None and await self._stale_waiting(row, now):
+            self._found("stale waiting badge", "event")
+            row = self.history.session(key)
+        if not asked and (row is None or row.get("state") != "waiting"):
+            self._screen_watch.discard(key)  # nothing left for its screen to settle
+            return
+        drawing = self._DIALOG_DRAWS_MS - (now - int((row or {}).get("updated_at") or now))
+        if drawing > 0:
+            # Too soon to trust an empty prompt, and the screen may not change again.
+            self._screen_check_in(key, drawing / 1000 + 1)
+
+    def _found(self, what: str, by: str) -> None:
+        found = self._loop_stats.setdefault("found", {}).setdefault(what, {"event": 0, "timer": 0})
+        found[by] += 1
+
+    async def _timed(self, job: str, work: Awaitable[Any]) -> None:
+        """Run one job of the timed loop and record what it cost. An exception
+        must not end the loop: it would stop every job after it."""
+        started = time.perf_counter()
+        try:
+            await work
+        except Exception:
+            traceback.print_exc()
+        took = (time.perf_counter() - started) * 1000
+        stats = self._loop_stats["jobs"].setdefault(
+            job, {"runs": 0, "total_ms": 0.0, "max_ms": 0.0}
+        )
+        stats.update(
+            runs=stats["runs"] + 1,
+            total_ms=round(stats["total_ms"] + took, 1),
+            max_ms=round(max(stats["max_ms"], took), 1),
+        )
 
     async def _oracle_tick(self) -> None:
         """Paste an inbox reminder into idle agents whose mail would otherwise
@@ -8607,82 +8954,207 @@ class Server:
     async def _oracle_pass(self) -> None:
         now = int(time.time() * 1000)
         await self._clear_stale_waiting(now)
+        await self._clear_stale_busy(now)
         if not self.edition.includes("oracle"):
             return
         for row in self.history.sessions():
-            key = str(row["session_key"])
-            sup = self.orchestrator.get(key)
-            if (
-                self.restarts.pending(key)
-                or row.get("state") != "idle"
-                or sup is None
-                or not await asyncio.to_thread(getattr, sup, "running")
-            ):
-                continue
-            try:
-                mail = self.history.session_api.open_mail(key)
-                mail.extend(self.collaboration.open_mail(key))
-            except APIError:
-                continue
-            if not mail:
-                continue
-            harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
-            if not harness.priority_delivery:
-                # "Inbox only": no fast path or pinned text for agents that
-                # haven't declared priority delivery.
-                mail = [{**m, "priority": 0} for m in mail]
-            screen = await asyncio.to_thread(sup.visible_screen)
-            previous = self._oracle_nudges.get(key) or self._last_nudge(key)
-            picked = oracle.should_nudge(
-                state="idle",
-                turn_ended_ms=self.history.last_event_ts(key, events.STOP),
-                last_owner_input_ms=sup.last_owner_input_ms,
-                # Not sup.runtime: sessions re-adopted after a restart run
-                # under GenericRuntime, which never reports an empty prompt.
-                prompt_empty=_build_runtime(
-                    row.get("runtime"), str(row.get("command") or "")
-                ).prompt_is_empty(screen),
-                mail=mail,
-                previous=previous,
-                now_ms=now,
+            await self._oracle_check(row, now, by="timer")
+
+    async def _oracle_look(self, key: str) -> None:
+        """Something happened to one agent (it stopped, mail arrived for it, a
+        wait Oracle set for it ran out): check that agent alone."""
+        if not self.edition.includes("oracle"):
+            return
+        async with self._oracle_lock:
+            row = self.history.session(key)
+            if row is not None:
+                await self._oracle_check(row, int(time.time() * 1000))
+
+    def _oracle_look_soon(self, key: str, wait_ms: int = 0) -> None:
+        """Check one agent now, or after a wait that is only time passing: the
+        owner going quiet, a finished turn drawing its prompt, a retry. One
+        timer per agent; the earlier one wins, and each check sets the next."""
+        if os.environ.get("DUCKTERM_ORACLE") == "off":
+            return
+        with contextlib.suppress(RuntimeError):  # no running loop (worker threads, tests)
+            loop = asyncio.get_running_loop()
+            due = loop.time() + wait_ms / 1000
+            waiting = self._oracle_timers.get(key)
+            if waiting is not None and waiting.when() <= due:
+                return
+            if waiting is not None:
+                waiting.cancel()
+            self._oracle_timers[key] = loop.call_at(due, self._oracle_look_now, key)
+
+    def _oracle_look_now(self, key: str) -> None:
+        self._oracle_timers.pop(key, None)
+        look = asyncio.get_running_loop().create_task(self._oracle_look(key))
+        self._oracle_looks.add(look)
+        look.add_done_callback(self._oracle_looks.discard)
+
+    async def _oracle_check(self, row: dict[str, Any], now: int, by: str = "event") -> None:
+        key = str(row["session_key"])
+        sup = self.orchestrator.get(key)
+        if (
+            self.restarts.pending(key)
+            or row.get("state") != "idle"
+            or sup is None
+            or not await asyncio.to_thread(getattr, sup, "running")
+        ):
+            return
+        try:
+            mail = self.history.session_api.open_mail(key)
+            mail.extend(self.collaboration.open_mail(key))
+        except APIError:
+            return
+        if not mail:
+            if self.edition.includes("standing_orders"):
+                await self._order_nudge(row, sup, now)
+            return
+        harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
+        if not harness.priority_delivery:
+            # "Inbox only": no fast path or pinned text for agents that
+            # haven't declared priority delivery.
+            mail = [{**m, "priority": 0} for m in mail]
+        screen = await asyncio.to_thread(sup.visible_screen)
+        previous = self._oracle_nudges.get(key) or self._last_nudge(key)
+        turn_ended = self.history.last_event_ts(key, events.STOP)
+        picked = oracle.should_nudge(
+            state="idle",
+            turn_ended_ms=turn_ended,
+            last_owner_input_ms=sup.last_owner_input_ms,
+            # Not sup.runtime: sessions re-adopted after a restart run
+            # under GenericRuntime, which never reports an empty prompt.
+            prompt_empty=_build_runtime(
+                row.get("runtime"), str(row.get("command") or "")
+            ).prompt_is_empty(screen),
+            mail=mail,
+            previous=previous,
+            now_ms=now,
+        )
+        if not picked:
+            if oracle.pick_mail(mail, now, idle=True):
+                wait = oracle.look_again_in(now, turn_ended, sup.last_owner_input_ms, previous)
+                if wait is not None:
+                    self._oracle_look_soon(key, wait)
+            return
+        urgent = [m for m in picked if m.get("priority")]
+        rest = [m for m in picked if not m.get("priority")]
+        pinned = self.history.session_api.priority_notice(key) if urgent else None
+        text = " ".join(
+            t
+            for t in (
+                pinned and f"Duckterm Oracle: {pinned[0]}",
+                rest and oracle.reminder(rest, now),
             )
-            if not picked:
-                continue
-            urgent = [m for m in picked if m.get("priority")]
-            rest = [m for m in picked if not m.get("priority")]
-            pinned = self.history.session_api.priority_notice(key) if urgent else None
-            text = " ".join(
-                t
-                for t in (
-                    pinned and f"Duckterm Oracle: {pinned[0]}",
-                    rest and oracle.reminder(rest, now),
-                )
-                if t
+            if t
+        )
+        if not text:
+            return
+        status = await self._submit_prompt(key, text, source="oracle")
+        if pinned and status == "submitted":
+            # A stuck paste isn't delivery: the status stays "pending
+            # next turn" and the Stop-hook notice still carries it.
+            self._delivered(key, pinned[1])
+        ids = sorted(str(m["id"]) for m in picked)
+        nudge = oracle.record_nudge(previous, picked, mail, now, delivered=status == "submitted")
+        self._oracle_nudges[key] = nudge
+        self._found("inbox reminder", by)
+        if status != "submitted":
+            self._oracle_look_soon(key, oracle.RENUDGE_MS + 1000)  # the retry
+        self.bus.publish(
+            {
+                "event_type": "OracleNudge",
+                "session_key": key,
+                "text": text,
+                "submitted": status == "submitted",
+                "delivery": status,
+                "mail_ids": ids,
+                "seen_mail_ids": sorted(nudge.ids),
+                "read_reminder_ids": sorted(nudge.read_ids),
+            }
+        )
+
+    async def _order_nudge(self, row: dict[str, Any], sup: Any, now: int) -> None:
+        """Wake an idle agent under one of the owner's standing orders, or tell
+        the owner once when it keeps stopping without doing anything."""
+        key = str(row["session_key"])
+        order = oracle.order_for(self.relay.rules, str(row.get("grp") or ""), now)
+        if order is None:
+            return
+        found = self.history.last_event(key, "OracleOrderNudge")
+        previous = (
+            oracle.OrderNudge(
+                found[1], int(found[0].get("stalls", 0)), bool(found[0].get("escalated"))
             )
-            if not text:
-                continue
-            status = await self._submit_prompt(key, text, source="oracle")
-            if pinned and status == "submitted":
-                # A stuck paste isn't delivery: the status stays "pending
-                # next turn" and the Stop-hook notice still carries it.
-                self._delivered(key, pinned[1])
-            ids = sorted(str(m["id"]) for m in picked)
-            nudge = oracle.record_nudge(
-                previous, picked, mail, now, delivered=status == "submitted"
-            )
-            self._oracle_nudges[key] = nudge
-            self.bus.publish(
+            if found is not None and found[1] >= int(order.get("created_at") or 0)
+            else None
+        )
+        turn_ended = self.history.last_event_ts(key, events.STOP)
+        tools = (
+            self.history.count_session_events(key, events.PRE_TOOL_USE, previous.at_ms)
+            if previous
+            else 0
+        )
+        screen = await asyncio.to_thread(sup.visible_screen)
+        step = oracle.order_step(
+            state="idle",
+            turn_ended_ms=turn_ended,
+            last_owner_input_ms=sup.last_owner_input_ms,
+            prompt_empty=_build_runtime(
+                row.get("runtime"), str(row.get("command") or "")
+            ).prompt_is_empty(screen),
+            has_mail=False,
+            owner_asked=any(n["session_key"] == key for n in self.relay.open_notes()),
+            previous=previous,
+            tools_since_previous=tools,
+            now_ms=now,
+        )
+        if step is None:
+            return
+        stalls = oracle.next_stalls(previous, turn_ended, tools, sup.last_owner_input_ms)
+        record = {"event_type": "OracleOrderNudge", "session_key": key, "order": order["id"]}
+        if step == "escalate":
+            name = self._relay_session_fields(key)["name"]
+            self.relay.add(
                 {
-                    "event_type": "OracleNudge",
-                    "session_key": key,
-                    "text": text,
-                    "submitted": status == "submitted",
-                    "delivery": status,
-                    "mail_ids": ids,
-                    "seen_mail_ids": sorted(nudge.ids),
-                    "read_reminder_ids": sorted(nudge.read_ids),
+                    **self._relay_session_fields(key),
+                    "kind": "question",
+                    "urgency": "blocked",
+                    "created_at": now,
+                    "question": oracle.stall_question(name, order),
+                    "options": [],
+                    "excerpt": "",
+                    "order": order["id"],
                 }
             )
+            self._mark_question_waiting(key)
+            self.bus.publish({**record, "stalls": stalls, "escalated": True})
+            return
+        text = oracle.order_reminder(order)
+        status = await self._submit_prompt(key, text, source="oracle")
+        self.bus.publish(
+            {**record, "text": text, "stalls": stalls, "submitted": status == "submitted"}
+        )
+
+    def _order_activity(self, order: dict[str, Any]) -> list[dict[str, Any]]:
+        """What Oracle did under a standing order, newest first, for the chat."""
+        names = {
+            str(r["session_key"]): r.get("name") or str(r["session_key"])[:8]
+            for r in self.history.sessions()
+        }
+        return [
+            {
+                "session_key": key,
+                "name": names.get(key, key[:8]),
+                "at": ts,
+                "escalated": bool(event.get("escalated")),
+            }
+            for key, event, ts in self.history.events_of_type(
+                "OracleOrderNudge", int(order.get("created_at") or 0)
+            )
+            if event.get("order") == order["id"]
+        ]
 
     def _last_nudge(self, key: str) -> oracle.Nudge | None:
         """The last nudge as recorded in history, so a server restart doesn't

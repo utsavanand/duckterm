@@ -6,11 +6,14 @@ engine underneath, so the page and the terminal cannot disagree."""
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import os
+import shutil
 import tempfile
 import threading
+import time
 import tomllib
 import urllib.parse
 from pathlib import Path
@@ -19,6 +22,10 @@ from typing import Any, Protocol
 from duckterm.kits import adapters, install, runner, validate
 from duckterm.kits import manifest as m
 from duckterm.kits import plan as planning
+
+# the MetaHarnesses this build ships; a registered folder is a copy of one
+BUNDLED_KITS = Path(__file__).resolve().parent.parent / "autopilot" / "kits"
+_POLICY_LOCK = threading.Lock()
 
 
 class KitApiError(ValueError):
@@ -247,7 +254,7 @@ def details(kit: m.Kit) -> dict[str, list[dict[str, Any]]]:
                     for r in rules
                 ]
             )
-        elif c.kind == "flow" and c.path:
+        elif c.kind in m.FLOW_KINDS and c.path:
             try:
                 flow = json.loads((kit.root / c.path).read_text())
                 steps = flow.get("steps", []) if isinstance(flow, dict) else []
@@ -364,6 +371,9 @@ def overview(project_value: Any) -> dict[str, Any]:
                     "drifted": report.drifted if report else [],
                 },
                 "flows": [c.split("/", 2)[2] for c in components if c.split("/")[1:2] == ["flow"]],
+                "automations": [
+                    c.split("/", 2)[2] for c in components if c.split("/")[1:2] == ["automation"]
+                ],
                 "skills": {
                     str(n): {
                         "description": str(v.get("description", "")),
@@ -419,8 +429,9 @@ def repositories(paths: list[str]) -> list[str]:
     (hooks included), and the worktree itself gets the kit at its next
     session start (policy_target). A plain folder, a deleted one or a bare
     repository is left out. Git is asked every time: metadata changes while
-    DuckTerm runs (a `git init`, a removed `.git`), and a Git directory
-    need not be named `.git` (`--separate-git-dir`)."""
+    DuckTerm runs (a `git init`, a removed `.git`). A `--separate-git-dir`
+    checkout is left out too: its launch records no git dir, since nothing
+    there names its checkout (security on #591 at a8fb7006)."""
     from duckterm.review import git as review_git
 
     out: set[str] = set()
@@ -492,11 +503,14 @@ def catalog(entries: list[dict[str, Any]], workspaces: list[dict[str, Any]]) -> 
         entry["details"] = details(kit)
         entry["procedures"] = procedures(kit)
         entry["flows"] = [Path(str(c.path)).stem for c in kit.by_kind("flow")]
+        entry["automations"] = [Path(str(c.path)).stem for c in kit.by_kind("automation")]
         entry["runs"] = []
         entry["policy"] = policies().get(kit.name)
         entry["changed"] = bool(entry["policy"]) and entry["policy"].get("digest") != kit_digest(
             kit.root
         )
+        entry["failed"] = (entry["policy"] or {}).get("failed") or {}
+        entry["bundled"] = _bundled_update(kit)
         entry["pending"] = [
             str(w.get("name", ""))
             for w in workspaces
@@ -824,6 +838,22 @@ def teams() -> dict[str, Any]:
     return {"teams": out}
 
 
+def _refuse_invalid(kit: m.Kit) -> None:
+    """Enable and Create team act on the tree the owner reviewed. A kit whose
+    validate shows errors is not that: a symlinked file among them, which
+    kit_digest cannot see, would let a team template or a source change
+    outside the kit without moving the pinned digest (security on #667)."""
+    errors = [f for f in validate.validate(kit) if f.level == "error"]
+    if errors:
+        shown = "; ".join(f"{f.component}: {f.message}" for f in errors[:3])
+        more = f" and {len(errors) - 3} more" if len(errors) > 3 else ""
+        raise KitApiError(
+            400,
+            f"{kit.name} has validate errors ({shown}{more}); fix them, then review it again "
+            "on the MetaHarnesses page",
+        )
+
+
 def create_team(body: dict[str, Any]) -> dict[str, Any]:
     """The record a team is: the workspace's name, the procedure (roles and
     rules) copied from the kit's template at this moment, and where it came
@@ -849,6 +879,18 @@ def create_team(body: dict[str, Any]) -> dict[str, Any]:
         kit = _kit(body.get("kit_path"))
         if kit.name != kit_name:
             raise KitApiError(400, f"{body.get('kit_path')} holds {kit.name!r}, not {kit_name!r}")
+        # Enable pinned the tree the owner reviewed and installs only that tree
+        # (apply_policies); the role cards are read from the folder as it is
+        # now, so a folder edited since offers no team until the owner enables
+        # it again (security on #518).
+        pinned = (policies().get(kit_name) or {}).get("digest")
+        if pinned and kit_digest(kit.root) != pinned:
+            raise KitApiError(
+                409,
+                f"{kit_name}'s folder has changed since it was enabled, so its team template "
+                "is not the one you reviewed; on the MetaHarnesses page, open it and enable "
+                "it again, then create the team",
+            )
         version = kit.version
         offered = procedures(kit)
     elif project:
@@ -871,6 +913,10 @@ def create_team(body: dict[str, Any]) -> dict[str, Any]:
     problems = validate.role_problems(roles, rules)
     if problems:
         raise KitApiError(400, f"team {team_name!r}: " + "; ".join(problems))
+    if body.get("kit_path"):
+        # the whole added kit, after the chosen template's own messages: a
+        # symlinked file is an error kit_digest cannot see (security on #667)
+        _refuse_invalid(kit)
     existing = team_for_folder(folder)
     if existing is not None:
         raise KitApiError(409, f"workspace {folder!r} is already a team ({existing.get('team')})")
@@ -1002,21 +1048,108 @@ def _launch_file(session_key: str) -> Path:
     return _teams_dir().parent / "kits" / "launches" / f"{name}.json"
 
 
-def remember_launch(session_key: str, folder: str) -> None:
+def remember_launch(
+    session_key: str, folder: str, repo: str | None = None, common: str | None = None
+) -> None:
     """DuckTerm launched `session_key` in `folder`. This is the one record of
     where a session lives that its hooks never touch: the session row's
     repo_path and cwd follow every hook event, so a `claude` the agent starts
-    in another repository moves them there."""
-    _write_private(_launch_file(session_key), json.dumps({"folder": folder}) + "\n")
+    in another repository moves them there. `repo` (the main repository's
+    working tree) and `common` (its git common dir) come from the owner's
+    launch request, read before any agent ran there, or are copied from an
+    earlier record for the same folder; review never takes them from the
+    folder's .git later, which the agent can rewrite. The folder is stored
+    resolved, so a symlink swapped in later is noticed."""
+    folder = str(Path(folder).resolve())
+    record = {"folder": folder, **({"repo": repo} if repo else {})}
+    record |= {"common": common} if common else {}
+    _write_private(_launch_file(session_key), json.dumps(record) + "\n")
+
+
+def forget_launch(session_key: str) -> None:
+    """The session is deleted, so its folder no longer counts as launched. The
+    record stays, marked deleted and with its time kept, so a later launch in
+    that folder still copies its repository and common dir rather than
+    reading a .git the deleted session's agent may have rewritten (security
+    on #591 at f4995d62)."""
+    path = _launch_file(session_key)
+    record = _read_launch(path)
+    if record is None:
+        with contextlib.suppress(FileNotFoundError):
+            path.unlink()
+        return
+    when = path.lstat()
+    _write_private(path, json.dumps(record | {"deleted": "1"}) + "\n")
+    os.utime(path, ns=(when.st_atime_ns, when.st_mtime_ns))
+
+
+def _read_launch(path: Path) -> dict[str, str] | None:
+    """A launch record, read without following a symlink: records sit under
+    the DuckTerm home, which agents can write to. Records aren't signed: a
+    process that can write a forged one here can also read the owner token
+    beside it and ask POST /sessions/launch for a real record of any folder
+    (security LOW on #591 after merge, kept)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd) as f:
+            data = json.loads(f.read())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not data.get("folder"):
+        return None
+    return {k: str(data[k]) for k in ("folder", "repo", "common", "deleted") if data.get(k)}
+
+
+def launch_record(session_key: str) -> dict[str, str] | None:
+    record = _read_launch(_launch_file(session_key))
+    return None if record is None or record.get("deleted") else record
 
 
 def launch_folder(session_key: str) -> str | None:
-    try:
-        data = json.loads(_launch_file(session_key).read_text())
-    except (OSError, ValueError):
+    record = launch_record(session_key)
+    return record["folder"] if record else None
+
+
+def launch_records() -> list[dict[str, str]]:
+    """Every launch record: its folder, and its main repository when DuckTerm
+    made the folder as a worktree."""
+    directory = _launch_file("_").parent
+    if directory.is_symlink():
+        return []
+    found = (_read_launch(path) for path in directory.glob("*.json"))
+    return [record for record in found if record and not record.get("deleted")]
+
+
+def launch_facts_for(folder: str | Path) -> tuple[str, str] | None:
+    """The main repository and git common dir of the oldest record for
+    `folder` or the nearest folder above it, deleted sessions' records
+    included. A later session there copies them rather than reading a .git
+    that an agent working in that folder may have rewritten (security on
+    #591). A separate repository nested inside a launched folder is therefore
+    reviewed as the outer one."""
+    directory = _launch_file("_").parent
+    if directory.is_symlink():
         return None
-    folder = data.get("folder") if isinstance(data, dict) else None
-    return str(folder) if folder else None
+    try:
+        resolved = Path(folder).resolve()
+        paths = sorted(directory.glob("*.json"), key=lambda p: p.lstat().st_mtime)
+    except (OSError, RuntimeError):
+        return None
+    best: dict[str, str] | None = None
+    for path in paths:
+        record = _read_launch(path)
+        if not record or not record.get("repo") or not record.get("common"):
+            continue
+        if resolved.is_relative_to(record["folder"]) and (
+            best is None or len(record["folder"]) > len(best["folder"])
+        ):
+            best = record
+    return (best["repo"], best["common"]) if best else None
+
+
+def launch_folders() -> set[str]:
+    """Every folder DuckTerm has launched a session in."""
+    return {record["folder"] for record in launch_records()}
 
 
 def policy_matches(policy: dict[str, Any] | None, folder: str) -> bool:
@@ -1044,6 +1177,88 @@ def add_policy_workspace(kit_name: str, folder: str, kit_path: str | None = None
         names.append(folder)
     data[kit_name] = {**current, "scope": "workspaces", "workspaces": names}
     _save_policies(data)
+
+
+def _semver(text: str) -> tuple[int, ...]:
+    try:
+        return tuple(int(part) for part in text.split("."))
+    except ValueError:
+        return (0,)
+
+
+def bundled_kit(name: str) -> m.Kit | None:
+    """The copy of `name` this build ships, if it ships one."""
+    root = BUNDLED_KITS / name
+    if not m.has_manifest(root):
+        return None
+    try:
+        return m.load(root)
+    except (m.ManifestError, OSError, ValueError):
+        return None
+
+
+def _bundled_update(kit: m.Kit) -> dict[str, Any] | None:
+    """What an upgrade leaves behind: the registered folder is a copy of a
+    bundled kit and no longer matches the one this build ships. The autopilot
+    copy stayed at 0.2.0 while 0.4.244 shipped 0.3.0, and its flows then
+    failed validate at every session start with nobody told."""
+    shipped = bundled_kit(kit.name)
+    if shipped is None or shipped.root.resolve() == kit.root.resolve():
+        return None
+    if kit_digest(shipped.root) == kit_digest(kit.root):
+        return None
+    return {"version": shipped.version, "newer": _semver(shipped.version) > _semver(kit.version)}
+
+
+def update_from_bundle(body: dict[str, Any], registry: list[dict[str, Any]]) -> dict[str, Any]:
+    """Replace the registered copy of a bundled kit with the one this build
+    ships. The old folder is kept under <home>/kits/replaced. The policy's
+    digest no longer matches afterwards, so nothing installs until the owner
+    reviews the new tree and enables it again; the catalog says "changed"."""
+    kit_name = str(body.get("kit") or "")
+    kit = _kit(_registry_path(registry, kit_name))
+    shipped = bundled_kit(kit.name)
+    if shipped is None:
+        raise KitApiError(400, f"this build ships no MetaHarness named {kit.name!r}")
+    if shipped.root.resolve() == kit.root.resolve():
+        raise KitApiError(400, f"{kit.name} is the bundled copy itself")
+    if kit_digest(shipped.root) == kit_digest(kit.root):
+        return {"kit": kit.name, "version": kit.version, "kept": None}
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    kept = _teams_dir().parent / "kits" / "replaced" / f"{kit.name}-{kit.version}-{stamp}"
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(kit.root), str(kept))
+    shutil.copytree(shipped.root, kit.root, ignore=shutil.ignore_patterns("__pycache__"))
+    return {
+        "kit": kit.name,
+        "from_version": kit.version,
+        "version": shipped.version,
+        "kept": str(kept),
+    }
+
+
+def _note_install(kit_name: str, result: dict[str, list[dict[str, Any]]]) -> None:
+    """Keep, per project, why the last install was refused, and drop it once
+    one succeeds. apply_policies runs in the background at session start, so
+    the MetaHarnesses page is the only place the owner can see it."""
+    with _POLICY_LOCK:
+        data = policies()
+        policy = data.get(kit_name)
+        if policy is None:
+            return
+        before = policy.get("failed") or {}
+        noted = dict(before)
+        for where in result["installed"] + result["already"]:
+            noted.pop(str(where["project"]), None)
+        for where in result["failed"]:
+            noted[str(where["project"])] = {"error": str(where["error"]), "at": int(time.time())}
+        if noted == before:
+            return
+        if noted:
+            policy["failed"] = noted
+        else:
+            policy.pop("failed", None)
+        _save_policies(data)
 
 
 def _registry_path(registry: list[dict[str, Any]], kit_name: str) -> str:
@@ -1105,7 +1320,9 @@ def enable(
     policy: dict[str, Any] = (
         {"scope": "all"} if scope == "all" else {"scope": "workspaces", "workspaces": chosen}
     )
-    policy["digest"] = kit_digest(_kit(kit_path).root)  # the tree the review showed
+    kit = _kit(kit_path)
+    _refuse_invalid(kit)
+    policy["digest"] = kit_digest(kit.root)  # the tree the review showed
     options, fallbacks = _options(body.get("options")), _fallbacks(body.get("fallbacks"))
     if options:
         policy["options"] = options
@@ -1123,6 +1340,7 @@ def enable(
     result = _install_where_missing(
         kit_path, kit_name, targets, options, bool(body.get("replace")), fallbacks
     )
+    _note_install(kit_name, result)
     pending = [
         str(w.get("name", ""))
         for w in workspaces
@@ -1168,6 +1386,7 @@ def apply_policies(registry: list[dict[str, Any]], folder: str, project: str) ->
         )
         if result["installed"]:
             done.append(kit_name)
+        _note_install(kit_name, result)
     return done
 
 

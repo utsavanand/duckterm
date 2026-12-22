@@ -1,3 +1,6 @@
+import { ActionMenuContent } from "./ActionMenuContent";
+import { browserPaneRequest, canBrowseInApp } from "./browserPane";
+import { useToast } from "./ui";
 import { GlassEffectSettings, type GlassControls } from "./GlassEffectSettings";
 import type { Theme } from "./useTheme";
 import { UpdateDuckTerm } from "./UpdateDuckTerm";
@@ -41,6 +44,7 @@ export function HeaderMenus({ glassControls, theme, onTheme, density, onDensity,
   const newButton = useRef<HTMLButtonElement>(null);
   const notificationsAvailable = "Notification" in window;
   const { has } = useEdition();
+  const toast = useToast();
 
   useEffect(() => {
     if (!open) return;
@@ -79,6 +83,7 @@ export function HeaderMenus({ glassControls, theme, onTheme, density, onDensity,
         <button className="rd-header-menu-item" onClick={() => action("appearance")}>Text sizes <span aria-hidden="true">›</span></button>
         {onTheme && <label className="rd-header-menu-field">App theme<select value={theme} onChange={e => onTheme(e.target.value as Theme)}><option value="system">Follow system</option><option value="dark">Dark</option><option value="light">Light</option></select></label>}
         {glassControls && <GlassEffectSettings {...glassControls} />}
+        {has("browser_pane") && canBrowseInApp() && <button className="rd-header-menu-item" onClick={() => { setOpen(null); void browserPaneRequest("clear").catch(error => toast(String(error))); }}>Clear browsing data</button>}
         <label className="rd-header-menu-field">Sidebar density<select value={density} onChange={(event) => onDensity(event.target.value as SidebarDensity)}>
           <option value="compact">Compact</option><option value="standard">Standard</option><option value="relaxed">Relaxed</option>
         </select></label>
@@ -119,7 +124,7 @@ export function HeaderMenus({ glassControls, theme, onTheme, density, onDensity,
       <button ref={newButton} className="rd-btn rd-btn-primary" aria-expanded={open === "new"} aria-controls="header-new-panel" onClick={() => setOpen(open === "new" ? null : "new")} onKeyDown={(event) => {
         if (event.key === "ArrowDown") { event.preventDefault(); setOpen("new"); }
       }}>New <span aria-hidden="true">▾</span></button>
-      {open === "new" && <section id="header-new-panel" className="rd-header-popup" aria-label="New" onKeyDown={(event) => {
+      {open === "new" && <section id="header-new-panel" className="rd-header-popup rd-action-popup" aria-label="New" onKeyDown={(event) => {
         if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
         event.preventDefault();
         const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
@@ -127,9 +132,9 @@ export function HeaderMenus({ glassControls, theme, onTheme, density, onDensity,
         const index = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (current + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
         buttons[index]?.focus();
       }}>
-        <button className="rd-header-menu-item" onClick={() => action("launch")}>New session</button>
-        <button className="rd-header-menu-item" onClick={() => action("folder")}>New workspace</button>
-        {has("skill_kits") && <button className="rd-header-menu-item" title="A workspace with a procedure, from a MetaHarness's team template" onClick={() => action("team")}>New team</button>}
+        <button className="rd-action-menu-row" onClick={() => action("launch")}><ActionMenuContent icon="terminal">New session</ActionMenuContent></button>
+        <button className="rd-action-menu-row" onClick={() => action("folder")}><ActionMenuContent icon="folder">New workspace</ActionMenuContent></button>
+        {has("skill_kits") && <button className="rd-action-menu-row" title="A workspace with a procedure, from a MetaHarness's team template" onClick={() => action("team")}><ActionMenuContent icon="grid">New team</ActionMenuContent></button>}
       </section>}
     </div>
   </div>;

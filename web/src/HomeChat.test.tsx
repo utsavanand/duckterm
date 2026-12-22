@@ -24,7 +24,7 @@ const Wrapper = edition([...FULL, "oracle_messages"]);
 async function chat(sessions = SESSIONS) {
   let view!: ReturnType<typeof render>;
   await act(async () => { view = render(<Wrapper><HomeChat sessions={sessions} onOpenTerminal={() => undefined} /></Wrapper>); });
-  const box = screen.getByRole("textbox", { name: "Ask DuckTerm" });
+  const box = screen.getByRole("textbox", { name: "Ask about your work" });
   const type = (value: string) => fireEvent.change(box, { target: { value } });
   const send = async () => { await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Ask" })); }); };
   const pick = (text: string) => fireEvent.click(within(screen.getByRole("listbox", { name: "Ask a session" })).getByRole("option", { name: text }));

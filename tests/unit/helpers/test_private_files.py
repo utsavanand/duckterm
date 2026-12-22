@@ -42,3 +42,16 @@ def test_symlink_cannot_redirect_secret(tmp_path: Path) -> None:
     with pytest.raises(OSError):
         private_files.private_read(link)
     assert target.read_text() == "untouched"
+
+
+def test_reading_secures_a_legacy_file_and_leaves_a_private_one_untouched(tmp_path: Path) -> None:
+    legacy = tmp_path / "legacy"
+    legacy.write_text("old")
+    legacy.chmod(0o644)
+    assert private_files.private_read(legacy) == "old"
+    assert stat.S_IMODE(legacy.stat().st_mode) == 0o600
+    private = tmp_path / "private"
+    private_files.private_write(private, "secret")
+    before = private.stat().st_ctime_ns
+    private_files.private_read(private)
+    assert private.stat().st_ctime_ns == before

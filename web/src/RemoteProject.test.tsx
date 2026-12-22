@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, expect, it, vi } from "vitest";
 import { RemoteProject } from "./RemoteProject";
 import { destinationRequest } from "./desktop";
-import { CODE, FULL, LITE, edition } from "./test/editions";
+import { CODE, CORE_ONLY, FULL, LITE, edition } from "./test/editions";
 vi.mock("./desktop", () => ({ destinationRequest: vi.fn(), desktop: () => ({ targets: [{ id: "dev", name: "Remote — dev" }] }), selectLaunchTarget: vi.fn() }));
 afterEach(() => { cleanup(); localStorage.clear(); vi.resetAllMocks(); });
 const snapshot = { fingerprint: "snapshot", source: "/local", bytes: 12, entries: [{ path: "file" }], excluded: [".env"], ignored: [], git: { kind: "git" }, conversation: {} };
@@ -13,11 +13,11 @@ it.each([LITE, CODE, FULL].map(features => ({ features })))("gates GitHub connec
   expect(destinationRequest).not.toHaveBeenCalled();
 });
 
-it("drops a saved connector selection when cloning in Lite", async () => {
+it("drops a saved connector selection when connectors are disabled", async () => {
   const url = "https://github.com/fixture/project.git";
   localStorage.setItem("remote-project:local:new:clone", JSON.stringify({ id: "saved", source: "", selected: [], branch: "main", url, destination: "/synthetic", destination_source: url, github_repository: "fixture/project" }));
   vi.mocked(destinationRequest).mockImplementation(async (_target, op) => op === "project-clone" ? { stage: "ready", destination: "/synthetic" } : {});
-  render(<RemoteProject target="local" kind="clone" command="codex" onPrepared={vi.fn()} onBusy={vi.fn()} />, { wrapper: edition(LITE, "lite") });
+  render(<RemoteProject target="local" kind="clone" command="codex" onPrepared={vi.fn()} onBusy={vi.fn()} />, { wrapper: edition(CORE_ONLY, "lite") });
   expect(screen.queryByText(/Uses the destination’s GitHub connector/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("Review transfer"));
   const clone = await screen.findByRole("button", { name: "Clone repository" });

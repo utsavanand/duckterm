@@ -121,6 +121,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let identity = FloatingAgentRequest.identity(ref) else { return }
             self?.sessionTransport.closeSession(host: identity.host, key: identity.key)
         }
+        window?.onBrowserAllowed = { [weak self] in
+            guard let self else { throw LaunchDestination.Failure.message("App closed") }
+            try await self.requireFeature("browser_pane")
+        }
         window?.onFloatingAllowed = { [weak self] in
             guard let self else { throw LaunchDestination.Failure.message("App closed") }
             try await self.requireFeature("floating_agents")
@@ -596,7 +600,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard await ensureLocalServer() else { throw LaunchDestination.Failure.message("Local server is unavailable") }
         let current = try await refreshEdition()
         guard current.includes(feature) else {
-            throw LaunchDestination.Failure.message("This action is unavailable in Duckterm \(current.id.capitalized)")
+            // Preserve existing sentence casing until the reviewed brand flip.
+            let name = current.displayName.replacingOccurrences(of: "DuckTerm ", with: "Duckterm ")
+            throw LaunchDestination.Failure.message("This action is unavailable in \(name)")
         }
     }
 
@@ -626,6 +632,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for s in waiting where !(notified[host] ?? []).contains(s.session_key) {
             notify(session: s, host: host)
         }
+        // An agent that moved on takes its alert out of Notification Center.
+        let stale = (notified[host] ?? []).subtracting(current)
+        UNUserNotificationCenter.current().removeDeliveredNotifications(
+            withIdentifiers: stale.map { "waiting-\(host)-\($0)" })
         notified[host] = current  // a session that waits again later re-notifies
     }
 
@@ -665,7 +675,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // did nothing). These actions bypass that: ask the page for its selection
     // via the __rtCopy/__rtPaste globals the dashboard exposes.
     @objc func copyFromDashboard(_ sender: Any?) {
-        if bugReport?.isKeyWindow == true || duckyPairing?.isKeyWindow == true {
+        if bugReport?.isKeyWindow == true || duckyPairing?.isKeyWindow == true || BrowserPaneController.handlesEditMenu {
             NSApp.sendAction(Selector(("copy:")), to: nil, from: sender)
             return
         }
@@ -677,7 +687,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func pasteToDashboard(_ sender: Any?) {
-        if bugReport?.isKeyWindow == true || duckyPairing?.isKeyWindow == true {
+        if bugReport?.isKeyWindow == true || duckyPairing?.isKeyWindow == true || BrowserPaneController.handlesEditMenu {
             NSApp.sendAction(Selector(("paste:")), to: nil, from: sender)
             return
         }
@@ -740,8 +750,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func notify(session: Session, host: String) {
         let content = UNMutableNotificationContent()
-        content.title = "\(session.label) needs you"
-        content.body = "A session on \(host == "local" ? "This Mac" : host) is waiting on your input."
+        // "Question · ui-dev" and the ask itself, as on the phone.
+        if let why = session.waiting_for {
+            content.title = "\(why.label) · \(session.label)"
+            content.body = host == "local" ? why.reason : "\(why.reason) (\(host))"
+        } else {
+            content.title = "\(session.label) needs you"
+            content.body = "A session on \(host == "local" ? "This Mac" : host) is waiting on your input."
+        }
         content.sound = .default
         let req = UNNotificationRequest(
             identifier: "waiting-\(host)-\(session.session_key)", content: content, trigger: nil

@@ -96,7 +96,7 @@ final class AppUpdater: NSObject, SPUUserDriver, SPUUpdaterDelegate {
         if AppUpdatePolicy.verified(target: target, app: installed, backend: backend) {
             defaults.removeObject(forKey: pendingKey); set("succeeded")
         } else {
-            fail("Update not confirmed. App \(installed); backend \(backend ?? "unavailable"). Reopen DuckTerm to retry verification.")
+            fail("Update not confirmed. App \(installed); backend \(backend ?? "unavailable"). Reopen \(AppIdentity.name) to retry verification.")
         }
     }
 
@@ -126,7 +126,7 @@ final class AppUpdater: NSObject, SPUUserDriver, SPUUpdaterDelegate {
     }
     static func recoveryMessage(for error: NSError) -> String {
         if error.domain == SUSparkleErrorDomain && [1003, 1005].contains(error.code) {
-            return "Move DuckTerm to Applications to update. Quit DuckTerm, use Finder to move it into Applications, then open it from there and try again."
+            return "Move \(AppIdentity.name) to Applications to update. Quit \(AppIdentity.name), use Finder to move it into Applications, then open it from there and try again."
         }
         return "Update failed (\(error.code)). Your installed app has not been confirmed updated. Try again."
     }

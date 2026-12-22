@@ -38,7 +38,7 @@ enum AppIdentity {
     private static func value<T>(_ key: String) -> T? { Bundle.main.object(forInfoDictionaryKey: key) as? T }
 
     static let isTest = value("DucktermTestBuild") as Bool? == true
-    static let name = value("CFBundleDisplayName") ?? "DuckTerm"
+    static let name = value("CFBundleDisplayName") ?? EditionDisplayNames.name(edition ?? "full")
     static let edition: String? = value("DucktermEdition")
 
     /// NSHomeDirectory ignores $HOME; only test builds honor it, so QA can run

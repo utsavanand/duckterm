@@ -111,7 +111,11 @@ _ODD_BREAK = re.compile("\r(?!\n)|[\x85  ]")
 _SECRETS = re.compile(r"secrets", re.I)
 _GITHUB_TOKEN = re.compile(r"secrets\.GITHUB_TOKEN\b", re.I)
 _WRITE = re.compile(r"write", re.I)
-_TAG = re.compile(r"!!|!<")
+# !!x and !<...> name a standard tag, and a %TAG directive can make any
+# other handle (!e!binary, or !binary after `%TAG ! tag:yaml.org,2002:`) one.
+# A byte order mark (U+FEFF) before the directive hides it from ^%, so any
+# BOM counts as well.
+_TAG = re.compile(r"!!|!<|^%|\ufeff", re.M)
 # A runs-on that isn't plainly a GitHub-hosted image may pick a self-hosted
 # runner, which runs a pushed branch's code with that machine's access;
 # so may a reusable workflow, whose own runs-on this file doesn't show.
@@ -166,11 +170,14 @@ def privileged_workflows(files: dict[str, str | None], write: bool) -> list[str]
     autopilot/** branch or its pull request. A CI log, or an issue, can steer
     what a run pushes, so such a workflow could be made to leak. A false
     alarm only stops a push, with the workflow named."""
+    # A file saved as UTF-16/32 without a BOM decodes as UTF-8 with a NUL
+    # between letters, which no pattern here matches; YAML forbids NUL, so it counts.
     return [
         name
         for name, text in files.items()
         if text is None
         or _ODD_BREAK.search(text)
+        or "\x00" in text
         or ((write or _privileged(text)) and runs_for_a_run(text))
     ]
 
@@ -178,8 +185,8 @@ def privileged_workflows(files: dict[str, str | None], write: bool) -> list[str]
 def _privileged(text: str) -> bool:
     """Whether a workflow mentions a secret (but the workflow token) or
     `write` anywhere, comments included, double-quoted escapes decoded too,
-    or could run on a self-hosted runner. A tag (!!binary) can hide any of
-    these, so it counts."""
+    or could run on a self-hosted runner. A tag (!!binary) or a directive
+    that defines one can hide any of these, so either counts."""
     if _TAG.search(text):
         return True
     return any(

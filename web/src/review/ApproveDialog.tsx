@@ -8,11 +8,11 @@ import { shortSha } from "./diffModel";
 export function approvalKeyProblem(key: ApprovalKey, mine: string): string {
   if (!key.enrolled) {
     return key.invalid
-      ? `The bound key file ${key.path} is not a valid key. Delete it and reopen DuckTerm.`
-      : "No Touch ID key is bound yet. Quit and reopen DuckTerm on this Mac to bind it.";
+      ? `The bound key file ${key.path} is not a valid key. Delete it and reopen the app.`
+      : "No Touch ID key is bound yet. Quit and reopen the app on this Mac to bind it.";
   }
   return key.public_key !== mine
-    ? `Approvals are bound to a key that isn't this Mac's Touch ID key (${key.fingerprint}). If you didn't bind it, delete ${key.path} and reopen DuckTerm.`
+    ? `Approvals are bound to a key that isn't this Mac's Touch ID key (${key.fingerprint}). If you didn't bind it, delete ${key.path} and reopen the app.`
     : "";
 }
 
@@ -97,7 +97,7 @@ export function ApproveDialog({ repo, target, prNumber, ratedHead, onClose, onAp
       </div>}
       {moved && <p className="rd-prs-note" role="alert">#{prNumber} changed after Home rated it Safe. Review it again before approving.</p>}
       {current && <p className="rd-prs-note" role="status">{approvalLabel(current)}</p>}
-      {bound === "unavailable" && <p className="rd-prs-note">Approve with Touch ID works in the DuckTerm Mac app on this computer.</p>}
+      {bound === "unavailable" && <p className="rd-prs-note">Approve with Touch ID works in the Mac app on this computer.</p>}
       {bound === "refused" && <p className="rd-prs-note" role="alert">{bindError}</p>}
       {error && <p className="rd-prs-note" role="alert">{error}</p>}
       <div className="rd-review-dialog-actions">

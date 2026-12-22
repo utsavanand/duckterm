@@ -17,6 +17,25 @@ final class ApprovalSignerTests: XCTestCase {
         XCTAssertEqual(request.folder, "Team/features")
     }
 
+    func testTheReasonSaysWhatAnAutopilotApprovalDoes() throws {
+        let merge = try XCTUnwrap(ApprovalSigner.parse(payload(["folder": "autopilot"])))
+        XCTAssertEqual(merge.reason, "merge PR #312 in o/duckterm at abababa for autopilot")
+        let handoff = try XCTUnwrap(ApprovalSigner.parse(payload(["folder": "autopilot-handoff:release-dev"])))
+        XCTAssertEqual(handoff.reason, "hand PR #312 in o/duckterm at abababa to release-dev to merge")
+        let unnamed = try XCTUnwrap(ApprovalSigner.parse(payload(["folder": "autopilot-handoff:"])))
+        XCTAssertEqual(unnamed.reason, "hand PR #312 in o/duckterm at abababa to an agent to merge")
+        let digest = String(repeating: "cd", count: 32)
+        let autoMerge = try XCTUnwrap(ApprovalSigner.parse(payload(["folder": "autopilot", "pr": "auto-merge", "head": digest])))
+        XCTAssertEqual(autoMerge.reason, "let autopilot merge low-risk PRs in o/duckterm without asking")
+    }
+
+    func testAutoMergeIsOnlyReadAsAnAutopilotSetupDigest() {
+        let digest = String(repeating: "cd", count: 32)
+        XCTAssertNil(ApprovalSigner.parse(payload(["pr": "auto-merge", "head": digest])))
+        XCTAssertNil(ApprovalSigner.parse(payload(["folder": "autopilot", "pr": "auto-merge"])))
+        XCTAssertNil(ApprovalSigner.parse(payload(["folder": "autopilot", "head": digest])))
+    }
+
     func testAnythingButAServerChallengeIsRefused() {
         XCTAssertNil(ApprovalSigner.parse(payload(header: "duckterm-approve v2")))
         XCTAssertNil(ApprovalSigner.parse(payload(["pr": "312; rm"])))
@@ -50,6 +69,31 @@ final class ApprovalSignerTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: dir.appendingPathComponent("nowhere"))
         XCTAssertNil(try ApprovalSigner.bindIfUnbound(at: link))
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("nowhere").path))
+    }
+
+    func testExistingApprovalKeysKeepTheirHistoricalStorageAcrossTheRename() throws {
+        let support = FileManager.default.temporaryDirectory.appendingPathComponent("approval-paths-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: support) }
+        var paths = Set<URL>()
+        for (edition, oldName) in [("full", "DuckTerm"), ("lite", "DuckTerm Lite"), ("code", "DuckTerm Code")] {
+            for isTest in [false, true] {
+                let original = support.appendingPathComponent(oldName + (isTest ? " Test" : ""))
+                    .appendingPathComponent("approval-key.se")
+                let bytes = Data("existing-\(edition)-\(isTest)".utf8)
+                try FileManager.default.createDirectory(at: original.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try bytes.write(to: original)
+                let resolved = ApprovalSigner.keyURL(support: support, edition: edition, isTest: isTest)
+                XCTAssertEqual(resolved, original)
+                XCTAssertEqual(try Data(contentsOf: resolved), bytes)
+                paths.insert(resolved)
+            }
+        }
+        XCTAssertEqual(paths.count, 6, "Renamed apps and test profiles must not share approval keys")
+        XCTAssertEqual(ApprovalSigner.keyURL(support: support, edition: nil, isTest: false),
+                       support.appendingPathComponent("DuckTerm/approval-key.se"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: support.appendingPathComponent("DuckTeams").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: support.appendingPathComponent("DuckWorks").path))
     }
 
     func testFingerprintMatchesTheServerFormat() {

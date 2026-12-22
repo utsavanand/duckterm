@@ -19,7 +19,7 @@ it("shows accepted work from a failed attempt and routes each exact revision wit
   expect(screen.getByText("8 entries still need summaries.")).toBeVisible();
   expect(checkpointStatus(cp).ready).toBe(false);
   fireEvent.click(screen.getByText("Saved revisions (2)"));
-  fireEvent.click(screen.getByRole("button", { name: "Summary 2 · batch-b ↗" }));
+  fireEvent.click(screen.getByRole("button", { name: "Summary 2 · batch-b" }));
   expect(open).toHaveBeenCalledExactlyOnceWith("batch-b");
   expect(cp.summary_update?.revision_id).toBeNull();
 });

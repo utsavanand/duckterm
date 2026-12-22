@@ -67,7 +67,7 @@ export function HarnessesModal({
         A MetaHarness is a collection of skills, hooks, sub-agents and
         guardrails that agents in a project pick up. Add one by its folder (it
         needs a <code>duckterm-harness.json</code>) to see what it contains.
-        DuckTerm doesn't install kits yet — use the kit's own instructions.
+        This app doesn't install kits yet — use the kit's own instructions.
       </p>
       {harnesses.map((h) => (
         <HarnessRow

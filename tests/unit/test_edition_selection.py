@@ -64,11 +64,16 @@ def test_invalid_saved_selection_never_falls_back_to_full(home, value):
         ["connector-admin", "github"],
     ],
 )
-def test_lite_cli_blocks_before_optional_handler(home, monkeypatch, capsys, command):
+def test_removed_cli_capabilities_block_before_optional_handler(home, monkeypatch, capsys, command):
     editions.remember(editions.LITE)
+    monkeypatch.setitem(
+        editions.PRESETS,
+        "lite",
+        editions.EditionConfig("lite", editions.LITE.features - {"connectors"}),
+    )
     monkeypatch.setattr(cli, "_voice", lambda *args: pytest.fail("voice ran"))
     assert cli.main(command) == 1
-    assert "unavailable in Duckterm Lite" in capsys.readouterr().err
+    assert "unavailable in DuckTeams" in capsys.readouterr().err
     assert list(home.iterdir()) == [home / "edition.json"]
 
 

@@ -97,3 +97,32 @@ merge bookkeeping isn't worth it for one or two devs on a linear flow.
 2. `__version__ = 0.4.0b1`, `scripts/release.sh beta`.
 3. Tester `pipx install`s it, runs `DUCKTERM_INSTANCE=beta`, validates.
 4. Approved → `__version__ = 0.4.0`, `scripts/release.sh prod` → daily driver.
+## Two-app download assets
+
+The two-app transition keeps three independently verified Mac profiles. Supply
+the final signed and notarized Lite, Code and Full ZIPs and DMGs to
+`scripts/release.sh`; it refuses to proceed if verification fails. It stages:
+
+| Public download | Verified source build |
+| --- | --- |
+| `DuckTeams-macos-arm64.zip` and `.dmg` | Code |
+| `DuckWorks-macos-arm64.zip` and `.dmg` | Full |
+| Existing unversioned `DuckTerm-Lite-*` aliases | Lite, for compatibility |
+| Existing unversioned `DuckTerm-Code-*` aliases | Code |
+| Existing unversioned `DuckTerm-Full-*` aliases | Full |
+
+Versioned `DuckTerm-{Lite,Code,Full}-<version>-macos-arm64.*` archives and all
+three Sparkle feeds keep their original profile. In particular, an installed
+Lite app still updates from the Lite archive, preserving its workspace.
+Aliases copy verified bytes; they do not rename or repack signed bundles.
+
+New bundles are named DuckTeams.app (Lite/Code) and DuckWorks.app (Full). Build
+them under separate `mac/build/<edition>/` directories. Keep the release and
+website deployment on hold until signed updater acceptance passes: existing installations from
+0.4.209 and the preceding release must update in a spare user or VM, and fresh
+DuckTeams and DuckWorks must run side by side with separate workspaces.
+Verify both new DMG assets before publishing the website download links.
+
+Keep the legacy Lite alias on Lite after the rename as well. Old links must not
+change which workspace an installation opens. Fresh website downloads use only
+the DuckTeams and DuckWorks aliases; existing users should use Update & restart.

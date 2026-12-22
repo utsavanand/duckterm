@@ -15,6 +15,7 @@ from tests.runtime.test_oracle import CODEX_EMPTY
 from tests.runtime.test_session_api import dispatch
 
 from duckterm.core.relay import choices_from
+from duckterm.mobile import push
 from duckterm.persistence.history import HistoryStore
 from duckterm.runtimes.codex import CodexRuntime
 from duckterm.server import Server
@@ -103,6 +104,117 @@ def test_codex_question_is_a_note_until_a_prompt_is_submitted(server) -> None:
     answer = f"> {question['title']}\n\nYes, publish both branches and open PRs"
     server.bus.publish(event("ui", "UserPromptSubmit", prompt=answer))
     assert [status for status, _ in choices(server, "ui")] == ["handled"]
+
+
+def session_row(server, key):
+    rows = dispatch(server, "GET", "/sessions", {"x-duckterm-token": server.token})[1]
+    return next(s for s in rows["sessions"] if s["session_key"] == key)
+
+
+def test_codex_working_past_its_question_is_not_waiting_until_its_turn_ends(server) -> None:
+    # On the owner's Mac each tool call after a queued Codex question flipped
+    # the agent busy -> waiting, and the Mac app alerted every time.
+    ask = {"tool_name": "request_user_input_async", "tool_input": CODEX_ASK}
+    server.bus.publish(event("ui", "PreToolUse", **ask))
+    server.bus.publish(event("ui", "PostToolUse", **ask))
+    server.bus.publish(event("ui", "PreToolUse", tool_name="Bash"))
+    row = session_row(server, "ui")
+    assert row["state"] == "busy"
+    assert "waiting_for" not in row
+
+    server.bus.publish(event("ui", "Stop"))
+    row = session_row(server, "ui")
+    assert row["state"] == "waiting"
+    assert row["waiting_for"] == {
+        "label": "Question",
+        "reason": "May I push fix/message-transcript-cache and fix/fork-child-identity to "
+        "the public…",
+    }
+
+
+@pytest.mark.parametrize(
+    ("note", "expected"),
+    [
+        (
+            {
+                "kind": "choice",
+                "questions": [
+                    {
+                        "question": "Provisioning a GCE VM starts a monthly bill. Which size? "
+                        "(Both include a static IP.)",
+                        "options": ["e2-medium", "e2-small"],
+                    }
+                ],
+            },
+            {"label": "Question", "reason": "Which size?"},
+        ),
+        (
+            {"kind": "question", "question": "Decide the five open items. Two block release."},
+            {"label": "Question", "reason": "Decide the five open items."},
+        ),
+        (
+            {"kind": "question", "question": "Shall I shrink the existing 24.8 MB?"},
+            {"label": "Question", "reason": "Shall I shrink the existing 24.8 MB?"},
+        ),
+        (
+            {
+                "kind": "question",
+                "question": "Use token ghp_abcdefghijklmnopqrstuvwxyz0123456789 for the push?",
+            },
+            {"label": "Question", "reason": "Use token <redacted> for the push?"},
+        ),
+        (
+            {"kind": "approval", "tool": "Bash", "detail": "git push origin main"},
+            {"label": "Approve", "reason": "Run git push"},
+        ),
+    ],
+)
+def test_a_desktop_alert_says_what_is_asked(note, expected) -> None:
+    assert push.waiting_for(note) == expected
+
+
+def test_an_alert_names_the_approval_an_agent_is_stuck_on_over_a_newer_question(server) -> None:
+    note = {"session_key": "cc", "name": "cc", "folder": "Duckterm", "runtime": "codex"}
+    server.relay.add(
+        {**note, "kind": "approval", "created_at": 1000, "tool": "Bash", "detail": "npm test"}
+    )
+    server.relay.add(
+        {
+            **note,
+            "kind": "question",
+            "urgency": "blocked",
+            "created_at": 2000,
+            "question": "Which branch?",
+            "options": [],
+        }
+    )
+    assert push.waiting_for(server._alerting_note("cc")) == {
+        "label": "Approve",
+        "reason": "Run npm test",
+    }
+
+
+def test_a_question_note_closes_when_the_agent_carries_on(server) -> None:
+    note = server.relay.add(
+        {
+            "session_key": "cc",
+            "name": "cc",
+            "folder": "Duckterm",
+            "runtime": "claude-code",
+            "kind": "question",
+            "urgency": "blocked",
+            "created_at": 1000,
+            "question": "Shall I send it to the architect?",
+            "options": [],
+        }
+    )
+    server.bus.publish(event("cc", "Stop"))
+    # A sub-agent still running is not the agent carrying on.
+    server.bus.publish(event("cc", "PreToolUse", tool_name="Bash", agent_id="child"))
+    assert note["status"] == "open"
+    server.bus.publish(event("cc", "PreToolUse", tool_name="Bash"))
+    assert (note["status"], note["moved_on"]) == ("handled", True)
+    assert session_row(server, "cc")["state"] == "busy"
 
 
 def test_copilot_question_from_the_hook_payload_closes_when_answered(server) -> None:

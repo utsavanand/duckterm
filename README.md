@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="web/src/assets/duckmark.svg" width="72" alt="DuckTerm logo" />
+<img src="web/src/assets/duckmark.svg" width="72" alt="DuckWorks logo" />
 
-# DuckTerm
+# DuckTeams and DuckWorks
 
 **One workspace for your coding agents: live terminals, nested sessions, shared connectors, and project files.**
 
@@ -24,7 +24,7 @@ means alt-tabbing to find the one that's waiting on you, losing track of which
 branch each is on, and having no way to ask "what has that session actually
 done?"
 
-DuckTerm launches each agent into a tmux-backed PTY it owns and renders it in
+Both apps launch each agent into a tmux-backed PTY it owns and renders it in
 the Mac app with xterm.js — a real terminal you type into, not a transcript
 viewer. Around the terminals it shows what a terminal can't:
 
@@ -32,7 +32,7 @@ viewer. Around the terminals it shows what a terminal can't:
 - **context pressure** per session — tokens used, model, and a "checkpoint or
   compact" warning before the window fills
 - **approvals as buttons** — permission prompts resolve from the dashboard
-- an **Ask Oracle** button — ask questions about all running sessions at once
+- in DuckWorks, an **Ask Oracle** button — ask questions about all running sessions at once
   ("who's stuck?", "what has refactor-auth done so far?")
 
 Sessions survive server restarts (tmux), run in isolated git worktrees when you
@@ -40,17 +40,20 @@ want parallel attempts, and fork — including conversation forks for Claude Cod
 
 ## Install
 
-**DuckTerm Lite is the public download.** On Apple Silicon Macs running macOS 13+,
-[download the installer](https://github.com/utsavanand/duckterm/releases/latest/download/DuckTerm-Lite-macos-arm64.dmg),
-open it, drag **DuckTerm Lite.app** to **Applications**, then open the app from there. Python,
-tmux, the dashboard and its local backend are included. No Homebrew, pipx or
-separate backend installation is required for the app.
+**Two separate apps are available for Apple Silicon Macs running macOS 13+:**
 
-Code and Full are available through the edition download forms on the
-[DuckTerm website](https://duckterm.utsava.xyz/). Lite includes folders, workstreams,
-coding-agent sessions, forks, terminals, Shell, Messages and session status.
-Install and sign in to your chosen coding agent separately; Git is needed for
-Git workstreams. Your agents use their existing tools, environments and accounts.
+- [DuckTeams](https://github.com/utsavanand/duckterm/releases/latest/download/DuckTeams-macos-arm64.dmg): coding-agent sessions, workspaces, files, PR review, folder chat and saved memory.
+- [DuckWorks](https://github.com/utsavanand/duckterm/releases/latest/download/DuckWorks-macos-arm64.dmg): those features plus Oracle and remote workspaces.
+
+Open the installer, drag the app to **Applications**, then open it from there.
+Each app includes Python, tmux, the dashboard and its local backend. They can
+run side by side with separate workspaces. Install and sign in to your coding
+agent separately; Git is needed for Git workstreams.
+
+Existing Lite and Code installations become DuckTeams when updated; Full
+becomes DuckWorks. Use **Settings → Update & restart** in the existing app to
+keep its workspace and update profile. Its filename may retain the old name.
+There is no in-app edition switch and no automatic data move between apps.
 
 For other platforms or CLI setup, see [installation documentation](docs/installation.md#browser-and-cli-installation).
 
@@ -76,7 +79,7 @@ These commands update that agent's user-level configuration. Hook capabilities
 vary by runtime; Codex approval prompts must still be answered in its terminal.
 Run `duckterm doctor` to check dependencies, hooks, and server connectivity.
 For an app-only installation, use
-`"/Applications/DuckTerm Lite.app/Contents/Resources/bin/duckterm"` in place of
+`"/Applications/DuckTeams.app/Contents/Resources/bin/duckterm"` in place of
 `duckterm` in these commands. The app also makes that CLI available inside new
 DuckTerm agent terminals. It does not replace a CLI installed with pipx.
 See [installation, upgrades, and troubleshooting](docs/installation.md) for help.
@@ -162,19 +165,20 @@ certificate. See [shared connector setup and enrollment](docs/shared-connectors.
 
 ## Mac app
 
-On **Apple Silicon Macs running macOS 13+**, download
-[DuckTerm-Lite-macos-arm64.dmg](https://github.com/utsavanand/duckterm/releases/latest/download/DuckTerm-Lite-macos-arm64.dmg),
-open the installer, and drag **DuckTerm Lite.app** to **Applications**. Open the app
-from Applications after copying. Its private Python,
-backend, tmux and hook tools are packaged together and updated with the app.
+For a **new installation** on an Apple Silicon Mac running macOS 13+, download
+[DuckTeams](https://github.com/utsavanand/duckterm/releases/latest/download/DuckTeams-macos-arm64.dmg)
+or [DuckWorks](https://github.com/utsavanand/duckterm/releases/latest/download/DuckWorks-macos-arm64.dmg).
+Open the installer and drag the app to Applications, then open it there. Its
+Python, backend, tmux and hook tools are packaged together and updated with it.
 Your installed Python and project virtual environments are unchanged.
 
+**Existing users: use Settings → Update & restart in your installed app.**
+Existing Lite users must not reinstall from the website: that fresh DuckTeams
+build opens a separate, empty workspace. The updater preserves the existing
+workspace, profile and update feed. The two apps remain separate installations.
+
 The app opens the dashboard in a native window with a Dock icon and notifications.
-It starts Lite when needed, or connects to an existing Lite server. If another
-edition is running, the app explains how to switch while retaining sessions and
-settings. Existing installations keep their selected edition until you switch.
-It is signed with a Developer ID and notarized by Apple, so it opens without a
-security override.
+Signed and notarized release apps open without a security override.
 For Intel Mac, Linux, or Windows setup, see the [installation documentation](docs/installation.md#browser-and-cli-installation).
 See [native build instructions](mac/README.md) for development.
 
@@ -211,9 +215,6 @@ To run the release gate, install the browser test runtime first:
 (cd web && npx playwright install chromium)
 scripts/gate.sh
 ```
-
-Design docs: [terminal-forward-design.md](docs/terminal-forward-design.md),
-[structured-render-design.md](docs/structured-render-design.md).
 
 ## License
 

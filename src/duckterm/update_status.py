@@ -9,6 +9,7 @@ from typing import Any
 
 from duckterm import __version__, build_info
 from duckterm.helpers import instance
+from duckterm.website import WEBSITE_URL
 
 RELEASES = "https://github.com/utsavanand/duckterm/releases"
 REASON = "In-app installation is not available yet. Download the release to update manually."
@@ -30,18 +31,9 @@ def status() -> dict[str, Any]:
     }
     if profile is not None:
         result.update(edition=profile["edition"], profile=profile["profile_id"])
-        if profile["edition"] in {"code", "full"}:
-            result.update(
-                release_url="https://duckterm.utsava.xyz/",
-                check_status="unavailable",
-                reason=f"Duckterm {profile['edition'].title()} updates use your invite-only "
-                "download. Replace only this edition's app; its workspace stays in place.",
-            )
-            return result
         result.update(
-            release_url="https://duckterm.utsava.xyz/",
-            reason="Download Duckterm Lite and replace DuckTerm Lite.app. "
-            "Its workspace stays in place; other editions keep their own apps and data.",
+            release_url=WEBSITE_URL + "/",
+            reason="Use Update & restart in the installed app to retain its workspace.",
         )
     if os.environ.get("DUCKTERM_RELEASE_CHECK") == "off":
         result["check_error"] = "Release checks are disabled in this test instance."
@@ -80,22 +72,23 @@ def status() -> dict[str, Any]:
         )
         if profile is not None:
             # A new source wheel doesn't prove a matching native app exists.
-            asset = f"DuckTerm-Lite-{tag.removeprefix('v')}-macos-arm64.zip"
+            prefix = f"DuckTerm-{profile['edition'].capitalize()}"
+            asset = f"{prefix}-{tag.removeprefix('v')}-macos-arm64.zip"
             assets = release.get("assets", [])
             available = isinstance(assets, list) and any(
                 isinstance(item, dict) and item.get("name") == asset for item in assets
             )
             result["release_url"] = (
-                RELEASES + "/download/" + tag + "/" + asset
-                if available
-                else "https://duckterm.utsava.xyz/"
+                RELEASES + "/download/" + tag + "/" + asset if available else WEBSITE_URL + "/"
             )
             if not available:
                 result.update(
                     latest_version=None,
                     update_available=None,
-                    reason="A matching Duckterm Lite app is not available in the latest release. "
-                    "Use the verified Lite download on the website.",
+                    reason="A matching "
+                    f"{instance.EDITION_NAMES[profile['edition']]} "
+                    "app is not available in the latest release. "
+                    "Use Update & restart in the installed app to retain its workspace.",
                 )
     except (OSError, ValueError, urllib.error.URLError) as exc:
         result["check_error"] = str(exc)

@@ -33,6 +33,10 @@
   --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --ui-condensed: "Avenir Next Condensed", "Arial Narrow", var(--ui);
   --radius: 0;
+  /* Approved action menus float above the flat workspace. */
+  --menu-radius: 4px;
+  --menu-row-radius: 2px;
+  --menu-shadow: 0 8px 24px #0002;
   /* Circles convey status/loading, not the shape of a panel or button. */
   --radius-round: 50%;
   --scrim: rgba(0,0,0,.55);
@@ -3075,6 +3079,12 @@ select {
 .rd-relay-note .rd-relay-status { margin: 0; }
 .rd-relay-rule { display: grid; gap: 6px; margin-bottom: 14px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--busy) 30%, var(--border)); border-radius: var(--radius); background: color-mix(in srgb, var(--busy) 6%, var(--card)); font-size: 0.8125rem; }
 .rd-relay-fields { display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; margin: 0; font-size: 0.78125rem; }
+.rd-order-strip { display: grid; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.rd-order { display: grid; gap: 4px; font-size: 0.8125rem; }
+.rd-order-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rd-order-meta { color: var(--muted); font-size: 0.75rem; }
+.rd-order-text, .rd-order-activity { margin: 0; overflow-wrap: anywhere; }
+.rd-order-activity { color: var(--muted); font-size: 0.78125rem; }
 .rd-relay-fields dt { color: var(--muted); }
 .rd-relay-fields dd { margin: 0; }
 .rd-relay-info { margin-bottom: 14px; font-size: 0.84375rem; }
@@ -3275,6 +3285,8 @@ select {
 /* What the records already say, above an "Ask anyway" send (ask_intents). */
 .rd-oracle-records { display: grid; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .rd-oracle-records .rd-msg-text { font-size: inherit; line-height: 1.45; }
+/* Send card text the model wrote rather than the owner (#544 L1). */
+.rd-oracle-reworded { color: var(--amber-text); }
 
 /* Accepted opt-in Glass material overrides canonical tokens so every alias agrees. */
 :root[data-glass="true"] {
@@ -3324,3 +3336,7 @@ select {
   --glass-reading: rgba(var(--glass-reading-rgb), var(--glass-reading-opacity));
   background: transparent;
 }
+
+/* Menu shapes are shared here, alongside the rest of the visual vocabulary. */
+.rd-session-menu.rd-action-popup, .rd-model-menu.rd-action-popup, .rd-header-new .rd-action-popup { border-radius: var(--menu-radius); box-shadow: var(--menu-shadow); }
+:is(.rd-session-menu, .rd-model-menu) button, .rd-action-menu-row { border-radius: var(--menu-row-radius); }

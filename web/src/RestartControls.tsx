@@ -1,3 +1,4 @@
+import { ActionMenuContent, ActionMenuIcon } from "./ActionMenuContent";
 import { ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, ModelChoice, RestartOptions, RestartStatus } from "./api";
@@ -125,15 +126,15 @@ function SessionRestartControls({ children, session, showActions = true, menu = 
   const disabled = remote || pending || acting;
   const reason = remote ? "Restart, Change model and Change harness are available on This Mac only for now." : statusError || status?.reason;
   const action = switching ? harness ? `Switch to ${harnessName(harness)}` : "Switch harness" : "Restart now";
-  const changeHarness = <button role={menu ? "menuitem" : undefined} className="rd-btn rd-btn-sm rd-btn-ghost" disabled={disabled} title={remote ? reason : statusError || undefined} onClick={e => show(e.currentTarget, "harness")}>Change harness</button>;
+  const changeHarness = <button role={menu ? "menuitem" : undefined} className="rd-btn rd-btn-sm rd-btn-ghost" disabled={disabled} title={remote ? reason : statusError || undefined} onClick={e => show(e.currentTarget, "harness")}>{menu ? <ActionMenuContent icon="harness">Change harness</ActionMenuContent> : "Change harness"}</button>;
   return <>
     {children?.(changeHarness)}
-    {showActions && <button role={menu ? "menuitem" : undefined} className="rd-btn rd-btn-sm rd-btn-primary" disabled={disabled} title={reason} onClick={e => show(e.currentTarget)}>Restart</button>}
+    {showActions && <button role={menu ? "menuitem" : undefined} className="rd-btn rd-btn-sm rd-btn-primary" disabled={disabled} title={reason} onClick={e => show(e.currentTarget)}>{menu ? <ActionMenuContent icon="restart">Restart</ActionMenuContent> : "Restart"}</button>}
     {showActions && changeHarness}
     {showActions && <button role={menu ? "menuitem" : undefined} className="rd-btn rd-btn-sm rd-btn-ghost" disabled={disabled || !status?.can_restart} title={reason || status?.reason} aria-haspopup="menu" aria-expanded={!!menuAnchor} onClick={e => {
       if (menuAnchor) { closeMenu(); return; }
       opener.current = e.currentTarget; setMenuAnchor(e.currentTarget); void loadModels();
-    }}>Change model</button>}
+    }}>{menu ? <ActionMenuContent icon="model" trailing={<ActionMenuIcon name="chevron" />}>Change model</ActionMenuContent> : "Change model"}</button>}
     {menuAnchor && <ModelMenu anchor={menuAnchor} choices={modelChoices} current={currentModel} loading={loadingModels} error={modelsError}
       retry={() => void loadModels()} close={closeMenu} select={picked => picked === currentModel ? closeMenu() : show(menuAnchor, "model", picked)} />}
     {reason && showActions && !menu && !pending && <p className="rd-restart-message">{reason}</p>}
@@ -143,11 +144,11 @@ function SessionRestartControls({ children, session, showActions = true, menu = 
       {status?.requested_harness && <span> Harness: {harnessName(status.requested_harness)}.</span>}
       {status?.requested_model && <span> Model: {status.requested_model}</span>}
       {status?.context === "seeded_new_conversation" && <p>The selected harness continues on this session with its prepared handoff.</p>}
-      {status?.status === "queued" && <button role={menu ? "menuitem" : undefined} className="rd-btn rd-btn-sm" disabled={acting} onClick={() => void cancel()}>Cancel restart</button>}
+      {status?.status === "queued" && <button role={menu ? "menuitem" : undefined} className="rd-btn rd-btn-sm" disabled={acting} onClick={() => void cancel()}>{menu ? <ActionMenuContent icon="stop">Cancel restart</ActionMenuContent> : "Cancel restart"}</button>}
     </div>}
     {status?.status === "failed" && <p className="rd-restart-message" role="alert">{status.error}{status.memory && <><br />{status.process_state === "source_stopped" ? "The previous harness is stopped. Its recovery context is preserved; it has not been restarted automatically." : status.process_state === "source_running" ? "The previous harness is still running." : "The process state could not be verified. Check the terminal before trying again."}</>}</p>}
     {status?.status === "completed" && <p className="rd-restart-message" role="status">{status.context === "seeded_new_conversation"
-      ? `Switched to ${harnessName(status.requested_harness || session.runtime || "the selected harness")}. This DuckTerm session continues with its prepared context.`
+      ? `Switched to ${harnessName(status.requested_harness || session.runtime || "the selected harness")}. This session continues with its prepared context.`
       : "Restarted — conversation continued."}<br />CLI: {status.previous_cli_version || "Not reported"} → {status.cli_version || "Not reported"}{status.configured_model ? `. Model requested: ${status.configured_model}.` : ""}</p>}
     {open && createPortal(<div className="rd-restart-backdrop" onClick={close}>
       <div ref={dialog} tabIndex={-1} className="rd-restart-dialog" role="dialog" aria-modal="true" aria-labelledby="restart-title" onClick={e => e.stopPropagation()} onKeyDown={e => {

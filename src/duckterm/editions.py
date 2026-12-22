@@ -23,10 +23,14 @@ class EditionConfig:
         return feature in self.features
 
     def description(self) -> dict[str, object]:
-        return {"id": self.name, "features": sorted(self.features)}
+        return {
+            "id": self.name,
+            "display_name": instance.EDITION_NAMES[self.name],
+            "features": sorted(self.features),
+        }
 
 
-LITE = EditionConfig(
+_CORE = EditionConfig(
     "lite",
     frozenset(
         {
@@ -59,7 +63,10 @@ SHARED_CODING = frozenset(
         "rule_suggestions",
     }
 )
-CODE = EditionConfig("code", LITE.features | SHARED_CODING)
+CODE = EditionConfig("code", _CORE.features | SHARED_CODING)
+# Existing Lite installations receive Teams capabilities without changing their
+# workspace identity or subscribing to the Code updater feed.
+LITE = EditionConfig("lite", CODE.features)
 FULL = EditionConfig("full", CODE.features | {"oracle", "remote_workspaces"})
 
 # Existing installations keep Full unless explicitly configured otherwise.
@@ -84,6 +91,9 @@ DEVELOPMENT = frozenset(
         "ducky_remote",
         "multiple_shells",
         "floating_agents",
+        "paid_plans",
+        "browser_pane",
+        "standing_orders",
         "running_memory",
     }
 )
@@ -241,6 +251,7 @@ def _path_feature(method: str, path: str, body: bytes) -> str | None:
         ("/transfers", "remote_workspaces"),
         ("/oracle", "oracle"),
         ("/support", "support"),
+        ("/account/plan", "paid_plans"),
         ("/relay", "oracle"),
         ("/voice", "oracle"),
         ("/snapshots", "checkpoints"),

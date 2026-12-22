@@ -1,6 +1,7 @@
 import { tasksWidget } from "./FolderTasks";
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useEdition } from "./edition";
+import { Analytics } from "./Analytics";
 import { AnalyticsTab } from "./analyticsData";
 import { api } from "./api";
 import { Duck, poseFor } from "./Duck";
@@ -58,12 +59,16 @@ export function ControlTower({
   const { has } = useEdition();
   const overview = has("overview"), oracle = overview && has("oracle"), remote = oracle && has("remote_workspaces"), inbox = has("inbox"), backup = has("backup");
   const [source] = useState(() => new WidgetStreams());
-  const analyticsRef = useRef(onAnalytics); analyticsRef.current = onAnalytics;
+  const analyticsRef = useRef(onAnalytics);
   const taskOpen = useRef(onOpenTerminal); taskOpen.current = onOpenTerminal;
   const [needsOpen, setNeedsOpen] = useState(false);
   // The Fleet monitor layout (owner-approved mock A, 2026-11-24): tabs over one page.
   const fleet = oracle && has("fleet_monitor");
   const [tab, setTab] = useState<"chat" | "fleet" | "analytics">("chat");
+  const [analyticsTab, setAnalyticsTab] = useState<AnalyticsTab>("tokens");
+  // In the Fleet monitor, a tokens or mail tile opens that category in the
+  // Analytics tab instead of leaving for the separate page.
+  analyticsRef.current = fleet ? (t) => { setAnalyticsTab(t); setTab("analytics"); } : onAnalytics;
   const fieldRef = useRef<HTMLElement>(null);
   const registry = useMemo(() => [...oracleWidgets(tab => analyticsRef.current(tab), { oracle, remote, backup, onNeedsYou: () => setNeedsOpen(o => !o) }), ...(inbox ? [tasksWidget(key => taskOpen.current(key))] : [])], [oracle, remote, inbox, backup]);
   const [hover, setHover] = useState<{ key: string; el: HTMLElement } | null>(null);
@@ -216,7 +221,7 @@ export function ControlTower({
           <div {...panel("fleet")} className="rd-tower-scroll">{fleetTeams}{factsSection}</div>
           <div {...panel("analytics")} className="rd-tower-scroll">
             {widgets}
-            <button className="rd-btn rd-btn-ghost rd-btn-sm" onClick={() => onAnalytics("tokens")}>Full analytics ↗</button>
+            {tab === "analytics" && <Analytics key={analyticsTab} initialTab={analyticsTab} sessions={agents} />}
           </div>
         </div>
         </div>
@@ -240,7 +245,7 @@ export function ControlTower({
         <h1 className="rd-tower-title">
           Control tower <small>{oracle ? "Oracle · fleet monitor" : "Agent overview"}</small>
         </h1>
-        <button className="rd-btn rd-btn-ghost rd-btn-sm rd-analytics-link" onClick={() => onAnalytics("tokens")}>Analytics ↗</button>
+        <button className="rd-btn rd-btn-ghost rd-btn-sm rd-analytics-link" onClick={() => onAnalytics("tokens")}>Analytics</button>
       </div>
 
       <div className="rd-tower-columns">

@@ -45,7 +45,7 @@ it("in a browser, shows the conditions and what the release touches but cannot a
   const checks = await screen.findByRole("list", { name: "Approval conditions" });
   expect(within(checks).getAllByRole("listitem").map(li => li.textContent)).toEqual(["✓ Pull request open #312", "✓ CI green on this head 8/8 passed", "✓ Release session release-dev in Team"]);
   expect(screen.getByRole("note", { name: "Release touches" })).toHaveTextContent("Security or credential path: src/duckterm/review/approvals.py");
-  expect(await screen.findByText(/works in the DuckTerm Mac app/)).toBeInTheDocument();
+  expect(await screen.findByText(/works in the Mac app/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Approve with Touch ID" })).toBeDisabled();
   expect(api.approvalKey).not.toHaveBeenCalled();
 });
@@ -107,7 +107,7 @@ it("says when no key is bound yet instead of binding one from the page", async (
   vi.mocked(api.approvalKey).mockResolvedValue({ ...state.key, enrolled: false, public_key: null, fingerprint: null });
   inMacApp(() => "never");
   render(<ApproveDialog repo="/r" target="312" prNumber={312} onClose={vi.fn()} onApproved={vi.fn()} />);
-  expect(await screen.findByRole("alert")).toHaveTextContent("No Touch ID key is bound yet. Quit and reopen DuckTerm");
+  expect(await screen.findByRole("alert")).toHaveTextContent("No Touch ID key is bound yet. Quit and reopen the app");
   expect(screen.getByRole("button", { name: "Approve with Touch ID" })).toBeDisabled();
 });
 

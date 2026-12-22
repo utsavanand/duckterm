@@ -80,13 +80,29 @@ def run_notifier(server, directory, published, now):
         server, directory, send=send, clock=lambda: now[0], wall=lambda: WALL, window=0.01
     )
 
+    # Wait for each event to be handled, not a fixed time: delivery makes two thread
+    # hops, which a loaded CI runner can stretch past any sleep.
+    drained = asyncio.Event()
+    kind = notifier.kind
+
+    def watched(event):
+        if event.get("event_type") == "test-drained":
+            drained.set()
+        return kind(event)
+
+    notifier.kind = watched
+
     async def run():
         task = asyncio.create_task(notifier.run())
         await asyncio.sleep(0)
         for event, advance in published:
             now[0] += advance
+            drained.clear()
             server.bus.publish(event)
-            await asyncio.sleep(0.05)
+            server.bus.publish({"event_type": "test-drained"})
+            await asyncio.wait_for(drained.wait(), 5)
+            if notifier.flushing is not None:
+                await notifier.flushing
         task.cancel()
 
     asyncio.run(run())
@@ -120,10 +136,10 @@ def opened(messages):
     return json.loads(sealed.unseal(sealed.decode_key(PUSH_KEY), message["sealed"])), message
 
 
-def give_key(server, directory, phone=ALLOWED, key=PUSH_KEY):
+def give_key(server, directory, phone=ALLOWED, key=PUSH_KEY, notify=None):
     (directory / "ducky-bridge.json").write_text("{}")
     headers = {"authorization": "Ducky " + server.phone_tokens[phone]}
-    body = json.dumps({"key": key}).encode()
+    body = json.dumps({"key": key, **({"notify": notify} if notify else {})}).encode()
     return asyncio.run(Bridge(server, directory).dispatch("POST", "/v2/push-key", headers, body))
 
 
@@ -168,7 +184,7 @@ def test_the_push_names_the_agent_and_why_sealed_for_the_phone_alone(app):
     }
     assert (approval[0]["title"], approval[0]["reason"]) == (
         "Approve · main-qa-2",
-        "Run git push origin main",
+        "Run git push",
     )
     assert approval[0]["reply"] is False and approval[0]["level"] == "time-sensitive"
     assert (finished[0]["title"], finished[0]["reason"], finished[0]["level"]) == (
@@ -417,6 +433,18 @@ def test_agents_finishing_together_make_one_quiet_push_and_one_that_needs_you_is
         (["#tag", "No"], None),
         (["Yes\nno", "No"], None),
         (["Yes", "\u202eon"], None),
+        # Whitespace before a command still reaches the harness as a command.
+        ([" /clear", "No"], None),
+        (["\u00a0/clear", "No"], None),
+        (["\u3000!rm -rf ~", "No"], None),
+        # Blank-looking, or a lone surrogate that would fail the whole push.
+        (["   ", "No"], None),
+        (["\u3164", "No"], None),
+        (["Yes\ud800", "No"], None),
+        (["\u0301\u0301", "No"], None),
+        (["\u2800", "No"], None),
+        # A choice that quotes a token would put it on the lock screen.
+        (["ghp_" + "a" * 36, "No"], None),
     ],
 )
 def test_a_question_with_a_few_short_choices_offers_them_as_answers(app, options, choices):
@@ -482,6 +510,21 @@ def test_claudes_ask_user_question_is_a_question_not_an_approval(app):
     assert "choices" not in content
 
 
+def test_claudes_permission_prompt_for_a_question_is_not_an_approval(app):
+    server, directory = app
+    give_key(server, directory)
+    event = {
+        "event_type": events.NOTIFICATION,
+        "session_key": "agent",
+        "notification_type": "permission_prompt",
+        "message": "Claude needs your permission to use AskUserQuestion",
+    }
+    run_notifier(server, directory, [(event, 0)], [1.0])
+    content = opened(server.sealed_messages[0])[0]
+    assert content["title"] == "Question · main-qa-2"
+    assert content["level"] == "active" and content["reply"] is False
+
+
 def test_a_batch_emptied_by_attention_sends_nothing_more(app, capsys):
     server, directory = app
     give_key(server, directory)
@@ -517,20 +560,31 @@ def test_a_batch_emptied_by_attention_sends_nothing_more(app, capsys):
             {"command": "python3 - <<'PY'\nfrom pathlib import Path\np=Path('RETRO.md')\nPY"},
             "Run a 4-line Python script on RETRO.md",
         ),
-        ("Bash", {"command": "git push origin main"}, "Run git push origin main"),
+        ("Bash", {"command": "git push origin main"}, "Run git push"),
+        ("Bash", {"command": "cd ios && swift test --filter Tiles"}, "Run swift test"),
+        (
+            "Bash",
+            {"command": "pytest tests/runtime/test_ducky_push.py -x"},
+            "Run pytest on test_ducky_push.py",
+        ),
         ("Edit", {"file_path": "/repo/ios/App/HomeView.swift"}, "Edit HomeView.swift"),
         ("Write", {"file_path": "/repo/NOTES.md", "content": "x" * 900}, "Write NOTES.md"),
         ("WebFetch", {"url": "https://example.com/a"}, "Use WebFetch: https://example.com/a"),
-        # A token on the command line never reaches the lock screen.
+        # A command's arguments never reach the lock screen: not a token, not a private path.
+        ("Bash", {"command": "cat /Users/owner/.ssh/id_rsa"}, "Run cat"),
         (
             "Bash",
-            {"command": "curl -H 'Authorization: Bearer sk-live-abcdef1234567890' https://x.io"},
-            "Run curl -H 'Authorization: Bearer <redacted>' https://x.io",
+            {"command": "openssl enc -aes-256-cbc -k hunter2 -in a.txt"},
+            "Run openssl enc on a.txt",
         ),
+        ("Bash", {"command": 'curl -H "Bearer abc123def" https://x.io'}, "Run curl"),
+        ("Bash", {"command": "API_TOKEN=s3cr3tvalue make deploy"}, "Run make deploy"),
+        ("Bash", {"command": "sshpass -p hunter2 ssh host"}, "Run sshpass"),
+        # A multi-line command names its program, never the token set before it.
         (
             "Bash",
-            {"command": "API_TOKEN=s3cr3tvalue make deploy"},
-            "Run API_TOKEN=<redacted> make deploy",
+            {"command": "GITHUB_TOKEN=ghp_abcdefghijklmnop1234 ./deploy.sh\necho done"},
+            "Run a 2-line deploy.sh command on deploy.sh",
         ),
     ],
 )
@@ -548,6 +602,53 @@ def test_an_approval_says_what_it_allows_in_one_short_line(app, tool, tool_input
     assert content["reason"] == reason and len(content["reason"]) <= push.REASON_CHARS
 
 
+# What a tool's other text still shows is cleared of credentials first.
+@pytest.mark.parametrize(
+    ("text", "hidden"),
+    [
+        (
+            "curl -H 'Authorization: Bearer sk-live-abcdef1234567890' https://x.io",
+            "curl -H 'Authorization: <redacted>' https://x.io",
+        ),
+        ("API_TOKEN=s3cr3tvalue make deploy", "API_TOKEN=<redacted> make deploy"),
+        ("aws s3 ls AKIAIOSFODNN7EXAMPLE", "aws s3 ls <redacted>"),
+        (
+            "aws configure set aws_secret_access_key wJalrXUtnFEMI",
+            "aws configure set aws_secret_access_key <redacted>",
+        ),
+        ("mysql -u root -pHunter22 db", "mysql -u root -p<redacted> db"),
+        ("curl -u bob:hunter2 https://x.io", "curl -u bob:<redacted> https://x.io"),
+        ("sshpass -p hunter2 ssh host", "sshpass -p <redacted> ssh host"),
+        ("tool --pass hunter2", "tool --pass <redacted>"),
+        ("curl -H 'X-Api-Key: abc123' x.io", "curl -H 'X-Api-Key: <redacted>' x.io"),
+        ("curl -H 'Cookie: sid=abc' x.io", "curl -H 'Cookie: <redacted>' x.io"),
+        (
+            "npm config set //r.npmjs.org/:_authToken npm_abcdefghijklmnop12",
+            "npm config set //r.npmjs.org/:_authToken <redacted>",
+        ),
+        ("git clone glpat-abcdefghijklmnop1234", "git clone <redacted>"),
+        ("http x.io Authorization:'Bearer abc123'", "http x.io Authorization:'<redacted>'"),
+        ("curl x.io/v1?key=abc123&q=1", "curl x.io/v1?key=<redacted>&q=1"),
+        ("DB_PASS=hunter2 ./run", "DB_PASS=<redacted> ./run"),
+        ("redis-cli -a hunter2 ping", "redis-cli -a <redacted> ping"),
+        ("docker login -u bob -p hunter2 r.io", "docker login -u bob -p <redacted> r.io"),
+        ("gcloud x AIzaSyA1234567890abcdefghijklmnop", "gcloud x <redacted>"),
+        ("curl -u :hunter2 x.io", "curl -u :<redacted> x.io"),
+        ("htpasswd -b .htpasswd bob hunter2", "htpasswd -b .htpasswd <redacted> <redacted>"),
+        ("curl -H 'X: eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl' x.io", "curl -H 'X: <redacted>' x.io"),
+        ('curl -H "Bearer abc123def" x.io', 'curl -H "Bearer <redacted>" x.io'),
+        (
+            "openssl enc -aes-256-cbc -k hunter2 -in a.txt",
+            "openssl enc -aes-256-cbc -k <redacted> -in a.txt",
+        ),
+        # Words that only look like secrets stay.
+        ("gh auth token --hostname x.io", "gh auth token --hostname x.io"),
+    ],
+)
+def test_the_lock_screen_hides_credentials(text, hidden):
+    assert push._hidden(text) == hidden
+
+
 def test_a_long_question_keeps_its_first_sentence_without_examples():
     asked = (
         "Give the merge word for PR #631 in release-dev's terminal "
@@ -557,3 +658,132 @@ def test_a_long_question_keeps_its_first_sentence_without_examples():
         "Give the merge word for PR #631 in release-dev's terminal so it can be merged."
     )
     assert push._title("Approve", "a-very-long-agent-name") == "Approve · a-very-long-agent-n…"
+
+
+NOTIFY = {"gating": "on", "actionable": "on", "informational": "quiet"}
+
+
+@pytest.mark.parametrize(
+    "notify",
+    [
+        # Gating can be quiet but never off: an agent would wait with no sign.
+        {**NOTIFY, "gating": "off"},
+        {**NOTIFY, "informational": "loud"},
+        {"gating": "on", "actionable": "on"},
+        {**NOTIFY, "extra": "on"},
+    ],
+)
+def test_a_phone_cant_save_settings_outside_on_quiet_off(app, notify):
+    server, directory = app
+    assert give_key(server, directory, notify=notify)[0] == 400
+
+
+def test_a_phone_that_sends_only_its_key_keeps_its_saved_settings(app):
+    server, directory = app
+    quiet = {**NOTIFY, "actionable": "quiet"}
+    assert give_key(server, directory, notify=quiet)[0] == 200
+    assert give_key(server, directory)[0] == 200
+    assert Grants(directory).push_targets()[0]["notify"] == quiet
+
+
+ASKED = {"event_type": events.NOTIFICATION, "session_key": "agent"}
+APPROVE = {"event_type": events.PERMISSION_REQUEST, "session_key": "agent", "tool_name": "Edit"}
+FINISHED = {"event_type": events.STOP, "session_key": "agent"}
+
+
+@pytest.mark.parametrize(
+    ("notify", "event", "level"),
+    [
+        # The defaults are what build 15 does.
+        (None, APPROVE, "time-sensitive"),
+        (None, ASKED, "active"),
+        (None, FINISHED, "passive"),
+        ({**NOTIFY, "gating": "quiet"}, APPROVE, "passive"),
+        ({**NOTIFY, "actionable": "quiet"}, ASKED, "passive"),
+        ({**NOTIFY, "informational": "on"}, FINISHED, "active"),
+        ({**NOTIFY, "actionable": "off"}, ASKED, None),
+        ({**NOTIFY, "informational": "off"}, FINISHED, None),
+    ],
+)
+def test_each_kind_arrives_as_the_phone_set_it(app, notify, event, level):
+    server, directory = app
+    give_key(server, directory, notify=notify)
+    server.relay.add({"session_key": "agent", "kind": "question", "question": "Ship it?"})
+    sent = run_notifier(server, directory, [(event, 0)], [1.0])
+    if level is None:
+        # Off: not sent at all, not even the relay's fixed words.
+        assert sent == []
+    else:
+        content = opened(server.sealed_messages[0])[0]
+        assert content["level"] == level and "tier" not in content
+
+
+def test_a_question_the_agent_is_stopped_on_is_gating(app):
+    server, directory = app
+    give_key(server, directory, notify={**NOTIFY, "actionable": "off"})
+    server.relay.add(
+        {"session_key": "agent", "kind": "question", "question": "Which DB?", "urgency": "blocked"}
+    )
+    run_notifier(server, directory, [(ASKED, 0)], [1.0])
+    content = opened(server.sealed_messages[0])[0]
+    assert content["title"] == "Question · main-qa-2"
+
+
+def test_a_kind_set_off_never_holds_back_a_gating_push(app):
+    server, directory = app
+    give_key(server, directory, notify={**NOTIFY, "actionable": "off"})
+    # Dropped as the phone asked, then the same agent stops for an approval.
+    sent = run_notifier(server, directory, [(ASKED, 0), (APPROVE, 5)], [1.0])
+    assert [kind for _, kind in sent] == ["attention"]
+    assert opened(server.sealed_messages[0])[0]["title"] == "Approve · main-qa-2"
+
+
+def test_each_phone_keeps_its_own_quiet_window(app):
+    server, directory = app
+    grants = Grants(directory)
+    with grants.locked() as state:
+        second = next(
+            id
+            for id, device in state["devices"].items()
+            if device.get("account", {}).get("phone_id") == WAITING
+        )
+    grants.approve(second, capabilities=["status:read", "conversation:read", "session:send"])
+    give_key(server, directory, notify={**NOTIFY, "actionable": "off"})
+    give_key(server, directory, phone=WAITING)
+    # Only the second phone hears the question; the first still gets the approval after it.
+    sent = run_notifier(server, directory, [(ASKED, 0), (APPROVE, 5)], [1.0])
+    assert sent == [([WAITING], "attention"), ([ALLOWED], "attention")]
+
+
+def test_a_form_the_agent_waits_on_is_gating(app):
+    server, directory = app
+    give_key(server, directory, notify={**NOTIFY, "actionable": "off"})
+    form = {**ASKED, "notification_type": "elicitation_dialog", "message": "Pick a region."}
+    run_notifier(server, directory, [(form, 0)], [1.0])
+    content = opened(server.sealed_messages[0])[0]
+    assert content["title"] == "Question · main-qa-2" and content["reply"] is False
+
+
+@pytest.mark.parametrize("notify", [{"gating": "off"}, "off", {**NOTIFY, "gating": "off"}])
+def test_settings_edited_into_the_grants_file_fall_back_to_the_defaults(app, notify):
+    server, directory = app
+    give_key(server, directory)
+    grants = Grants(directory)
+    state = json.loads(grants.path.read_text())
+    for device in state["devices"].values():
+        if device.get("push_key"):
+            device["notify"] = notify
+    grants.path.write_text(json.dumps(state))
+    sent = run_notifier(server, directory, [(APPROVE, 0)], [1.0])
+    assert [kind for _, kind in sent] == ["attention"]
+    assert opened(server.sealed_messages[0])[0]["level"] == "time-sensitive"
+
+
+def test_a_question_hides_a_credential_it_quotes(app):
+    server, directory = app
+    give_key(server, directory)
+    server.relay.add(
+        {"session_key": "agent", "kind": "question", "question": "Use DB_PASS=hunter2 here?"}
+    )
+    run_notifier(server, directory, [(ASKED, 0)], [1.0])
+    assert opened(server.sealed_messages[0])[0]["reason"] == "Use DB_PASS=<redacted> here?"

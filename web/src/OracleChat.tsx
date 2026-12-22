@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, OracleAction, OracleAgent, OracleExchange, RelayNote, RelayRule, RelayState } from "./api";
 import { useEdition } from "./edition";
 import { modelHtml } from "./render";
-import { NoteCard, ProposalCard, RuleFields } from "./RelayNotes";
+import { NoteCard, OrderStrip, ProposalCard, RuleFields } from "./RelayNotes";
 import { ApproveDialog } from "./review/ApproveDialog";
 
 // Chat-only entries: rule proposals and short replies to rule commands.
@@ -25,6 +25,9 @@ type Entry =
 
 // "always …", "never …", "when an agent asks …": a rule, not a question.
 const RULE_WORDS = /^(always|never|when|whenever|if an agent|if agents)\b/i;
+// "Keep DuckTerm moving until it ships", "make sure the agents keep going":
+// a standing order (with standing_orders).
+const ORDER_WORDS = /\b(keep\b.{0,60}\b(moving|going)|standing order|keep (pushing|working))\b/i;
 
 // Only questions the digest can answer: it carries each session's state,
 // goal, context size, last checkpoint, and recent screen, but no inbox data.
@@ -52,7 +55,8 @@ export function OracleChat({
   onOpenTerminal?: (key: string) => void;
   agents?: OracleAgent[];
 }) {
-  const messaging = useEdition().has("oracle_messages");
+  const { has } = useEdition();
+  const messaging = has("oracle_messages"), orders = has("standing_orders");
   const [recipient, setRecipient] = useState<OracleAgent | null>(null);
   const [picking, setPicking] = useState(false);
   const [filter, setFilter] = useState("");
@@ -133,6 +137,16 @@ export function OracleChat({
     }
   }
 
+  async function stopRule(id: string) {
+    try {
+      await api.deleteRule(id);
+      addLocal({ at: Date.now(), kind: "info", text: `Stopped ${id}.` });
+    } catch (e) {
+      addLocal({ at: Date.now(), kind: "info", text: (e as Error).message });
+    }
+    onRelayChange();
+  }
+
   async function send(text: string = q) {
     const t = text.trim();
     if (!t || pending !== null) return;
@@ -143,21 +157,12 @@ export function OracleChat({
       return deliver(addLocal({ at: Date.now(), kind: "send", agent: recipient, text: t, question, key, state: "open" }), recipient, t, key, question);
     }
     const stop = t.match(/^stop\s+(r\d+)$/i);
-    if (stop) {
-      try {
-        await api.deleteRule(stop[1].toUpperCase());
-        addLocal({ at: Date.now(), kind: "info", text: `Stopped ${stop[1].toUpperCase()}.` });
-      } catch (e) {
-        addLocal({ at: Date.now(), kind: "info", text: (e as Error).message });
-      }
-      onRelayChange();
-      return;
-    }
+    if (stop) return stopRule(stop[1].toUpperCase());
     if (/^rules$/i.test(t)) {
       addLocal({ at: Date.now(), kind: "info", text: relay.rules.length ? "Your rules:" : "No rules yet. Start one with \"always …\" or \"when an agent asks …\".", rules: relay.rules });
       return;
     }
-    if (RULE_WORDS.test(t)) return propose(t);
+    if (RULE_WORDS.test(t) || (orders && ORDER_WORDS.test(t))) return propose(t);
     return ask(t);
   }
 
@@ -281,6 +286,7 @@ export function OracleChat({
           </button>
         )}
       </header>
+      {orders && <OrderStrip rules={relay.rules} now={Date.now()} onStop={(id) => void stopRule(id)} />}
       <div className="rd-oracle-log" ref={logRef}>
         {loaded && entries.length === 0 && pending === null && (
           <div className="rd-oracle-empty">
@@ -431,28 +437,50 @@ export function OracleChat({
   );
 }
 
+const spaced = (s: string) => s.replace(/\s+/g, " ").trim();
+// "tell <someone> to" or "tell <someone>:". The card names the recipient, so who the
+// owner addressed doesn't matter here, only whether the rest is the text verbatim.
+const ADDRESSED = /^(?:tell|ask) \S+(?: to|:) /i;
+
+// The text is the owner's only when it is exactly what they typed, or exactly what
+// follows ADDRESSED. Any shorter piece can drop a "don't" or a condition, or start
+// mid-word (security review of #658).
+function ownWords(question: string, text: string): boolean {
+  const said = spaced(question), sent = spaced(text);
+  if (!sent) return false;
+  return said === sent || (ADDRESSED.test(said) && said.replace(ADDRESSED, "") === sent);
+}
+
 function SendCard({ local, onSend, onCancel }: { local: Extract<Local, { kind: "send" }>; onSend: (l: Extract<Local, { kind: "send" }>) => void; onCancel: () => void }) {
-  const { agent, text, state, error, records } = local;
+  const { agent, text, state, error, records, question } = local;
   if (state === "logged") return null;
+  // Unless the owner picked the agent with @, the model wrote this text, and agents'
+  // own self-descriptions reach that model (security review of #544).
+  const picked = question === `@${agent.name} ${text}`;
+  const reworded = !picked && !ownWords(question, text);
   return (
-    <div className={`rd-relay-note rd-oracle-send${state === "open" ? " open" : ""}`} role="group" aria-label={`Message to ${agent.name}`}>
-      {records && (
-        <div className="rd-oracle-records">
-          <span className="rd-relay-meta">The records may already answer this</span>
-          <div className="rd-msg-text" dangerouslySetInnerHTML={{ __html: modelHtml(records) }} />
-        </div>
-      )}
-      <span className="rd-relay-meta">{state === "cancelled" ? "Not sent to" : "Send to"} <b>{agent.name}</b>{agent.folder ? ` · ${agent.folder}` : ""}</span>
-      <blockquote className="rd-relay-quote">{text}</blockquote>
-      {state === "sending" && <SendingProgress />}
-      {(state === "open" || state === "sending") && (
-        <div className="rd-relay-actions">
-          <button className="rd-btn rd-btn-primary rd-btn-sm" disabled={state === "sending"} onClick={() => onSend(local)}>{records ? "Ask anyway" : "Send"}</button>
-          <button className="rd-btn rd-btn-ghost rd-btn-sm" disabled={state === "sending"} onClick={onCancel}>Cancel</button>
-        </div>
-      )}
-      {error && <span className="rd-oracle-error" role="alert">{error}</span>}
-    </div>
+    <>
+      {!picked && <div className="rd-oracle-q">{question}</div>}
+      <div className={`rd-relay-note rd-oracle-send${state === "open" ? " open" : ""}`} role="group" aria-label={`Message to ${agent.name}`}>
+        {records && (
+          <div className="rd-oracle-records">
+            <span className="rd-relay-meta">The records may already answer this</span>
+            <div className="rd-msg-text" dangerouslySetInnerHTML={{ __html: modelHtml(records) }} />
+          </div>
+        )}
+        <span className="rd-relay-meta">{state === "cancelled" ? "Not sent to" : "Send to"} <b>{agent.name}</b>{agent.folder ? ` · ${agent.folder}` : ""}</span>
+        <blockquote className="rd-relay-quote">{text}</blockquote>
+        {reworded && <span className="rd-relay-meta rd-oracle-reworded">Oracle's wording, not yours. Check it before sending.</span>}
+        {state === "sending" && <SendingProgress />}
+        {(state === "open" || state === "sending") && (
+          <div className="rd-relay-actions">
+            <button className="rd-btn rd-btn-primary rd-btn-sm" disabled={state === "sending"} onClick={() => onSend(local)}>{records ? "Ask anyway" : "Send"}</button>
+            <button className="rd-btn rd-btn-ghost rd-btn-sm" disabled={state === "sending"} onClick={onCancel}>Cancel</button>
+          </div>
+        )}
+        {error && <span className="rd-oracle-error" role="alert">{error}</span>}
+      </div>
+    </>
   );
 }
 

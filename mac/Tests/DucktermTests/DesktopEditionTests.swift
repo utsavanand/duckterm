@@ -2,6 +2,31 @@ import XCTest
 @testable import Duckterm
 
 final class DesktopEditionTests: XCTestCase {
+    func testDisplayNameDoesNotGrantFeaturesOrChangeIdentity() throws {
+        let named = try DesktopEdition(response: ["id": "code", "display_name": "Example Edition", "features": ["terminal"]])
+        XCTAssertEqual(named.displayName, "Example Edition")
+        XCTAssertEqual(named.id, "code")
+        XCTAssertFalse(named.includes("oracle"))
+        XCTAssertThrowsError(try named.validate(edition: "full", profile: full))
+        for value: Any in [NSNull(), 12, "", "   "] {
+            let legacy = try DesktopEdition(response: ["id": "code", "display_name": value, "features": ["terminal"]])
+            XCTAssertEqual(legacy.displayName, "DuckTeams")
+        }
+        XCTAssertEqual(try DesktopEdition(response: ["id": "full", "features": []]).displayName, "DuckWorks")
+        XCTAssertEqual(EditionDisplayNames.name("full", metadata: ["DucktermEditionNames": ["full": "Example Edition"]]), "Example Edition")
+    }
+
+    func testPairingKeepsEditionAndFeatureGatesDespiteDisplayNames() throws {
+        for id in ["lite", "code", "full"] {
+            let available = DuckyPairingAvailability(edition: try DesktopEdition(response: ["id": id, "display_name": "Any label", "features": ["folder_chat", "oracle"]]))
+            XCTAssertEqual(available.folder, id == "code" || id == "full")
+            XCTAssertEqual(available.oracle, id == "full")
+            let absent = DuckyPairingAvailability(edition: try DesktopEdition(response: ["id": id, "features": []]))
+            XCTAssertFalse(absent.folder)
+            XCTAssertFalse(absent.oracle)
+        }
+    }
+
     func testAvailabilityComesFromServerFeatures() throws {
         let code = try DesktopEdition(response: ["id": "code", "features": ["terminal", "inbox", "pr_review"]])
         XCTAssertTrue(code.includes("pr_review"))
@@ -172,7 +197,7 @@ final class DesktopEditionTests: XCTestCase {
             try server("code", code).validate(edition: "lite", profile: lite)
             XCTFail("expected a conflict")
         } catch {
-            XCTAssertTrue(error.localizedDescription.contains("Port 4519 is in use by DuckTerm Code Test"))
+            XCTAssertTrue(error.localizedDescription.contains("Port 4519 is in use by DuckTeams Test"))
             XCTAssertFalse(error.localizedDescription.contains("restart"))
         }
     }

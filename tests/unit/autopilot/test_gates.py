@@ -330,6 +330,56 @@ def test_a_routine_fix_needs_no_spec_approval(published: list[str]) -> None:
     assert published == [run["id"]]
 
 
+def test_a_run_stays_running_while_it_publishes_and_never_reads_succeeded_before_ci(
+    published: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from duckterm import github_projects
+
+    read: dict[str, tuple[str, str | None]] = {}
+    written: list[tuple[Any, Any]] = []
+    update = runs._update
+
+    def recording(root: Path, **fields: Any) -> None:
+        if "state" in fields:
+            written.append((fields["state"], fields.get("stage")))
+        update(root, **fields)
+
+    def publish(root: Path, meta: dict[str, Any], *_: Any) -> None:
+        published.append(meta["id"])
+        now = runs.get(meta["id"])
+        read["publish"] = (now["state"], now.get("stage"))
+        runs._update(root, pushed=True, pr={"number": 5, "url": "u", "base": "main"})
+
+    def wait_ci(repo: str, sha: str, token: str, stop: Any, seen: Any) -> tuple[str, str]:
+        now = runs.get(published[0])
+        read["ci"] = (now["state"], now.get("stage"))
+        return "stopped", ""
+
+    monkeypatch.setattr(runs, "_update", recording)
+    monkeypatch.setattr(runs, "_publish", publish)
+    monkeypatch.setattr(github_projects, "local_token", lambda: ("gh-token", {}))
+    monkeypatch.setattr(delivery, "wait_ci", wait_ci)
+    _Steps.classification = ROUTINE
+    _start()
+    assert read == {"publish": ("running", "publishing"), "ci": ("running", "ci")}
+    before_ci = written[: written.index(("running", "ci"))]
+    assert all(state != "succeeded" for state, _ in before_ci)
+
+
+def test_a_push_that_fails_ends_the_run_failed_with_the_reason(
+    published: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def publish(root: Path, meta: dict[str, Any], *_: Any) -> None:
+        raise RuntimeError("could not open the pull request: network")
+
+    monkeypatch.setattr(runs, "_publish", publish)
+    _Steps.classification = ROUTINE
+    run = runs.get(_start())
+    assert run["state"] == "failed"
+    assert "network" in run["error"]
+    assert run["ended_at"]
+
+
 def test_a_spec_sent_back_is_rewritten_with_the_note(published: list[str]) -> None:
     run_id = _start()
     note = "Keep the 400-char truncation."
@@ -456,6 +506,7 @@ class _GitHub:
         self.merged: list[str] = []
         self.moved_to: str | None = None
         self.all_success = True
+        self.pr_state = "open"  # the pull request on GitHub: open, closed or merged
 
 
 @pytest.fixture
@@ -484,8 +535,13 @@ def merging(published: list[str], monkeypatch: pytest.MonkeyPatch) -> _GitHub:
     monkeypatch.setattr(github_push, "push", lambda *a: setattr(gh, "pushed", gh.pushed + 1))
     monkeypatch.setattr(
         github_push,
-        "pull_head",
-        lambda repo, n, token: gh.moved_to or head(runs.runs_root() / published[0]),
+        "pull",
+        lambda repo, n, token: {
+            "head": {"sha": gh.moved_to or head(runs.runs_root() / published[0])},
+            "state": "open" if gh.pr_state == "open" else "closed",
+            "merged": gh.pr_state == "merged",
+            "merge_commit_sha": "m0" if gh.pr_state == "merged" else None,
+        },
     )
     monkeypatch.setattr(
         github_push, "merge", lambda repo, n, sha, title, token: gh.merged.append(sha) or "m1"
@@ -947,6 +1003,46 @@ def test_a_merge_approval_is_bound_to_its_pull_request_and_used_once(
         runs.merge_approve(run_id, {"payload": payload, "signature": "touch-id"})
 
 
+@pytest.mark.parametrize(
+    ("pr_state", "state", "said"),
+    [
+        ("merged", "merged", "Pull request o/r#5 was merged on GitHub."),
+        ("closed", "cancelled", "The run was cancelled (the pull request was closed on GitHub)."),
+    ],
+)
+def test_a_run_waiting_to_merge_ends_when_its_pull_request_ends_on_github(
+    merging: _GitHub, pr_state: str, state: str, said: str
+) -> None:
+    from duckterm.autopilot import api
+
+    entry = _autopilot()
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    store.update(entry["id"], {"on": False})  # the watch still looks at its waiting runs
+    api.tick()
+    assert runs.get(run_id)["state"] == "waiting_gate"
+    merging.pr_state = pr_state
+    api.tick()
+    run = runs.get(run_id)
+    assert (run["state"], run["stage"], run["ended_at"] > 0) == (state, None, True)
+    assert "merge_gate" not in run and merging.merged == []
+    assert _comments[-1][2].split("\n")[0] == said
+    with pytest.raises(ValueError, match="not waiting"):
+        runs.merge_challenge(run_id)
+
+
+def test_approving_a_pull_request_already_merged_on_github_merges_nothing(
+    merging: _GitHub,
+) -> None:
+    entry = _autopilot()
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    merging.pr_state = "merged"
+    _approve(run_id)
+    run = runs.get(run_id)
+    assert (run["state"], run["merged_sha"], merging.merged) == ("merged", "m0", [])
+    assert run["outcome"] == "merged on GitHub, outside this run"
+    assert "was merged on GitHub" in _comments[-1][2]
+
+
 def test_when_the_owner_merges_the_run_ends_at_green_ci_and_says_so_on_the_issue(
     merging: _GitHub,
 ) -> None:
@@ -1003,6 +1099,37 @@ def test_a_risky_pull_request_reaches_its_agent_only_after_touch_id(merging: _Gi
     assert merging.merged == []
 
 
+@pytest.mark.parametrize(
+    ("merge_by", "folder"),
+    [
+        ({}, "autopilot"),
+        (
+            {"merge_by": "agent", "merge_agent": {"key": "9e0f", "name": "release-dev"}},
+            "autopilot-handoff:release-dev",
+        ),
+        (
+            {"merge_by": "agent", "merge_agent": {"key": "9e0f", "name": "dev\u202eved"}},
+            "autopilot-handoff:",
+        ),
+    ],
+)
+def test_the_touch_id_challenge_says_whether_it_merges_or_hands_off_and_to_whom(
+    merging: _GitHub, monkeypatch: pytest.MonkeyPatch, merge_by: dict[str, Any], folder: str
+) -> None:
+    from duckterm.review import approvals
+
+    entry = _autopilot(paths=["fix.txt"], **merge_by)
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    payload = runs.merge_challenge(run_id)["payload"]
+    assert approvals.parse_payload(payload)["folder"] == folder
+    # an approval signed as one kind can't be spent on the other
+    other = "autopilot-handoff:release-dev" if folder == "autopilot" else "autopilot"
+    monkeypatch.setattr(approvals, "take_challenge", lambda p: approvals.parse_payload(p))
+    forged = payload.replace(f"folder={folder}\n", f"folder={other}\n")
+    with pytest.raises(ValueError, match="different merge"):
+        runs.merge_approve(run_id, {"payload": forged, "signature": "touch-id"})
+
+
 def test_a_hand_off_the_agent_cannot_receive_fails_the_run_with_why(merging: _GitHub) -> None:
     entry = _autopilot(merge_by="agent", merge_agent={"key": "gone", "name": "old-dev"})
     run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
@@ -1019,7 +1146,8 @@ def test_a_run_keeps_when_each_stage_began_and_what_it_said_on_the_issue(
     run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
     _approve(run_id)
     run = runs.get(run_id)
-    assert [s["stage"] for s in run["stages"]] == ["pr", "ci", "merge-gate", "merging", "merged"]
+    stages = [s["stage"] for s in run["stages"]]
+    assert stages == ["publishing", "pr", "ci", "merge-gate", "merging", "merged"]
     assert all(isinstance(s["at"], int) for s in run["stages"])
     said = [(a["kind"], a["text"].split("\n")[0]) for a in run["activity"]]
     assert said[0][0] == "started" and said[1] == ("pr", "Opened pull request o/r#5.")

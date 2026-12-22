@@ -1,5 +1,30 @@
 # Backups
 
+## Automatic copy before a schema upgrade
+
+Before changing an existing database to a newer schema, DuckTerm saves a local
+SQLite copy at `<DUCKTERM_HOME>/backups/pre-<app-version>.sqlite`. This includes
+committed WAL records and passes SQLite's integrity check before migration
+starts. A failed copy stops startup before schema migration. A new, empty
+database or one already on the current schema needs no copy.
+
+The copy and its verification metadata are private files. A retry reuses the
+verified copy for the same application and schema versions. An interrupted
+copy is retried at the next start; a completed copy with unfinished metadata
+is verified and finalized. Only staging files named in its saved recovery
+record are cleaned up. Concurrent backup attempts wait for one another. The two newest
+verified copies for this database are retained. Unmarked files, modified copies,
+and older `db.sqlite.before-saved-state-v12` files are preserved. This local
+rollback protection runs independently of optional cloud-backup settings and
+never uploads anything.
+
+These copies contain the database only, not transcripts, worktrees or credentials.
+They are recovery material, not an automatic downgrade: stop the app and preserve
+the current workspace before attempting a restore. Do not replace a running
+database or combine a restored copy with its old WAL/SHM files.
+
+## Complete archive
+
 ```sh
 duckterm backup
 duckterm backup --to /Volumes/Backup/duckterm/

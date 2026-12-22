@@ -104,7 +104,7 @@ export function HomeChat({ active = true, sessions, onOpenTerminal }: { active?:
         // A late answer may already be in the log from the reply poll.
         setLog(l => l.some(x => x.at === r.exchange.at && x.q === r.exchange.q) ? l : [...l, r.exchange]);
       }
-    } catch (e) { if (signal?.aborted) return; setError(`${to ? `Could not send to ${to.name}` : "DuckTerm could not answer"}: ${(e as Error).message}`); setQ(question); }
+    } catch (e) { if (signal?.aborted) return; setError(`${to ? `Could not send to ${to.name}` : "The app could not answer"}: ${(e as Error).message}`); setQ(question); }
     finally { setPending(null); }
   }
   async function clear() {
@@ -128,7 +128,7 @@ export function HomeChat({ active = true, sessions, onOpenTerminal }: { active?:
       {error && <p className="rd-oracle-error" role="alert">{error}</p>}
     </div>
     <div className="rd-home-suggest">{SUGGESTIONS.map(s => <button key={s} disabled={pending !== null} onClick={() => void ask(s)}>{s}</button>)}
-      <button disabled title="Coming soon: DuckTerm builds views you describe">Make me a view of failed runs <span className="rd-home-soon">Soon</span></button></div>
+      <button disabled title="Coming soon: the app builds views you describe">Make me a view of failed runs <span className="rd-home-soon">Soon</span></button></div>
     <div className="rd-home-compose-wrap">
       {matches.length > 0 && <div className="rd-home-mention" role="listbox" aria-label="Ask a session">
         <small>Oracle sends your question to</small>
@@ -137,7 +137,7 @@ export function HomeChat({ active = true, sessions, onOpenTerminal }: { active?:
         </button>)}
       </div>}
       <form className="rd-home-compose" onSubmit={event => { event.preventDefault(); void ask(q); }}>
-        <textarea ref={input} aria-label="Ask DuckTerm" rows={1} value={q}
+        <textarea ref={input} aria-label="Ask about your work" rows={1} value={q}
           aria-keyshortcuts="/"
           placeholder={messaging ? "Ask about your teams, or @ a session to ask it…" : "Ask about your teams, the factory, PRs or spend…"}
           onChange={event => setQ(event.target.value)}

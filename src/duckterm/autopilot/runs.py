@@ -351,13 +351,19 @@ def _in_sandbox(
         run = drive(AutopilotExecutor(box, dirs, token, meta["branch"]))
         if not main:
             return run
-        _update(root, state=run.state["state"], runner_run=run.id)
         triaged = _triage(run.state)
+        if publish and not triaged and run.state["state"] == "succeeded":
+            # not done until the pull request is open
+            _update(root, state="running", stage="publishing", runner_run=run.id)
+        else:
+            _update(root, state=run.state["state"], runner_run=run.id)
         if triaged:
             # the issue cannot be fixed as written: nothing was built to publish
             _update(root, state=triaged[0], outcome=triaged[1])
         elif publish and run.state["state"] == "succeeded":
             _publish(root, meta, dirs.project, meta["base_sha"], run.state)
+            if not json.loads((root / "autopilot.json").read_text()).get("pr"):
+                _update(root, state="succeeded", stage=None)
         return run
     finally:
         if token:
@@ -493,8 +499,8 @@ def _publish(
     root: Path, meta: dict[str, Any], project: Path, base_sha: str, state: dict[str, Any]
 ) -> None:
     """Push the run branch and open a pull request for it. A run that
-    changed nothing opens nothing. A failure here is recorded on the run; the
-    branch stays on this Mac either way."""
+    changed nothing opens nothing. A failure here is recorded on the run and
+    ends it; the branch stays on this Mac either way."""
     if _git_out(project, "rev-list", "--count", f"{base_sha}..HEAD") == "0":
         _update(root, pr_skipped="the run changed no files")
         return
@@ -515,8 +521,9 @@ def _publish(
         _announce(root, "pr")
     except github_push.PushRefused as exc:
         _update(root, pushed=False, pr_skipped=str(exc))
-    except Exception as exc:  # noqa: BLE001 — the run succeeded; record why publishing did not
+    except Exception as exc:  # noqa: BLE001 — record why publishing failed, then end the run
         _update(root, pr_error=str(exc)[:300])
+        raise RuntimeError(f"could not open the pull request: {exc}") from exc
 
 
 def check_workflows(project: Path, meta: dict[str, Any], base_sha: str, token: str) -> None:
@@ -885,7 +892,10 @@ def _merge(root: Path, approved: str) -> None:
     pr = meta["pr"]
     token, _ = github_projects.local_token()
     _update(root, state="running", stage="merging")
-    current = github_push.pull_head(meta["repo"], int(pr["number"]), token)
+    pull = github_push.pull(meta["repo"], int(pr["number"]), token)
+    if _ended_on_github(root, pull, "running"):
+        return
+    current = str(pull["head"]["sha"])
     if not meta.get("ci_head") == approved == current:
         raise RuntimeError(
             "the pull request moved after CI or approval; nothing was merged, it stays open"
@@ -898,6 +908,62 @@ def _merge(root: Path, approved: str) -> None:
         raise RuntimeError(f"GitHub would not merge: {exc}") from None
     _update(root, state="merged", stage=None, merged_sha=merged)
     _announce(root, "merged")
+
+
+def waiting_merges() -> list[Path]:
+    """Runs waiting for the owner's approval to merge their pull request."""
+    out = []
+    for meta_path in runs_root().glob("*/autopilot.json") if runs_root().is_dir() else []:
+        meta = json.loads(meta_path.read_text())
+        if meta["state"] == "waiting_gate" and meta.get("merge_gate") and meta.get("pr"):
+            out.append(meta_path.parent)
+    return out
+
+
+def close_merged_elsewhere(roots: list[Path], token: str) -> None:
+    """End each run whose pull request was merged or closed on GitHub while
+    it waited for approval. Otherwise the owner is asked to approve a merge
+    that already happened: duckterm-reports#3's run asked for four days."""
+    for root in roots:
+        meta = json.loads((root / "autopilot.json").read_text())
+        try:
+            pull = github_push.pull(meta["repo"], int(meta["pr"]["number"]), token)
+        except Exception:  # noqa: BLE001 — GitHub unreachable: the next tick looks again
+            continue
+        _ended_on_github(root, pull, "waiting_gate")
+
+
+def _ended_on_github(root: Path, pull: dict[str, Any], expected: str) -> bool:
+    """Record a pull request merged or closed on GitHub without the run, if
+    the run is still in the `expected` state; True when it ended the run."""
+    if pull.get("merged"):
+        fields = {
+            "state": "merged",
+            "stage": None,
+            "merged_sha": str(pull.get("merge_commit_sha") or ""),
+            "outcome": "merged on GitHub, outside this run",
+        }
+        kind = "merged-elsewhere"
+    elif pull.get("state") == "closed":
+        fields = {
+            "state": "cancelled",
+            "stage": None,
+            "cancel_reason": "the pull request was closed on GitHub",
+        }
+        kind = ""
+    else:
+        return False
+    with _META_LOCK:
+        meta = json.loads((root / "autopilot.json").read_text())
+        if meta["state"] != expected:  # approved, cancelled or ended while we looked
+            return False
+        meta.pop("merge_gate", None)
+        _apply(meta, fields)
+        _write_meta(root, meta)
+    if kind:
+        _announce(root, kind)
+    _settle(root)
+    return True
 
 
 def merge_challenge(run_id: str) -> dict[str, Any]:
@@ -915,11 +981,20 @@ def merge_challenge(run_id: str) -> dict[str, Any]:
             "github": meta["repo"],
             "pr": str(meta["pr"]["number"]),
             "head": gate["head"],
-            "folder": "autopilot",
+            "folder": _approval_folder(gate),
             "release": run_id,
         }
     )
     return {"payload": payload}
+
+
+def _approval_folder(gate: dict[str, Any]) -> str:
+    """What the Touch ID prompt says the approval is for (ApprovalSigner.swift):
+    a merge, or a hand-off naming the agent that gets the pull request."""
+    if not gate.get("handoff"):
+        return "autopilot"
+    name = str(gate["handoff"].get("name") or "")
+    return "autopilot-handoff:" + (name if re.fullmatch(r"[A-Za-z0-9 ._-]{1,40}", name) else "")
 
 
 def merge_approve(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -943,7 +1018,7 @@ def merge_approve(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
         ) != (
             run_id,
             gate["head"],
-            "autopilot",
+            _approval_folder(gate),
             meta["repo"],
             str(meta["pr"]["number"]),
         ):
@@ -1326,7 +1401,7 @@ def planned_steps(meta: dict[str, Any], merge_by: str) -> list[str]:
         try:
             flow = catalog.find(flow_id)
             kit = kit_manifest.load(flow.kit_path)
-            for component in kit.by_kind("flow"):
+            for component in kit.by_kind("automation"):
                 data = json.loads((kit.root / str(component.path)).read_text())
                 if str(data.get("name") or component.name) == flow.name:
                     steps = data.get("steps") or []

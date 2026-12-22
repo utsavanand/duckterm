@@ -20,7 +20,7 @@ export function StepLoader({ title, repoName, steps, onRetry, onBack }: {
     </ol>
     {failed
       ? <div className="rv2-fixactions"><button className="primary" onClick={onRetry}>Retry</button><button onClick={onBack}>Back to pull requests</button></div>
-      : <p className="rv2-dim">The first open of a repository fetches from GitHub. After that, every pull request in it opens from what DuckTerm already has, and refreshes behind the page.</p>}
+      : <p className="rv2-dim">The first open of a repository fetches from GitHub. After that, every pull request in it opens from what the app already has, and refreshes behind the page.</p>}
   </div>;
 }
 

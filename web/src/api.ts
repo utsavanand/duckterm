@@ -23,6 +23,7 @@ export function authHeaders(extra?: Record<string, string>): HeadersInit {
 
 // The backend owns the feature lists. This describes the local server, not a license.
 export interface EditionDescription {
+  display_name?: string; // Older servers omit this additive display-only field.
   id: "lite" | "code" | "full";
   features: string[];
 }
@@ -213,6 +214,7 @@ export interface RelayNote {
   status: "open" | "answered" | "handled" | "ended";
   created_at: number;
   closed_at?: number;
+  moved_on?: boolean; // question: closed because the agent carried on without an answer
   question?: string; // choice: the agent's question; question: the classifier's one-line ask
   options?: string[];
   questions?: { question: string; options: string[] }[]; // choice: every question in the menu form
@@ -231,7 +233,7 @@ export interface RelayNote {
 
 export interface RelayRule {
   id?: string;
-  kind: "approval" | "answer";
+  kind: "approval" | "answer" | "order";
   summary?: string;
   tool?: string | null;
   command_pattern?: string | null;
@@ -241,6 +243,11 @@ export interface RelayRule {
   reply?: string;
   mode?: "draft" | "live";
   streak?: number;
+  // Standing orders: the owner's words, and what Oracle did under them.
+  text?: string;
+  hours?: number;
+  expires_at?: number;
+  activity?: { session_key: string; name: string; at: number; escalated: boolean }[];
 }
 
 export interface RelayState {
@@ -579,7 +586,8 @@ export interface KitReview { inventory: KitInventory; plan: KitPlan; repositorie
 export interface KitEnableResult { kit: string; policy: KitPolicy; installed: { workspace: string; project: string }[]; already: { workspace: string; project: string }[]; failed: { workspace: string; project: string; error: string }[]; pending: string[] }
 export interface KitEntry {
   name: string; path: string; installed_in: KitInstall[]; error?: string; policy?: KitPolicy | null; pending?: string[]; changed?: boolean;
-  version?: string; description?: string; inventory?: KitInventory; details?: Record<string, KitDetail[]>; procedures?: KitProcedure[]; flows?: string[]; runs?: KitRunSummary[];
+  failed?: Record<string, { error: string; at: number }>; bundled?: { version: string; newer: boolean } | null;
+  version?: string; description?: string; inventory?: KitInventory; details?: Record<string, KitDetail[]>; procedures?: KitProcedure[]; flows?: string[]; automations?: string[]; runs?: KitRunSummary[];
 }
 export interface KitWorkspace { name: string; repositories: string[] }
 export interface KitCatalog { kits: KitEntry[]; workspaces: KitWorkspace[]; harnesses: string[]; harnesses_present: Record<string, boolean> }
@@ -889,6 +897,7 @@ export const api = {
   kitsReview: (body: { kit: string; scope: "all" | "workspaces"; workspaces?: string[]; options?: Record<string, string>; fallbacks?: string[] }, context?: string) => post<KitReview>("/kits/review", body, context),
   kitsFix: (body: { kind: "codex-trust"; projects: string[] }, context?: string) => post<{ kind: string; trusted: string[] }>("/kits/fix", body, context),
   kitsDisable: (kit: string, context?: string) => post<{ kit: string; policy: null }>("/kits/disable", { kit }, context),
+  kitsUpdate: (kit: string, context?: string) => post<{ kit: string; version: string; from_version?: string; kept: string | null }>("/kits/update", { kit }, context),
   kitsOverview: (project: string, context?: string) =>
     post<KitsOverview>("/kits/overview", { project }, context),
   kitsPlan: (body: KitPlanRequest, context?: string) =>

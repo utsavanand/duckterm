@@ -5,7 +5,7 @@ import { Button, useToast } from "./ui";
 import { NewTeamModal } from "./NewTeamModal";
 import "./skillKits.css";
 
-// The MetaHarnesses page (Settings › MetaHarnesses): the MetaHarnesses added to DuckTerm,
+// The MetaHarnesses page (Settings › MetaHarnesses): the MetaHarnesses added to this app,
 // what each holds, and the workspaces each is enabled for. Adding is three
 // steps: pick the kit folder, read what it holds, enable it for all
 // workspaces or chosen ones. Enabling installs into every matching
@@ -102,7 +102,7 @@ export function SkillKitsPage({
       return next;
     } catch (e) {
       const message = (e as Error).message;
-      if (/still in development|unavailable in Duckterm/i.test(message)) { setUnavailable(true); return null; }
+      if (/^skill_kits is (?:still in development(?:; see docs\/feature-flags\.md)?|unavailable in (?:DuckTeams|DuckWorks|DuckTerm(?: Lite| Code| Full)?|Duckterm(?: Lite| Code| Full)?)[.!]?$)/i.test(message)) { setUnavailable(true); return null; }
       setError(message);
       return null;
     }
@@ -132,7 +132,7 @@ export function SkillKitsPage({
     setBusy(true);
     try {
       await api.kitsUnregister(name, sessionKey);
-      toast(`${name} removed from DuckTerm; its installs stay in their repositories`, "ok");
+      toast(`${name} removed from this app; its installs stay in their repositories`, "ok");
       await refresh();
       setView({ name: "list" });
     } catch (e) {
@@ -185,6 +185,19 @@ export function SkillKitsPage({
       setView({ name: "done", kit: kit.name, result });
     } catch (e) {
       toast(`Enable refused: ${(e as Error).message}`, "err");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function update(kit: KitEntry) {
+    setBusy(true);
+    try {
+      const out = await api.kitsUpdate(kit.name, sessionKey);
+      toast(out.kept ? `${kit.name} ${out.from_version} replaced with the bundled ${out.version}; the old folder is kept at ${out.kept}. Review it and enable it again.` : `${kit.name} already matches the bundled copy`, "ok");
+      await refresh();
+    } catch (e) {
+      toast(`Update refused: ${(e as Error).message}`, "err");
     } finally {
       setBusy(false);
     }
@@ -273,6 +286,7 @@ export function SkillKitsPage({
             fromAdd={!!view.fromAdd}
             onEnable={() => setView({ name: "enable", kit: current.name, fromAdd: view.fromAdd })}
             onDisable={() => disable(current)}
+            onUpdate={() => update(current)}
             onRemove={() => remove(current.name)}
             onVerify={verify}
             onUninstall={(project) => uninstall(current.name, project)}
@@ -314,7 +328,10 @@ function kitState(kit: KitEntry): { text: string; tone: string } {
   if (kit.error) return { text: "cannot be read", tone: "bad" };
   const errors = kit.inventory?.findings.filter((f) => f.level === "error").length ?? 0;
   if (errors) return { text: `${errors} manifest error${errors === 1 ? "" : "s"}`, tone: "bad" };
+  const failed = Object.keys(kit.failed ?? {}).length;
+  if (failed) return { text: `install failed in ${failed} repositor${failed === 1 ? "y" : "ies"}`, tone: "bad" };
   if (kit.changed) return { text: "changed since enabled", tone: "warn" };
+  if (kit.bundled) return { text: kit.bundled.newer ? `this app bundles ${kit.bundled.version}` : "differs from the bundled copy", tone: "warn" };
   if (kit.installed_in.length === 0) return kit.policy ? { text: "waiting for a first session", tone: "warn" } : { text: "not enabled", tone: "mute" };
   const drifted = kit.installed_in.filter((i) => i.verify.ok === false).length;
   if (drifted) return { text: `drift in ${drifted} of ${kit.installed_in.length}`, tone: "bad" };
@@ -335,7 +352,7 @@ function ListView({ catalog, error, busy, onAdd, onOpen, onClose, onCreateTeam }
       <div className="rd-kits-head">
         <div>
           <h1>MetaHarnesses</h1>
-          <p>MetaHarnesses added to DuckTerm and the workspaces they are enabled for. A MetaHarness teaches every harness how a team works: knowledge, skills, agents, hooks, permissions, tools, flows, and sometimes a procedure.</p>
+          <p>MetaHarnesses added to this app and the workspaces they are enabled for. A MetaHarness teaches every harness how a team works: knowledge, skills, agents, hooks, permissions, tools, flows, and sometimes a procedure.</p>
         </div>
         <div className="rd-kits-actions">
           <Button onClick={onAdd}>Add MetaHarness…</Button>
@@ -360,7 +377,7 @@ function ListView({ catalog, error, busy, onAdd, onOpen, onClose, onCreateTeam }
                   {k.policy?.scope === "workspaces" && (k.policy.workspaces ?? []).map((w) => <Pill key={w}>{workspaceLabel(w)}</Pill>)}
                   {!k.policy && <span className="rd-kits-sub">nowhere yet</span>}
                 </div>
-                <div className="rd-kits-pills"><Pill tone={state.tone}>{state.text}</Pill>{(k.flows ?? []).length > 0 && <Pill>{k.flows!.length} flow{k.flows!.length === 1 ? "" : "s"}</Pill>}</div>
+                <div className="rd-kits-pills"><Pill tone={state.tone}>{state.text}</Pill>{(k.automations ?? []).length > 0 && <Pill>{k.automations!.length} automation{k.automations!.length === 1 ? "" : "s"}</Pill>}{(k.flows ?? []).length > 0 && <Pill>{k.flows!.length} flow{k.flows!.length === 1 ? "" : "s"}</Pill>}</div>
                 <Button variant="ghost" size="sm" onClick={() => onOpen(k.name)}>Open</Button>
               </div>
             );
@@ -437,15 +454,17 @@ function AddView({ busy, onCancel, onAdd }: { busy: boolean; onCancel: () => voi
   );
 }
 
-function KitView({ kit, busy, fromAdd, onEnable, onDisable, onRemove, onVerify, onUninstall, onCreateTeam, onDone }: {
-  kit: KitEntry; busy: boolean; fromAdd: boolean; onEnable: () => void; onDisable: () => void; onRemove: () => void;
+function KitView({ kit, busy, fromAdd, onEnable, onDisable, onUpdate, onRemove, onVerify, onUninstall, onCreateTeam, onDone }: {
+  kit: KitEntry; busy: boolean; fromAdd: boolean; onEnable: () => void; onDisable: () => void; onUpdate: () => void; onRemove: () => void;
   onVerify: (project: string) => void; onUninstall: (project: string) => void;
   onCreateTeam: (kit: KitEntry, team: string) => void; onDone: () => void;
 }) {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [confirmUninstall, setConfirmUninstall] = useState<string | null>(null);
   const details = kit.details ?? {};
-  const flows = details.flow ?? (kit.flows ?? []).map((f) => ({ name: f }));
+  // automations are flows that start on their triggers; they list with the rest
+  const flows = [...(details.automation ?? (kit.automations ?? []).map((f) => ({ name: f }))),
+    ...(details.flow ?? (kit.flows ?? []).map((f) => ({ name: f })))];
   const runs = kit.runs ?? [];
   const lastRun = (flow: string) => [...runs].sort((a, b) => (a.started_at ?? 0) - (b.started_at ?? 0)).reverse().find((r) => r.flow === `${kit.name}/${flow}`);
   const errors = kit.inventory?.findings.filter((f) => f.level === "error") ?? [];
@@ -462,8 +481,9 @@ function KitView({ kit, busy, fromAdd, onEnable, onDisable, onRemove, onVerify, 
         </div>
         <div className="rd-kits-actions">
           {!fromAdd && <Button onClick={onEnable} disabled={!canEnable}>{kit.policy ? "Change workspaces…" : "Enable for workspaces…"}</Button>}
+          {!fromAdd && kit.bundled && <Button onClick={onUpdate} disabled={busy}>Update to the bundled {kit.bundled.version}</Button>}
           {!fromAdd && kit.policy && <Button variant="ghost" onClick={onDisable} disabled={busy}>Disable</Button>}
-          {!fromAdd && (!confirmRemove ? <Button variant="ghost" onClick={() => setConfirmRemove(true)}>Remove from DuckTerm…</Button> : <Button variant="danger" onClick={onRemove} disabled={busy}>Confirm remove</Button>)}
+          {!fromAdd && (!confirmRemove ? <Button variant="ghost" onClick={() => setConfirmRemove(true)}>Remove from this app…</Button> : <Button variant="danger" onClick={onRemove} disabled={busy}>Confirm remove</Button>)}
         </div>
       </div>
       {confirmRemove && <div className="rd-kits-note">Forgets the MetaHarness here. Repositories it is installed in keep their files; uninstall those first if you want them gone.</div>}
@@ -472,11 +492,13 @@ function KitView({ kit, busy, fromAdd, onEnable, onDisable, onRemove, onVerify, 
         <Pill tone={kit.policy ? "ok" : "mute"}>{policyText(kit)}</Pill>
         {(kit.pending ?? []).length > 0 && <Pill tone="warn">{kit.pending!.map(workspaceLabel).join(", ")}: installs at the first session</Pill>}
         {kit.changed && <Pill tone="warn">the MetaHarness folder changed since it was enabled: nothing new installs until you enable it again</Pill>}
+        {kit.bundled && <Pill tone="warn">{kit.bundled.newer ? `this app bundles version ${kit.bundled.version}; this copy is ${kit.version}` : `this copy differs from the bundled ${kit.bundled.version}`}: Update replaces it, keeps the old folder, and then you review and enable it again</Pill>}
         {kit.inventory && <Pill tone={errors.length ? "bad" : "ok"}>{errors.length ? `${errors.length} manifest errors` : "validate ok"}{warnings ? ` · ${warnings} warnings` : ""}</Pill>}
         {kit.inventory && <Pill>{kit.inventory.component_count} components</Pill>}
         {kit.inventory && Object.keys(kit.inventory.options).length > 0 && <Pill>options: {Object.keys(kit.inventory.options).join(", ")}</Pill>}
       </div>
       {errors.map((f) => <div key={f.component + f.message} className="rd-kits-error">{f.component}: {f.message}</div>)}
+      {Object.entries(kit.failed ?? {}).map(([project, f]) => <div key={project} className="rd-kits-error">install failed in {project}: {f.error}</div>)}
       {(kit.procedures ?? []).map((p) => (
         <div className="rd-kits-card" key={p.name} style={{ borderColor: "var(--brand-green)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}><strong>Team: {p.name}</strong><Button size="sm" onClick={() => onCreateTeam(kit, p.name)} disabled={busy}>Create team</Button></div>
@@ -486,7 +508,7 @@ function KitView({ kit, busy, fromAdd, onEnable, onDisable, onRemove, onVerify, 
       ))}
       {flows.length > 0 && (
         <div className="rd-kits-card">
-          <div className="rd-flow-head"><strong>Flows</strong><span>Trigger</span><span>Shortcut</span><span>Last run</span></div>
+          <div className="rd-flow-head"><strong>{(details.automation ?? kit.automations ?? []).length ? "Automations and flows" : "Flows"}</strong><span>Trigger</span><span>Shortcut</span><span>Last run</span></div>
           {flows.map((f) => {
             const last = lastRun(f.name);
             return (
@@ -622,8 +644,8 @@ function EnableView({ kit, workspaces, busy, fromAdd, error, onBack, onReview }:
   );
 }
 
-const KIND_TITLES: Record<string, string> = { knowledge: "Knowledge", skill: "Skills", agent: "Agents", hook: "Hooks", permission: "Permissions", tool: "Tools", flow: "Flows", settings: "Settings", team: "Procedures" };
-const KIND_ORDER = ["knowledge", "skill", "agent", "hook", "permission", "tool", "flow", "settings", "team"];
+const KIND_TITLES: Record<string, string> = { knowledge: "Knowledge", skill: "Skills", agent: "Agents", hook: "Hooks", permission: "Permissions", tool: "Tools", flow: "Flows", automation: "Automations", settings: "Settings", team: "Procedures" };
+const KIND_ORDER = ["knowledge", "skill", "agent", "hook", "permission", "tool", "flow", "automation", "settings", "team"];
 
 function describeFix(fix: KitFix): string {
   if (fix.kind === "codex-trust") return `Fix · trust ${fix.projects.length === 1 ? "it" : `all ${fix.projects.length}`} in Codex now`;
@@ -718,7 +740,7 @@ function ReviewView({ kit, view, busy, onBack, onFix, onEnable }: {
       </div>
 
       <div className="rd-kits-footer">
-        <span>No MetaHarness script runs during review or install. {hooks} hook script{hooks === 1 ? "" : "s"} run later, inside the harness, through DuckTerm's shim.</span>
+        <span>No MetaHarness script runs during review or install. {hooks} hook script{hooks === 1 ? "" : "s"} run later, inside the harness, through the app's shim.</span>
         <div className="rd-kits-actions">
           <Button variant="ghost" onClick={onBack}>Back</Button>
           <Button onClick={onEnable} disabled={busy || hard.length > 0 || errors.length > 0}>Enable</Button>

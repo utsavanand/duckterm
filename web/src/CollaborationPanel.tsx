@@ -96,7 +96,7 @@ export function CollaborationPanel({ onClose }: { onClose: () => void }) {
   return <Modal title="Collaboration" onClose={onClose} width={660}>
     <div className="rd-backup">
       <p>Sessions in the same sidebar workspace can discover and message one another across connected computers. Ungrouped sessions stay private.</p>
-      {!desktop()?.canCollaborate ? <p role="alert">Open an updated DuckTerm Mac app to connect computers.</p> : <>
+      {!desktop()?.canCollaborate ? <p role="alert">Open the updated Mac app to connect computers.</p> : <>
         {hasConnection && <section className="rd-backup-result" aria-label="Connected computers">
           <strong>Connected computers</strong>
           {targets.map(target => {

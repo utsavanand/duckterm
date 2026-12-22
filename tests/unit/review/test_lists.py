@@ -60,11 +60,19 @@ def pull(number: int, head: str, **extra: object) -> dict[str, object]:
 
 
 @pytest.fixture
-def clone(git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def launched_everywhere(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For tests of how pushes are parsed and placed: every directory counts
+    as launched, so only the parsing decides."""
+    monkeypatch.setattr(lists.git, "launched_roots", lambda: [Path("/")])
+
+
+@pytest.fixture
+def clone(git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launch: Any) -> Path:
     """A clone with `origin`, so pushes and remote heads are real, and GitHub
-    stubbed to a fixed pull list."""
+    stubbed to a fixed pull list. Recorded as a launch folder."""
     clone = tmp_path / "clone"
     subprocess.run(["git", "clone", "-q", str(git_repo), str(clone)], check=True)
+    launch(clone)
     run(clone, "config", "user.email", "t@duckterm.local")
     run(clone, "config", "user.name", "T")
     run(clone, "remote", "set-url", "--push", "origin", str(git_repo))
@@ -208,6 +216,7 @@ def test_cache_serves_within_ttl_and_refresh_bypasses_it(
     assert len(calls) == 2
 
 
+@pytest.mark.usefixtures("launched_everywhere")
 def test_branch_owners_reads_pushes_and_pr_creates_from_recorded_commands(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -254,6 +263,7 @@ def test_deletes_dry_runs_and_heredoc_bodies_claim_no_branch(
     assert lists.branch_owners([("release", 1, command, "/w")]) == {}
 
 
+@pytest.mark.usefixtures("launched_everywhere")
 def test_the_same_branch_name_in_two_repositories_has_two_owners(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -295,6 +305,7 @@ def test_the_same_branch_name_in_two_repositories_has_two_owners(
         ("cat <<EOF\ngit push origin ghost", []),
     ],
 )
+@pytest.mark.usefixtures("launched_everywhere")
 def test_heredocs_quotes_and_comments_are_read_as_the_shell_reads_them(
     command: str, expected: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -335,6 +346,7 @@ def test_heredocs_quotes_and_comments_are_read_as_the_shell_reads_them(
         ("cd $W && git -C /other push origin topic", "/other"),
     ],
 )
+@pytest.mark.usefixtures("launched_everywhere")
 def test_each_push_is_owned_in_the_repository_it_ran_in(
     command: str, expected: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -343,6 +355,7 @@ def test_each_push_is_owned_in_the_repository_it_ran_in(
     assert owners == ({(expected, "topic"): "dev"} if expected else {})
 
 
+@pytest.mark.usefixtures("launched_everywhere")
 def test_a_push_from_a_removed_worktree_maps_through_its_worktree_add(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -481,7 +494,9 @@ def test_review_author_is_the_first_pusher_even_after_it_ended(git_repo: Path) -
     assert review_author(sessions, {}, git_repo, "topic") is None
 
 
-def test_review_author_follows_the_checkout_as_it_changes(git_repo: Path, tmp_path: Path) -> None:
+def test_review_author_follows_the_checkout_as_it_changes(
+    git_repo: Path, tmp_path: Path, launch: Any
+) -> None:
     """No answer outlives the checkout: switching branches moves the author
     at once, and a checkout made after a miss is found on the next look."""
     run(git_repo, "checkout", "-q", "-b", "topic")
@@ -495,7 +510,7 @@ def test_review_author_follows_the_checkout_as_it_changes(git_repo: Path, tmp_pa
     run(git_repo, "checkout", "-q", "--detach", "HEAD")
     assert review_author(sessions, {}, git_repo, "other") is None
 
-    later = tmp_path / "later"
+    later = launch(tmp_path / "later")
     sessions = [{"session_key": "late", "cwd": str(later)}]
     assert review_author(sessions, {}, git_repo, "main") is None
     later.mkdir()
@@ -541,7 +556,7 @@ def test_a_detached_session_keeps_the_pr_it_pushed(
 
 
 def test_a_local_folder_origin_is_named_unsupported_not_unreachable(
-    clone: Path, monkeypatch: pytest.MonkeyPatch
+    clone: Path, monkeypatch: pytest.MonkeyPatch, launch: Any
 ) -> None:
     monkeypatch.setattr(lists.git, "_REMOTE_PROTOCOLS", ("https", "ssh"))
     monkeypatch.setattr(lists.git, "github_slug", lambda repo: None)
@@ -550,7 +565,7 @@ def test_a_local_folder_origin_is_named_unsupported_not_unreachable(
     assert "https or ssh URL" in result["repos"][0]["error"]
     run(clone, "remote", "set-url", "origin", "https://example.invalid/r.git")
     lists._cache.clear()
-    other = clone.parent / "other"
+    other = launch(clone.parent / "other")
     subprocess.run(["git", "clone", "-q", str(clone), str(other)], check=True)
     run(other, "remote", "set-url", "origin", "https://example.invalid/r.git")
     assert lists.build([session("s8", other)])["repos"][0]["error"] == "The remote is unreachable"

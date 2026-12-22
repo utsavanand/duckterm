@@ -31,7 +31,7 @@ export function SavedMemoryTable({ sessionKey, active, onMemory }: { sessionKey:
       <table><thead><tr><th scope="col">Date</th><th scope="col">Memory</th></tr></thead>
         <tbody>{page?.revisions.map(row => <tr key={row.id}>
           <td><time dateTime={new Date(row.created_at).toISOString()}>{new Date(row.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time></td>
-          <td><button className="rd-timeline-link" disabled={!onMemory} onClick={() => onMemory?.(row.id)}>View memory ↗</button></td>
+          <td><button className="rd-timeline-link" disabled={!onMemory} onClick={() => onMemory?.(row.id)}>View memory</button></td>
         </tr>)}{!page?.revisions.length && <tr><td colSpan={2}>{error || (busy || !page ? "Loading saved memories…" : "No saved memories yet.")}</td></tr>}</tbody>
       </table>
     </div>

@@ -44,7 +44,7 @@ export function AgentMergeDialog({ service, sourceKey, sourceName, onClose }: { 
   useEffect(() => {
     let live = true;
     setLoading(true); setError("");
-    void service.targets().then(value => { if (live) { setTargets(value.destinations); setLoading(false); } }).catch(e => { if (live) { setError(`Could not load agents: ${e.message}. If this is a remote session, update DuckTerm on both computers.`); setLoading(false); } });
+    void service.targets().then(value => { if (live) { setTargets(value.destinations); setLoading(false); } }).catch(e => { if (live) { setError(`Could not load agents: ${e.message}. If this is a remote session, update the app on both computers.`); setLoading(false); } });
     void service.history().then(value => { if (live) { setHistory(value.merges); setHistoryError(""); } }).catch(e => { if (live) setHistoryError(`Could not load recent merges: ${e.message}`); });
     return () => { live = false; };
   }, [service, retry]);
@@ -110,7 +110,7 @@ export function AgentMergeDialog({ service, sourceKey, sourceName, onClose }: { 
     }
   }
   const emptyContext = includeContext && !context.trim(), emptyNotes = includeNotes && !notes.trim();
-  const validation = !preview?.memory ? "Update DuckTerm on this computer to merge with source memory."
+  const validation = !preview?.memory ? "Update the app on this computer to merge with source memory."
     : emptyContext || emptyNotes ? "Add text to each selected section, or deselect the empty sections." : "";
   const valid = !!target && preview?.target.key === target && !!preview?.target.allowed && !!preview.memory && (!includeContext || !!context.trim()) && (!includeNotes || !!notes.trim()) && (!code || preview.git.allowed);
   async function send() {
@@ -174,7 +174,7 @@ export function AgentMergeDialog({ service, sourceKey, sourceName, onClose }: { 
         <p>{preview.target.priorityDelivery ? "The request reaches an idle agent immediately, or waits until a busy agent finishes its turn." : "This agent receives the request in its inbox; automatic delivery is unavailable."}</p>
         <MergeMemoryDisclosure source={sourceName} target={preview.target.name} /><section><p>{sourceName} closes after its current turn finishes and its input is empty. Typed drafts and original history are preserved.</p></section><p>{includeNotes && "The reviewed notes are appended once when you send."}</p>
       </>}
-      {record && <section aria-label="Saved merge request"><strong>{record.sourceName} → {record.targetName}</strong><p>Delivery: {record.delivery}</p><p>{record.notes !== null ? "Notes appended once. " : ""}{record.closeSource ? mergeClosure(record.sourceClosed, record.closeState) : "This earlier merge kept both agents open."}</p>{record.memorySource && <button className="rd-btn rd-btn-ghost" onClick={() => setReadingMemory(true)}>Open source memory ↗</button>}{record.git && <p>Code integration was requested. Delivery or acknowledgement does not confirm that the code is merged.</p>}<pre>{record.packet}</pre>{record.reply && <><h3>Destination reply</h3><pre>{record.reply}</pre></>}{!record.statusAvailable && <p>Live delivery tracking is unavailable.</p>}</section>}
+      {record && <section aria-label="Saved merge request"><strong>{record.sourceName} → {record.targetName}</strong><p>Delivery: {record.delivery}</p><p>{record.notes !== null ? "Notes appended once. " : ""}{record.closeSource ? mergeClosure(record.sourceClosed, record.closeState) : "This earlier merge kept both agents open."}</p>{record.memorySource && <button className="rd-btn rd-btn-ghost" onClick={() => setReadingMemory(true)}>Open source memory</button>}{record.git && <p>Code integration was requested. Delivery or acknowledgement does not confirm that the code is merged.</p>}<pre>{record.packet}</pre>{record.reply && <><h3>Destination reply</h3><pre>{record.reply}</pre></>}{!record.statusAvailable && <p>Live delivery tracking is unavailable.</p>}</section>}
       {!record && !reviewing && history.length > 0 && <details><summary>Recent merge requests ({history.length})</summary>{history.map(item => <button type="button" className="rd-agent-merge-history" key={item.id} onClick={() => setRecord(item)}>{item.sourceName} → {item.targetName} · {item.delivery} · {new Date(item.createdAt).toLocaleString()}</button>)}</details>}
       {historyError && <p role="status">{historyError}</p>}
       {error && <p className="rd-merge-error" role="alert">{error}</p>}

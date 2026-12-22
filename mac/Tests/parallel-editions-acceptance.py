@@ -2,7 +2,7 @@
 """Acceptance test for DuckTerm editions installed and running side by side.
 
     python3 mac/Tests/parallel-editions-acceptance.py \
-        "/path/DuckTerm Test.app" "/path/DuckTerm Lite Test.app" "/path/DuckTerm Code Test.app"
+        "build/full/DuckWorks Test.app" "build/lite/DuckTeams Test.app" "build/code/DuckTeams Test.app"
 
 Each bundle is ditto-copied under a path with spaces and driven through its own
 Contents/Resources/bin/duckterm with DUCKTERM_DESKTOP_PROFILE set from its
@@ -109,7 +109,8 @@ class App:
 
     def __init__(self, source: Path, root: Path, env: dict[str, str]) -> None:
         self.source = source
-        self.app = root / "Dir With Spaces" / source.name
+        # Distinct profiles may now have the same public bundle filename.
+        self.app = Path(tempfile.mkdtemp(prefix="App With Spaces ", dir=root)) / source.name
         subprocess.run(["ditto", str(source), str(self.app)], check=True)
         info = plistlib.loads((self.app / "Contents/Info.plist").read_bytes())
         self.info = info

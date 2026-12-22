@@ -83,3 +83,35 @@ it("rereads the edition on focus, following a server restarted in another editio
   expect(screen.getByText("none oracle:false explorer:false")).toBeInTheDocument();
   expect(edition).toHaveBeenCalledTimes(3);
 });
+
+function NameProbe() {
+  const { displayName, id, has } = useEdition();
+  return <p>{displayName} ({id}) oracle:{String(has("oracle"))}</p>;
+}
+
+it("refreshes display names independently of identity and capabilities", async () => {
+  vi.spyOn(api, "edition").mockResolvedValueOnce({ id: "code", features: CODE })
+    .mockResolvedValueOnce({ id: "code", display_name: "Example Edition", features: CODE });
+  render(<EditionProvider><NameProbe /></EditionProvider>);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(screen.getByText("DuckTeams (code) oracle:false")).toBeVisible();
+  await act(async () => { window.dispatchEvent(new Event("focus")); await vi.advanceTimersByTimeAsync(0); });
+  expect(screen.getByText("Example Edition (code) oracle:false")).toBeVisible();
+});
+
+it.each([undefined, null, 12, "", "   "])("uses current fallback labels for invalid display name %s", async display_name => {
+  vi.spyOn(api, "edition").mockResolvedValue({ id: "lite", display_name, features: LITE } as never);
+  render(<EditionProvider><NameProbe /></EditionProvider>);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(screen.getByText("DuckTeams (lite) oracle:false")).toBeVisible();
+});
+
+
+it("does not guess a brand before the edition arrives", async () => {
+  let resolve!: (value: { id: "full"; features: string[] }) => void;
+  vi.spyOn(api, "edition").mockReturnValue(new Promise(r => { resolve = r; }));
+  const view = renderHook(() => useEdition(), { wrapper: EditionProvider });
+  expect(view.result.current.displayName).toBe("the app");
+  await act(async () => { resolve({ id: "full", features: FULL }); });
+  expect(view.result.current.displayName).toBe("DuckWorks");
+});

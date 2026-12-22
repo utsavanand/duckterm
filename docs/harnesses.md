@@ -38,8 +38,9 @@ folder has installed.
 default"), at `src/duckterm/autopilot/kits/autopilot`: two knowledge files
 (working rules always on, danger zones on demand), seven skills (`spec`,
 `plan`, `implement`, `test`, `review`, `qa`, `ship`), the permission rules a
-coding session needs, four flows (`issue-to-merge` with its GitHub, Jira and
-Slack triggers, `pr-review`, `build`, `ship`) and the `feature-team`
+coding session needs, two automations (`issue-to-merge` with its GitHub, Jira and
+Slack triggers, and `fix-failing-ci`), four flows (`pr-review`, `build`, `ship`, and
+`fix-ci`, which `fix-failing-ci` uses) and the `feature-team`
 procedure (architect, dev, qa, release; only release pushes), and one optional
 tool, the GitHub CLI (`spec` reads issues and `review` reads pull requests with
 it; the plan shows it checked or missing and the install goes ahead either
@@ -83,8 +84,12 @@ command = "hooks/block-destructive.sh"
 blocking = true
 ```
 
-Seven component kinds: `knowledge`, `tool`, `skill`, `agent`, `hook`,
-`permission`, `flow`, plus `settings` as the per-harness escape hatch. A
+Eight component kinds: `knowledge`, `tool`, `skill`, `agent`, `hook`,
+`permission`, `flow`, `automation`, plus `settings` as the per-harness escape
+hatch. A flow is started by a person (`/flow` in a session, or `duckterm kit
+run`). An automation is a flow that declares `triggers` and is set up on the
+Autopilot page; it lives under `automations/` and installs and runs like a flow.
+Validation refuses a flow with `triggers` and an automation without them. A
 legacy `duckterm-harness.json` loads (name, description, `detect`) but lists
 no components, so the MetaHarnesses page refuses to add it and the CLI warns
 about the retired name. A knowledge `load.paths` that names every file
@@ -253,8 +258,8 @@ conflicts with keep or replace, the files. A conflict is hard (`conflicts-with`,
 placed by hand (`file-exists`: keep or replace), or an **overlap**: another
 MetaHarness installed in the same repository does the same job under another
 name, judged from its manifest at the recorded source: two skills that produce
-the same named output (`spec`, `plan`, `verdict`) or two flows started by the
-same trigger. Both install; the plan, the CLI and the review page say so and
+the same named output (`spec`, `plan`, `verdict`) or two automations started by
+the same trigger. Both install; the plan, the CLI and the review page say so and
 suggest enabling one of them there. Install, verify and uninstall call
 the engine; Run starts a flow in a server thread and the page watches the run
 file. **The page starts from MetaHarnesses, not repositories.** Add MetaHarness takes a
@@ -308,7 +313,14 @@ when the event's cwd lies inside it; the hook's own cwd is never a target,
 because a `claude` an agent starts in another folder inherits the session
 key and reports that folder. Create team works from an added MetaHarness: the new
 workspace is enabled for the MetaHarness (pinned to the tree the MetaHarness page showed),
-so its first session installs it. New ▾ › New team and the MetaHarness card's
+so its first session installs it. The team template is read from the MetaHarness
+folder as it is now, so when the folder no longer hashes to the digest Enable pinned
+(a `git pull`, an edit under ~/Downloads) Create team refuses with 409 and names the
+way back: enable it again on the MetaHarnesses page, then create the team. Enable and
+Create team also refuse a MetaHarness whose validate shows errors (400, naming up to
+three): a symlinked file, the manifest included, is one such error, and the digest cannot see a symlink's target. New ▾ › New team and the MetaHarness card's
+
+When a session start cannot install an enabled MetaHarness (a conflicting file, a manifest that a newer DuckTerm refuses), the reason is kept per repository in the policy and the MetaHarnesses page shows it on the card; it clears when an install there succeeds. A registered folder that is a copy of a bundled MetaHarness and no longer matches the copy this build ships (an upgrade moved the bundle on, or the folder was edited) gets an Update button: the old folder is kept under `kits/replaced` in the DuckTerm home, the bundled tree is copied in, and the card then says "changed since enabled" until you review it and enable it again. New ▾ › New team and the MetaHarness card's
 Create team open the same dialog: the team templates of every added
 MetaHarness (name, description, roles), the workspace name, and the folder the
 team works in (the MetaHarness's installed repository when there is one); with
