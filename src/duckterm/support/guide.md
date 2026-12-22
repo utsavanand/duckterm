@@ -366,9 +366,6 @@ Behavior:
   generic sessions, and not for sessions running without tmux.
 - Turn off all Oracle activity by starting the server with
   `DUCKTERM_ORACLE=off` in its environment.
-- **Voice**: Settings → Voice announcements speaks when an agent needs you or
-  finishes, while a dashboard is open. `duckterm voice status|install|remove`
-  manages the local natural voice (Apple Silicon).
 
 ### 4.5 Control tower
 

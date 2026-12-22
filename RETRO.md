@@ -1,3 +1,14 @@
+## 2026-12-21 — A duckterm/ folder in a session's repository ran as the owner
+
+Companion shells and pane logs start `python -m duckterm.helpers...` with the
+session's repository as the working folder. `-m` puts that folder first on
+sys.path, so a repository holding duckterm/__init__.py had its code run when the
+owner opened a companion shell. The Mac app always passed -I, but module_command
+copied the parent's isolation, and a pipx or .venv install is not isolated.
+Helpers now always get -P (or -I when the parent has it). Lesson: a flag that
+protects one install path has to be set where the command is built, not
+inherited from whichever interpreter happens to run it.
+
 ## 2026-12-20 — Reading the screen when it changes, and measuring the timed loop before retiring it
 
 Two jobs read agents' screens on timers: a watch that looked for a Codex approval

@@ -156,7 +156,6 @@ def test_removed_capabilities_reject_work_before_handlers(edition_rig, method, p
     [
         ("GET", "/relay"),
         ("POST", "/relay/rules/propose"),
-        ("POST", "/voice/warm"),
         ("POST", "/transfers/prepare"),
     ],
 )
