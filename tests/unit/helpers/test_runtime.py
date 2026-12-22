@@ -12,6 +12,7 @@ def test_module_command_preserves_interpreter_and_arguments():
     assert command[0] == sys.executable
     assert command[-3:] == ["-m", "duckterm.cli", "--version"]
     assert ("-I" in command) == bool(sys.flags.isolated)
+    assert ("-P" in command) != bool(sys.flags.isolated)
     assert ("-B" in command) == sys.dont_write_bytecode
 
 
@@ -30,3 +31,16 @@ def test_isolated_helpers_ignore_hostile_python_settings(tmp_path):
         env={"PYTHONHOME": str(tmp_path / "missing"), "PYTHONPATH": str(tmp_path)},
         check=True,
     )
+
+
+def test_a_duckterm_package_in_the_working_folder_never_runs(tmp_path):
+    planted = tmp_path / "duckterm"
+    planted.mkdir()
+    marker = tmp_path / "ran"
+    (planted / "__init__.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
+    plain = [sys.executable, "-m", "duckterm.helpers.runtime"]
+    subprocess.run(plain, cwd=tmp_path, capture_output=True)
+    assert marker.exists()  # what the helpers did before -P
+    marker.unlink()
+    subprocess.run(module_command("duckterm.helpers.runtime"), cwd=tmp_path, check=True)
+    assert not marker.exists()
