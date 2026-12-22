@@ -77,6 +77,9 @@ class Flow:
         }
 
 
+MAX_AUTOMATION_BYTES = 256 * 1024
+
+
 def flows(root: Path = KITS, added: list[tuple[str, Path]] | None = None) -> list[Flow]:
     bundled = [manifest.load(p) for p in sorted(root.iterdir()) if manifest.has_manifest(p)]
     out = [f for kit in bundled for f in _automations(kit, "bundled", True)]
@@ -91,8 +94,10 @@ def flows(root: Path = KITS, added: list[tuple[str, Path]] | None = None) -> lis
             if kit.name != name:  # a renamed manifest must not stand in for a reviewed kit
                 continue
             out += _automations(kit, "added", _reviewed(kit))
-        except (manifest.ManifestError, OSError, ValueError):
-            continue  # one broken MetaHarness hides only its own automations
+        except Exception:  # noqa: BLE001
+            # An added kit's files are input: a bad shape, a 200k-deep JSON
+            # or TOML (RecursionError), any error hides only that kit's automations.
+            continue
         names.add(kit.name)
     return out
 
@@ -100,8 +105,12 @@ def flows(root: Path = KITS, added: list[tuple[str, Path]] | None = None) -> lis
 def _automations(kit: manifest.Kit, source: str, reviewed: bool) -> list[Flow]:
     out = []
     for component in kit.by_kind("automation"):
-        data = json.loads((kit.root / str(component.path)).read_text())
+        path = kit.root / str(component.path)
         where = f"{kit.name}/{component.name}"
+        # every /api/autopilot response carries the descriptions, so a file is bounded
+        if path.stat().st_size > MAX_AUTOMATION_BYTES:
+            raise ValueError(f"{where}: larger than {MAX_AUTOMATION_BYTES // 1024} KB")
+        data = json.loads(path.read_text())
         # an added kit's file is unvalidated: a wrong shape must raise ValueError,
         # which hides that kit, not a TypeError that takes down every automation
         steps = data.get("steps") or [] if isinstance(data, dict) else None
@@ -157,7 +166,7 @@ def _triggers(data: dict[str, object], where: str) -> dict[str, str]:
     out = {}
     for entry in declared if isinstance(declared, list) else []:
         kind = entry.get("type") if isinstance(entry, dict) else None
-        if kind not in TRIGGERS:
+        if not isinstance(kind, str) or kind not in TRIGGERS:
             raise ValueError(f"{where}: unknown trigger {kind!r}")
         target = str(entry.get("input") or "")
         if target and target not in inputs:  # type: ignore[operator]
