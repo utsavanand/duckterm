@@ -10,8 +10,10 @@ import contextlib
 import copy
 import json
 import os
+import shutil
 import tempfile
 import threading
+import time
 import tomllib
 import urllib.parse
 from pathlib import Path
@@ -20,6 +22,10 @@ from typing import Any, Protocol
 from duckterm.kits import adapters, install, runner, validate
 from duckterm.kits import manifest as m
 from duckterm.kits import plan as planning
+
+# the MetaHarnesses this build ships; a registered folder is a copy of one
+BUNDLED_KITS = Path(__file__).resolve().parent.parent / "autopilot" / "kits"
+_POLICY_LOCK = threading.Lock()
 
 
 class KitApiError(ValueError):
@@ -503,6 +509,8 @@ def catalog(entries: list[dict[str, Any]], workspaces: list[dict[str, Any]]) -> 
         entry["changed"] = bool(entry["policy"]) and entry["policy"].get("digest") != kit_digest(
             kit.root
         )
+        entry["failed"] = (entry["policy"] or {}).get("failed") or {}
+        entry["bundled"] = _bundled_update(kit)
         entry["pending"] = [
             str(w.get("name", ""))
             for w in workspaces
@@ -1171,6 +1179,88 @@ def add_policy_workspace(kit_name: str, folder: str, kit_path: str | None = None
     _save_policies(data)
 
 
+def _semver(text: str) -> tuple[int, ...]:
+    try:
+        return tuple(int(part) for part in text.split("."))
+    except ValueError:
+        return (0,)
+
+
+def bundled_kit(name: str) -> m.Kit | None:
+    """The copy of `name` this build ships, if it ships one."""
+    root = BUNDLED_KITS / name
+    if not m.has_manifest(root):
+        return None
+    try:
+        return m.load(root)
+    except (m.ManifestError, OSError, ValueError):
+        return None
+
+
+def _bundled_update(kit: m.Kit) -> dict[str, Any] | None:
+    """What an upgrade leaves behind: the registered folder is a copy of a
+    bundled kit and no longer matches the one this build ships. The autopilot
+    copy stayed at 0.2.0 while 0.4.244 shipped 0.3.0, and its flows then
+    failed validate at every session start with nobody told."""
+    shipped = bundled_kit(kit.name)
+    if shipped is None or shipped.root.resolve() == kit.root.resolve():
+        return None
+    if kit_digest(shipped.root) == kit_digest(kit.root):
+        return None
+    return {"version": shipped.version, "newer": _semver(shipped.version) > _semver(kit.version)}
+
+
+def update_from_bundle(body: dict[str, Any], registry: list[dict[str, Any]]) -> dict[str, Any]:
+    """Replace the registered copy of a bundled kit with the one this build
+    ships. The old folder is kept under <home>/kits/replaced. The policy's
+    digest no longer matches afterwards, so nothing installs until the owner
+    reviews the new tree and enables it again; the catalog says "changed"."""
+    kit_name = str(body.get("kit") or "")
+    kit = _kit(_registry_path(registry, kit_name))
+    shipped = bundled_kit(kit.name)
+    if shipped is None:
+        raise KitApiError(400, f"this build ships no MetaHarness named {kit.name!r}")
+    if shipped.root.resolve() == kit.root.resolve():
+        raise KitApiError(400, f"{kit.name} is the bundled copy itself")
+    if kit_digest(shipped.root) == kit_digest(kit.root):
+        return {"kit": kit.name, "version": kit.version, "kept": None}
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    kept = _teams_dir().parent / "kits" / "replaced" / f"{kit.name}-{kit.version}-{stamp}"
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(kit.root), str(kept))
+    shutil.copytree(shipped.root, kit.root, ignore=shutil.ignore_patterns("__pycache__"))
+    return {
+        "kit": kit.name,
+        "from_version": kit.version,
+        "version": shipped.version,
+        "kept": str(kept),
+    }
+
+
+def _note_install(kit_name: str, result: dict[str, list[dict[str, Any]]]) -> None:
+    """Keep, per project, why the last install was refused, and drop it once
+    one succeeds. apply_policies runs in the background at session start, so
+    the MetaHarnesses page is the only place the owner can see it."""
+    with _POLICY_LOCK:
+        data = policies()
+        policy = data.get(kit_name)
+        if policy is None:
+            return
+        before = policy.get("failed") or {}
+        noted = dict(before)
+        for where in result["installed"] + result["already"]:
+            noted.pop(str(where["project"]), None)
+        for where in result["failed"]:
+            noted[str(where["project"])] = {"error": str(where["error"]), "at": int(time.time())}
+        if noted == before:
+            return
+        if noted:
+            policy["failed"] = noted
+        else:
+            policy.pop("failed", None)
+        _save_policies(data)
+
+
 def _registry_path(registry: list[dict[str, Any]], kit_name: str) -> str:
     for row in registry:
         if str(row.get("name")) == kit_name:
@@ -1250,6 +1340,7 @@ def enable(
     result = _install_where_missing(
         kit_path, kit_name, targets, options, bool(body.get("replace")), fallbacks
     )
+    _note_install(kit_name, result)
     pending = [
         str(w.get("name", ""))
         for w in workspaces
@@ -1295,6 +1386,7 @@ def apply_policies(registry: list[dict[str, Any]], folder: str, project: str) ->
         )
         if result["installed"]:
             done.append(kit_name)
+        _note_install(kit_name, result)
     return done
 
 
