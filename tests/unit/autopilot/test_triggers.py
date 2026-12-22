@@ -115,17 +115,22 @@ def test_automations_come_from_every_added_metaharness_as_reviewed(home: Path) -
 
 
 @pytest.mark.parametrize(
-    "automation",
+    "text",
     [
-        [],
-        {"triggers": [{"type": "github-issue"}], "steps": 5},
-        {"triggers": [{"type": "github-issue"}], "steps": [5]},
-        {"triggers": [{"type": "github-issue"}], "steps": [], "inputs": 3},
+        "[]",
+        json.dumps({"triggers": [{"type": "github-issue"}], "steps": 5}),
+        json.dumps({"triggers": [{"type": "github-issue"}], "steps": [5]}),
+        json.dumps({"triggers": [{"type": "github-issue"}], "steps": [], "inputs": 3}),
+        json.dumps({"triggers": [{"type": ["github-issue"]}]}),  # unhashable
+        json.dumps({"triggers": [{"type": {"a": 1}}]}),
+        "[" * 200_000 + "]" * 200_000,  # RecursionError in json.loads
+        json.dumps({"description": "x" * 300 * 1024}),
     ],
+    ids=["list", "steps-int", "step-int", "inputs-int", "type-list", "type-dict", "deep", "big"],
 )
-def test_a_malformed_added_automation_hides_only_its_own_kit(home: Path, automation: Any) -> None:
+def test_a_malformed_added_automation_hides_only_its_own_kit(home: Path, text: str) -> None:
     root = _added_kit(home)
-    (root / "automations" / "triage.json").write_text(json.dumps(automation))
+    (root / "automations" / "triage.json").write_text(text)
     catalog.set_added([{"name": "mine", "path": str(root)}])
     try:
         assert catalog.find("autopilot/issue-to-merge").reviewed
