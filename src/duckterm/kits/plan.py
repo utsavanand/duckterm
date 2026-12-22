@@ -175,7 +175,7 @@ def kit_digest(root: Path) -> str:
     h = hashlib.sha256()
     for path in sorted(root.rglob("*")):
         rel = path.relative_to(root)
-        if m.UNDIGESTED & set(rel.parts) or path.is_symlink() or not path.is_file():
+        if any(map(m.undigested, rel.parts)) or path.is_symlink() or not path.is_file():
             continue
         data = path.read_bytes()
         h.update(f"{rel.as_posix()}\0{len(data)}\0".encode())
@@ -459,11 +459,11 @@ def _materialise(p: adapters.Placement) -> list[tuple[str, bytes]]:
         out = []
         for folder, dirs, files in os.walk(p.source, followlinks=False):
             dirs[:] = sorted(
-                d for d in dirs if d not in m.UNDIGESTED and not Path(folder, d).is_symlink()
+                d for d in dirs if not m.undigested(d) and not Path(folder, d).is_symlink()
             )
             for name in sorted(files):
                 f = Path(folder, name)
-                if f.is_file() and not f.is_symlink():
+                if f.is_file() and not f.is_symlink() and not m.undigested(name):
                     out.append((f"{p.path}/{f.relative_to(p.source).as_posix()}", f.read_bytes()))
         return out
     return []

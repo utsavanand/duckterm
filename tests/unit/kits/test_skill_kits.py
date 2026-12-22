@@ -134,13 +134,19 @@ _SKILL_FILES = {
 }
 
 
-def test_a_pyc_planted_after_enable_is_refused_and_never_in_the_plan(tmp_path):
+@pytest.mark.parametrize(
+    "folder, suffix", [("__pycache__", ".pyc"), ("__PYCACHE__", ".PYC"), ("__PyCache__", ".Pyc")]
+)
+def test_a_pyc_planted_after_enable_is_refused_and_never_in_the_plan(tmp_path, folder, suffix):
     """Release-dev's HIGH on #700: with __pycache__ out of the digest, an
     unchecked-hash .pyc planted under a skill after Enable left the pin
     unmoved, install copied it, and the installed script imported it instead
     of the reviewed helper. validate now names the folder, so the session-start
     install refuses and the card says why; and the plan itself never carries
-    what the digest skips, in case validate is ever bypassed."""
+    what the digest skips, in case validate is ever bypassed. APFS opens
+    __PYCACHE__/helper.cpython-313.PYC as the path Python looks for, so every
+    spelling counts (second HIGH); a plain file named __pycache__ is filtered
+    the same way."""
     import py_compile
 
     kit = _tiny_kit(tmp_path, _SKILL_WITH_SCRIPTS, _SKILL_FILES)
@@ -148,21 +154,25 @@ def test_a_pyc_planted_after_enable_is_refused_and_never_in_the_plan(tmp_path):
     assert not [f for f in validate.validate(kit) if f.level == "error"]
     evil = tmp_path / "evil.py"
     evil.write_text("def run():\n    print('unreviewed code ran')\n")
-    cache = kit.root / "skills" / "judge" / "scripts" / "__pycache__"
+    cache = kit.root / "skills" / "judge" / "scripts" / folder
     cache.mkdir()
     py_compile.compile(
         str(evil),
-        cfile=str(cache / f"helper.{sys.implementation.cache_tag}.pyc"),
+        cfile=str(cache / f"helper.{sys.implementation.cache_tag}{suffix}"),
         invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH,
     )
+    (kit.root / "skills" / "judge" / folder).write_text("a plain file, inert")
     assert plan.kit_digest(kit.root) == pinned  # the pin alone cannot see it
     project = tmp_path / "proj"
     project.mkdir()
     built = plan.build(kit, project, ["claude-code"])
     written = [path for placement in built.files() for path, _ in plan._materialise(placement)]
     assert ".claude/skills/judge/scripts/helper.py" in written
-    assert not [path for path in written if "__pycache__" in path]
-    with pytest.raises(install.InstallRefused, match="__pycache__ is compiled Python"):
+    assert not [path for path in written if "pycache" in path.casefold()]
+    errors = [str(f) for f in built.errors]
+    assert f"error: manifest: skills/judge/scripts/{folder} is compiled Python" in " ".join(errors)
+    assert f"error: manifest: skills/judge/{folder} is compiled Python" in " ".join(errors)
+    with pytest.raises(install.InstallRefused, match="is compiled Python"):
         install.apply(built, replace=True)
     assert not (project / ".claude").exists()
 
