@@ -86,6 +86,49 @@ event = "before_tool"
     )
 
 
+def test_derived_pycache_is_outside_the_digest_and_never_a_source(tmp_path):
+    """pip byte-compiles the bundled kit's scripts, so a `__pycache__` counted
+    in the digest made every registered copy differ from the shipped tree and
+    Update never cleared the card (MEDIUM on #697). Left out of the digest, it
+    may not hold a source either, like .git."""
+    kit = _tiny_kit(
+        tmp_path,
+        """
+manifest_version = 1
+name = "k"
+description = "d"
+version = "1.0.0"
+
+[[components]]
+kind = "hook"
+name = "cached"
+command = "scripts/__pycache__/h.cpython-313.pyc"
+event = "before_tool"
+""",
+        {"scripts/h.py": "print()\n"},
+    )
+    before = plan.kit_digest(kit.root)
+    (kit.root / "scripts" / "__pycache__").mkdir()
+    (kit.root / "scripts" / "__pycache__" / "h.cpython-313.pyc").write_bytes(b"\x00compiled")
+    assert plan.kit_digest(kit.root) == before
+    errors = [str(f) for f in validate.validate(kit) if f.level == "error"]
+    assert any(
+        "is under __pycache__, which the digest never covers" in e and "cached" in e for e in errors
+    ), errors
+
+
+def test_the_loader_refuses_a_kit_name_that_is_a_path(tmp_path):
+    """The name is a path segment in the bundled-kit lookup and in the folder
+    kept under kits/replaced (LOW on #697); validate's check ran only at
+    Enable, after update_from_bundle had already used the name."""
+    with pytest.raises(manifest.ManifestError, match="must match"):
+        _tiny_kit(
+            tmp_path,
+            'manifest_version = 1\nname = "../../escape"\ndescription = "d"\nversion = "1.0.0"\n',
+            {},
+        )
+
+
 def test_a_team_template_alone_is_a_complete_kit(tmp_path):
     """Owner 2026-12-21: a folder holding one team file is a complete
     MetaHarness. validate demanded a component; a manifest with neither a
