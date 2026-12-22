@@ -37,6 +37,16 @@ source may sit under. `__pycache__` is derived: pip byte-compiles the bundled
 kit's scripts, so with it counted no registered copy of a bundled kit ever
 matched the shipped tree; validate refuses it anywhere but under BUNDLED_KITS."""
 BUNDLED_KITS = Path(__file__).resolve().parent.parent / "autopilot" / "kits"
+
+
+def undigested(name: str) -> bool:
+    """Is this path segment one the digest leaves out? Compared case-folded:
+    APFS opens `__PYCACHE__/helper.cpython-313.PYC` as the lower-case path
+    Python looks for, so an exact-case check let that one through (HIGH on
+    #700)."""
+    return name.casefold() in UNDIGESTED
+
+
 # a flow step id names a folder under .duckterm/runs/<run>/, so it is a name, never a path
 STEP_ID_RE = re.compile(r"^[a-z0-9_-]{1,64}$")
 # Component names become path parts (skills/<name>, agents/<name>.md): one segment, no dots.

@@ -191,24 +191,27 @@ def _tree_problems(root: Path) -> list[str]:
     bundled = root.resolve().is_relative_to(m.BUNDLED_KITS)
     for dirpath, dirnames, filenames in os.walk(root):
         here = Path(dirpath)
-        for name in [d for d in dirnames if d.lower() == ".git"]:
+        for name in [d for d in dirnames if d.casefold() == ".git"]:
             dirnames.remove(name)
             if here != root:
                 rel = (here / name).relative_to(root).as_posix()
                 out.append(
                     f"{rel} is a repository inside the kit; a MetaHarness ships files, not a .git"
                 )
-        for name in [f for f in filenames if f.lower() == ".git" and here != root]:
+        for name in [f for f in filenames if f.casefold() == ".git" and here != root]:
             rel = (here / name).relative_to(root).as_posix()
             out.append(
                 f"{rel} is a repository inside the kit; a MetaHarness ships files, not a .git"
             )
         if not bundled:
-            for name in [d for d in dirnames if d == "__pycache__"]:
-                dirnames.remove(name)
-                rel = (here / name).relative_to(root).as_posix()
-                out.append(f"{rel} is compiled Python the review cannot show; delete it")
-            for name in [f for f in filenames if f.endswith(".pyc")]:
+            compiled = [
+                n
+                for n in (*dirnames, *filenames)
+                if n.casefold() == "__pycache__" or n.casefold().endswith(".pyc")
+            ]
+            for name in compiled:
+                if name in dirnames:
+                    dirnames.remove(name)
                 rel = (here / name).relative_to(root).as_posix()
                 out.append(f"{rel} is compiled Python the review cannot show; delete it")
         for name in (*dirnames, *filenames):
@@ -226,7 +229,7 @@ def _outside(kit: m.Kit, rel: str) -> str:
     folder would let a kit ship files from outside its own tree)."""
     if not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
         return "must stay inside the kit"
-    skipped = [part for part in Path(rel).parts if part.lower() in m.UNDIGESTED]
+    skipped = [part for part in Path(rel).parts if m.undigested(part)]
     if skipped:
         return f"is under {skipped[0]}, which the digest never covers"
     walk = kit.root
