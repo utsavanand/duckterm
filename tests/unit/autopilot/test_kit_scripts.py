@@ -62,3 +62,27 @@ def test_the_verdict_ships_only_when_every_reviewer_passed(
     tmp_path: Path, verdicts: dict[str, Any], choice: str
 ) -> None:
     assert _script("verdict.py", verdicts, tmp_path)["choice"] == choice
+
+
+# Commands that can run a program or write a file through some argument, so a
+# prefix rule like `find *` approves that too.
+ESCAPES = (
+    "find", "awk", "sed", "rg", "tree", "file", "rm", "chmod", "npx", "npm", "pytest",
+    "go", "cargo", "python", "sh", "bash -c", "git diff", "git log", "git show",
+    "git branch", "git remote", "git config",
+)  # fmt: skip
+
+
+def test_the_kit_allows_without_asking_only_commands_safe_with_any_arguments() -> None:
+    import tomllib
+
+    manifest = tomllib.loads((SCRIPTS.parent / "metaharness.toml").read_text())
+    [permission] = [c for c in manifest["components"] if c["kind"] == "permission"]
+    allowed = [
+        r["match"] for r in permission["rules"] if r["tool"] == "shell" and r["decision"] == "allow"
+    ]
+    assert allowed, "the read-only commands are still allowed"
+    unsafe = [m for m in allowed if any(m == e or m.startswith(e + " ") for e in ESCAPES)]
+    assert unsafe == []
+    # the deny rules stay
+    assert any(r["decision"] == "deny" for r in permission["rules"])

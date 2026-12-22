@@ -1,7 +1,7 @@
 manifest_version = 1
 name        = "autopilot"
 description = "Autopilot default: spec, plan, implement, test, review, QA and ship skills, the flows that chain them, and the feature team that runs them"
-version     = "0.3.0"
+version     = "0.3.1"
 author      = "duckterm"
 license     = "MIT"
 conflicts_with = ["uv-suite", "uv-suite-fast", "uv-suite-docs"]
@@ -94,53 +94,35 @@ kind = "tool"
 cli = { binary = "gh", doctor = "gh auth status", install_hint = "brew install gh && gh auth login" }
 description = "GitHub CLI: spec reads an issue by number with it, review reads a pull request. Optional: without it, give spec the requirements in words and review a branch or the working tree"
 
+# Allowed without asking only where every argument is safe: an allow rule
+# matches the whole command line, so `find *` also approves `find -exec`.
+# Left out for that reason: find, awk, sed, rg (--pre), tree (-o), file (-C),
+# git diff/log/show (--output, external diff), git branch (-D), git remote
+# (set-url), rm, chmod, npx, and test runners, which run whatever code the
+# repository holds. Each of those still runs; it asks first.
 [[components]]
 kind = "permission"
 rules = [
   { tool = "read", match = "*", decision = "allow" },
   { tool = "search", match = "*", decision = "allow" },
   { tool = "shell", match = "git status *", decision = "allow" },
-  { tool = "shell", match = "git diff *", decision = "allow" },
-  { tool = "shell", match = "git log *", decision = "allow" },
-  { tool = "shell", match = "git show *", decision = "allow" },
   { tool = "shell", match = "git ls-files *", decision = "allow" },
-  { tool = "shell", match = "git branch *", decision = "allow" },
   { tool = "shell", match = "git blame *", decision = "allow" },
-  { tool = "shell", match = "git remote *", decision = "allow" },
   { tool = "shell", match = "cat *", decision = "allow" },
   { tool = "shell", match = "ls *", decision = "allow" },
   { tool = "shell", match = "head *", decision = "allow" },
   { tool = "shell", match = "tail *", decision = "allow" },
-  { tool = "shell", match = "find *", decision = "allow" },
   { tool = "shell", match = "wc *", decision = "allow" },
   { tool = "shell", match = "grep *", decision = "allow" },
-  { tool = "shell", match = "rg *", decision = "allow" },
   { tool = "shell", match = "jq *", decision = "allow" },
-  { tool = "shell", match = "sed -n *", decision = "allow" },
-  { tool = "shell", match = "awk *", decision = "allow" },
-  { tool = "shell", match = "tree *", decision = "allow" },
   { tool = "shell", match = "du *", decision = "allow" },
   { tool = "shell", match = "df *", decision = "allow" },
-  { tool = "shell", match = "file *", decision = "allow" },
   { tool = "shell", match = "stat *", decision = "allow" },
   { tool = "shell", match = "diff *", decision = "allow" },
   { tool = "shell", match = "basename *", decision = "allow" },
   { tool = "shell", match = "dirname *", decision = "allow" },
   { tool = "shell", match = "realpath *", decision = "allow" },
-  { tool = "shell", match = "npm test *", decision = "allow" },
-  { tool = "shell", match = "npm run test *", decision = "allow" },
-  { tool = "shell", match = "npm run lint *", decision = "allow" },
-  { tool = "shell", match = "npm run build *", decision = "allow" },
-  { tool = "shell", match = "npm audit *", decision = "allow" },
-  { tool = "shell", match = "npx jest *", decision = "allow" },
-  { tool = "shell", match = "npx vitest *", decision = "allow" },
-  { tool = "shell", match = "npx prettier *", decision = "allow" },
-  { tool = "shell", match = "pytest *", decision = "allow" },
-  { tool = "shell", match = "go test *", decision = "allow" },
-  { tool = "shell", match = "cargo test *", decision = "allow" },
-  { tool = "shell", match = "chmod +x *", decision = "allow" },
   { tool = "shell", match = "mkdir *", decision = "allow" },
-  { tool = "shell", match = "rm /tmp/*", decision = "allow" },
   { tool = "shell", match = "echo *", decision = "allow" },
   { tool = "shell", match = "printf *", decision = "allow" },
   { tool = "shell", match = "node --check *", decision = "allow" },
