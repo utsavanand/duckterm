@@ -81,8 +81,26 @@ MAX_AUTOMATION_BYTES = 256 * 1024
 
 
 def flows(root: Path = KITS, added: list[tuple[str, Path]] | None = None) -> list[Flow]:
+    out = []
+    for kit, source in _kits(root, added):
+        try:
+            out += _automations(kit, source, source == "bundled" or _reviewed(kit))
+        except Exception:  # noqa: BLE001
+            if source == "bundled":
+                raise
+            # an added kit's bad shape or 200k-deep JSON hides only its own automations
+    return out
+
+
+def manual(root: Path = KITS, added: list[tuple[str, Path]] | None = None) -> dict[str, list[str]]:
+    """Per MetaHarness, the flows a person starts (`/flow`), for the Autopilot
+    page to point at: they run in sessions of the workspaces it is enabled for."""
+    return {kit.name: sorted(c.name for c in kit.by_kind("flow")) for kit, _ in _kits(root, added)}
+
+
+def _kits(root: Path, added: list[tuple[str, Path]] | None) -> list[tuple[manifest.Kit, str]]:
     bundled = [manifest.load(p) for p in sorted(root.iterdir()) if manifest.has_manifest(p)]
-    out = [f for kit in bundled for f in _automations(kit, "bundled", True)]
+    out = [(kit, "bundled") for kit in bundled]
     names = {kit.name for kit in bundled}
     for name, path in _added if added is None else added:
         if name in names:  # a bundled MetaHarness keeps its name
@@ -93,11 +111,11 @@ def flows(root: Path = KITS, added: list[tuple[str, Path]] | None = None) -> lis
             kit = manifest.load(path)
             if kit.name != name:  # a renamed manifest must not stand in for a reviewed kit
                 continue
-            out += _automations(kit, "added", _reviewed(kit))
         except Exception:  # noqa: BLE001
-            # An added kit's files are input: a bad shape, a 200k-deep JSON
-            # or TOML (RecursionError), any error hides only that kit's automations.
+            # An added kit's files are input: a 200k-deep TOML (RecursionError)
+            # or any other error hides only that kit.
             continue
+        out.append((kit, "added"))
         names.add(kit.name)
     return out
 

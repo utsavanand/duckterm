@@ -1,3 +1,24 @@
+## 2026-12-21 — A check on "the repo changed" misses the workspace changing
+
+#696 limited an automation to its workspace's repositories and checked on
+create or when the repo changed. Moving the automation to another workspace
+kept the repo, so the check never ran, and it was saved in a workspace that
+doesn't have that repo. A rule about a pair (workspace, repo) has to run when
+either half changes. The same review found the repo lookup read git metadata
+in folders an agent controls with plain read_text(), and a FIFO there would
+block a worker for good. Release-dev's review caught both.
+
+## 2026-12-21 — A workspace's repositories come from where its sessions ran
+
+The workspace Flows tab (owner, 2026-12-21, mock boards 4–7) limits an
+automation to the workspace's repositories. Those were first worked out by
+running `git remote get-url` in each session's folder through review/git, which
+runs git only where DuckTerm launched a session. Kaho's sessions run in a
+worktree the agent made itself, so Kaho came out with no repositories, though
+one of its automations already runs on utsavanand/kaho. The origin is now read
+from the checkout's git config as text, with no program run. Checking live data
+for every workspace, not just a fixture, is what showed the gap.
+
 ## 2026-12-21 — Content from an added MetaHarness is input, not code
 
 #672 lists automations from every MetaHarness the owner adds, next to the
