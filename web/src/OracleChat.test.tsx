@@ -45,7 +45,7 @@ it("sends on Enter, not Shift+Enter, and appends the stored exchange", async () 
   fireEvent.keyDown(box, { key: "Enter" });
   fireEvent.keyDown(box, { key: "Enter" });
   expect(api.fleetAsk).toHaveBeenCalledTimes(1);
-  expect(api.fleetAsk).toHaveBeenCalledWith("status?", undefined, undefined, expect.any(AbortSignal), expect.stringMatching(/^[a-f0-9]{32}$/));
+  expect(api.fleetAsk).toHaveBeenCalledWith("status?", undefined, expect.stringMatching(/^[a-f0-9]{32}$/), expect.any(AbortSignal), expect.stringMatching(/^[a-f0-9]{32}$/));
   expect(box).toHaveValue("");
   expect(screen.getByRole("status")).toHaveTextContent("Starting");
   await act(async () => {
@@ -72,7 +72,7 @@ it("offers example questions on an empty chat and sends one when clicked", async
   render(<OracleChat relay={NO_RELAY} onRelayChange={() => {}} onClose={() => {}} />);
   const example = await screen.findByRole("button", { name: "Which sessions are waiting on me?" });
   fireEvent.click(example);
-  expect(api.fleetAsk).toHaveBeenCalledWith("Which sessions are waiting on me?", undefined, undefined, expect.any(AbortSignal), expect.stringMatching(/^[a-f0-9]{32}$/));
+  expect(api.fleetAsk).toHaveBeenCalledWith("Which sessions are waiting on me?", undefined, expect.stringMatching(/^[a-f0-9]{32}$/), expect.any(AbortSignal), expect.stringMatching(/^[a-f0-9]{32}$/));
   expect(screen.queryByRole("button", { name: "Which sessions are waiting on me?" })).toBeNull();
 });
 

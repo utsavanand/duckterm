@@ -88,7 +88,6 @@ from duckterm.core import (
     fleet_pulse,
     fleet_questions,
     oracle,
-    oracle_intent,
     support,
 )
 from duckterm.core.approvals import Approval, ApprovalRegistry
@@ -4782,40 +4781,6 @@ class Server:
             }
         }
 
-    async def _oracle_message(self, question: str) -> dict[str, Any] | None:
-        """An Ask Oracle message that tells one agent something. Nothing is
-        sent here: the model chose the recipient, so the owner confirms a plan
-        or picks from candidates (Contracts §7.4). None means it is a question
-        to answer."""
-        agents = [
-            {
-                "id": str(r["session_key"]),
-                "name": str(r.get("name") or r["session_key"]),
-                "folder": str(r.get("grp") or ""),
-            }
-            for r in self.history.sessions()
-            if r.get("state") not in AT_REST_STATES
-        ]
-        if not agents:
-            return None
-        result = await asyncio.to_thread(
-            summarize, oracle_intent.routing_prompt(question, agents), tier="fast"
-        )
-        if not result.text:
-            return None
-        by_id = {a["id"]: a for a in agents}
-        intent = oracle_intent.parse_intent(result.text, set(by_id))
-        if intent["action"] == "answer":
-            return None
-        if intent["action"] == "clarify":
-            return {
-                "clarify": {
-                    "text": intent["text"],
-                    "candidates": [by_id[c] for c in intent["candidates"]],
-                }
-            }
-        return {"plan": {**by_id[intent["session_id"]], "text": intent["text"]}}
-
     async def _ask_intents(self, question: str, messages: bool) -> dict[str, Any] | None:
         """Classify, resolve, then read only what the intent needs. None means
         the intent isn't built yet, so the caller answers as before."""
@@ -5335,7 +5300,6 @@ class Server:
         if not question:
             await _write_json(writer, 400, {"error": "question required"})
             return
-        classified = False
         if folder is None and self.edition.includes("ask_intents"):
             messages = "request_key" in req and self.edition.includes("oracle_messages")
             if messages and not (
@@ -5346,26 +5310,6 @@ class Server:
                 return
             try:
                 routed = await self._ask_intents(question, messages)
-            except APIError as exc:
-                await _write_json(writer, exc.status, {"error": str(exc)})
-                return
-            if routed is not None:
-                await _write_json(writer, 200, routed)
-                return
-            classified = True
-        if (
-            folder is None
-            and not classified
-            and "request_key" in req
-            and self.edition.includes("oracle_messages")
-        ):
-            key = req["request_key"]
-            if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,59}", key):
-                await _write_json(writer, 400, {"error": "Invalid request_key"})
-                return
-            try:
-                chat_progress.mark("routing")
-                routed = await self._oracle_message(question)
             except APIError as exc:
                 await _write_json(writer, exc.status, {"error": str(exc)})
                 return

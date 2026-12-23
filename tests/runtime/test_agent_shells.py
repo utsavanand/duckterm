@@ -10,7 +10,7 @@ from tests.runtime import test_session_shells as shell_fixtures
 from tests.runtime.test_session_api import dispatch, enroll
 from tests.runtime.test_session_shells import wait_for
 
-from duckterm import editions, session_client
+from duckterm import session_client
 from duckterm.agents import tmux
 from duckterm.cli import build_parser
 from duckterm.session_shells import target_for
@@ -24,16 +24,10 @@ def identity(rig):
     return enroll(rig.history, "shell-test")
 
 
-def enable(rig):
-    rig.edition = editions.EditionConfig("full", editions.FULL.features | {"multiple_shells"})
-
-
-def test_agent_read_requires_live_credentials_flag_and_get(rig, monkeypatch):
+def test_agent_read_requires_live_credentials_and_get(rig, monkeypatch):
     headers = identity(rig)
     for route in ("/shells", "/shell/read"):
         assert dispatch(rig, "GET", ROOT + route, {})[0] == 401
-        assert dispatch(rig, "GET", ROOT + route, headers)[0] == 403
-    enable(rig)
     for method in ("POST", "PATCH", "DELETE"):
         assert dispatch(rig, method, ROOT + "/shell/read", headers)[0] == 405
     assert dispatch(rig, "GET", ROOT + "/shell/read", headers, b'{"key":"other"}')[0] == 400
@@ -62,7 +56,6 @@ def test_real_capture_is_bounded_plain_text_and_own_session_only(rig, tmp_path):
     if not tmux.has_tmux():
         pytest.skip("tmux unavailable")
     headers = identity(rig)
-    enable(rig)
     assert dispatch(rig, "GET", ROOT + "/shells", headers)[0] == 404
     first = asyncio.run(rig.shells.open("shell-test"))
     owner = {"x-duckterm-token": rig.token}

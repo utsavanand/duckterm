@@ -1,12 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { api, apiPost, apiDelete, base } from "./helpers";
 
 test("shell screen fits its panel and keeps the latest output visible", async ({ page }) => {
-  if (process.env.RD_TEST_DEVELOPMENT_FLAGS === "") {
-    const edition = await (await api("/edition")).json();
-    expect(edition.features).not.toContain("multiple_shells");
-    expect(edition.features).not.toContain("floating_agents");
-  }
+  // Multiple shells and floating agents are in every edition, flags or not.
+  const edition = await (await api("/edition")).json();
+  expect(edition.features).toEqual(expect.arrayContaining(["multiple_shells", "floating_agents"]));
   const launched = await apiPost("/sessions/launch", { command: "cat", cwd: "/tmp", name: "Shell fit review", in_terminal: false, test: true });
   expect(launched.status).toBe(200);
   const key = String(launched.body.session_key);

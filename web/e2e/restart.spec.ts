@@ -1,5 +1,5 @@
 import { sessionMenu } from "./helpers";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, seedSession } from "./helpers";
 
 test("Separate Restart and Change model actions preserve model selection, queues visibly, survives reload, and cancels", async ({ page }) => {

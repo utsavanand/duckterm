@@ -62,13 +62,11 @@ export function ControlTower({
   const analyticsRef = useRef(onAnalytics);
   const taskOpen = useRef(onOpenTerminal); taskOpen.current = onOpenTerminal;
   const [needsOpen, setNeedsOpen] = useState(false);
-  // The Fleet monitor layout (owner-approved mock A, 2026-11-24): tabs over one page.
-  const fleet = oracle && has("fleet_monitor");
   const [tab, setTab] = useState<"chat" | "fleet" | "analytics">("chat");
   const [analyticsTab, setAnalyticsTab] = useState<AnalyticsTab>("tokens");
   // In the Fleet monitor, a tokens or mail tile opens that category in the
   // Analytics tab instead of leaving for the separate page.
-  analyticsRef.current = fleet ? (t) => { setAnalyticsTab(t); setTab("analytics"); } : onAnalytics;
+  analyticsRef.current = oracle ? (t) => { setAnalyticsTab(t); setTab("analytics"); } : onAnalytics;
   const fieldRef = useRef<HTMLElement>(null);
   const registry = useMemo(() => [...oracleWidgets(tab => analyticsRef.current(tab), { oracle, remote, backup, onNeedsYou: () => setNeedsOpen(o => !o) }), ...(inbox ? [tasksWidget(key => taskOpen.current(key))] : [])], [oracle, remote, inbox, backup]);
   const [hover, setHover] = useState<{ key: string; el: HTMLElement } | null>(null);
@@ -79,7 +77,7 @@ export function ControlTower({
   const pinnedRef = useRef(pinned);
   pinnedRef.current = pinned;
   const needsWindowRef = useRef(false);
-  needsWindowRef.current = fleet && needsOpen;
+  needsWindowRef.current = oracle && needsOpen;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -175,7 +173,9 @@ export function ControlTower({
     />
   );
 
-  if (fleet) {
+  // With Oracle, the Fleet monitor layout (owner-approved mock A, 2026-11-24):
+  // tabs over one page. Without it, the passive Control tower below.
+  if (oracle) {
     const TABS = [["chat", "Ask Oracle"], ["fleet", "Agent fleet"], ["analytics", "Analytics"]] as const;
     const panel = (id: typeof tab) => ({ id: `rd-fleet-panel-${id}`, role: "tabpanel", "aria-labelledby": `rd-fleet-tab-${id}`, hidden: tab !== id });
     const needAgents = new Set(needs.map((n) => n.session_key)).size;
@@ -237,32 +237,20 @@ export function ControlTower({
     );
   }
   return (
-    <div className={`rd-tower rd-tower-widgets${oracle ? "" : " rd-tower-passive"}`}>
+    <div className="rd-tower rd-tower-widgets rd-tower-passive">
       <div className="rd-tower-bar">
         <button className="rd-btn rd-btn-ghost rd-btn-sm" onClick={onBack} title="Back to sessions (Esc)">
           ← Sessions
         </button>
         <h1 className="rd-tower-title">
-          Control tower <small>{oracle ? "Oracle · fleet monitor" : "Agent overview"}</small>
+          Control tower <small>Agent overview</small>
         </h1>
         <button className="rd-btn rd-btn-ghost rd-btn-sm rd-analytics-link" onClick={() => onAnalytics("tokens")}>Analytics</button>
       </div>
 
       <div className="rd-tower-columns">
-      {oracle && <aside className="rd-tower-oracle" aria-label="Ask Oracle">
-        <OracleChat relay={relay} onRelayChange={relay.refresh} onOpenTerminal={onOpenTerminal} agents={agents.map(a => ({ id: a.key, name: a.label, folder: a.group ?? "" }))} />
-      </aside>}
       <div className="rd-tower-scroll">
       {teamsSection}
-      {oracle && needsOpen && (
-        <section className="rd-tower-needs" aria-label="Needs you">
-          <h2>
-            Needs you <span>{needs.length} open, oldest first.</span>
-            <button className="rd-btn rd-btn-ghost rd-btn-sm" onClick={() => setNeedsOpen(false)}>Close</button>
-          </h2>
-          {needsCards}
-        </section>
-      )}
       {widgets}
       {factsSection}
       </div>

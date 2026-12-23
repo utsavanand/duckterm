@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, seedSession } from "./helpers";
 
 test("saved Memory opens from the session panel and reads original evidence without checkpointing", async ({ page }) => {

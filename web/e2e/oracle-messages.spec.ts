@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiPost, base, postEvent, seedSession } from "./helpers";
 
 // Ask Oracle telling one agent something, through the real server and inbox.
@@ -6,15 +6,16 @@ test("Ask Oracle sends to one agent after the owner confirms, and asks when unsu
   const folder = `OracleMsg-${Date.now()}`;
   const credentials: Record<string, string> = {};
   for (const name of ["release-dev", "main-dev", "main-dev-2"]) {
-    const key = await seedSession(`${folder}-${name}`, { name, group: folder });
-    await postEvent({ event_type: "Stop", session_key: key });
+    // Oracle only messages real agents; test sessions stay out of its roster.
+    const key = await seedSession(`${folder}-${name}`, { name, group: folder, test: false });
+    await postEvent({ event_type: "Stop", session_key: key, test: false });
     credentials[name] = String((await apiPost(`/sessions/${key}/collaboration`, { root: folder })).body.token);
   }
   const inbox = async (name: string) =>
     ((await (await fetch(`${base()}/api/v1/session/inbox`, { headers: { Authorization: `Bearer ${credentials[name]}` } })).json()) as { messages: { question: string }[] }).messages.map(m => m.question);
 
   await page.goto(base());
-  await page.locator(".rd-topbar").getByRole("button", { name: /^Oracle/ }).click();
+  await page.locator(".rd-topbar").getByRole("button", { name: /^Fleet monitor/ }).click();
   const box = page.getByLabel("Message Oracle");
 
   // The model chose the recipient, so nothing goes out before the owner's click.
@@ -44,7 +45,7 @@ test("a Send card keeps the owner's words above it and marks text Oracle reworde
   const agent = { id: "rel", name: "release-dev", folder: "Duckterm/leadership" };
   await page.route("**/fleet/ask", route => route.fulfill({ json: { plan: { ...agent, text: "Please hold PR #470 until QA has passed, and don't merge it yet." } } }));
   await page.goto(base());
-  await page.locator(".rd-topbar").getByRole("button", { name: /^Oracle/ }).click();
+  await page.locator(".rd-topbar").getByRole("button", { name: /^Fleet monitor/ }).click();
   const box = page.getByLabel("Message Oracle");
   await box.fill("get release-dev to hold 470");
   await box.press("Enter");
@@ -71,7 +72,7 @@ test("Oracle inbox replies render literally without fetching embedded images", a
     reply: { status: "answered", answer, answered_at: 2 },
   }] } }));
   await page.goto(base());
-  await page.locator(".rd-topbar").getByRole("button", { name: /^Oracle/ }).click();
+  await page.locator(".rd-topbar").getByRole("button", { name: /^Fleet monitor/ }).click();
   const reply = page.locator(".rd-oracle-a").filter({ hasText: "literal reply" });
   await expect(reply).toHaveText(answer);
   await expect(reply.locator("img, strong")).toHaveCount(0);

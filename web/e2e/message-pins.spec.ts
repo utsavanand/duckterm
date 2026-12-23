@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,7 +68,7 @@ test("pins persist, open the exact older message, preserve terminal drafts, and 
     await expect(chip).toHaveCount(0);
     await expect(page.locator(".rd-pin-strip")).toHaveCount(0);
     await page.getByRole("button", { name: "Back to latest", exact: true }).click();
-    await expect(page.locator(".rd-msg-text")).toContainText("Now check the backup.");
+    await expect(page.locator(".rd-msg-text:visible")).toContainText("Now check the backup.");
   } finally {
     if (key) { await apiPost(`/sessions/${key}/stop`); await apiDelete(`/sessions/${key}`); }
     rmSync(project, { recursive: true, force: true });

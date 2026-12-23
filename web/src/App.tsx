@@ -156,7 +156,7 @@ function Dashboard() {
   const sidebarOracle = editionId === "full" && has("oracle") && has("overview");
   // Autopilot shares the Oracle layer: a sidebar row above Oracle opens it.
   const sidebarAutopilot = sidebarOracle && has("autopilot");
-  const sidebarSupport = sidebarOracle && has("support");
+  const sidebarSupport = sidebarOracle;
   const [towerMode, setTowerMode] = useState<"oracle" | "autopilot" | "support">("oracle");
   const autopilotSummary = useAutopilotSummary(sidebarAutopilot);
   const [analyticsTab, setAnalyticsTab] = useState<AnalyticsTab | null>(null);
@@ -454,9 +454,9 @@ function Dashboard() {
           className={`rd-btn rd-btn-ghost rd-btn-sm${towerOpen ? " rd-btn-active" : ""}`}
           aria-pressed={towerOpen}
           onClick={() => { setTowerMode("oracle"); setTowerOpen((o) => !o); setFocusOpen(false); setGridFolder(null); setHomeOpen(false); }}
-          title={has("oracle") && has("fleet_monitor") ? "Fleet monitor: Ask Oracle, your agent fleet and analytics" : has("oracle") ? "Control tower: fleet insights, every agent at a glance, and Oracle chat" : "Control tower: fleet insights and every agent at a glance"}
+          title={has("oracle") ? "Fleet monitor: Ask Oracle, your agent fleet and analytics" : "Control tower: fleet insights and every agent at a glance"}
         >
-          {has("oracle") ? (has("fleet_monitor") ? "Fleet monitor" : "Oracle") : "Overview"}
+          {has("oracle") ? "Fleet monitor" : "Overview"}
           {has("oracle") && relayOpen > 0 && <span className="rd-rules-badge" aria-label={`${relayOpen} need you`}>{relayOpen}</span>}
         </button>}
         <button

@@ -1,5 +1,5 @@
 import { sessionMenu } from "./helpers";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPost, base, expandFolder, postEvent, seedSession, sessions } from "./helpers";
 
 test("reviewed merge preserves exact text and a closed child stays readable", async ({ page }) => {

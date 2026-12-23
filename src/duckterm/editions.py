@@ -61,13 +61,22 @@ SHARED_CODING = frozenset(
         "connectors",
         "pr_review",
         "rule_suggestions",
+        "home",
+        "multiple_shells",
+        "floating_agents",
+        "browser_pane",
+        "ask_intents",
+        "oracle_messages",
+        "review_v2",
     }
 )
 CODE = EditionConfig("code", _CORE.features | SHARED_CODING)
 # Existing Lite installations receive Teams capabilities without changing their
 # workspace identity or subscribing to the Code updater feed.
 LITE = EditionConfig("lite", CODE.features)
-FULL = EditionConfig("full", CODE.features | {"oracle", "remote_workspaces"})
+FULL = EditionConfig(
+    "full", CODE.features | {"oracle", "remote_workspaces", "fleet_monitor", "support"}
+)
 
 # Existing installations keep Full unless explicitly configured otherwise.
 CURRENT_EDITION = FULL
@@ -79,20 +88,11 @@ PRESETS: dict[str, EditionConfig] = {edition.name: edition for edition in (LITE,
 DEVELOPMENT = frozenset(
     {
         "skill_kits",
-        "home",
         "background_rule_suggestions",
         "autopilot",
-        "oracle_messages",
-        "fleet_monitor",
-        "support",
-        "ask_intents",
         "idle_stopping",
-        "review_v2",
         "ducky_remote",
-        "multiple_shells",
-        "floating_agents",
         "paid_plans",
-        "browser_pane",
         "standing_orders",
     }
 )

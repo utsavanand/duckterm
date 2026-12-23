@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { api, apiDelete, apiPost, base } from "./helpers";
 
 test("Oracle navigation preserves the terminal connection and fits narrow windows", async ({ page }) => {

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 
 test("complete Mac update card uses native progress and stays compact", async ({ page }) => {
   await page.addInitScript(() => {

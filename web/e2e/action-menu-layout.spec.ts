@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPost, sessionMenu } from "./helpers";
 
 test("action menus align Float with other labels and remain usable in both themes and short windows", async ({ page }) => {

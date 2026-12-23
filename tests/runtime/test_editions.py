@@ -48,7 +48,12 @@ def test_editions_keep_the_agreed_core_and_separate_the_full_additions():
     assert LITE.name == "lite" and CODE.name == "code"
     assert LITE.features == CODE.features
     assert CODE.features < FULL.features
-    assert FULL.features - CODE.features == {"oracle", "remote_workspaces"}
+    assert FULL.features - CODE.features == {
+        "oracle",
+        "remote_workspaces",
+        "fleet_monitor",
+        "support",
+    }
     for feature in ("explorer", "folder_chat", "connectors", "rule_suggestions", "pr_review"):
         assert CODE.includes(feature) and LITE.includes(feature)
     for feature in ("checks", "ducky", "unknown"):
@@ -210,6 +215,13 @@ def test_folder_answers_persist_in_code_and_full_but_global_oracle_stays_full(
     server.history.set_meta("outside", group="TestsOther", name="Outside private session")
     model = Mock(return_value=Summary("The included session is running.", "test"))
     monkeypatch.setattr("duckterm.server.summarize", model)
+
+    # Global questions go through intent routing first (test_ask_intents);
+    # here they fall through to the general answer.
+    async def unrouted(*_args: object) -> None:
+        return None
+
+    monkeypatch.setattr(type(server), "_ask_intents", unrouted)
     path = "/fleet/ask"
     body = b'{"folder":"Tests","question":"Status?"}'
     assert dispatch(server, "POST", path, {}, body)[0] == 401
