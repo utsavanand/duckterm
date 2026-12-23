@@ -1,3 +1,14 @@
+## 2026-12-23 — Keep a window, not the list, when only the end is used
+
+A merge's packet carries the source's last 16 KB of conversation. It listed
+every message of the source first, then walked back from the end, so a long
+source held its whole conversation in memory for that tail. 16,000 messages of
+4 KB peaked at 68 MB traced. The tail is now a window filled while the
+conversation streams, dropping the oldest message whenever the window is over
+16 KB, and it peaks near 1 MB. A randomized test checks it against the old
+walk, including repeated, injected and oversized messages. The checkpoint
+capture fix (#679) bounded the reader; this caller still undid that by listing.
+
 ## 2026-12-21 — A check on "the repo changed" misses the workspace changing
 
 #696 limited an automation to its workspace's repositories and checked on

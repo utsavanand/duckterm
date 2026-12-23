@@ -1,7 +1,10 @@
 """Reviewed handoffs retain memory and close only with explicit, safe consent."""
 
+import asyncio
 import json
+import random
 import subprocess
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -687,6 +690,78 @@ def test_an_oversized_newest_message_keeps_the_older_recent_messages(rig, monkey
     assert texts[2].startswith("\x01") and memory_brief.OMITTED in texts[2]
     escaped = len(json.dumps(memory["recent_conversation"], ensure_ascii=False).encode())
     assert escaped <= memory_brief.RECENT_BYTES
+
+
+def old_recent(transcript):
+    """Main's tail: list the whole conversation, then walk it newest first."""
+    from duckterm import memory_brief, memory_summary_input
+
+    recent = []
+    size = 0
+    for row in reversed(list(transcript)):
+        text = row["text"].strip()
+        if (
+            row["role"] not in {"user", "assistant"}
+            or text.startswith(agent_merges.INJECTED)
+            or memory_summary_input.is_routine_notice(row["role"], text)
+        ):
+            continue
+        if len(text) > memory_brief.MAX_RECENT_MESSAGE_CHARS:
+            half = memory_brief.MAX_RECENT_MESSAGE_CHARS // 2
+            text = text[:half] + memory_brief.OMITTED + text[-half:]
+        text = memory_summary_input.fit(
+            text, memory_brief.MAX_RECENT_MESSAGE_BYTES, memory_brief.OMITTED
+        )
+        message = {"role": row["role"], "text": text}
+        if recent and recent[-1] == message:
+            continue
+        size += agent_merges._encoded(message)
+        if size > memory_brief.RECENT_BYTES:
+            break
+        recent.append(message)
+    return list(reversed(recent))
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_streamed_tail_matches_the_full_list_walk(seed):
+    rng = random.Random(seed)
+    texts = [
+        "Never push to main.",
+        "Sent it to main-dev.",
+        "Duckterm session capability:\nRead the instruction file.",
+        "x" * 2500,
+        "y" * 7000,
+        "\x01" * 3000,
+        "  padded  ",
+        "",
+    ]
+    roles = ["user", "assistant", "assistant", "terminal", "tool"]
+    transcript = [
+        {"role": rng.choice(roles), "text": rng.choice(texts) + rng.choice(["", "", str(n)])}
+        for n in range(rng.randint(0, 80))
+    ]
+    assert agent_merges._recent(iter(transcript)) == old_recent(transcript)
+
+
+def test_merge_memory_holds_only_the_tail_of_a_long_conversation(rig, monkeypatch):
+    # Main listed every message before keeping the last 16 KB of them.
+    _, server, _ = rig
+
+    def long_conversation(source, sup):
+        for n in range(16_000):
+            yield {"role": "assistant", "text": f"step {n} " + "z" * 4000}
+
+    monkeypatch.setattr(server, "_progress_transcript", long_conversation)
+    tracemalloc.start()
+    try:
+        memory = asyncio.run(agent_merges.saved_memory(server, "source"))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    value, _ = source_memory(memory)
+    assert value["recent_conversation"][-1]["text"].startswith("step 15999 ")
+    # 16,000 messages of 4 KB are 64 MB when listed.
+    assert peak < 8 << 20, peak
 
 
 def source_memory(packet):

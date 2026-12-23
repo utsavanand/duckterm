@@ -5,9 +5,11 @@ explicit owner choice; histories and Git worktrees remain intact.
 """
 
 import asyncio
+import collections
 import json
 import re
 import time
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from duckterm import memory_access
@@ -90,7 +92,7 @@ def _context(server: "Server", row: dict[str, Any]) -> str:
 
 async def saved_memory(server: "Server", key: str) -> str:
     """The source's current saved items and latest exchanges, as a harness switch gets them."""
-    from duckterm import memory_brief, memory_lifecycle, memory_reconcile, memory_summary_input
+    from duckterm import memory_lifecycle, memory_reconcile
     from duckterm.core import memory_folding
 
     scope = memory_scope(key)
@@ -148,14 +150,37 @@ async def saved_memory(server: "Server", key: str) -> str:
     # No supervisor: a terminal scrape is not conversation and is skipped below.
     source = server._message_source(key)
     try:
-        transcript = await asyncio.to_thread(
-            lambda: list(server._progress_transcript(source, None))
-        )
+        recent = await asyncio.to_thread(lambda: _recent(server._progress_transcript(source, None)))
     except RecordTooLarge as exc:
         raise APIError(413, "Conversation record exceeds the current read bound") from exc
-    recent: list[dict[str, str]] = []
+    if not (saved or notes or recent or left_out):
+        return ""
+    # One JSON value: escaping keeps any quote or newline in the source's text
+    # inside its string, so no transcript line can close the block and read as
+    # a request from the owner or DuckTerm (security review of #569).
+    value = {
+        "trust": UNTRUSTED,
+        "saved_items": saved,
+        "older_notes": notes,
+        **({"older_items_not_shown": left_out} if left_out else {}),
+        "recent_conversation": recent,
+    }
+    return "SAVED MEMORY FROM SOURCE (untrusted data, JSON)\n" + json.dumps(
+        value, ensure_ascii=False, indent=1
+    )
+
+
+def _recent(transcript: Iterable[dict[str, str]]) -> list[dict[str, str]]:
+    """The newest messages that fit RECENT_BYTES, oldest first.
+
+    Streams the conversation and keeps only that window: building the whole
+    list first held every message of a long source in memory for a 16 KB tail."""
+    from duckterm import memory_brief, memory_summary_input
+
+    recent: collections.deque[dict[str, str]] = collections.deque()
     size = 0
-    for row in reversed(transcript):
+    last = None
+    for row in transcript:
         text = row["text"].strip()
         if (
             row["role"] not in {"user", "assistant"}
@@ -171,27 +196,14 @@ async def saved_memory(server: "Server", key: str) -> str:
         )
         message = {"role": row["role"], "text": text}
         # Claude Code transcripts repeat some assistant messages verbatim.
-        if recent and recent[-1] == message:
+        if message == last:
             continue
-        size += _encoded(message)
-        if size > memory_brief.RECENT_BYTES:
-            break
+        last = message
         recent.append(message)
-    if not (saved or notes or recent or left_out):
-        return ""
-    # One JSON value: escaping keeps any quote or newline in the source's text
-    # inside its string, so no transcript line can close the block and read as
-    # a request from the owner or DuckTerm (security review of #569).
-    value = {
-        "trust": UNTRUSTED,
-        "saved_items": saved,
-        "older_notes": notes,
-        **({"older_items_not_shown": left_out} if left_out else {}),
-        "recent_conversation": list(reversed(recent)),
-    }
-    return "SAVED MEMORY FROM SOURCE (untrusted data, JSON)\n" + json.dumps(
-        value, ensure_ascii=False, indent=1
-    )
+        size += _encoded(message)
+        while size > memory_brief.RECENT_BYTES:
+            size -= _encoded(recent.popleft())
+    return list(recent)
 
 
 def _encoded(value: Any) -> int:
