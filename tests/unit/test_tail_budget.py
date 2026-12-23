@@ -299,6 +299,40 @@ def test_two_rotations_drain_previous_before_current(tmp_path, monkeypatch):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("rotations", [0, 1, 2])
+def test_recreated_log_does_not_replay_stale_previous(tmp_path, monkeypatch, rotations):
+    async def scenario():
+        sup = supervisor(tmp_path)
+        path = Path(sup._pipe_path)
+        previous = path.with_suffix(".previous")
+        previous.write_bytes(b"stale\r\n")
+        path.write_bytes(b"first\r\n")
+        delivered = []
+        middle = [b"middle-1\r\n", b"middle-2\r\n"][:rotations]
+
+        def record(chunk):
+            delivered.append(chunk)
+            if len(delivered) == 1 and rotations:
+                for data in middle:
+                    path.replace(previous)
+                    path.write_bytes(data)
+            elif chunk == (middle[-1] if middle else b"first\r\n"):
+                # Like a same-key relaunch: replace current without rotating it.
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(b"last\r\n")
+                replacement.replace(path)
+            elif chunk == b"last\r\n":
+                # Bound the old implementation's alternating stale replay.
+                previous.unlink(missing_ok=True)
+
+        monkeypatch.setattr(sup, "_record_bytes", record)
+        monkeypatch.setattr(tmux, "session_exists", lambda target: False)
+        await sup._tail_pipe()
+        assert b"".join(delivered) == b"first\r\n" + b"".join(middle) + b"last\r\n"
+
+    asyncio.run(scenario())
+
+
 def test_replacement_disappearing_during_open_does_not_end_capture(tmp_path, monkeypatch):
     async def scenario():
         sup = supervisor(tmp_path)

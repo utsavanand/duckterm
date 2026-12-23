@@ -1,5 +1,15 @@
 ## 2026-12-21 — A check on "the repo changed" misses the workspace changing
 
+## 2026-12-23: A retained terminal log is not always the next generation
+
+Following `.previous` on every inode change can replay old output when a same-key
+relaunch replaces only the current log. Snapshot the retained generation before
+opening the current file, then remember each retained generation observed during
+handoff, including one already being drained. Only a new retained identity can be
+an intermediate generation. Regression tests must cover relaunch both before and
+after rotation, as well as rapid rotations that genuinely need the intermediate.
+
+
 #696 limited an automation to its workspace's repositories and checked on
 create or when the repo changed. Moving the automation to another workspace
 kept the repo, so the check never ran, and it was saved in a workspace that
