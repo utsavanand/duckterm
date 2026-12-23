@@ -78,6 +78,7 @@ from duckterm import (
 from duckterm.agents import tmux
 from duckterm.agents.terminal import available_terminals, open_in_terminal
 from duckterm.autopilot import api as ap_api
+from duckterm.autopilot import catalog as ap_catalog
 from duckterm.autopilot import store as ap_store
 from duckterm.core import (
     ask_intents,
@@ -3142,6 +3143,7 @@ class Server:
                             f"{name!r} is already added from {other.get('path')}; remove it first",
                         )
                 self.history.add_harness(name, path, int(time.time() * 1000))
+                ap_catalog.set_added(self.history.harnesses())
         except kits_api.KitApiError as exc:
             await _write_json(writer, exc.status, {"error": str(exc)})
             return
@@ -3269,6 +3271,7 @@ class Server:
             raise kits_api.KitApiError(400, "name is required")
         if not self.history.remove_harness(name):
             raise kits_api.KitApiError(404, f"no kit named {name!r} is added")
+        ap_catalog.set_added(self.history.harnesses())
         return {"removed": name}
 
     async def _create_team_record(self, kits_api: Any, payload: dict[str, Any]) -> dict[str, Any]:
@@ -6665,6 +6668,7 @@ class Server:
 
     async def _autopilot_loop(self) -> None:
         """The GitHub issues trigger: poll every autopilot that is on."""
+        ap_catalog.set_added(self.history.harnesses())
         await asyncio.to_thread(ap_api.recover)
         while True:
             try:

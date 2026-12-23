@@ -1,3 +1,13 @@
+## 2026-12-21 — Content from an added MetaHarness is input, not code
+
+#672 lists automations from every MetaHarness the owner adds, next to the
+bundled ones, in one list. It read each automation file as if it had passed the
+validator, and caught only OSError and ValueError per kit. An automation file
+that was [] or had "steps": 5 raised TypeError out of the whole listing, which
+took down the bundled automations with it. Release-dev's review caught it.
+Anything read from an added kit now has its shape checked, and a bad shape
+raises the one error the per-kit catch hides.
+
 ## 2026-12-21 — A duckterm/ folder in a session's repository ran as the owner
 
 Companion shells and pane logs start `python -m duckterm.helpers...` with the
@@ -280,6 +290,27 @@ there could name a driver, and every conflict check ran it (security after
 the #591 merge). Each check now makes a fresh bare repository in a private
 temp folder and deletes it. When moving work somewhere "we own", make sure
 "we" are the only ones who can write it, or make it new each time.
+
+## 2026-12-16 — Only the bundled MetaHarness could offer an automation
+
+Autopilot read automations only from the MetaHarness that ships inside DuckTerm. One the
+owner added on the MetaHarnesses page could declare triggers, and the Autopilot page
+never listed it. The owner wants automations from every installed MetaHarness, whichever
+workspaces it is enabled for (2026-12-15).
+
+The catalog now reads each MetaHarness the owner added as well. The server hands it the
+registry, since only the server's thread may read the history store. An added
+MetaHarness runs unattended and can push, so its automations count only as the tree the
+owner reviewed at Enable. If the folder no longer hashes the same, they still show, but
+setting one up and running one are both refused, with a pointer to review it again. The
+run checks again after installing, in case the folder changed mid-install. A broken
+manifest hides only its own automations, and a bundled MetaHarness keeps its name. In
+passing: one unreadable autopilot.json no longer stops the merge watch on every tick
+(release-dev's note on #663).
+
+Lesson: when code that ran only trusted, bundled input starts reading what the owner
+added, decide which version of that input it trusts, and check it where it is used, not
+only where it is listed.
 
 ## 2026-12-16 — Triggered flows get their own kind: automation
 

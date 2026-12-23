@@ -169,6 +169,8 @@ def _execute(meta: dict[str, Any], item: dict[str, Any]) -> None:
         if problems:
             raise RuntimeError("; ".join(problems))
         flow = catalog.find(meta["flow"])
+        if not flow.reviewed:
+            raise RuntimeError(catalog.changed(flow))
         dirs = prepare_github(meta["repo"], meta.get("base") or "", meta["branch"], root)
         if meta["trigger"] == "github-ci":
             _at_failed_commit(dirs.project, meta, item)
@@ -176,6 +178,8 @@ def _execute(meta: dict[str, Any], item: dict[str, Any]) -> None:
         kit = kit_manifest.load(flow.kit_path)
         # Codex reviews what Claude Code builds, so the kit goes in for both.
         install.apply(plan.build(kit, dirs.project, [HARNESS, "codex"]))
+        if flow.source == "added" and not catalog.find(flow.id).reviewed:
+            raise RuntimeError(catalog.changed(flow))  # changed while it installed
         executor.hide_install(dirs)
         inputs = (
             {flow.triggers[meta["trigger"]]: json.dumps(item)}
@@ -914,8 +918,11 @@ def waiting_merges() -> list[Path]:
     """Runs waiting for the owner's approval to merge their pull request."""
     out = []
     for meta_path in runs_root().glob("*/autopilot.json") if runs_root().is_dir() else []:
-        meta = json.loads(meta_path.read_text())
-        if meta["state"] == "waiting_gate" and meta.get("merge_gate") and meta.get("pr"):
+        try:
+            meta = json.loads(meta_path.read_text())
+        except (OSError, ValueError):
+            continue  # one unreadable run must not stop the watch every tick
+        if meta.get("state") == "waiting_gate" and meta.get("merge_gate") and meta.get("pr"):
             out.append(meta_path.parent)
     return out
 
