@@ -49,7 +49,7 @@ where = ["src"]
 exclude = ["duckterm.autopilot.kits*"]
 
 [tool.setuptools.package-data]
-duckterm = ["prompts/*.txt", "hooks/*.sh", "hooks/*.js", "dashboard/index.html", "dashboard/*.svg", "dashboard/*.ico", "dashboard/assets/*", "autopilot/kits/*/metaharness.toml", "autopilot/kits/*/flows/*.json", "autopilot/kits/*/automations/*.json", "autopilot/kits/*/skills/*/SKILL.md", "autopilot/kits/*/knowledge/*.md", "autopilot/kits/*/teams/*.toml", "autopilot/kits/*/scripts/*.py", "support/guide.md"]
+duckterm = ["prompts/*.txt", "hooks/*.sh", "hooks/*.js", "dashboard/index.html", "dashboard/*.svg", "dashboard/*.ico", "dashboard/assets/*", "autopilot/kits/*/flock.toml", "autopilot/kits/*/flows/*.json", "autopilot/kits/*/automations/*.json", "autopilot/kits/*/skills/*/SKILL.md", "autopilot/kits/*/knowledge/*.md", "autopilot/kits/*/teams/*.toml", "autopilot/kits/*/scripts/*.py", "support/guide.md"]
 
 [tool.ruff]
 line-length = 100

@@ -28,7 +28,7 @@ def add_parser(sub: Any) -> None:
         if kit:
             p.add_argument(
                 "kit",
-                help="path to the MetaHarness folder (holds metaharness.toml) or a manifest file",
+                help="path to the MetaHarness folder (holds flock.toml) or a manifest file",
             )
         p.add_argument("--project", default=".", help="repository to install into (default: cwd)")
         p.add_argument(

@@ -80,20 +80,20 @@ def _is_git(p: Path) -> bool:
 
 
 def _manifests(p: Path) -> list[Path]:
-    """A MetaHarness is a folder holding metaharness.toml (skill-kit.toml, the
-    old name, is still read); a repository that ships several names each one
-    metaharness.<variant>.toml."""
+    """A MetaHarness is a folder holding flock.toml (metaharness.toml and
+    skill-kit.toml, the old names, are still read); a repository that ships
+    several names each one flock.<variant>.toml."""
     try:
         found = [
             f
-            for pattern in ("metaharness*.toml", "skill-kit*.toml")
+            for pattern in ("flock*.toml", "metaharness*.toml", "skill-kit*.toml")
             for f in p.glob(pattern)
             if f.is_file() and f.suffix == ".toml"
         ]
     except OSError:
         return []
-    first = {"metaharness.toml": 0, "skill-kit.toml": 1}
-    return sorted(found, key=lambda f: (first.get(f.name, 2), f.name))
+    first = {"flock.toml": 0, "metaharness.toml": 1, "skill-kit.toml": 2}
+    return sorted(found, key=lambda f: (first.get(f.name, 3), f.name))
 
 
 def _kit_summary(manifest: Path) -> dict[str, Any]:

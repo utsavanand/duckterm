@@ -63,7 +63,7 @@ def validate(kit: m.Kit) -> list[Finding]:
         warn("manifest", f"{m.LEGACY_MANIFEST} is the retired name; rename to {m.MANIFEST}")
         return out
     if kit.old_manifest:
-        warn("manifest", f"{m.OLD_MANIFEST} is the old name; rename it to {m.MANIFEST}")
+        warn("manifest", f"{kit.old_manifest} is the old name; rename it to {m.MANIFEST}")
     # kit_digest skips symlinks, so anything read through one (the manifest,
     # under any spelling a case-insensitive disk opens; a hook; a team) could
     # change outside the kit with the pinned digest unmoved (security on #676).
@@ -74,7 +74,7 @@ def validate(kit: m.Kit) -> list[Finding]:
     if len(problems) > 5:
         err("manifest", f"and {len(problems) - 5} more")
     manifests = sorted(
-        p.name for p in kit.root.iterdir() if p.name.lower() in (m.MANIFEST, m.OLD_MANIFEST)
+        p.name for p in kit.root.iterdir() if p.name.lower() in (m.MANIFEST, *m.OLD_MANIFESTS)
     )
     if len(manifests) > 1:
         # a dormant second manifest would take over after an upgrade with the
