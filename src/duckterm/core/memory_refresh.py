@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -163,6 +163,51 @@ def reconcile_reply(prompt: str, model: str | None) -> str:
     return str(reply.text)
 
 
+def running_reply(prompt: str, model: str | None) -> str:
+    from duckterm import memory_running
+    from duckterm.server import summarize
+
+    reply = summarize(
+        prompt,
+        tier="fast",
+        effort="",
+        schema=memory_running.REPLY_SCHEMA,
+        **({"claude_model": model} if model else {}),
+    )
+    if getattr(reply, "failure_reason", None):
+        raise RuntimeError("running_memory_provider_failed")
+    return str(reply.text)
+
+
+async def update_running_memory(
+    coordinator: ProgressCoordinator,
+    key: str,
+    captured: dict[str, Any],
+    leaves: list[dict[str, Any]],
+) -> dict[str, Any]:
+    from duckterm import memory_running, memory_spans
+
+    model = captured.get("checkpoint_settings", {}).get("writer_model")
+
+    async def generate(prompt: str) -> str:
+        return await asyncio.to_thread(running_reply, prompt, model)
+
+    scope = captured["source"]["scope_hash"]
+    async with coordinator.persist_locks.setdefault(key, asyncio.Lock()):
+        rows = await asyncio.to_thread(memory_spans.original_rows, captured)
+        result = await memory_running.update(
+            coordinator.server.digests,
+            key,
+            scope,
+            leaves,
+            rows,
+            captured["memory_sources"],
+            generate,
+        )
+        await clean_up(coordinator, key, scope, result, generate)
+        return result
+
+
 async def reconcile(
     coordinator: ProgressCoordinator,
     key: str,
@@ -179,24 +224,34 @@ async def reconcile(
         result = await memory_reconcile.reconcile(
             coordinator.server.digests, key, scope, leaves, generate
         )
-        rows = memory_folding.rows(coordinator.server.digests, key, scope)
-        index = {row["id"]: row for row in rows}
-        summaries = [
-            {
-                "id": node["id"],
-                "summary": (index[node["id"]].get("summary") if node["tier"] == 0 else None)
-                or index[node["id"]].get("continuity", {}).get("context", {}).get("overview", ""),
-            }
-            for node in memory_folding.active(rows)
-        ]
-        try:
-            result["cleanup"] = await memory_reconcile.clean_up(
-                coordinator.server.digests, key, scope, summaries, generate
-            )
-        except (ValueError, KeyError, TypeError, RuntimeError, OSError) as exc:
-            # Optional: the reconciled items above stand; the next checkpoint retries.
-            result["cleanup"] = {"state": "failed", "reason": str(exc)[:80]}
+        await clean_up(coordinator, key, scope, result, generate)
         return result
+
+
+async def clean_up(
+    coordinator: ProgressCoordinator,
+    key: str,
+    scope: str,
+    result: dict[str, Any],
+    generate: Callable[[str], Awaitable[str]],
+) -> None:
+    rows = memory_folding.rows(coordinator.server.digests, key, scope)
+    index = {row["id"]: row for row in rows}
+    summaries = [
+        {
+            "id": node["id"],
+            "summary": (index[node["id"]].get("summary") if node["tier"] == 0 else None)
+            or index[node["id"]].get("continuity", {}).get("context", {}).get("overview", ""),
+        }
+        for node in memory_folding.active(rows)
+    ]
+    try:
+        result["cleanup"] = await memory_reconcile.clean_up(
+            coordinator.server.digests, key, scope, summaries, generate
+        )
+    except (ValueError, KeyError, TypeError, RuntimeError, OSError) as exc:
+        # Optional: the reconciled items above stand; the next checkpoint retries.
+        result["cleanup"] = {"state": "failed", "reason": str(exc)[:80]}
 
 
 def wanted(coordinator: ProgressCoordinator, key: str) -> bool:
@@ -245,6 +300,8 @@ async def _run(
 
     if captured.get("memory_gaps"):
         return SummaryUpdate.failed("source_unavailable")
+    # Read once per run, so every span and the memory update agree on the writer.
+    captured["running_memory"] = coordinator.server.edition.includes("running_memory")
     saved = memory_folding.rows(coordinator.server.digests, key, captured["source"]["scope_hash"])
     leaves = [
         row
@@ -375,7 +432,10 @@ async def _run(
     folds = await fold(coordinator, key, captured)
     coordinator.report_span_progress(key, stage="reconciling")
     try:
-        reconciled = await reconcile(coordinator, key, captured, leaves)
+        if captured.get("running_memory") is True:
+            reconciled = await update_running_memory(coordinator, key, captured, leaves)
+        else:
+            reconciled = await reconcile(coordinator, key, captured, leaves)
     except (ValueError, KeyError, TypeError, RuntimeError) as exc:
         # Accepted leaves stay saved; the next checkpoint reconciles them.
         return incomplete(

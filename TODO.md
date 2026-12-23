@@ -1,6 +1,12 @@
 # TODO
 
 - AGENTS.md refinement: moved retirement into the rule editor and optional metadata behind Details. Keep scope guidance under About scope; if global/session scopes become available, extend that control instead of adding another explanatory panel.
+- **Project-level setup memory (parked until projects exist).** Owner,
+  2026-11-29: a repo's own setup, deploy commands, ADRs and wikis are the repo
+  author's job, and DuckTerm's AGENTS.md must not carry any one repo's deploy
+  commands. Running memory keeps how *this agent* builds, tests and deploys.
+  When the project entity lands, revisit whether per-project setup (deploy,
+  test database, hosts) should live with the project and feed every agent in it.
 
 - Appearance: removed the misleading live sample. Review colors in the actual terminal through folder defaults and session overrides; keep text sizes separate. Any future sample must exercise program-selected indexed and RGB colors.
 

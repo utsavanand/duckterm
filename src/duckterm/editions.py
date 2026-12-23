@@ -94,6 +94,7 @@ DEVELOPMENT = frozenset(
         "paid_plans",
         "browser_pane",
         "standing_orders",
+        "running_memory",
     }
 )
 

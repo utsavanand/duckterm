@@ -1,3 +1,14 @@
+## 2026-12-21 — A third redaction hole, and a third unread review
+
+Release-dev's 12-12 re-review of #596 found two more leaks in command scrubbing: any
+token ending in "=" counted as an env assignment, so a base64 key or AKIA...=x kept
+its "name", and a URL password holding "/" survived because the host was cut at the
+first "/" before looking for "@". The same "/" bug sat in transcript redaction. The
+review then sat queued for nine days, after I'd told the owner the inbox was empty:
+I had listed the inbox but read only the truncated tail. An env name is upper or
+snake case and never a key; a URL's host follows the last "@". Read every queued
+message in full, not the first screen of a listing.
+
 ## 2026-12-21 — A duckterm/ folder in a session's repository ran as the owner
 
 Companion shells and pane logs start `python -m duckterm.helpers...` with the
@@ -763,6 +774,17 @@ When a fix makes the review show less, decide what is hidden from a record the a
 cannot write, and compare contents, not names: a path names a file, a directory or a link.
 Check every exit code on the path that builds what a reviewer sees, because an empty
 result looks the same as "nothing changed".
+
+## 2026-12-11 — A reviewer's reply sat unread for a week behind a date filter
+
+Release-dev failed #596 on a second redaction hole on 12-03 and said so three
+times. Every inbox check I ran showed only messages newer than a hand-picked
+timestamp, and each cutoff sat just after a reply, so I kept sending new heads
+for conflicts while the real blocker went unread. The hole itself: paths
+counted as safe, so a webhook path or a key with a slash passed verbatim, and
+-a and --body values were kept. Read the whole inbox, or filter by "not yet
+answered", never by a guessed time; and before resending a head, check the
+reviewer's last verdict on it.
 
 ## 2026-12-10 — Ducky notifications said everything and helped decide nothing
 
@@ -1536,6 +1558,35 @@ assistant messages, and because a session older than span checkpoints keeps most
 of its history in the older notes.
 Lesson: a handoff is what arrives, not what is reachable. Score it on what the
 receiver can answer, and read the tail you build before trusting a budget figure.
+
+## 2026-11-29 — Command redaction was a denylist, and rules could be lifted without evidence
+
+Security review of #596 found two gaps. Commands passed through a redactor
+that removed only secret-looking names, so `mysql -phunter2`, `curl -u
+admin:pw`, AWS and Google keys, header values and webhook URLs reached the
+model unchanged. And running memory could update or retire any item, owner
+rules included, citing nothing, so a transcript line saying a rule was lifted
+could lift it. Commands are now an allowlist: program and subcommand words,
+flags without values, plain lowercase words, paths and package names; every
+other value becomes <value>. Update and retire must cite a real record, and a
+rule, decision or authority item changes only on a user record. Lesson: when
+text leaves the machine, keep what is known safe instead of removing what is
+known dangerous; and a memory writer must prove a change, not just make it.
+
+## 2026-11-29 — Commands in a list were misread; in place, the procedure came out right
+
+Every handoff missed how Nourish deploys, because the agent only ever ran
+`node scripts/deploy.mjs` and never wrote it in a message. Handing the span
+writer a separate list of routine commands made it guess their purpose: one
+run saved "deploy = git push, Railway builds". The owner's model separates
+episodic summaries from running memory (procedures, facts, open work), so the
+running memory now has its own call per chunk that sees the whole current
+memory and the chunk's messages with commands in place ("I'm deploying" then
+the command). Three offline runs and two end-to-end switches all saved the
+correct deploy procedure, with fewer items and the same exam scores. Behind
+the running_memory flag. Lesson: give a model evidence where it happened, not
+pulled out of context, and let the writer that keeps a list see the list.
+
 
 ## 2026-11-29 — Owner messages in the switch brief included DuckTerm's own deliveries
 

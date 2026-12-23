@@ -75,7 +75,7 @@ _REDACTIONS = (
         re.compile(r"(--?(?:token|password|api-key|secret)[ =])" + _SECRET_VALUE, re.I),
         r"\1<redacted>",
     ),
-    (re.compile(r"(://)[^/\s:@]+:[^/\s@]+@"), r"\1<redacted>@"),
+    (re.compile(r"(://)[^/\s:@]+:[^\s@]+@"), r"\1<redacted>@"),
     (re.compile(r"(Authorization:\s*(?:Bearer|Basic|token)?\s*)[^\s\"']+", re.I), r"\1<redacted>"),
     (re.compile(r"\b(?:sk|ghp|gho|ghs|github_pat|xox[abprs])[-_][A-Za-z0-9_-]{12,}"), "<redacted>"),
     (
