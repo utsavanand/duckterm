@@ -24,7 +24,7 @@ from duckterm.kits import manifest as m
 from duckterm.kits import plan as planning
 
 # the MetaHarnesses this build ships; a registered folder is a copy of one
-BUNDLED_KITS = Path(__file__).resolve().parent.parent / "autopilot" / "kits"
+BUNDLED_KITS = m.BUNDLED_KITS
 _POLICY_LOCK = threading.Lock()
 
 

@@ -181,20 +181,39 @@ def validate(kit: m.Kit) -> list[Finding]:
 
 def _tree_problems(root: Path) -> list[str]:
     """What in the kit tree the digest cannot cover, as kit-relative messages:
-    every symlink, and a `.git` anywhere below the root. The root's own `.git`
-    is left out of the digest and never installed; one inside a component
-    folder would be copied into the project, which refuses it with a 409 that
-    says nothing about why."""
+    every symlink, a `.git` (folder or gitfile) anywhere below the root, and
+    compiled Python (`__pycache__`, `*.pyc`) anywhere, except in the copy pip
+    installed under BUNDLED_KITS, where pip wrote it. The root's own `.git` is
+    left out of the digest and never installed; a `.git` inside a component
+    folder would reach the project, which refuses it with a 409 that says
+    nothing about why. A `.pyc` is code the review never showed."""
     out: list[str] = []
+    bundled = root.resolve().is_relative_to(m.BUNDLED_KITS)
     for dirpath, dirnames, filenames in os.walk(root):
         here = Path(dirpath)
-        for name in [d for d in dirnames if d.lower() == ".git"]:
+        for name in [d for d in dirnames if d.casefold() == ".git"]:
             dirnames.remove(name)
             if here != root:
                 rel = (here / name).relative_to(root).as_posix()
                 out.append(
                     f"{rel} is a repository inside the kit; a MetaHarness ships files, not a .git"
                 )
+        for name in [f for f in filenames if f.casefold() == ".git" and here != root]:
+            rel = (here / name).relative_to(root).as_posix()
+            out.append(
+                f"{rel} is a repository inside the kit; a MetaHarness ships files, not a .git"
+            )
+        if not bundled:
+            compiled = [
+                n
+                for n in (*dirnames, *filenames)
+                if n.casefold() == "__pycache__" or n.casefold().endswith(".pyc")
+            ]
+            for name in compiled:
+                if name in dirnames:
+                    dirnames.remove(name)
+                rel = (here / name).relative_to(root).as_posix()
+                out.append(f"{rel} is compiled Python the review cannot show; delete it")
         for name in (*dirnames, *filenames):
             path = here / name
             if path.is_symlink():
@@ -210,8 +229,9 @@ def _outside(kit: m.Kit, rel: str) -> str:
     folder would let a kit ship files from outside its own tree)."""
     if not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
         return "must stay inside the kit"
-    if any(part.lower() == ".git" for part in Path(rel).parts):
-        return "is under .git, which the digest never covers"
+    skipped = [part for part in Path(rel).parts if m.undigested(part)]
+    if skipped:
+        return f"is under {skipped[0]}, which the digest never covers"
     walk = kit.root
     for part in Path(rel).parts:
         walk = walk / part
