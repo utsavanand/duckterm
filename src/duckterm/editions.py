@@ -68,6 +68,12 @@ SHARED_CODING = frozenset(
         "ask_intents",
         "oracle_messages",
         "review_v2",
+        "skill_kits",
+        "background_rule_suggestions",
+        "autopilot",
+        "idle_stopping",
+        "ducky_remote",
+        "paid_plans",
     }
 )
 CODE = EditionConfig("code", _CORE.features | SHARED_CODING)
@@ -75,7 +81,8 @@ CODE = EditionConfig("code", _CORE.features | SHARED_CODING)
 # workspace identity or subscribing to the Code updater feed.
 LITE = EditionConfig("lite", CODE.features)
 FULL = EditionConfig(
-    "full", CODE.features | {"oracle", "remote_workspaces", "fleet_monitor", "support"}
+    "full",
+    CODE.features | {"oracle", "remote_workspaces", "fleet_monitor", "support", "standing_orders"},
 )
 
 # Existing installations keep Full unless explicitly configured otherwise.
@@ -83,19 +90,10 @@ CURRENT_EDITION = FULL
 PRESETS: dict[str, EditionConfig] = {edition.name: edition for edition in (LITE, CODE, FULL)}
 
 # Features still being built. Off in every edition; an instance turns one on by
-# listing it in <home>/flags.json as {"enabled": ["skill_kits"]}. Each flag has
-# a row in docs/feature-flags.md (a test keeps the two in step).
-DEVELOPMENT = frozenset(
-    {
-        "skill_kits",
-        "background_rule_suggestions",
-        "autopilot",
-        "idle_stopping",
-        "ducky_remote",
-        "paid_plans",
-        "standing_orders",
-    }
-)
+# listing it in <home>/flags.json as {"enabled": ["<flag>"]}. Each flag has a
+# row in docs/feature-flags.md (a test keeps the two in step). Empty since
+# 0.4.247, when the owner turned every feature on.
+DEVELOPMENT: frozenset[str] = frozenset()
 
 # These operations also serve local repository clones. The handler validates
 # parameters and journal provenance before any restricted read or mutation.

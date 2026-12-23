@@ -23,7 +23,9 @@ export function useAutopilotSummary(enabled: boolean): AutopilotSummary | null {
     const tick = async () => {
       try {
         const next = await autopilotApi.summary();
-        if (!stopped) setSummary(next);
+        // An unchanged summary keeps its object, so a poll doesn't re-render the
+        // whole dashboard (the sidebar row and Home read it from App).
+        if (!stopped) setSummary(prev => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
       } catch {
         if (!stopped) setSummary(null);
       }

@@ -3,7 +3,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { SessionView, viewFromPersisted } from "./types";
 import { CODE, CORE_ONLY, FULL, LITE } from "./test/editions";
-import { DEVELOPMENT } from "./test/editionFeatures";
 
 const probe = vi.hoisted(() => ({
   connected: true, sessions: [] as SessionView[], tree: {} as Record<string, unknown>, edition: null as unknown, requests: [] as string[],
@@ -214,18 +213,18 @@ it.each([["lite", LITE], ["code", CODE], ["full", FULL.filter(feature => feature
 });
 
 
-it("MetaHarnesses appears in Settings only when the instance has the development flag", async () => {
-  await mount(FULL);
+it("MetaHarnesses appears in Settings only with its release switch on", async () => {
+  await mount(FULL.filter(f => f !== "skill_kits"));
   fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
   expect(screen.queryByRole("button", { name: /^MetaHarnesses/ })).toBeNull();
   cleanup();
-  await mount([...FULL, ...DEVELOPMENT]);
+  await mount(FULL);
   fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
   expect(screen.getAllByRole("button", { name: /^MetaHarnesses/ })).toHaveLength(1);
 });
 
-it("Autopilot sits above Oracle in the sidebar only with its flag, and opens its page", async () => {
-  await mount([...FULL, "autopilot"]);
+it("Autopilot sits above Oracle in the sidebar, and opens its page", async () => {
+  await mount(FULL);
   const autopilot = screen.getByRole("button", { name: "Autopilot" });
   const oracle = screen.getByRole("button", { name: "Oracle main chat" });
   expect(autopilot.compareDocumentPosition(oracle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -240,14 +239,14 @@ it("Autopilot sits above Oracle in the sidebar only with its flag, and opens its
   expect(autopilot).toHaveAttribute("aria-pressed", "false");
 });
 
-it("without the autopilot flag there is no Autopilot row and no autopilot request", async () => {
-  await mount(FULL);
+it("without the autopilot feature there is no Autopilot row and no autopilot request", async () => {
+  await mount(FULL.filter(f => f !== "autopilot"));
   expect(screen.queryByRole("button", { name: "Autopilot" })).toBeNull();
   expect(probe.requests.filter(path => path.startsWith("/api/autopilot"))).toEqual([]);
 });
 
 it("Support sits below Oracle and Autopilot in Full, and opens its chat", async () => {
-  await mount([...FULL, "autopilot"]);
+  await mount(FULL);
   const rows = ["Autopilot", "Oracle main chat", "Support"].map(name => screen.getByRole("button", { name }));
   expect(rows[0].compareDocumentPosition(rows[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(rows[1].compareDocumentPosition(rows[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

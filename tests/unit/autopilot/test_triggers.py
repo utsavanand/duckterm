@@ -596,7 +596,7 @@ def test_autopilot_routes_belong_to_the_autopilot_flag() -> None:
         "/api/autopilot/runs/x",
     ):
         assert editions.request_features("GET", url) == ("autopilot",), url
-    assert "autopilot" in editions.DEVELOPMENT
+    assert editions.CODE.includes("autopilot")
 
 
 def test_a_workspace_sees_its_own_and_its_subfolders_flows_and_runs(home: Path) -> None:

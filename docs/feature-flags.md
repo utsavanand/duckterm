@@ -1,12 +1,13 @@
 # Feature flags
 
-Work that is still being built ships inside the app but stays off for
-everyone. An instance turns a flag on by listing it in `flags.json` in its
-DuckTerm home (`~/.duckterm/flags.json` unless `DUCKTERM_HOME` says otherwise)
-and restarting:
+Every feature ships on (owner, 2026-12-22). Work that is still being built can
+ship inside the app but stay off for everyone: it goes in `DEVELOPMENT` in
+`src/duckterm/editions.py`, and an instance turns it on by listing it in
+`flags.json` in its DuckTerm home (`~/.duckterm/flags.json` unless
+`DUCKTERM_HOME` says otherwise) and restarting:
 
 ```json
-{"enabled": ["skill_kits"]}
+{"enabled": ["<flag>"]}
 ```
 
 The server adds enabled flags to the edition's feature list, so `GET /edition`
@@ -23,52 +24,36 @@ do not keep anyone out.
 
 ## Release switches
 
-All seven switches default off in distributed Lite, Code and Full builds. Local
-Claude/Codex sessions and their existing sign-in continue to work.
+All seven switches are on in distributed Lite, Code and Full builds (since
+0.4.247; `byoc` only in Full). An installation can turn one off locally in
+`feature-flags.json` in the instance home:
 
-| Flag | Controls hidden and operations blocked while off |
-|------|--------------------------------------------------|
+```json
+{"flags": {"send_report": false}}
+```
+
+| Flag | Controls hidden and operations blocked when set false |
+|------|-------------------------------------------------------|
 | `cross_computer_collaboration` | Cross-computer collaboration setup and exchange. Local inbox remains available. |
 | `skill_kits` | Settings → MetaHarnesses (add, review, install, verify, Create team, uninstall), a session's Flows tab, the `/kits/*`, `/api/v1/session/kits/*` and legacy `/harnesses` routes, and `duckterm kit` validate/plan/install/verify/uninstall/run/runs. |
 | `harness_management` | Harness installation and setup. Existing local harnesses remain usable. |
-| `byok` | API-key configuration and use, including deleting a saved key. Existing keys are retained; enable the flag to remove one through DuckTerm. |
-| `byoc` | Cloud/remote workspace management, including native Mac Settings controls. Available only in Full even when opted in. |
+| `byok` | API-key configuration and use, including deleting a saved key. Existing keys are retained; turn the switch back on to remove one through DuckTerm. |
+| `byoc` | Cloud/remote workspace management, including native Mac Settings controls. Available only in Full. |
 | `send_report` | Send/retry controls in the Mac and browser bug reporters and `POST /bugreport/file`. ZIP download and email drafts remain available. |
 | `backup` | Backup controls and operations. Existing backups are retained. Cloud destinations also require BYOC. |
 
-These switches are configured in `feature-flags.json` in the instance home:
-
-```json
-{"flags": {"skill_kits": true, "backup": true}}
-```
-
 Restart DuckTerm after changes. Settings → Feature flags shows effective
-availability. Missing or invalid release configuration disables these switches;
-when the release file is missing, the legacy MetaHarness exception below applies.
-Configuration belongs to the installation and must not be bundled in releases.
-
-`feature-flags.json`, when present, is authoritative for those switches, including
-`skill_kits`. A missing release-switch file preserves the older `flags.json`
-MetaHarness opt-in; it does not enable any other release switch. An explicit false
-or an omitted switch in `feature-flags.json` disables it. No configuration is
-rewritten during this compatibility read.
-
-The inventory includes both release and development switches, once each.
-`home` and `background_rule_suggestions` still use `flags.json`; creating a
-release configuration does not disable or enable those separate switches.
-MetaHarnesses remain experimental, but their row is listed only above.
+availability. A missing file, or a switch the file leaves out, means on; only an
+explicit `false` turns a switch off. A file DuckTerm cannot read (bad JSON, an
+unknown switch, a value that is not true or false) turns all seven off, since it
+may hold a `false`, and Settings → Feature flags says the configuration is
+invalid. Configuration belongs to the installation and must not be bundled in
+releases. No configuration is rewritten when DuckTerm reads it.
 
 ## In development
 
-| Flag | What it gates | Since | Ships when |
-|------|---------------|-------|------------|
-| `idle_stopping` | The per-session 30-minute idle-stop checkbox, automatic worker, Pulse records and idle-stop API. Still requires per-session opt-in. Sessions with observed ScheduleWakeup, CronCreate or /loop use remain running because timer completion cannot be verified, including after cancellation or Resume. History older than retention or exceeding bounded verification limits also keeps the session running. | 2026-11-28 | Security/QA pass and the owner has verified idle-stop and exact Resume on real sessions. Owner’s call. |
-| `background_rule_suggestions` | Reconcile original observations after checkpoints in Code/Full. Off by default; pending proposals and capture fingerprints stay in DuckTerm home under `rule-reviews/`, keyed by canonical directory path. The manual Suggest button is independent. | 2026-11-21 | Security and QA approve background capture. Owner’s call. |
-| `autopilot` | The Autopilot sidebar row and page, putting a flow on autopilot, and the `/api/autopilot` routes. Runs flows in Docker sandboxes on this Mac with the owner's Claude subscription; the GitHub issues trigger is polled every 2 minutes. | 2026-11-22 | Runs open pull requests and merge behind the approval gates, and the owner has used it on a real repository. Owner's call. |
-| `ducky_remote` | Ducky accounts: `duckterm ducky signin`/`signout`/`account` (GitHub device flow, or `--apple` for Sign in with Apple in the browser; then this Mac registers its address and certificate pin with the account service), and the bridge's `POST /v1/pair/account`, where a phone on the same account presents a 5-minute ticket and waits as pending until the owner allows it on the Mac, comparing a 4-digit code. While the listener runs and this Mac is signed in, it also keeps an outbound connection to the account relay, so a signed-in phone reaches it away from the LAN; the phone's TLS still ends on this Mac. When an agent asks for permission, waits on the owner or finishes its turn, this Mac asks the service to push to the account phones it has allowed (one push per agent that needs the owner per 30 s, and one for any agents finishing within 30 s). The push title is the kind of moment and the agent ("Approve · ui-dev", "Question · main-qa-2", "2 agents finished"), with one short sentence under it (at most 90 characters; a command is summarised, never pasted). Approvals arrive Time Sensitive, questions normally with up to three answer buttons, and finished turns quietly, batched into one push per 30 s. In Ducky's Settings each kind (gating: approvals and questions the agent is stopped on; actionable: other questions; informational: finished turns) is On, Quiet or Off for that iPhone; the phone sends its choice with its push key, this Mac skips a kind that's Off and sends a Quiet one without sound, and gating can't be Off. All of this is sealed under a key each phone gives this Mac over the pinned bridge (`POST /v2/push-key`); the service and Apple see only "An agent needs you" or "An agent finished its turn", and Ducky's notification extension opens the rest. Tapping opens that agent, and Reply sends a typed answer through the phone message route (no Approve on the phone). Ducky on the iPhone signs in with Apple or GitHub, and Settings › Delete account deletes the account, its devices and push tokens, and revokes the Apple grant. The account service itself (`python -m duckterm.cloud`) is not deployed yet. | 2026-11-26 | The relay works, the owner has signed in on the Mac and in Ducky and used it away from home. Owner's call. |
-
-| `paid_plans` | The Mac reads its Ducky account's paid plan from the account service (`GET /v1/me`) at startup and every 15 minutes, and keeps it in `ducky-plan.json`. A copy older than 24 hours counts as free. `GET /account/plan` returns it with the paid features that apply to this edition (DuckTeams Paid covers DuckTeams; DuckWorks Paid covers both). `POST /account/plan/refresh` reads it again now. Nothing is gated on it yet: the relay, push and cloud machines enforce a plan on the service side, and the app only uses it to choose screens. Needs a signed-in Ducky account (`ducky_remote`). | 2026-12-12 | The account service records plans from Stripe, Settings → Plan is built, and the owner has bought and cancelled a plan in test mode. Owner's call. |
-| `standing_orders` | Standing orders for Oracle: the owner tells Ask Oracle to keep a workspace moving ("keep DuckTerm development moving until 0.4.241 ships"). One fast model call reads the workspace and how long it lasts (72 hours unless the owner says); the owner's own words are kept and the order is created only on the owner's click. Once a minute, an idle agent in that workspace with no mail, no open question to the owner and nothing typed, 10 minutes after its turn ended, gets the owner's words pasted with "carry on with your next step" (at most once an hour). After 3 nudges in a row answered without a tool call, Oracle stops and asks the owner in a Needs you note. Oracle chat shows the order and what it did under it; "stop R<n>" ends it. Oracle never answers an agent's question for the owner. | 2026-12-15 | The owner has run an order on their fleet and the nudges moved work without nagging. Owner's call. |
+None. A new flag adds a table here with its row (see Adding a flag below):
+flag, what it gates, since when, and what has to be true for it to ship.
 
 ## Graduated
 
@@ -76,6 +61,12 @@ When a flag ships, its row moves here with the release that removed it.
 
 | Flag | What it was | Shipped in |
 |------|-------------|------------|
+| `idle_stopping` | The per-session 30-minute idle-stop checkbox, automatic worker, Pulse records and idle-stop API. Still requires per-session opt-in. Sessions with observed ScheduleWakeup, CronCreate or /loop use remain running because timer completion cannot be verified, including after cancellation or Resume. History older than retention or exceeding bounded verification limits also keeps the session running. | 0.4.247, on in every edition |
+| `background_rule_suggestions` | Reconcile original observations after checkpoints in Code/Full. Pending proposals and capture fingerprints stay in DuckTerm home under `rule-reviews/`, keyed by canonical directory path. The manual Suggest button is independent. | 0.4.247, on in every edition |
+| `autopilot` | The Autopilot sidebar row and page, putting a flow on autopilot, and the `/api/autopilot` routes. Runs flows in Docker sandboxes on this Mac with the owner's Claude subscription; the GitHub issues trigger is polled every 2 minutes. | 0.4.247, on in every edition |
+| `ducky_remote` | Ducky accounts: `duckterm ducky signin`/`signout`/`account` (GitHub device flow, or `--apple` for Sign in with Apple in the browser; then this Mac registers its address and certificate pin with the account service), and the bridge's `POST /v1/pair/account`, where a phone on the same account presents a 5-minute ticket and waits as pending until the owner allows it on the Mac, comparing a 4-digit code. While the listener runs and this Mac is signed in, it also keeps an outbound connection to the account relay, so a signed-in phone reaches it away from the LAN; the phone's TLS still ends on this Mac. When an agent asks for permission, waits on the owner or finishes its turn, this Mac asks the service to push to the account phones it has allowed (one push per agent that needs the owner per 30 s, and one for any agents finishing within 30 s). The push title is the kind of moment and the agent ("Approve · ui-dev", "Question · main-qa-2", "2 agents finished"), with one short sentence under it (at most 90 characters; a command is summarised, never pasted). Approvals arrive Time Sensitive, questions normally with up to three answer buttons, and finished turns quietly, batched into one push per 30 s. In Ducky's Settings each kind (gating: approvals and questions the agent is stopped on; actionable: other questions; informational: finished turns) is On, Quiet or Off for that iPhone; the phone sends its choice with its push key, this Mac skips a kind that's Off and sends a Quiet one without sound, and gating can't be Off. All of this is sealed under a key each phone gives this Mac over the pinned bridge (`POST /v2/push-key`); the service and Apple see only "An agent needs you" or "An agent finished its turn", and Ducky's notification extension opens the rest. Tapping opens that agent, and Reply sends a typed answer through the phone message route (no Approve on the phone). Ducky on the iPhone signs in with Apple or GitHub, and Settings › Delete account deletes the account, its devices and push tokens, and revokes the Apple grant. The account service itself (`python -m duckterm.cloud`) is not deployed yet. | 0.4.247, on in every edition |
+| `paid_plans` | The Mac reads its Ducky account's paid plan from the account service (`GET /v1/me`) at startup and every 15 minutes, and keeps it in `ducky-plan.json`. A copy older than 24 hours counts as free. `GET /account/plan` returns it with the paid features that apply to this edition (DuckTeams Paid covers DuckTeams; DuckWorks Paid covers both). `POST /account/plan/refresh` reads it again now. Nothing is gated on it yet: the relay, push and cloud machines enforce a plan on the service side, and the app only uses it to choose screens. Needs a signed-in Ducky account (`ducky_remote`). | 0.4.247, on in every edition |
+| `standing_orders` | Standing orders for Oracle: the owner tells Ask Oracle to keep a workspace moving ("keep DuckTerm development moving until 0.4.241 ships"). One fast model call reads the workspace and how long it lasts (72 hours unless the owner says); the owner's own words are kept and the order is created only on the owner's click. Once a minute, an idle agent in that workspace with no mail, no open question to the owner and nothing typed, 10 minutes after its turn ended, gets the owner's words pasted with "carry on with your next step" (at most once an hour). After 3 nudges in a row answered without a tool call, Oracle stops and asks the owner in a Needs you note. Oracle chat shows the order and what it did under it; "stop R<n>" ends it. Oracle never answers an agent's question for the owner. | 0.4.247, on in Full |
 | `home` | The Home page: the first page the dashboard opens on, a 12-column grid of movable widgets sized to fill the window (Teams and Autopilot one row each, Spend, and Pulse on the left, where Pulse is the Fleet monitor's feed of merges, releases and artifacts from `GET /home/pulse`; pull requests grouped as Needs attention and Open and rated Safe/Medium/High from the review buckets, where Safe ones merge through the Touch ID approval, over Needs you rows answered in place in the middle; the Ask DuckTerm chat down the right, where, with `oracle_messages` on, `@session question` goes to that session's inbox and its answer comes back in the chat), and `GET`/`PUT /layouts/home`. Create (new views, widgets, shortcuts) is shown disabled. Layout is saved in `home-layout.json`. The Control Tower stays until Home replaces it. | 0.4.246, on in every edition |
 | `multiple_shells` | Companion shell tabs: create up to eight shells per agent, switch, rename, and close individual shells. Shells keep running when collapsed. Existing single-shell controls remain available while off. | 0.4.246, on in every edition |
 | `floating_agents` | Mac agent windows: Float, Dock, keep-on-top, saved geometry and companion shells. Browsers keep the main workspace. | 0.4.246, on in every edition |
