@@ -11,8 +11,8 @@ import pytest
 from tests.runtime.test_relay import world  # noqa: F401  (fixture)
 from tests.runtime.test_session_api import Writer, dispatch
 
+from duckterm import editions
 from duckterm.core import fleet_pulse
-from duckterm.editions import EditionConfig
 
 GIT = [
     "git",
@@ -213,10 +213,12 @@ def test_overlapping_polls_share_one_refresh(world, monkeypatch) -> None:  # noq
     assert all(b'"v1"' in w.data for w in writers)
 
 
-def test_route_needs_the_flag_and_returns_artifacts(world) -> None:  # noqa: F811
+def test_route_is_full_only_and_returns_artifacts(world) -> None:  # noqa: F811
     server, owner, _, history = world
+    full = server.edition
+    server.edition = editions.CODE
     assert dispatch(server, "GET", "/fleet/pulse", owner)[0] == 403
-    server.edition = EditionConfig(server.edition.name, server.edition.features | {"fleet_monitor"})
+    server.edition = full
     history.artifacts.register(
         "pm",
         {
@@ -233,12 +235,11 @@ def test_route_needs_the_flag_and_returns_artifacts(world) -> None:  # noqa: F81
     ]
 
 
-def test_home_reads_the_same_pulse_under_its_own_flag(world) -> None:  # noqa: F811
-    # The owner runs Home without the Fleet monitor: /home/pulse follows `home`,
-    # /fleet/pulse still follows `fleet_monitor`.
+def test_home_pulse_works_without_the_fleet_monitor(world) -> None:  # noqa: F811
+    # Home is in every edition: /home/pulse follows `home`, /fleet/pulse still
+    # follows `fleet_monitor`, which only Full has.
     server, owner, _, _ = world
-    assert dispatch(server, "GET", "/home/pulse", owner)[0] == 403
-    server.edition = EditionConfig(server.edition.name, server.edition.features | {"home"})
+    server.edition = editions.CODE
     status, body = dispatch(server, "GET", "/home/pulse", owner)
     assert status == 200 and body == {"events": []}
     assert dispatch(server, "GET", "/fleet/pulse", owner)[0] == 403

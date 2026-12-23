@@ -35,7 +35,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
 
-async function show(features = [...FULL, "home"], props: Partial<Parameters<typeof Home>[0]> = {}) {
+async function show(features = FULL, props: Partial<Parameters<typeof Home>[0]> = {}) {
   const Wrapper = edition(features);
   await act(async () => { render(<Wrapper><Home agents={agents} now={NOW} onTeams={() => undefined} onOpenTerminal={() => undefined} onAnalytics={() => undefined} {...props} /></Wrapper>); });
 }
@@ -69,7 +69,7 @@ it("opens Autopilot from its tile, leading with runs waiting on the owner, and s
 });
 
 it("leaves out the chat and pull requests when the edition lacks Oracle and PR review", async () => {
-  await show([...CODE.filter(f => f !== "pr_review"), "home"]);
+  await show(CODE.filter(f => f !== "pr_review"));
   expect(screen.queryByRole("article", { name: "Ask about your work" })).toBeNull();
   expect(screen.queryByRole("article", { name: "Pull requests" })).toBeNull();
   expect(screen.getByRole("article", { name: "Teams" })).toBeVisible();
@@ -190,7 +190,7 @@ it("asks one session with @: the picker fills its name, Oracle sends it, and the
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const sent = { q: "@b ship it?", a: "Sent to **b**", at: 2, key: "m1", to: "b", reply: { status: "queued", answer: null, answered_at: null } };
   vi.mocked(api.messageSession).mockResolvedValue({ delivered: "inbox", exchange: sent } as never);
-  await show([...FULL, "home", "oracle_messages"]);
+  await show(FULL);
   const chat = within(screen.getByRole("article", { name: "Ask about your work" }));
   const box = chat.getByRole("textbox", { name: "Ask about your work" });
   fireEvent.change(box, { target: { value: "@b" } });
@@ -210,28 +210,19 @@ it("asks one session with @: the picker fills its name, Oracle sends it, and the
   vi.useRealTimers();
 });
 
-it("sends nothing to an @ name that is no session, and treats @ as text without Oracle messages", async () => {
+it("sends nothing to an @ name that is no session", async () => {
   vi.mocked(api.fleetAsk).mockResolvedValue({ exchange: { q: "@b hi", a: "Hello.", at: 1 } } as never);
-  await show([...FULL, "home", "oracle_messages"]);
-  let chat = within(screen.getByRole("article", { name: "Ask about your work" }));
+  await show(FULL);
+  const chat = within(screen.getByRole("article", { name: "Ask about your work" }));
   fireEvent.change(chat.getByRole("textbox", { name: "Ask about your work" }), { target: { value: "@nobody hi" } });
   await act(async () => { fireEvent.click(chat.getByRole("button", { name: "Ask" })); });
   expect(chat.getByRole("alert")).toHaveTextContent('No session is named "nobody"');
-  expect(api.messageSession).not.toHaveBeenCalled();
-  cleanup();
-  await show();
-  chat = within(screen.getByRole("article", { name: "Ask about your work" }));
-  fireEvent.change(chat.getByRole("textbox", { name: "Ask about your work" }), { target: { value: "@b" } });
-  expect(chat.queryByRole("listbox")).toBeNull();
-  fireEvent.change(chat.getByRole("textbox", { name: "Ask about your work" }), { target: { value: "@b hi" } });
-  await act(async () => { fireEvent.click(chat.getByRole("button", { name: "Ask" })); });
-  expect(api.fleetAsk).toHaveBeenCalledWith("@b hi", undefined, undefined, expect.any(AbortSignal), expect.stringMatching(/^[a-f0-9]{32}$/));
   expect(api.messageSession).not.toHaveBeenCalled();
 });
 
 it("leaves ended sessions out of the @ list, since they would never answer", async () => {
   const ended = ["terminated", "stopped", "interrupted", "archived", "merged"].map(state => agent({ key: `old-${state}`, label: `dev ${state}`, shownState: state as TowerAgent["shownState"] }));
-  await show([...FULL, "home", "oracle_messages"], { agents: [agent({ key: "live", label: "dev live" }), ...ended] });
+  await show(FULL, { agents: [agent({ key: "live", label: "dev live" }), ...ended] });
   const chat = within(screen.getByRole("article", { name: "Ask about your work" }));
   fireEvent.change(chat.getByRole("textbox", { name: "Ask about your work" }), { target: { value: "@dev" } });
   expect(within(chat.getByRole("listbox", { name: "Ask a session" })).getAllByRole("option").map(o => o.textContent)).toEqual(["dev live Duckterm · idle"]);

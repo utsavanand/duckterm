@@ -1,5 +1,5 @@
 import { sessionMenu } from "./helpers";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPatch, seedSession } from "./helpers";
 
 test("context tabs keep connectors reachable, preserve notes and follow the selected host", async ({ page }) => {

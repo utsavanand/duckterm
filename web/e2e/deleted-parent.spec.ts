@@ -1,5 +1,5 @@
 import { sessionMenu } from "./helpers";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { api, apiDelete, expandFolder, postEvent, seedSession } from "./helpers";
 
 test("deleting a parent immediately restores child controls and preserves descendants through reload", async ({ page }) => {

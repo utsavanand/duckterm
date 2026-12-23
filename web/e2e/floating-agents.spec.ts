@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./test";
 import { apiPost, apiDelete, base } from "./helpers";
 
 // Two real dashboard pages, real tmux and WebSockets; only the OS window bridge

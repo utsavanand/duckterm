@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "./test";
 import { apiDelete, apiPost, base, expandFolder, seedSession } from "./helpers";
 
 async function drag(page: Page, source: Locator, target: Locator, after = false, cancel = false) {

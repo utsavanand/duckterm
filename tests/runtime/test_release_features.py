@@ -121,13 +121,9 @@ def test_inventory_and_local_override_survive_restart(isolated):
             )
             assert {
                 "autopilot",
-                "oracle_messages",
-                "fleet_monitor",
-                "support",
                 "idle_stopping",
                 "ducky_remote",
-                "multiple_shells",
-                "floating_agents",
+                "standing_orders",
             } <= {f["id"] for f in inventory["flags"]}
             assert all(
                 f["enabled"] == (f["id"] in release_features.FLAGS) and not f["default"]

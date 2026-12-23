@@ -1,6 +1,6 @@
 import { seedCheckpointSession, confirmCheckpoint } from "./checkpoint-fixture";
 import { sessionMenu } from "./helpers";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, checkpoints, postEvent } from "./helpers";
 
 // Record a checkpoint from the UI and verify the backend captured the session's

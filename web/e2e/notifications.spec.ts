@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, base, postEvent, seedSession } from "./helpers";
 
 test("browser notification preference persists without replaying waiting sessions", async ({ page }) => {

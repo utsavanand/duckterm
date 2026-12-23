@@ -12,11 +12,6 @@ for (const surface of ["Home", "Oracle"]) for (const mode of ["late", "leave", "
     let post: Route | undefined, writes = 0, reads = 0, answer = false, sent = 0;
     try {
       await page.clock.install();
-      await page.route("**/edition", async r => {
-        const d = await (await r.fetch()).json();
-        d.features = [...d.features.filter((f: string) => f !== "oracle_messages"), "home"];
-        await r.fulfill({ json: d });
-      });
       await page.route("**/oracle/chat", async r => {
         reads++;
         await r.fulfill({ json: { messages: answer ? [{ q: question, a: "Unique saved answer", at: sent + 70_000 }] : [] } });
@@ -28,7 +23,7 @@ for (const surface of ["Home", "Oracle"]) for (const mode of ["late", "leave", "
         else if (mode === "403" || mode === "503") await r.fulfill({ status: Number(mode), json: { error: "Request refused" } });
       });
       await page.goto(base());
-      if (surface === "Oracle") await page.getByRole("button", { name: "Oracle", exact: true }).click();
+      if (surface === "Oracle") await page.getByRole("button", { name: /^Fleet monitor/ }).click();
       const box = page.getByRole("textbox", { name: surface === "Home" ? "Ask about your work" : "Message Oracle", exact: true });
       await expect(box).toBeVisible();
       await box.fill(question);
@@ -48,7 +43,7 @@ for (const surface of ["Home", "Oracle"]) for (const mode of ["late", "leave", "
           await page.clock.fastForward(20_000);
           await expect(page.getByText("Unique saved answer", { exact: true })).toHaveCount(1);
         } else {
-          await page.getByRole("button", { name: surface, exact: true }).click();
+          await page.getByRole("button", surface === "Home" ? { name: "Home", exact: true } : { name: /^Fleet monitor/ }).click();
           await expect(box).toBeHidden();
           const before = reads;
           await page.clock.fastForward(60_000);

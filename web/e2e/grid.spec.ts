@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { workspaceAction, apiPatch, apiPost, base, expandFolder } from "./helpers";
 
 // The grid opens from a FOLDER's ⛶ (scoped to it and its subfolders): tiles

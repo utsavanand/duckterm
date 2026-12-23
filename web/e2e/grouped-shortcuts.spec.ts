@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator } from "./test";
 import { apiDelete, apiPatch, apiPost, base, seedSession, expandFolder } from "./helpers";
 
 test("grouped pins preserve names, drag rows and folders, and tolerate pointer drift", async ({page}) => {

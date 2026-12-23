@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 
 test("computer pairing reviews sharing and preserves the dashboard", async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 900 });

@@ -43,13 +43,10 @@ export default async function globalSetup() {
 
   const home = mkdtempSync(join(runRoot, "state-"));
   // Development flags are off for everyone by default; the e2e server turns
-  // them on except Home, which replaces the starting page, the Fleet
-  // monitor, which replaces the Control tower these specs drive, Ask intents,
-  // which sends every Ask Oracle message through a classifier the fake LLM
-  // can't answer, and review_v2, which replaces the review page these specs drive.
+  // them all on.
   const developmentFlags = process.env.RD_TEST_DEVELOPMENT_FLAGS;
   writeFileSync(join(home, "flags.json"), JSON.stringify({ enabled: developmentFlags === undefined
-    ? DEVELOPMENT.filter(flag => !["home", "fleet_monitor", "ask_intents", "review_v2"].includes(flag))
+    ? DEVELOPMENT
     : developmentFlags.split(",").filter(Boolean) }));
 
   // Existing integration workflows deliberately exercise opt-in features.

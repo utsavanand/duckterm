@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 
 test("Settings exposes manual update download controls at desktop and narrow widths", async ({ page }) => {
   let checks = 0, installs = 0;

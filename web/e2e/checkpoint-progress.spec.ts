@@ -1,5 +1,5 @@
 import { seedCheckpointSession, confirmCheckpoint } from "./checkpoint-fixture";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPost, checkpoints, sessionMenu } from "./helpers";
 
 test("checkpoint progress opens the Session panel immediately and survives navigation", async ({ page }) => {

@@ -35,6 +35,9 @@ beforeEach(() => {
       : path === "/relay" ? { notes: [], rules: [], open: 0 }
       : path === "/control-tower" ? { tokens: { days: 7, by_agent: {} }, mail: { sent: 0, answered: 0, nudges: 0 }, backup: {}, remote: { available: false, count: 0 } }
       : path.startsWith("/layouts/") ? { revision: "default", instances: [] }
+      : path === "/fleet/pulse" || path === "/home/pulse" ? { events: [] }
+      : path === "/fleet/mail" ? { messages: [] }
+      : path.startsWith("/analytics/tokens") ? { version: 1, timezone: "UTC", days: 7, today: "2026-11-27", earliest_day: null, rows: [], options: { agents: [], folders: [], sessions: [] } }
       : path === "/tasks" ? { tasks: [] }
       : path.includes("/files?") ? { available: true, root: "/work", path: ".", entries: [], artifacts: [], next_cursor: null }
       : path.endsWith("/artifacts") ? { artifacts: [] }
@@ -92,7 +95,7 @@ it.each([["lite", LITE], ["code", CODE]] as const)("%s offers coding without Ora
 
 it("Full keeps every view, including pull request review", async () => {
   await mount(FULL);
-  for (const name of ["Terminal", "Messages", "Timeline", "Inbox", "Artifacts", "Oracle", "AGENTS.md", "PRs"]) expect(tab(name)).toBeInTheDocument();
+  for (const name of ["Terminal", "Messages", "Timeline", "Inbox", "Artifacts", "Fleet monitor", "AGENTS.md", "PRs"]) expect(tab(name)).toBeInTheDocument();
   expect(probe.requests).toContain("/relay/count");
 });
 
@@ -118,14 +121,14 @@ it("returns to a remembered advanced view when the edition provides it again", a
 
 it("rereads the edition when the server connection comes back", async () => {
   await mount(FULL);
-  expect(tab("Oracle")).toBeInTheDocument();
+  expect(tab("Fleet monitor")).toBeInTheDocument();
   probe.connected = false;
   render(<App />, { container: document.body.firstElementChild as HTMLElement });
   probe.edition = { id: "code", features: CODE };
   probe.connected = true;
   render(<App />, { container: document.body.firstElementChild as HTMLElement });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
-  expect(tab("Oracle")).not.toBeInTheDocument();
+  expect(tab("Fleet monitor")).not.toBeInTheDocument();
   expect(tab("Artifacts")).toBeInTheDocument();
   expect(tab("Overview")).toBeInTheDocument();
 });
@@ -158,6 +161,8 @@ it("returns to the mounted terminal when a selected folder loses its overview ca
 
 it("Full Oracle keeps the live sidebar usable and terminals mounted underneath", async () => {
   await mount(FULL);
+  // The dashboard opens on Home, which covers the sidebar; leave it first.
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Home" })); });
   const terminal = screen.getByLabelText("Terminal input");
   fireEvent.change(terminal, { target: { value: "keep the terminal draft" } });
   const expansion = probe.tree.expansion as { folders: [Set<string>, (folders: Set<string>) => void] };
@@ -167,7 +172,7 @@ it("Full Oracle keeps the live sidebar usable and terminals mounted underneath",
   expect(row.querySelector("img")?.getAttribute("src")).toContain("duckmark.svg");
   await act(async () => { fireEvent.click(row); });
   expect(row).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByRole("heading", { name: /Control tower/ })).toBeVisible();
+  expect(screen.getByRole("heading", { name: /Fleet monitor/ })).toBeVisible();
   expect(row.closest("[inert]")).toBeNull();
   expect(terminal.closest("[inert]")).not.toBeNull();
   expect(screen.getByLabelText("Terminal input")).toBe(terminal);
@@ -180,7 +185,7 @@ it("Full Oracle keeps the live sidebar usable and terminals mounted underneath",
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Show Agents panel" })); });
   await act(async () => { (probe.tree.onOpen as (key: string) => void)("one"); });
   expect(row).toHaveAttribute("aria-pressed", "false");
-  expect(screen.queryByRole("heading", { name: /Control tower/ })).toBeNull();
+  expect(screen.queryByRole("heading", { name: /Fleet monitor/ })).toBeNull();
   expect(terminal.closest("[inert]")).toBeNull();
   expect(screen.getByLabelText("Terminal input")).toBe(terminal);
   expect(terminal).toHaveValue("keep the terminal draft");
@@ -190,13 +195,13 @@ it("Full Oracle and folder navigation preserve folder state and block the covere
   await mount(FULL);
   await act(async () => { (probe.tree.onOpenFolder as (folder: string) => void)("Team"); });
   const folder = screen.getByRole("region", { name: "Workspace Team" });
-  await act(async () => { fireEvent.click(tab("Oracle")!); });
+  await act(async () => { fireEvent.click(tab("Fleet monitor")!); });
   expect(folder.closest("[inert]")).not.toBeNull();
   expect(screen.getByRole("button", { name: "Oracle main chat" })).toHaveAttribute("aria-pressed", "true");
   await act(async () => { (probe.tree.onOpenFolder as (folder: string) => void)("Team"); });
   expect(screen.getByRole("region", { name: "Workspace Team" })).toBe(folder);
   expect(folder.closest("[inert]")).toBeNull();
-  expect(screen.queryByRole("heading", { name: /Control tower/ })).toBeNull();
+  expect(screen.queryByRole("heading", { name: /Fleet monitor/ })).toBeNull();
 });
 
 it.each([["lite", LITE], ["code", CODE], ["full", FULL.filter(feature => feature !== "oracle")]] as const)("%s without Oracle has no sidebar entry or Oracle requests", async (id, features) => {
@@ -230,7 +235,7 @@ it("Autopilot sits above Oracle in the sidebar only with its flag, and opens its
   expect(oracle).toHaveAttribute("aria-pressed", "false");
   expect(await screen.findByRole("heading", { name: "Autopilot" })).toBeVisible();
   await act(async () => { fireEvent.click(oracle); });
-  expect(screen.getByRole("heading", { name: /Control tower/ })).toBeVisible();
+  expect(screen.getByRole("heading", { name: /Fleet monitor/ })).toBeVisible();
   expect(autopilot).toHaveAttribute("aria-pressed", "false");
 });
 
@@ -240,8 +245,8 @@ it("without the autopilot flag there is no Autopilot row and no autopilot reques
   expect(probe.requests.filter(path => path.startsWith("/api/autopilot"))).toEqual([]);
 });
 
-it("Support sits below Oracle and Autopilot only with its flag, and opens its chat", async () => {
-  await mount([...FULL, "autopilot", "support"]);
+it("Support sits below Oracle and Autopilot in Full, and opens its chat", async () => {
+  await mount([...FULL, "autopilot"]);
   const rows = ["Autopilot", "Oracle main chat", "Support"].map(name => screen.getByRole("button", { name }));
   expect(rows[0].compareDocumentPosition(rows[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(rows[1].compareDocumentPosition(rows[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -250,11 +255,6 @@ it("Support sits below Oracle and Autopilot only with its flag, and opens its ch
   expect(rows[1]).toHaveAttribute("aria-pressed", "false");
   expect(await screen.findByRole("textbox", { name: "Message Support" })).toBeVisible();
   expect(probe.requests).toContain("/support/chat");
-  cleanup();
-  probe.requests = [];
-  await mount(FULL);
-  expect(screen.queryByRole("button", { name: "Support" })).toBeNull();
-  expect(probe.requests.filter(path => path.startsWith("/support"))).toEqual([]);
 });
 
 it("requires both the Full edition and Oracle capability", async () => {

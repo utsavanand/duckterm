@@ -1,4 +1,4 @@
-import {test,expect} from '@playwright/test';
+import {test,expect} from './test';
 import {apiPost,apiDelete} from './helpers';
 test('context view toggles preserve terminal geometry at narrow and standard widths',async({page})=>{
  const r=await apiPost('/sessions/launch',{command:"python3 -u -c 'import sys; print(\"QA_GEOMETRY_READY\"); [print(s,flush=True) for s in sys.stdin]'",cwd:'/tmp',name:'qa147-geometry',in_terminal:false,test:true});expect(r.status).toBe(200);const key=String(r.body.session_key);

@@ -1,5 +1,10 @@
 # TODO
 
+- **Graduated flags left in code (2026-12-21).** home, multiple_shells, floating_agents, browser_pane, ask_intents, oracle_messages and review_v2 are in every edition, and fleet_monitor and support come with Oracle in Full. Their names stay as features, so these checks still compile but never take the "off" path:
+  - `ReviewWorkspace` keeps `ReviewWorkspaceV1` behind `review_v2`. The owner froze V1 and kept its code for reference (2026-11-27), so ask before deleting `review/` V1.
+  - The server's `edition.includes(...)` checks for oracle_messages, ask_intents, multiple_shells and review_v2 (server.py, mobile/bridge.py, agent_shells.py) and their tests of the "off" answers.
+  - The web `has(...)` guards for home, multiple_shells, floating_agents and browser_pane, and the tests that render them with minimal feature lists.
+
 - AGENTS.md refinement: moved retirement into the rule editor and optional metadata behind Details. Keep scope guidance under About scope; if global/session scopes become available, extend that control instead of adding another explanatory panel.
 
 - Appearance: removed the misleading live sample. Review colors in the actual terminal through folder defaults and session overrides; keep text sizes separate. Any future sample must exercise program-selected indexed and RGB colors.

@@ -51,6 +51,8 @@ for(const theme of ['dark','light']) for(const width of [1440,900]) {
     await page.screenshot({path:`${output}/${name}-${theme}-${width}.jpg`,type:'jpeg',quality:78});
    };
    await page.goto('/');
+   // The dashboard opens on Home; the sidebar and workspace come first here.
+   await page.getByRole('button',{name:'Home',exact:true}).click();
    await expandFolder(page,group);
    await page.locator('.rd-row-name').filter({hasText:'ui-dev'}).click();
    await expect(page.locator('.rd-row.selected')).toContainText('ui-dev');
@@ -121,11 +123,11 @@ for(const theme of ['dark','light']) for(const width of [1440,900]) {
    await page.getByRole('button',{name:'Cancel',exact:true}).click();
    await shot('rules');
    await page.goto('/');
+   await page.getByRole('button',{name:'Home',exact:true}).click();
    await page.locator('.rd-group-name').filter({hasText:group}).first().click();
    await expect(page.getByRole('region',{name:`Workspace ${group}`,exact:true})).toBeVisible();
    await expect(page.locator('.rd-folder-answer')).toContainText('Search and navigation');
    await shot('workspace');
-   await page.route('**/edition',async route=>{const data=await(await route.fetch()).json();await route.fulfill({json:{...data,features:[...data.features,'home']}});});
    await page.goto('/');
    await expect(page.locator('.rd-home-layer')).toBeVisible();
    await expect(page.locator('.rd-home-layer')).toContainText('What needs my attention?');

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 
 for (const target of ["local", "dev"]) {
   test(`GitHub repository selection clones and launches on ${target}`, async ({ page }) => {

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPost, base, expandFolder, postEvent, seedSession } from "./helpers";
 
 test("agent-name search combines filters, highlights matches, and restores workspace navigation", async ({ page }) => {
