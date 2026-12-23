@@ -78,7 +78,9 @@ from duckterm import (
 from duckterm.agents import tmux
 from duckterm.agents.terminal import available_terminals, open_in_terminal
 from duckterm.autopilot import api as ap_api
+from duckterm.autopilot import catalog as ap_catalog
 from duckterm.autopilot import store as ap_store
+from duckterm.autopilot import workspace as ap_workspace
 from duckterm.core import (
     ask_intents,
     chat_progress,
@@ -477,6 +479,9 @@ _ROUTES: list[Route] = [
     # Routes match the raw path, query included: one workspace's flows and runs.
     Route("GET", "", lambda s, r, w, h, b, seg: s._autopilot(
         w, ap_api.overview, urllib.parse.unquote(seg)), prefix="/api/autopilot?workspace="),
+    Route("GET", "", lambda s, r, w, h, b, seg: s._workspace_flows(w, urllib.parse.unquote(seg)),
+          prefix="/api/autopilot/workspace?name="),
+    Route("GET", "/api/autopilot/hand-runs", lambda s, r, w, h, b, seg: s._active_hand_runs(w)),
     Route("GET", "/api/autopilot/summary",
           lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.summary)),
     Route("GET", "/api/autopilot/repositories",
@@ -3141,6 +3146,7 @@ class Server:
                             f"{name!r} is already added from {other.get('path')}; remove it first",
                         )
                 self.history.add_harness(name, path, int(time.time() * 1000))
+                ap_catalog.set_added(self.history.harnesses())
         except kits_api.KitApiError as exc:
             await _write_json(writer, exc.status, {"error": str(exc)})
             return
@@ -3268,6 +3274,7 @@ class Server:
             raise kits_api.KitApiError(400, "name is required")
         if not self.history.remove_harness(name):
             raise kits_api.KitApiError(404, f"no kit named {name!r} is added")
+        ap_catalog.set_added(self.history.harnesses())
         return {"removed": name}
 
     async def _create_team_record(self, kits_api: Any, payload: dict[str, Any]) -> dict[str, Any]:
@@ -6591,6 +6598,16 @@ class Server:
             # the save itself answers with its own error
             await self._autopilot(writer, fn, *args, body=body)
             return
+        placed = (result["workspace"], result["repo"], result["flow"])
+        if not args or placed != (entry.get("workspace") or "", entry["repo"], entry["flow"]):
+            # An automation lives in a workspace, on one of its repositories, from a
+            # MetaHarness enabled there: checked whenever any of the three changes,
+            # so pausing or renaming one saved before the rule still works.
+            sessions = self.history.workspace_sessions(result["workspace"])
+            refused = await asyncio.to_thread(ap_workspace.placement_error, result, sessions)
+            if refused:
+                await _write_json(writer, 400, {"error": refused})
+                return
         if result["merge_by"] == "agent":
             target = self._merge_target(result["workspace"], result["merge_agent"]["key"])
             if target is None:
@@ -6603,12 +6620,21 @@ class Server:
             body = json.dumps(req).encode()
         await self._autopilot(writer, fn, *args, body=body)
 
+    async def _workspace_flows(self, writer: asyncio.StreamWriter, workspace: str) -> None:
+        sessions = self.history.workspace_sessions(workspace)
+        await self._autopilot(writer, lambda: ap_workspace.flows(workspace, sessions))
+
+    async def _active_hand_runs(self, writer: asyncio.StreamWriter) -> None:
+        sessions = self.history.grouped_sessions()
+        await self._autopilot(writer, lambda: ap_workspace.active_hand_runs(sessions))
+
     def _merge_target(self, workspace: str, key: str) -> dict[str, Any] | None:
         targets = self.history.session_api.broadcast_targets(workspace) if workspace else []
         return next((t for t in targets if t["session_id"] == key and t["eligible"]), None)
 
     async def _autopilot_loop(self) -> None:
         """The GitHub issues trigger: poll every autopilot that is on."""
+        ap_catalog.set_added(self.history.harnesses())
         await asyncio.to_thread(ap_api.recover)
         while True:
             try:

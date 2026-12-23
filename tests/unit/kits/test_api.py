@@ -367,7 +367,7 @@ def test_copilot_flags_come_from_the_reviewed_install_and_stop_when_the_kit_chan
     assert ("--allow-tool", "shell(npm test)") in pairs and dropped == []
     assert all(flag in ("--allow-tool", "--deny-tool") for flag, _ in pairs)
     # an unreviewed edit of the kit widens nothing: the flags stop, by name
-    manifest = kit / "metaharness.toml"
+    manifest = kit / "flock.toml"
     manifest.write_text(manifest.read_text().replace('match = "npm test"', 'match = "*"'))
     assert api.copilot_flags(project, registry) == ([], ["sample-kit"])
     # a record an agent wrote into another repository is not believed either
@@ -448,7 +448,7 @@ def test_register_refuses_a_legacy_manifest_instead_of_adding_an_empty_kit(tmp_p
     with pytest.raises(api.KitApiError) as e:
         api.register({"kit": str(root)})
     assert e.value.status == 400
-    assert "duckterm-harness.json" in str(e.value) and "metaharness.toml" in str(e.value)
+    assert "duckterm-harness.json" in str(e.value) and "flock.toml" in str(e.value)
 
 
 def test_repositories_collapse_worktrees_and_drop_plain_or_deleted_folders(tmp_path, launch):
@@ -661,6 +661,9 @@ def test_a_registered_copy_of_a_bundled_kit_updates_from_the_build_and_needs_rev
     bundled = tmp_path / "bundled"
     shutil.copytree(root, bundled / "regkit")
     monkeypatch.setattr(api, "BUNDLED_KITS", bundled)
+    # pip byte-compiles the bundled kit's scripts; a derived file is not drift
+    (bundled / "regkit" / "scripts" / "__pycache__").mkdir(parents=True)
+    (bundled / "regkit" / "scripts" / "__pycache__" / "x.cpython-313.pyc").write_bytes(b"\x00")
     manifest_file = root / "skill-kit.toml"
     manifest_file.write_text(
         manifest_file.read_text().replace('version = "2.0.0"', 'version = "1.0.0"')
@@ -1109,7 +1112,7 @@ def test_create_team_refuses_a_template_with_too_many_or_badly_named_roles(tmp_p
     monkeypatch.setattr(instance, "home", lambda: tmp_path / "dthome")
     root = tmp_path / "bigkit"
     (root / "teams").mkdir(parents=True)
-    (root / "metaharness.toml").write_text(
+    (root / "flock.toml").write_text(
         'manifest_version = 1\nname = "bigkit"\nversion = "1.0.0"\ndescription = "d"\n'
         'teams = ["teams/crowd.toml", "teams/odd.toml"]\n'
         '[[components]]\nkind = "knowledge"\npath = "k.md"\n'

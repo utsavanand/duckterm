@@ -23,7 +23,7 @@ test("add a MetaHarness, install it into a workspace and read a skill; the kit's
     "---\nname: ship-it\ndescription: Reviews, tests, then ships.\n---\n",
   );
   writeFileSync(
-    join(kit, "metaharness.toml"),
+    join(kit, "flock.toml"),
     [
       "manifest_version = 1",
       `name = "kit-${stamp}"`,
@@ -120,7 +120,7 @@ test("the dry-run matrix stays readable at 390px in both themes", async ({ page 
     ].join("\n"),
   );
   writeFileSync(
-    join(kit, "metaharness.toml"),
+    join(kit, "flock.toml"),
     [
       "manifest_version = 1",
       `name = "kit-${stamp}"`,
@@ -188,7 +188,7 @@ test("a repository deleted after the catalog load is left out of the review at 3
   mkdirSync(join(kit, "skills", "ship-it"), { recursive: true });
   writeFileSync(join(kit, "skills", "ship-it", "SKILL.md"), "---\nname: ship-it\ndescription: Ships.\n---\n");
   writeFileSync(
-    join(kit, "metaharness.toml"),
+    join(kit, "flock.toml"),
     ["manifest_version = 1", `name = "kit-${stamp}"`, 'description = "for the refusal path"', 'version = "0.1.0"', "", "[[components]]", 'kind = "skill"', 'path = "skills/ship-it"', ""].join("\n"),
   );
   const workspace = `kit-ws-${stamp}`;
@@ -364,7 +364,7 @@ test("New team lists an added MetaHarness's team and creates the workspace with 
     ].join("\n"),
   );
   writeFileSync(
-    join(kit, "metaharness.toml"),
+    join(kit, "flock.toml"),
     [
       "manifest_version = 1",
       `name = "teamkit-${stamp}"`,
