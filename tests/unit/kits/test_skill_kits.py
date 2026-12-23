@@ -797,13 +797,15 @@ def test_installed_shim_blocks_a_destructive_command_the_way_claude_code_runs_it
 # ── CLI and the development flag ─────────────────────────────────────────────
 
 
-def test_kit_cli_is_behind_the_skill_kits_flag(tmp_path, monkeypatch, capsys):
+def test_kit_cli_follows_the_skill_kits_switch(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("DUCKTERM_HOME", str(tmp_path))
     for var in ("DUCKTERM_EDITION", "DUCKTERM_DESKTOP_PROFILE", "DUCKTERM_INSTANCE"):
         monkeypatch.delenv(var, raising=False)
+    switches = tmp_path / "feature-flags.json"
+    switches.write_text(json.dumps({"flags": {"skill_kits": False}}))
     assert cli.main(["kit", "validate", str(SAMPLE)]) == 1
     assert "skill_kits is disabled by its feature flag" in capsys.readouterr().err
-    (tmp_path / "flags.json").write_text(json.dumps({"enabled": ["skill_kits"]}))
+    switches.unlink()
     assert cli.main(["kit", "validate", str(SAMPLE)]) == 0
     assert cli.main(["metaharness", "validate", str(SAMPLE)]) == 0  # the name; kit is its alias
     assert "14 components" in capsys.readouterr().out

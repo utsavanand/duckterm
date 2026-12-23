@@ -146,8 +146,8 @@ def _server(tmp_path, monkeypatch, features):
     return Server(history=HistoryStore(tmp_path / "db.sqlite", edition=edition), edition=edition)
 
 
-def test_the_plan_route_reads_and_refreshes_behind_the_flag(tmp_path, monkeypatch):
-    server = _server(tmp_path, monkeypatch, CODE.features | {"paid_plans"})
+def test_the_plan_route_reads_and_refreshes_where_the_edition_has_it(tmp_path, monkeypatch):
+    server = _server(tmp_path, monkeypatch, CODE.features)
     owner = {"x-duckterm-token": server.token}
     signed_in(tmp_path)
     monkeypatch.setattr(plan, "fetch", lambda *a: {"plan": TEAMS_PAID})
@@ -157,5 +157,5 @@ def test_the_plan_route_reads_and_refreshes_behind_the_flag(tmp_path, monkeypatc
     assert body["features"] == ["cloud_machines", "ducky_away", "push"]
     assert dispatch(server, "GET", "/account/plan", owner)[1]["plan"]["id"] == "duckteams_paid"
 
-    off = _server(tmp_path / "off", monkeypatch, CODE.features)
+    off = _server(tmp_path / "off", monkeypatch, CODE.features - {"paid_plans"})
     assert dispatch(off, "GET", "/account/plan", {"x-duckterm-token": off.token})[0] == 403
