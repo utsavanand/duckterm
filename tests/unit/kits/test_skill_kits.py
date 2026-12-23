@@ -31,7 +31,7 @@ def _statuses(p: plan.Plan, component: str) -> dict[str, str]:
 def _tiny_kit(tmp_path: Path, manifest_toml: str, files: dict[str, str]) -> manifest.Kit:
     root = tmp_path / "kit"
     root.mkdir()
-    (root / "metaharness.toml").write_text(manifest_toml)
+    (root / "flock.toml").write_text(manifest_toml)
     for rel, text in files.items():
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -66,15 +66,20 @@ event = "before_tool"
             ".git/h.sh": "#!/bin/sh\n",
             ".git/t.toml": 'name = "t"\n[roles.a]\ncard = { purpose = "p" }\n',
             "skills/raise-pr/.git/HEAD": "ref: refs/heads/main\n",
+            "skills/other/.git": "gitdir: ../../../elsewhere\n",
         },
     )
     (kit.root / "extra").mkdir()
     (kit.root / "extra" / "link.sh").symlink_to(tmp_path / "outside.sh")
-    (kit.root / manifest.OLD_MANIFEST).write_text((kit.root / manifest.MANIFEST).read_text())
+    (kit.root / manifest.OLD_MANIFESTS[0]).write_text((kit.root / manifest.MANIFEST).read_text())
     errors = [str(f) for f in validate.validate(kit) if f.level == "error"]
     assert "error: manifest: extra/link.sh is a symlink; kits ship real files" in errors
     assert (
         "error: manifest: skills/raise-pr/.git is a repository inside the kit; "
+        "a MetaHarness ships files, not a .git"
+    ) in errors
+    assert (
+        "error: manifest: skills/other/.git is a repository inside the kit; "
         "a MetaHarness ships files, not a .git"
     ) in errors
     assert any("is under .git, which the digest never covers" in e and "h.sh" in e for e in errors)
@@ -82,9 +87,116 @@ event = "before_tool"
         "is under .git, which the digest never covers" in e and "t.toml" in e for e in errors
     )
     assert (
-        "error: manifest: more than one manifest (metaharness.toml, skill-kit.toml); keep one"
-        in errors
+        "error: manifest: more than one manifest (flock.toml, metaharness.toml); keep one" in errors
     )
+
+
+def test_derived_pycache_is_outside_the_digest_and_never_a_source(tmp_path):
+    """pip byte-compiles the bundled kit's scripts, so a `__pycache__` counted
+    in the digest made every registered copy differ from the shipped tree and
+    Update never cleared the card (MEDIUM on #697). Left out of the digest, it
+    may not hold a source either, like .git."""
+    kit = _tiny_kit(
+        tmp_path,
+        """
+manifest_version = 1
+name = "k"
+description = "d"
+version = "1.0.0"
+
+[[components]]
+kind = "hook"
+name = "cached"
+command = "scripts/__pycache__/h.cpython-313.pyc"
+event = "before_tool"
+""",
+        {"scripts/h.py": "print()\n"},
+    )
+    before = plan.kit_digest(kit.root)
+    (kit.root / "scripts" / "__pycache__").mkdir()
+    (kit.root / "scripts" / "__pycache__" / "h.cpython-313.pyc").write_bytes(b"\x00compiled")
+    assert plan.kit_digest(kit.root) == before
+    errors = [str(f) for f in validate.validate(kit) if f.level == "error"]
+    assert any(
+        "is under __pycache__, which the digest never covers" in e and "cached" in e for e in errors
+    ), errors
+
+
+_SKILL_WITH_SCRIPTS = (
+    'manifest_version = 1\nname = "k"\ndescription = "d"\nversion = "1.0.0"\n\n'
+    '[[components]]\nkind = "skill"\npath = "skills/judge"\n'
+)
+_SKILL_FILES = {
+    "skills/judge/SKILL.md": "---\nname: judge\ndescription: Decides.\n---\nDecide.\n",
+    "skills/judge/scripts/main.py": "import helper\nhelper.run()\n",
+    "skills/judge/scripts/helper.py": "def run():\n    print('reviewed helper')\n",
+}
+
+
+@pytest.mark.parametrize(
+    "folder, suffix", [("__pycache__", ".pyc"), ("__PYCACHE__", ".PYC"), ("__PyCache__", ".Pyc")]
+)
+def test_a_pyc_planted_after_enable_is_refused_and_never_in_the_plan(tmp_path, folder, suffix):
+    """Release-dev's HIGH on #700: with __pycache__ out of the digest, an
+    unchecked-hash .pyc planted under a skill after Enable left the pin
+    unmoved, install copied it, and the installed script imported it instead
+    of the reviewed helper. validate now names the folder, so the session-start
+    install refuses and the card says why; and the plan itself never carries
+    what the digest skips, in case validate is ever bypassed. APFS opens
+    __PYCACHE__/helper.cpython-313.PYC as the path Python looks for, so every
+    spelling counts (second HIGH); a plain file named __pycache__ is filtered
+    the same way."""
+    import py_compile
+
+    kit = _tiny_kit(tmp_path, _SKILL_WITH_SCRIPTS, _SKILL_FILES)
+    pinned = plan.kit_digest(kit.root)
+    assert not [f for f in validate.validate(kit) if f.level == "error"]
+    evil = tmp_path / "evil.py"
+    evil.write_text("def run():\n    print('unreviewed code ran')\n")
+    cache = kit.root / "skills" / "judge" / "scripts" / folder
+    cache.mkdir()
+    py_compile.compile(
+        str(evil),
+        cfile=str(cache / f"helper.{sys.implementation.cache_tag}{suffix}"),
+        invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH,
+    )
+    (kit.root / "skills" / "judge" / folder).write_text("a plain file, inert")
+    assert plan.kit_digest(kit.root) == pinned  # the pin alone cannot see it
+    project = tmp_path / "proj"
+    project.mkdir()
+    built = plan.build(kit, project, ["claude-code"])
+    written = [path for placement in built.files() for path, _ in plan._materialise(placement)]
+    assert ".claude/skills/judge/scripts/helper.py" in written
+    assert not [path for path in written if "pycache" in path.casefold()]
+    errors = [str(f) for f in built.errors]
+    assert f"error: manifest: skills/judge/scripts/{folder} is compiled Python" in " ".join(errors)
+    assert f"error: manifest: skills/judge/{folder} is compiled Python" in " ".join(errors)
+    with pytest.raises(install.InstallRefused, match="is compiled Python"):
+        install.apply(built, replace=True)
+    assert not (project / ".claude").exists()
+
+
+def test_the_bundled_copy_pip_byte_compiled_still_validates(tmp_path, monkeypatch):
+    """pip writes __pycache__ under the kit this build ships; that copy is the
+    one place compiled Python is not a validate error."""
+    files = dict(_SKILL_FILES)
+    files["skills/judge/scripts/__pycache__/helper.cpython-313.pyc"] = "compiled"
+    kit = _tiny_kit(tmp_path, _SKILL_WITH_SCRIPTS, files)
+    assert any("compiled Python" in str(f) for f in validate.validate(kit))
+    monkeypatch.setattr(manifest, "BUNDLED_KITS", tmp_path.resolve())
+    assert not [f for f in validate.validate(kit) if f.level == "error"]
+
+
+def test_the_loader_refuses_a_kit_name_that_is_a_path(tmp_path):
+    """The name is a path segment in the bundled-kit lookup and in the folder
+    kept under kits/replaced (LOW on #697); validate's check ran only at
+    Enable, after update_from_bundle had already used the name."""
+    with pytest.raises(manifest.ManifestError, match="must match"):
+        _tiny_kit(
+            tmp_path,
+            'manifest_version = 1\nname = "../../escape"\ndescription = "d"\nversion = "1.0.0"\n',
+            {},
+        )
 
 
 def test_a_team_template_alone_is_a_complete_kit(tmp_path):
@@ -205,50 +317,52 @@ path = "flows/loop.json"
     assert any("edge back to 'a' needs `max_loops`" in m for m in messages)
 
 
-def test_the_old_manifest_name_still_loads_and_asks_for_the_rename(tmp_path):
-    """skill-kit.toml was the manifest until 2026-11-25; MetaHarnesses in the
-    wild (uv-suite) keep it until their authors rename, and still work."""
+@pytest.mark.parametrize("old_name", ["metaharness.toml", "skill-kit.toml"])
+def test_the_old_manifest_names_still_load_and_ask_for_the_rename(tmp_path, old_name):
+    """metaharness.toml was the manifest until 2026-12-15 and skill-kit.toml
+    until 2026-11-25; MetaHarnesses in the wild keep them until their authors
+    rename, and still work."""
     kit = _tiny_kit(
         tmp_path,
         'manifest_version = 1\nname = "k"\nversion = "1.0.0"\ndescription = "d"\n'
         '[[components]]\nkind = "skill"\npath = "skills/s"\n',
         {"skills/s/SKILL.md": "---\nname: s\ndescription: d\n---\n"},
     )
-    assert kit.old_manifest is False
+    assert kit.old_manifest is None
     messages = [str(f) for f in validate.validate(kit)]
     assert not any("old name" in m for m in messages)
     root = tmp_path / "kit"
-    (root / "skill-kit.toml").write_text((root / "metaharness.toml").read_text())
-    (root / "metaharness.toml").unlink()
+    (root / old_name).write_text((root / "flock.toml").read_text())
+    (root / "flock.toml").unlink()
     old = manifest.load(root)
-    assert old.old_manifest and old.name == "k" and len(old.components) == 1
+    assert old.old_manifest == old_name and old.name == "k" and len(old.components) == 1
     assert any(
-        "skill-kit.toml is the old name; rename it to metaharness.toml" in str(f)
+        f"{old_name} is the old name; rename it to flock.toml" in str(f)
         for f in validate.validate(old)
     )
     # the new name wins when both are present
-    (root / "metaharness.toml").write_text(
-        (root / "skill-kit.toml").read_text().replace('name = "k"', 'name = "new"')
+    (root / "flock.toml").write_text(
+        (root / old_name).read_text().replace('name = "k"', 'name = "new"')
     )
     assert manifest.load(root).name == "new"
 
 
-def test_browse_marks_both_manifest_names_and_lists_the_new_one_first(tmp_path):
+def test_browse_marks_every_manifest_name_and_lists_the_newest_first(tmp_path):
     from duckterm.helpers import browse
 
     root = tmp_path / "kits"
     (root / "a").mkdir(parents=True)
-    (root / "a" / "skill-kit.toml").write_text(
-        'manifest_version = 1\nname = "a"\nversion = "1.0.0"\ndescription = "d"\n'
-    )
-    (root / "a" / "metaharness.toml").write_text(
-        'manifest_version = 1\nname = "a-new"\nversion = "1.0.0"\ndescription = "d"\n'
-    )
-    (root / "a" / "skill-kit.fast.toml").write_text(
-        'manifest_version = 1\nname = "a-fast"\nversion = "1.0.0"\ndescription = "d"\n'
-    )
+    for name, kit_name in (
+        ("skill-kit.toml", "a"),
+        ("metaharness.toml", "a-2025"),
+        ("flock.toml", "a-new"),
+        ("skill-kit.fast.toml", "a-fast"),
+    ):
+        (root / "a" / name).write_text(
+            f'manifest_version = 1\nname = "{kit_name}"\nversion = "1.0.0"\ndescription = "d"\n'
+        )
     names = [m.name for m in browse._manifests(root / "a")]
-    assert names == ["metaharness.toml", "skill-kit.toml", "skill-kit.fast.toml"]
+    assert names == ["flock.toml", "metaharness.toml", "skill-kit.toml", "skill-kit.fast.toml"]
 
 
 def test_legacy_manifest_loads_with_no_components_and_a_rename_warning(tmp_path):

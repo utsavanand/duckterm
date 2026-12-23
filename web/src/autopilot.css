@@ -191,6 +191,7 @@
 .ap-limits summary span { margin-left: auto; color: var(--muted); }
 .ap-limits[open] summary { margin-bottom: 10px; }
 .ap-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ap-row1 { display: grid; gap: 10px; }
 .ap-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
 .ap-foot-left { margin-right: auto; }
 .ap-hint { font-size: 0.75rem; color: var(--text-soft); margin-right: auto; }
@@ -329,3 +330,35 @@
 .ap-checks { margin-top: 12px; }
 /* one line per call; a narrow screen scrolls the table */
 .ap-calls td { white-space: nowrap; }
+
+/* A workspace's Flows tab: automations and hand-started flows, its Git repos
+   beside them (owner, 2026-12-21, mock Bjfh9FeD board 4). The tab shares the
+   window with the workspace details panel, so it lays out by its own width. */
+.ap-embedded:has(.ap-ws) { container-type: inline-size; }
+.ap-col.ap-ws { max-width: none; display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 32px; align-items: start; }
+.ap-ws-main { min-width: 0; display: flex; flex-direction: column; gap: 24px; }
+.ap-ws-side { display: flex; flex-direction: column; gap: 8px; border-left: 1px solid var(--border); padding-left: 24px; }
+.ap-ws-side h2 { font-size: 0.8125rem; font-weight: 500; margin: 0; }
+.ap-ws-repos { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+.ap-ws .ap-table td { overflow-wrap: normal; }
+.ap-ws .ap-nowrap { white-space: nowrap; }
+.ap-ws .ap-acts { justify-content: flex-end; }
+.ap-sec-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ap-strong { font-weight: 500; }
+.ap-link-flush { padding: 0; }
+.ap-link-flush:hover { background: none; }
+.ap-pick { margin: 12px 0; }
+@container (max-width: 1000px) {
+  .ap-col.ap-ws { grid-template-columns: minmax(0, 1fr); }
+  .ap-ws-side { border-left: 0; padding-left: 0; border-top: 1px solid var(--border); padding-top: 16px; }
+}
+
+/* The Autopilot page watches across workspaces (mock Bjfh9FeD board 6). */
+.ap-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+.ap-counts { display: flex; gap: 20px; font-size: 0.8125rem; color: var(--text-soft); flex-wrap: wrap; }
+.ap-counts b { color: var(--text); font-weight: 600; }
+.ap-count-wait b { color: var(--amber-text); }
+.ap-tower td { vertical-align: middle; }
+.ap-tower td:first-child { width: 110px; white-space: nowrap; }
+.ap-tower td:nth-child(2) { width: 220px; }
+.ap-tower td:nth-child(3) { width: 200px; white-space: nowrap; }

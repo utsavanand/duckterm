@@ -1030,6 +1030,43 @@ def test_a_run_waiting_to_merge_ends_when_its_pull_request_ends_on_github(
         runs.merge_challenge(run_id)
 
 
+def test_a_run_of_an_added_metaharness_that_changed_since_review_stops_before_cloning(
+    published: list[str], tmp_path: Path
+) -> None:
+    from duckterm.autopilot import catalog
+    from duckterm.kits import api as kits_api
+    from duckterm.kits import plan as kit_plan
+
+    root = tmp_path / "mine"
+    (root / "automations").mkdir(parents=True)
+    (root / "metaharness.toml").write_text(
+        'manifest_version = 1\nname = "mine"\ndescription = "d"\nversion = "1.0.0"\n'
+        '[[components]]\nkind = "automation"\npath = "automations/triage.json"\n'
+    )
+    triage = {"name": "triage", "inputs": {"issue": {}}, "steps": [{"id": "w", "wait": 1}]}
+    triage["triggers"] = [{"type": "github-issue", "input": "issue"}]
+    (root / "automations" / "triage.json").write_text(json.dumps(triage))
+    kits_api._save_policies({"mine": {"scope": "all", "digest": kit_plan.kit_digest(root)}})
+    catalog.set_added([{"name": "mine", "path": str(root)}])
+    try:
+        entry = _autopilot(flow="mine/triage")
+        (root / "automations" / "planted.json").write_text("{}")
+        run = runs.get(runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"}))
+        assert run["state"] == "failed" and "changed since you reviewed it" in run["error"]
+        assert not (runs.runs_root() / run["id"] / "repo").exists()
+    finally:
+        catalog.set_added([])
+
+
+def test_an_unreadable_run_does_not_stop_the_merge_watch(merging: _GitHub) -> None:
+    entry = _autopilot()
+    run_id = runs.start(entry, "github-issue", {"number": 7, "title": "Row stuck"})
+    broken = runs.runs_root() / "broken-run"
+    broken.mkdir()
+    (broken / "autopilot.json").write_text("{not json")
+    assert runs.waiting_merges() == [runs.runs_root() / run_id]
+
+
 def test_approving_a_pull_request_already_merged_on_github_merges_nothing(
     merging: _GitHub,
 ) -> None:
