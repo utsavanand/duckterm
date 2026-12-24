@@ -50,8 +50,8 @@ async def run(root: Path, mode: str) -> None:
     if mode == "legacy-local":
         # Reuse an existing IP-only leaf while newly pairing with a stable name.
         config.update(hostname="ducky-native-fixture.local", tls_name="127.0.0.1")
-    # Account pairing is still behind the development flag.
-    edition = EditionConfig("lite", LITE.features | {"ducky_remote"}) if mode == "relay" else LITE
+    # Only the relay mode exercises account pairing; the others run without it.
+    edition = LITE if mode == "relay" else EditionConfig("lite", LITE.features - {"ducky_remote"})
     history = HistoryStore(root / "state.sqlite", edition=edition)
     server = Server(history=history, edition=edition)
     ordinary_fixture_view(history)

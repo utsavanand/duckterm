@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPost, base, seedSession } from "./helpers";
 
 test("Messages explains missing identity and unavailable local transcript", async ({ page }) => {

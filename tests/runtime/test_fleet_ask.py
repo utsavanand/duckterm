@@ -39,6 +39,13 @@ def test_fleet_ask_digests_running_sessions_only(
 ) -> None:
     monkeypatch.setenv("DUCKTERM_SUMMARIZER_CMD", "cat")
 
+    # Intent routing is test_ask_intents' subject; here the question falls
+    # through, as one routing doesn't handle yet does, to the general answer.
+    async def unrouted(*_args: object) -> None:
+        return None
+
+    monkeypatch.setattr(Server, "_ask_intents", unrouted)
+
     async def scenario() -> tuple[int, dict[str, object]]:
         server = Server(history=HistoryStore(tmp_path / "db.sqlite"))
         orch = server.orchestrator

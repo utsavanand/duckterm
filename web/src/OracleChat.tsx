@@ -56,7 +56,7 @@ export function OracleChat({
   agents?: OracleAgent[];
 }) {
   const { has } = useEdition();
-  const messaging = has("oracle_messages"), orders = has("standing_orders");
+  const orders = has("standing_orders");
   const [recipient, setRecipient] = useState<OracleAgent | null>(null);
   const [picking, setPicking] = useState(false);
   const [filter, setFilter] = useState("");
@@ -232,12 +232,6 @@ export function OracleChat({
     setQ("");
     setError("");
     try {
-      if (!messaging) {
-        const r = await progress.run(id => api.fleetAsk(question, undefined, undefined, leaving.current?.signal, id));
-        // A late answer may already be in the log from another refresh.
-        setLog((l) => (l.some((x) => x.at === r.exchange.at && x.q === r.exchange.q) ? l : [...l, r.exchange]));
-        return;
-      }
       const r = await progress.run(id => api.fleetAsk(question, undefined, requestKey(), leaving.current?.signal, id));
       if ("plan" in r) {
         const { text, records, ...agent } = r.plan;
@@ -398,15 +392,13 @@ export function OracleChat({
         </div>
       )}
       <div className="rd-oracle-compose">
-        {messaging && (
-          <button className="rd-btn rd-btn-ghost rd-btn-sm rd-oracle-at" aria-label="Message one agent" aria-expanded={picking} onClick={() => setPicking((p) => !p)}>@</button>
-        )}
+        <button className="rd-btn rd-btn-ghost rd-btn-sm rd-oracle-at" aria-label="Message one agent" aria-expanded={picking} onClick={() => setPicking((p) => !p)}>@</button>
         <textarea
           ref={input}
           aria-label="Message Oracle"
           value={q}
           rows={1}
-          placeholder={recipient ? `Message ${recipient.name}` : messaging ? "Ask about your sessions, tell an agent something, or make a rule" : "Answer a note, ask about your sessions, or make a rule"}
+          placeholder={recipient ? `Message ${recipient.name}` : "Ask about your sessions, tell an agent something, or make a rule"}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {

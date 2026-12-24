@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPatch, apiPost, base, expandFolder } from "./helpers";
 
 test("artifact selections and whole-file feedback reach their agent, with isolated previews and retained errors", async ({ page }) => {

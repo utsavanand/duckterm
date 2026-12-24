@@ -1,7 +1,6 @@
 import { ChatProgress, useChatProgress, AgentReplyProgress } from "./ChatProgress";
 import { useEffect, useRef, useState } from "react";
 import { api, OracleExchange } from "./api";
-import { useEdition } from "./edition";
 import { modelHtml } from "./render";
 
 export type ChatSession = { key: string; name: string; folder?: string; state?: string };
@@ -30,7 +29,6 @@ const requestKey = () => crypto.randomUUID().replace(/-/g, "");
 // not here. "@name question" goes to that session's inbox through Oracle, and
 // its answer comes back under the question.
 export function HomeChat({ active = true, sessions, onOpenTerminal }: { active?: boolean; sessions: ChatSession[]; onOpenTerminal: (key: string) => void }) {
-  const messaging = useEdition().has("oracle_messages");
   const [log, setLog] = useState<OracleExchange[]>([]);
   const progress = useChatProgress();
   const [q, setQ] = useState(""), [pending, setPending] = useState<string | null>(null), [error, setError] = useState("");
@@ -69,7 +67,7 @@ export function HomeChat({ active = true, sessions, onOpenTerminal }: { active?:
   }, [waiting]);
 
   // While the owner types "@na", offer the sessions whose names match.
-  const typing = messaging ? /^@(\S*)$/.exec(q)?.[1] : undefined;
+  const typing = /^@(\S*)$/.exec(q)?.[1];
   const matches = typing === undefined ? [] : sessions.filter(s => s.name.toLowerCase().includes(typing.toLowerCase())).slice(0, 6);
   function pick(session: ChatSession) { setPicked(session); setQ(`@${session.name} `); input.current?.focus(); }
 
@@ -77,11 +75,11 @@ export function HomeChat({ active = true, sessions, onOpenTerminal }: { active?:
     const question = text.trim();
     if (!question || pending !== null) return;
     let to: ChatSession | undefined, body = "";
-    if (messaging && picked && question.startsWith(`@${picked.name} `)) {
+    if (picked && question.startsWith(`@${picked.name} `)) {
       to = sessions.find(s => s.key === picked.key);
       if (!to) { setError(`${picked.name} is no longer running. Nothing was sent.`); return; }
       body = question.slice(picked.name.length + 2).trim();
-    } else if (messaging && question.startsWith("@")) {
+    } else if (question.startsWith("@")) {
       // Typed without the list: only a name that is one session's, whole.
       const mention = /^@(\S+)\s+([\s\S]+)$/.exec(question);
       const named = mention ? sessions.filter(s => s.name.toLowerCase() === mention[1].toLowerCase()) : [];
@@ -117,7 +115,7 @@ export function HomeChat({ active = true, sessions, onOpenTerminal }: { active?:
       const chip = (event.target as HTMLElement).closest<HTMLElement>(".rd-home-cite");
       if (chip?.dataset.session) onOpenTerminal(chip.dataset.session);
     }}>
-      {log.length === 0 && pending === null && <p className="rd-home-chat-intro">Ask about anything your teams are doing: who is stuck, what each session is working on, what needs you.{messaging && " Start with @ to ask one session directly."}</p>}
+      {log.length === 0 && pending === null && <p className="rd-home-chat-intro">Ask about anything your teams are doing: who is stuck, what each session is working on, what needs you. Start with @ to ask one session directly.</p>}
       {log.map(exchange => <div key={exchange.at} className="rd-home-exchange">
         <div className="rd-home-q">{exchange.q}</div>
         <div className="rd-home-a rd-msg-text" dangerouslySetInnerHTML={{ __html: withSessionChips(modelHtml(exchange.a), sessions) }} />
@@ -139,7 +137,7 @@ export function HomeChat({ active = true, sessions, onOpenTerminal }: { active?:
       <form className="rd-home-compose" onSubmit={event => { event.preventDefault(); void ask(q); }}>
         <textarea ref={input} aria-label="Ask about your work" rows={1} value={q}
           aria-keyshortcuts="/"
-          placeholder={messaging ? "Ask about your teams, or @ a session to ask it…" : "Ask about your teams, the factory, PRs or spend…"}
+          placeholder="Ask about your teams, or @ a session to ask it…"
           onChange={event => setQ(event.target.value)}
           onKeyDown={event => {
             if ((event.key === "Tab" || event.key === "Enter") && matches.length) { event.preventDefault(); pick(matches[0]); return; }

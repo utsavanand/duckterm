@@ -1,5 +1,5 @@
 import { sessionMenu } from "./helpers";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, base, seedSession } from "./helpers";
 
 test("sidebar density changes information and actions, remembers choice, and keeps names regular", async ({ page }) => {

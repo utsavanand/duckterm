@@ -30,7 +30,6 @@ __all__ = ["rig"]
 @pytest.fixture
 def idle_rig(rig, monkeypatch, tmp_path):
     server, sup, screen, calls = rig
-    server.edition = editions.EditionConfig("full", server.edition.features | {"idle_stopping"})
     sup._last_output = 0.0
     sup._last_input = 0.0
     sup._idle_stopping = False
@@ -552,10 +551,10 @@ def test_schedule_verification_is_bounded_and_fails_closed(idle_rig, unknown):
     assert not scheduled_work_clear(server.history.path, "a")
 
 
-def test_default_off_flag_blocks_routes_and_saved_opt_in(idle_rig):
+def test_an_edition_without_idle_stopping_blocks_routes_and_saved_opt_in(idle_rig):
     server, _, calls = idle_rig
     server.idle_stops.configure("a", {"enabled": True})
-    server.edition = editions.FULL
+    server.edition = editions.EditionConfig("full", editions.FULL.features - {"idle_stopping"})
     for method, suffix in [("GET", ""), ("POST", ""), ("POST", "/resume")]:
         status, body = dispatch(
             server,

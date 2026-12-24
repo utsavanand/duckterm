@@ -20,6 +20,8 @@ vi.mock("./Terminal", () => ({ Terminal: () => { probe.terminal(); return <input
 vi.mock("./Connectors", () => ({ Connectors: () => { probe.connectors(); return null; } }));
 vi.mock("./ContextPanel", () => ({ ContextPanel: () => null }));
 vi.mock("./SessionCard", () => ({ SessionCard: () => null }));
+// The dashboard opens on Home; these tests measure the sidebar and terminal clocks.
+vi.mock("./Home", () => ({ Home: () => null }));
 vi.mock("./AgentTree", () => ({ AgentTree: ({ sessions, now }: { sessions: SessionView[]; now: number }) => <div data-testid="states">{sessions.map(s => effectiveState(s, now)).join(",")}</div> }));
 
 beforeEach(() => {

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,15 +17,14 @@ test("Oracle widgets save order and visibility across reloads", async ({ page })
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto(base());
-    await page.locator(".rd-topbar").getByRole("button", { name: /^Oracle/ }).click();
+    await page.locator(".rd-topbar").getByRole("button", { name: /^Fleet monitor/ }).click();
+    // The Fleet monitor keeps its widgets on the Analytics tab.
+    const analytics = page.getByRole("tab", { name: "Analytics", exact: true });
+    await analytics.click();
     const widgets = page.getByRole("region", { name: "Fleet insights" });
     await expect(widgets.getByRole("button", { name: "Add widget" })).toBeEnabled();
     await expect(widgets.locator(".rd-widget-grid > .rd-widget")).toHaveCount(7);
     await expect(widgets.getByRole("article", { name: "Remote sessions", exact: true })).toContainText("Unavailable");
-    const chat = await page.getByRole("complementary", { name: "Ask Oracle", exact: true }).boundingBox();
-    const grid = await widgets.boundingBox();
-    expect(chat!.x).toBeLessThan(grid!.x);
-    expect(chat!.width).toBeGreaterThan(grid!.width);
     await page.screenshot({ path: "/tmp/duckterm-oracle-widgets-implemented.png" });
     await widgets.getByRole("button", { name: "Reorder Last backup", exact: true }).focus();
     await page.keyboard.press("ArrowUp");
@@ -34,7 +33,8 @@ test("Oracle widgets save order and visibility across reloads", async ({ page })
     await widgets.getByRole("button", { name: "Remove widget" }).click();
     await expect(widgets.locator(".rd-widget-grid > .rd-widget")).toHaveCount(6);
     await page.reload();
-    await page.locator(".rd-topbar").getByRole("button", { name: /^Oracle/ }).click();
+    await page.locator(".rd-topbar").getByRole("button", { name: /^Fleet monitor/ }).click();
+    await analytics.click();
     await expect(widgets.getByRole("button", { name: "Add widget" })).toBeEnabled();
     await expect(widgets.locator(".rd-widget-grid > .rd-widget")).toHaveCount(6);
     await expect(widgets.locator(".rd-widget-grid > .rd-widget").nth(3)).toHaveAttribute("aria-label", "Last backup");

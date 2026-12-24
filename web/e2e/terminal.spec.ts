@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPost, base } from "./helpers";
 
 // Drives the REAL terminal in a REAL browser: launches PTY sessions, opens the

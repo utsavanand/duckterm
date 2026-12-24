@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { workspaceAction, apiPost, base, seedSession, expandFolder, apiDelete } from "./helpers";
 
 const createdSessions = new Set<string>();

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, base, seedSession } from "./helpers";
 
 test("Messages keeps its last reply on tab return and pauses reads behind Oracle", async ({ page }) => {
@@ -31,8 +31,8 @@ test("Messages keeps its last reply on tab return and pauses reads behind Oracle
     // The next request must wait for the current one, even past the old interval.
     await page.waitForTimeout(3300);
     expect(reads).toBe(2);
-    await page.locator(".rd-topbar").getByRole("button", { name: /^Oracle/ }).click();
-    await expect(page.getByRole("heading", { name: /Control tower/ })).toBeVisible();
+    await page.locator(".rd-topbar").getByRole("button", { name: /^Fleet monitor/ }).click();
+    await expect(page.getByRole("heading", { name: /Fleet monitor/ })).toBeVisible();
     held = false; release?.();
     const commentCount = comments;
     await page.waitForTimeout(3300);

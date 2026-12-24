@@ -1,5 +1,5 @@
 import { authStatePath, writeOwnedState } from "./run-state";
-import { DEVELOPMENT } from "../src/test/editionFeatures";
+import { DEVELOPMENT, RELEASE_SWITCHES } from "../src/test/editionFeatures";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -43,19 +43,17 @@ export default async function globalSetup() {
 
   const home = mkdtempSync(join(runRoot, "state-"));
   // Development flags are off for everyone by default; the e2e server turns
-  // them on except Home, which replaces the starting page, the Fleet
-  // monitor, which replaces the Control tower these specs drive, Ask intents,
-  // which sends every Ask Oracle message through a classifier the fake LLM
-  // can't answer, and review_v2, which replaces the review page these specs drive.
+  // them all on (none since 0.4.247).
   const developmentFlags = process.env.RD_TEST_DEVELOPMENT_FLAGS;
   writeFileSync(join(home, "flags.json"), JSON.stringify({ enabled: developmentFlags === undefined
-    ? DEVELOPMENT.filter(flag => !["home", "fleet_monitor", "ask_intents", "review_v2"].includes(flag))
+    ? DEVELOPMENT
     : developmentFlags.split(",").filter(Boolean) }));
 
-  // Existing integration workflows deliberately exercise opt-in features.
-  // The separate default-off run passes an empty list and tests real defaults.
-  const flagNames = (process.env.RD_TEST_FEATURE_FLAGS ?? "cross_computer_collaboration,skill_kits,harness_management,byok,byoc,backup").split(",").filter(Boolean);
-  writeFileSync(join(home, "feature-flags.json"), JSON.stringify({ flags: Object.fromEntries(flagNames.map(name => [name, true])) }));
+  // Release switches are on unless feature-flags.json sets them false, so the
+  // usual run writes no file. RD_TEST_FEATURE_FLAGS names the switches left on
+  // and sets the rest false; the gate's switched-off run passes an empty list.
+  const flagNames = process.env.RD_TEST_FEATURE_FLAGS?.split(",").filter(Boolean);
+  if (flagNames) writeFileSync(join(home, "feature-flags.json"), JSON.stringify({ flags: Object.fromEntries(RELEASE_SWITCHES.map(name => [name, flagNames.includes(name)])) }));
 
   // Backup UI tests must never collect the developer's actual agent transcripts.
   const testClaudeRoot = join(home, "test-claude");

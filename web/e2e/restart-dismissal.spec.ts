@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, seedSession, sessionMenu } from "./helpers";
 
 test("dismissing a session dialog also dismisses its originating context menu", async ({ page }) => {

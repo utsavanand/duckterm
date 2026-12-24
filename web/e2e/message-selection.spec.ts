@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, base, seedSession } from "./helpers";
 
 for (const savedComment of [false, true]) test(`selecting a word keeps only that word selected (saved comment: ${savedComment})`, async ({ page }) => {

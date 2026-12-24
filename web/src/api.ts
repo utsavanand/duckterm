@@ -747,11 +747,12 @@ export const api = {
       // The Mac app's web view drops a request that has had no reply for 60 s
       // ("Load failed"), but a deep answer can take up to the server's 180 s
       // model limit, and the server still saves it to the Oracle chat. So a
-      // plain fleet question dropped that late waits for its exchange there;
-      // an earlier network failure is the server being down. A routed
-      // question (request key) can come back as a plan, which is not saved.
+      // fleet question dropped that late waits for its exchange there; an
+      // earlier network failure is the server being down. Every Ask Oracle
+      // question is routed (request key): an answer is saved like any other,
+      // but a plan is not, so a dropped plan fails after the wait.
       const dropped = e instanceof TypeError && Date.now() - sent >= ASK_DROPPED_MS;
-      if (!dropped || folder !== undefined || requestKey !== undefined) throw e;
+      if (!dropped || folder !== undefined) throw e;
       while (Date.now() - sent < ASK_WAIT_MS) {
         await new Promise<void>((resolve, reject) => {
           signal?.throwIfAborted();

@@ -1,5 +1,5 @@
 import { workspaceAction, workspaceHeader, sessionMenu } from "./helpers";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPatch, apiPost, expandFolder, postEvent, seedSession } from "./helpers";
 
 // A session with a `group` renders under a collapsible folder header in the left

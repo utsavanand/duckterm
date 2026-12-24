@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPost, base, seedSession } from "./helpers";
 
 test("thirty pins persist across sidebar, floating shortcuts and Focus without displacing the terminal", async ({ page }) => {

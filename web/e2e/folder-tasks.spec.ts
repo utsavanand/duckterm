@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { workspaceHeader, apiDelete, apiPost, base, seedSession } from "./helpers";
 
 test("explicit assignment creates a visible task and ordinary messages do not", async ({ page }) => {

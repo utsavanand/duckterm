@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readOwnedState } from "./run-state";
@@ -57,11 +57,9 @@ test("Analytics opens from Oracle and shows actual transcript model IDs, filters
   );
   try {
     await page.goto(base());
-    await page.locator(".rd-topbar").getByRole("button", { name: /^Oracle/ }).click();
-    await page.getByRole("button", { name: "Open token analytics", exact: true }).click();
-    await expect(
-      page.getByRole("heading", { name: "Analytics", exact: true }),
-    ).toBeVisible();
+    await page.locator(".rd-topbar").getByRole("button", { name: /^Fleet monitor/ }).click();
+    // In the Fleet monitor, analytics open in place on their own tab.
+    await page.getByRole("tab", { name: "Analytics", exact: true }).click();
     const models = page
       .locator(".an-panel")
       .filter({
@@ -105,10 +103,7 @@ test("Analytics opens from Oracle and shows actual transcript model IDs, filters
           .evaluate((el) => el.scrollWidth <= el.clientWidth),
       )
       .toBe(true);
-    await page.getByRole("button", { name: "← Oracle", exact: true }).click();
-    await expect(
-      page.getByRole("heading", { name: /Control tower/ }),
-    ).toBeVisible();
+    await page.getByRole("tab", { name: "Tokens", exact: true }).click();
     await page.getByRole("button", { name: "Open mail analytics", exact: true }).click();
     await expect(
       page.getByRole("tab", { name: "Agent Mail", exact: true }),
@@ -132,8 +127,8 @@ test("Analytics displays loading errors and retries without leaking stale data",
       : route.continue(),
   );
   await page.goto(base());
-  await page.locator(".rd-topbar").getByRole("button", { name: /^Oracle/ }).click();
-  await page.getByRole("button", { name: /Analytics/ }).click();
+  await page.locator(".rd-topbar").getByRole("button", { name: /^Fleet monitor/ }).click();
+  await page.getByRole("tab", { name: "Analytics", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText(
     "Temporary analytics failure",
   );
