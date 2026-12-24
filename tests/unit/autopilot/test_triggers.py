@@ -148,6 +148,32 @@ def test_a_kit_whose_manifest_names_another_kit_is_skipped(home: Path) -> None:
         catalog.set_added([])
 
 
+def test_an_automation_outside_the_kit_folder_is_never_listed(home: Path) -> None:
+    """Release-dev MEDIUM (2026-12-23): a component at ../outside/flow.json
+    loaded, listed as reviewed, and stayed reviewed after edits, because
+    kit_digest covers the kit tree and nothing outside it. The loader refuses
+    the path now, which hides that kit here like any other load error."""
+    from duckterm.kits import api as kits_api
+    from duckterm.kits import plan as kit_plan
+
+    root = _added_kit(home)
+    outside = home / "added" / "outside"  # beside the kit folder, which is home/added/mine
+    outside.mkdir()
+    # the reviewed triage automation, moved outside the folder the digest covers
+    (outside / "flow.json").write_text((root / "automations" / "triage.json").read_text())
+    (root / "metaharness.toml").write_text(
+        'manifest_version = 1\nname = "mine"\ndescription = "d"\nversion = "1.0.0"\n'
+        '[[components]]\nkind = "automation"\npath = "../outside/flow.json"\n'
+    )
+    kits_api._save_policies({"mine": {"scope": "all", "digest": kit_plan.kit_digest(root)}})
+    catalog.set_added([{"name": "mine", "path": str(root)}])
+    try:
+        assert not [f.id for f in catalog.flows() if f.kit == "mine"]
+        assert catalog.find("autopilot/issue-to-merge").reviewed
+    finally:
+        catalog.set_added([])
+
+
 def _body(**over: Any) -> dict[str, Any]:
     return {
         "flow": FLOW,

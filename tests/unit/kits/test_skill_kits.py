@@ -187,6 +187,34 @@ def test_the_bundled_copy_pip_byte_compiled_still_validates(tmp_path, monkeypatc
     assert not [f for f in validate.validate(kit) if f.level == "error"]
 
 
+@pytest.mark.parametrize(
+    "line, message",
+    [
+        ('[[components]]\nkind = "automation"\npath = "../outside/flow.json"', "must stay inside"),
+        ('[[components]]\nkind = "knowledge"\npath = "/etc/notes.md"', "must stay inside"),
+        ('[[components]]\nkind = "hook"\ncommand = "../h.sh"\nevent = "before_tool"', "must stay"),
+        ('teams = ["../t.toml"]', "must stay inside"),
+        ('[[components]]\nkind = "automation"\npath = "linked/flow.json"', "resolves outside"),
+    ],
+)
+def test_the_loader_refuses_a_path_outside_the_kit(tmp_path, line, message):
+    """Release-dev MEDIUM on main (2026-12-23): validate refused `..`, but the
+    automation catalog and the runner load without validating, so an
+    automation at ../outside/flow.json listed as reviewed while kit_digest,
+    which covers the tree alone, never saw its edits. The loader now holds
+    the rule, so every reader gets it."""
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "flow.json").write_text("{}")
+    root = tmp_path / "kit"
+    root.mkdir()
+    (root / "linked").symlink_to(tmp_path / "outside")
+    (root / manifest.MANIFEST).write_text(
+        'manifest_version = 1\nname = "k"\ndescription = "d"\nversion = "1.0.0"\n' + line + "\n"
+    )
+    with pytest.raises(manifest.ManifestError, match=message):
+        manifest.load(root)
+
+
 def test_the_loader_refuses_a_kit_name_that_is_a_path(tmp_path):
     """The name is a path segment in the bundled-kit lookup and in the folder
     kept under kits/replaced (LOW on #697); validate's check ran only at

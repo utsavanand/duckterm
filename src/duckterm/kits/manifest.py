@@ -213,11 +213,17 @@ def _from_raw(raw: dict[str, Any], root: Path) -> Kit:
         if not isinstance(entry, dict) or "kind" not in entry:
             raise ManifestError(f"{MANIFEST}: components[{index}] needs a `kind`")
         kind = str(entry["kind"])
+        if entry.get("path"):
+            _inside(root, str(entry["path"]), f"components[{index}] path")
+        if kind == "hook" and entry.get("command"):
+            _inside(root, str(entry["command"]), f"components[{index}] command")
         components.append(Component(kind, component_name(kind, entry), dict(entry), index))
     options = raw.get("options") or {}
     if not isinstance(options, dict):
         raise ManifestError(f"{MANIFEST}: `options` must be a table")
     teams = raw.get("teams") or []
+    for team in teams if isinstance(teams, list) else []:
+        _inside(root, str(team), "team file")
     return Kit(
         name=str(raw["name"]),
         description=str(raw["description"]),
@@ -229,6 +235,19 @@ def _from_raw(raw: dict[str, Any], root: Path) -> Kit:
         teams=[str(t) for t in teams] if isinstance(teams, list) else [],
         raw=raw,
     )
+
+
+def _inside(root: Path, rel: str, where: str) -> None:
+    """A component path, hook script or team file stays under the kit root.
+    kit_digest covers the tree and nothing else, so a loaded path outside it
+    (`../outside/flow.json`) listed as reviewed while the file changed unseen
+    (MEDIUM on main, 2026-12-23); validate refused it, but the automation
+    catalog and the runner load without validating."""
+    p = Path(rel)
+    if p.is_absolute() or ".." in p.parts:
+        raise ManifestError(f"{MANIFEST}: {where} {rel!r} must stay inside the kit")
+    if not (root / p).resolve().is_relative_to(root.resolve()):
+        raise ManifestError(f"{MANIFEST}: {where} {rel!r} resolves outside the kit (a symlink)")
 
 
 def frontmatter(text: str) -> dict[str, str]:
