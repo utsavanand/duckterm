@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPost } from "./helpers";
 
 // Proof of life in the Connectors tab: the owner asked "I don't know if I can

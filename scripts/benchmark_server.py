@@ -1,4 +1,4 @@
-"""Opt-in, stdlib-only server benchmark; see docs/performance-benchmark.md."""
+"""Opt-in, stdlib-only server benchmark."""
 
 import argparse
 import asyncio

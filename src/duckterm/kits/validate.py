@@ -63,13 +63,23 @@ def validate(kit: m.Kit) -> list[Finding]:
         warn("manifest", f"{m.LEGACY_MANIFEST} is the retired name; rename to {m.MANIFEST}")
         return out
     if kit.old_manifest:
-        warn("manifest", f"{m.OLD_MANIFEST} is the old name; rename it to {m.MANIFEST}")
-    # The loader follows a symlinked manifest and kit_digest skips symlinks, so
-    # the file that names every command could change outside the kit with the
-    # pinned digest unmoved (security on #676).
-    for toml in sorted(kit.root.glob("*.toml")):
-        if toml.is_symlink():
-            err("manifest", f"{toml.name} is a symlink; kits ship real files")
+        warn("manifest", f"{kit.old_manifest} is the old name; rename it to {m.MANIFEST}")
+    # kit_digest skips symlinks, so anything read through one (the manifest,
+    # under any spelling a case-insensitive disk opens; a hook; a team) could
+    # change outside the kit with the pinned digest unmoved (security on #676).
+    # Every symlink in the tree is refused rather than the names we think of.
+    problems = _tree_problems(kit.root)
+    for text in problems[:5]:
+        err("manifest", text)
+    if len(problems) > 5:
+        err("manifest", f"and {len(problems) - 5} more")
+    manifests = sorted(
+        p.name for p in kit.root.iterdir() if p.name.lower() in (m.MANIFEST, *m.OLD_MANIFESTS)
+    )
+    if len(manifests) > 1:
+        # a dormant second manifest would take over after an upgrade with the
+        # digest unchanged
+        err("manifest", f"more than one manifest ({', '.join(manifests)}); keep one")
     if not m.NAME_RE.match(kit.name):
         err("manifest", f"name {kit.name!r} must match [a-z0-9-], 1-64 chars")
     if not m.SEMVER_RE.match(kit.version):
@@ -169,12 +179,59 @@ def validate(kit: m.Kit) -> list[Finding]:
     return out
 
 
+def _tree_problems(root: Path) -> list[str]:
+    """What in the kit tree the digest cannot cover, as kit-relative messages:
+    every symlink, a `.git` (folder or gitfile) anywhere below the root, and
+    compiled Python (`__pycache__`, `*.pyc`) anywhere, except in the copy pip
+    installed under BUNDLED_KITS, where pip wrote it. The root's own `.git` is
+    left out of the digest and never installed; a `.git` inside a component
+    folder would reach the project, which refuses it with a 409 that says
+    nothing about why. A `.pyc` is code the review never showed."""
+    out: list[str] = []
+    bundled = root.resolve().is_relative_to(m.BUNDLED_KITS)
+    for dirpath, dirnames, filenames in os.walk(root):
+        here = Path(dirpath)
+        for name in [d for d in dirnames if d.casefold() == ".git"]:
+            dirnames.remove(name)
+            if here != root:
+                rel = (here / name).relative_to(root).as_posix()
+                out.append(
+                    f"{rel} is a repository inside the kit; a MetaHarness ships files, not a .git"
+                )
+        for name in [f for f in filenames if f.casefold() == ".git" and here != root]:
+            rel = (here / name).relative_to(root).as_posix()
+            out.append(
+                f"{rel} is a repository inside the kit; a MetaHarness ships files, not a .git"
+            )
+        if not bundled:
+            compiled = [
+                n
+                for n in (*dirnames, *filenames)
+                if n.casefold() == "__pycache__" or n.casefold().endswith(".pyc")
+            ]
+            for name in compiled:
+                if name in dirnames:
+                    dirnames.remove(name)
+                rel = (here / name).relative_to(root).as_posix()
+                out.append(f"{rel} is compiled Python the review cannot show; delete it")
+        for name in (*dirnames, *filenames):
+            path = here / name
+            if path.is_symlink():
+                out.append(
+                    f"{path.relative_to(root).as_posix()} is a symlink; kits ship real files"
+                )
+    return sorted(out)
+
+
 def _outside(kit: m.Kit, rel: str) -> str:
     """Why `rel` may not be read as a kit source, or "" when it may: it has to
     stay inside the kit with no symlink anywhere on the way (a symlinked
     folder would let a kit ship files from outside its own tree)."""
     if not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
         return "must stay inside the kit"
+    skipped = [part for part in Path(rel).parts if m.undigested(part)]
+    if skipped:
+        return f"is under {skipped[0]}, which the digest never covers"
     walk = kit.root
     for part in Path(rel).parts:
         walk = walk / part

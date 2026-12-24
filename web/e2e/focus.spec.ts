@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPost, apiPatch, base, postEvent, expandFolder } from "./helpers";
 
 test("Focus pins: cap, live input, top-three entry, stopped sessions and unpin", async ({ page }) => {

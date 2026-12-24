@@ -19,7 +19,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
-function chat(features = [...FULL, "oracle_messages"]) {
+function chat(features = FULL) {
   render(<OracleChat relay={NO_RELAY} onRelayChange={() => {}} agents={AGENTS} />, { wrapper: edition(features) });
   return screen.getByLabelText("Message Oracle");
 }
@@ -115,11 +115,4 @@ it("Cancel leaves a reworded message unsent", async () => {
   fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
   expect(card).toHaveTextContent("Not sent to release-dev");
   expect(api.messageSession).not.toHaveBeenCalled();
-});
-
-it("without the flag there is no @ and questions go out without a request key", async () => {
-  vi.mocked(api.fleetAsk).mockResolvedValue({ answer: "ok", exchange: { q: "tell x", a: "ok", at: 1 }, sessions: [] });
-  type(chat([...FULL]), "tell release-dev to hold");
-  await waitFor(() => expect(api.fleetAsk).toHaveBeenCalledWith("tell release-dev to hold", undefined, undefined, expect.any(AbortSignal), expect.stringMatching(/^[a-f0-9]{32}$/)));
-  expect(screen.queryByRole("button", { name: "Message one agent" })).toBeNull();
 });

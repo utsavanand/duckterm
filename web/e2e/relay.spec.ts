@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { api, apiPost, base, seedSession } from "./helpers";
 
 // Oracle Relay, through the real server: a blocking permission request shows
@@ -15,12 +15,14 @@ test("a permission request becomes an Oracle note and is approved from the chat"
   const id = reg.body.id as string;
 
   await page.goto(base());
-  await expect(page.locator(".rd-topbar").getByRole("button", { name: /^Oracle/ })).toContainText("1");
-  await page.locator(".rd-topbar").getByRole("button", { name: /^Oracle/ }).click();
-  const note = page.getByRole("complementary", { name: "Ask Oracle" }).getByRole("group", { name: "Approval from relay-bot" });
+  await expect(page.locator(".rd-topbar").getByRole("button", { name: /^Fleet monitor/ })).toContainText("1");
+  await page.locator(".rd-topbar").getByRole("button", { name: /^Fleet monitor/ }).click();
+  const note = page.getByRole("complementary", { name: "Oracle chat" }).getByRole("group", { name: "Approval from relay-bot" });
   await expect(note).toContainText("pytest -q tests/relay");
-  await page.getByRole("button", { name: "Show everything that needs you" }).click();
-  await expect(page.getByRole("region", { name: "Needs you" })).toContainText("relay-bot");
+  await page.getByRole("button", { name: "Open Needs you" }).click();
+  const needs = page.getByRole("dialog", { name: "Needs you" });
+  await expect(needs).toContainText("relay-bot");
+  await needs.getByRole("button", { name: "Close" }).click();
 
   await note.getByRole("button", { name: "Approve", exact: true }).click();
   await expect(note).toContainText("You approved. Relayed through the approval request.");

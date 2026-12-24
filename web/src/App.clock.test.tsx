@@ -4,11 +4,10 @@ import { App } from "./App";
 import { api } from "./api";
 import { effectiveState } from "./sessions";
 import { SessionView, viewFromPersisted } from "./types";
-import { VoiceSession, Speaker } from "./voice";
 import { FULL } from "./test/editions";
 
 const probe = vi.hoisted(() => ({
-  terminal: vi.fn(), connectors: vi.fn(), voice: [] as VoiceSession[],
+  terminal: vi.fn(), connectors: vi.fn(),
   sessions: [] as SessionView[], hosts: ["local"], folders: ["Team"], counts: { pending: {}, unanswered: {} },
   refresh: vi.fn(), remove: vi.fn(), patch: vi.fn(), notes: [],
   requests: [] as { id: string; session_key: string; name: string; deadline: number; status: string }[],
@@ -21,11 +20,9 @@ vi.mock("./Terminal", () => ({ Terminal: () => { probe.terminal(); return <input
 vi.mock("./Connectors", () => ({ Connectors: () => { probe.connectors(); return null; } }));
 vi.mock("./ContextPanel", () => ({ ContextPanel: () => null }));
 vi.mock("./SessionCard", () => ({ SessionCard: () => null }));
+// The dashboard opens on Home; these tests measure the sidebar and terminal clocks.
+vi.mock("./Home", () => ({ Home: () => null }));
 vi.mock("./AgentTree", () => ({ AgentTree: ({ sessions, now }: { sessions: SessionView[]; now: number }) => <div data-testid="states">{sessions.map(s => effectiveState(s, now)).join(",")}</div> }));
-vi.mock("./VoiceControl", async importOriginal => {
-  const actual = await importOriginal<typeof import("./VoiceControl")>();
-  return { ...actual, useVoice: (sessions: VoiceSession[], speaker?: Speaker) => { probe.voice = sessions; return actual.useVoice(sessions, speaker); } };
-});
 
 beforeEach(() => {
   vi.useFakeTimers(); vi.setSystemTime(100_000); localStorage.clear(); probe.requests = [];
@@ -33,7 +30,6 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("fetch", vi.fn(async (path: string) => ({ ok: true, json: async () => String(path).includes("archive-requests") ? { requests: probe.requests } : String(path).endsWith("/shell") ? { open: false } : { pins: [] } })));
-  vi.spyOn(api, "voiceStatus").mockResolvedValue({ state: "absent", size: "310 MB" });
   vi.spyOn(api, "edition").mockResolvedValue({ id: "full", features: FULL });
   probe.sessions = Array.from({ length: 30 }, (_, i) => ({
     ...viewFromPersisted({ session_key: `test-${i}`, name: `test-${i}`, state: "busy", started_at: 1, updated_at: 100_000, event_count: 1 } as never),
@@ -46,7 +42,7 @@ async function elapse(seconds: number) {
   // the production render frequency this regression is meant to catch.
   for (let i = 0; i < seconds; i++) await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
 }
-it("keeps 30-session clock ticks and unchanged archive polls out of terminal/connector renders, preserving 30s/90s settling", async () => {
+it("keeps 30-session clock ticks and unchanged archive polls out of terminal/connector renders, preserving 30s settling", async () => {
   render(<App />); await act(async () => {});
   const terminalRenders = probe.terminal.mock.calls.length;
   const connectorRenders = probe.connectors.mock.calls.length;
@@ -55,9 +51,7 @@ it("keeps 30-session clock ticks and unchanged archive polls out of terminal/con
   expect(screen.getByTestId("states").textContent).toContain("busy");
   await elapse(1);
   expect(screen.getByTestId("states").textContent?.split(",")).toEqual(Array(30).fill("idle"));
-  expect(probe.voice.every(s => s.state === "busy")).toBe(true);
   await elapse(60);
-  expect(probe.voice.every(s => s.state === "idle")).toBe(true);
   expect(probe.terminal).toHaveBeenCalledTimes(terminalRenders);
   expect(probe.connectors).toHaveBeenCalledTimes(connectorRenders);
   expect(screen.getByLabelText("Terminal input")).toHaveValue("keep my draft");

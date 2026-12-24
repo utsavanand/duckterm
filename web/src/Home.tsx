@@ -21,7 +21,8 @@ import "./oracleWidgets.css";
 import "./home.css";
 
 type Relay = ReturnType<typeof useRelay>;
-// Autopilot is null where the edition or the `autopilot` flag has no view to open.
+// Autopilot is null where the edition has no Autopilot page to open, and then
+// Home leaves its tile out.
 type Autopilot = { summary: AutopilotSummary | null; open: () => void } | null;
 type Actions = { active: boolean; agents: TowerAgent[]; relay: Relay | null; now: number; autopilot: Autopilot; onTeams: () => void; onOpenTerminal: (key: string) => void; onAnalytics: (tab: AnalyticsTab) => void; onReview: (row: PrRow) => void };
 const HomeActions = createContext<Actions>({ active: true, agents: [], relay: null, now: 0, autopilot: null, onTeams: () => undefined, onOpenTerminal: () => undefined, onAnalytics: () => undefined, onReview: () => undefined });
@@ -63,7 +64,8 @@ export function Home({ active = true, agents, now, autopilot = null, onTeams, on
   const relay = useRelay(oracle);
   const [source] = useState(() => new WidgetStreams());
   const analytics = useRef(onAnalytics); analytics.current = onAnalytics;
-  const registry = useMemo(() => homeWidgets({ oracle, remote, prs, onAnalytics: tab => analytics.current(tab) }), [oracle, remote, prs]);
+  const factory = autopilot !== null;
+  const registry = useMemo(() => homeWidgets({ oracle, remote, prs, autopilot: factory, onAnalytics: tab => analytics.current(tab) }), [oracle, remote, prs, factory]);
   useEffect(() => { source.emit("sessions", { status: "ready", value: agents }); }, [source, agents]);
   useEffect(() => {
     source.emit("needs-you", relay.loaded ? { status: "ready", value: { notes: relay.notes.filter(n => n.status === "open" && n.urgency !== "offer").sort((a, b) => a.created_at - b.created_at), now } } : { status: "loading" });
@@ -78,14 +80,14 @@ export function Home({ active = true, agents, now, autopilot = null, onTeams, on
   </HomeActions.Provider>;
 }
 
-function homeWidgets({ oracle, remote, prs, onAnalytics }: { oracle: boolean; remote: boolean; prs: boolean; onAnalytics: (tab: AnalyticsTab) => void }): WidgetType[] {
+function homeWidgets({ oracle, remote, prs, autopilot, onAnalytics }: { oracle: boolean; remote: boolean; prs: boolean; autopilot: boolean; onAnalytics: (tab: AnalyticsTab) => void }): WidgetType[] {
   // Home's own Needs you and Usage replace the tower's tiles of the same name.
   const fleet = oracleWidgets(onAnalytics, { oracle, remote })
     .filter(widget => !["tokens", "folder-tasks", ...(oracle ? ["needs-you"] : [])].includes(widget.type))
     .map(widget => ({ ...widget, slots: ["home" as const] }));
   return [
     { type: "teams", title: "Teams", slots: ["home"], streams: ["sessions"], render: ({ streams }) => <TeamsTile agents={streams.sessions.status === "ready" ? streams.sessions.value as TowerAgent[] : []} /> },
-    { type: "autopilot", title: "Autopilot", slots: ["home"], streams: [], render: AutopilotTile },
+    ...(autopilot ? [{ type: "autopilot", title: "Autopilot", slots: ["home" as const], streams: [], render: AutopilotTile }] : []),
     ...(oracle ? [
       { type: "chat", title: "Ask about your work", slots: ["home" as const], streams: [], render: ChatWidget },
       { type: "needs-you", title: "Needs you", slots: ["home" as const], streams: [], render: NeedsYouList },
@@ -126,12 +128,7 @@ function Summary() {
 }
 
 function AutopilotTile() {
-  const { autopilot } = useContext(HomeActions);
-  if (!autopilot) return <div className="rd-home-nav" aria-disabled="true">
-    <span className="rd-home-nav-title">Autopilot</span>
-    <span className="rd-home-nav-sub">The software factory: MetaHarness flows run unattended on remote workers.</span>
-    <span className="rd-home-chips"><span className="rd-home-chip">Not available yet</span></span>
-  </div>;
+  const autopilot = useContext(HomeActions).autopilot!;
   // Waiting at a gate is the only count that asks the owner to act, so it leads.
   // A failed summary shows no counts rather than zeros.
   const s = autopilot.summary;

@@ -85,7 +85,7 @@ install Python 3.11+, pipx, and tmux using your distribution's package manager.
 Then install the published wheel:
 
 ```sh
-pipx install https://github.com/utsavanand/duckterm/releases/download/v0.4.245/duckterm-0.4.245-py3-none-any.whl
+pipx install https://github.com/utsavanand/duckterm/releases/download/v0.4.246/duckterm-0.4.246-py3-none-any.whl
 duckterm serve --edition lite
 ```
 
@@ -94,7 +94,7 @@ DuckTerm is distributed through [GitHub Releases](https://github.com/utsavanand/
 not currently PyPI; `pipx install duckterm` is not a supported installation path.
 
 The browser path remains supported for Intel Macs and Linux. On Windows, use
-[WSL 2 and a Windows browser](WINDOWS.md); Windows support remains untested.
+WSL 2 and a Windows browser; Windows support remains untested.
 The Mac app does not require this separate CLI installation.
 
 ## Upgrade

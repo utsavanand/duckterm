@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { api, apiPost, apiDelete, base } from "./helpers";
 
 test("shell tabs isolate drafts and running commands through rename, collapse, reload and close", async ({ page }) => {

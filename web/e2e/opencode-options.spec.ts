@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 
 test("OpenCode form reflects actual destination support and refuses unverified launch", async ({ page, request }) => {
   const options = await request.get("/runtimes/opencode/launch-options");

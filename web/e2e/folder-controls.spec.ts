@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { workspaceAction, workspaceHeader, apiDelete, apiPost, base, expandFolder, seedSession } from "./helpers";
 
 test("folder phone survives collapse and reload and shows answered exchanges", async ({ page }) => {

@@ -12,7 +12,6 @@ from duckterm.autopilot import api as ap_api
 from duckterm.autopilot import store as ap_store
 from duckterm.autopilot import workspace as ap_workspace
 from duckterm.core.session_api import APIError
-from duckterm.editions import EditionConfig
 from duckterm.persistence.history import HistoryStore
 from duckterm.server import Server
 
@@ -69,7 +68,6 @@ def server(store: HistoryStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(ap_workspace, "enabled", lambda workspace: {"autopilot"})
     enroll(store, "b")
     server = Server(history=store)
-    server.edition = EditionConfig(server.edition.name, server.edition.features | {"autopilot"})
     return server
 
 

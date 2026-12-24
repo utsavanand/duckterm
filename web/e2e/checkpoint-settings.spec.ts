@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiPost } from "./helpers";
 
 test("checkpoint settings save and reopen through the real API", async ({ page }) => {

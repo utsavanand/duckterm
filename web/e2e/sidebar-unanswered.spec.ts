@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { api, apiDelete, apiPost, base, postEvent, seedSession } from "./helpers";
 
 test("unanswered inbox filter follows real read, accepted, and answered requests", async ({ page }) => {

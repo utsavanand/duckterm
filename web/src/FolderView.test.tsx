@@ -232,8 +232,8 @@ it("requires the Full edition and autopilot capability for Flows", async () => {
   const view = render(<StaticEdition id="code" features={[...CODE, "autopilot", "oracle"]}><FolderView folder="Website" /></StaticEdition>);
   await act(async () => {});
   expect(screen.queryByRole("tab", { name: "Flows" })).not.toBeInTheDocument();
-  view.rerender(<StaticEdition id="full" features={[...CODE, "autopilot"]}><FolderView folder="Website" /></StaticEdition>);
+  view.rerender(<StaticEdition id="full" features={CODE}><FolderView folder="Website" /></StaticEdition>);
   expect(screen.getByRole("tab", { name: "Flows" })).toBeVisible();
-  view.rerender(<StaticEdition id="full" features={[...CODE, "oracle"]}><FolderView folder="Website" /></StaticEdition>);
+  view.rerender(<StaticEdition id="full" features={[...CODE.filter(f => f !== "autopilot"), "oracle"]}><FolderView folder="Website" /></StaticEdition>);
   expect(screen.queryByRole("tab", { name: "Flows" })).not.toBeInTheDocument();
 });

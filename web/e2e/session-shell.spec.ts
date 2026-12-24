@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiPost, apiDelete, base, seedSession } from "./helpers";
 
 test.beforeEach(async ({ page }) => {

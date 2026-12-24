@@ -42,8 +42,8 @@ Both downloads are available on the website. Existing Lite and Code apps become
 DuckTeams; Full becomes DuckWorks. Update from the existing app to preserve its
 workspace. Old installed filenames can remain; this does not mean the update failed.
 
-Some features are switched off in every edition until turned on locally; see
-section 4.13 (feature flags). The live diagnostics list which features this
+Every feature is on in its edition; an installation can switch some off
+locally, see section 4.13 (feature flags). The live diagnostics list which features this
 installation has enabled; trust that list over this table.
 
 ## 2. Install, update, restart, uninstall
@@ -366,9 +366,6 @@ Behavior:
   generic sessions, and not for sessions running without tmux.
 - Turn off all Oracle activity by starting the server with
   `DUCKTERM_ORACLE=off` in its environment.
-- **Voice**: Settings → Voice announcements speaks when an agent needs you or
-  finishes, while a dashboard is open. `duckterm voice status|install|remove`
-  manages the local natural voice (Apple Silicon).
 
 ### 4.5 Control tower
 
@@ -420,12 +417,12 @@ duckterm session artifact get ARTIFACT_ID --output /path/that/does/not/exist
   artifact returns an error and keeps your comment.
 - Agents register cooperatively; DuckTerm does not scan for files.
 
-### 4.8 Skill kits (feature flag `skill_kits`)
+### 4.8 MetaHarnesses (feature flag `skill_kits`)
 
-A skill kit is a folder with a `skill-kit.toml` manifest listing skills,
+A MetaHarness is a folder with a `flock.toml` manifest listing skills,
 hooks, sub-agents, knowledge, permissions, MCP tools and flows.
 
-- **Settings → Skill kits**: **Add** a kit folder, review what it contains,
+- **Settings → MetaHarnesses**: **Add** a MetaHarness folder, review what it contains,
   then enable it for all workspaces or chosen ones. Enabling shows a dry-run
   plan per harness first, and names components a harness does not support.
 - CLI (works without a server):
@@ -450,7 +447,7 @@ hooks, sub-agents, knowledge, permissions, MCP tools and flows.
   once in that folder and accept the trust dialog); Codex steps need the hooks
   trusted in Codex and `--codex-trusted`.
 
-### 4.9 Autopilot (development flag `autopilot`)
+### 4.9 Autopilot
 
 Runs skill-kit flows unattended in Docker sandboxes on this Mac, using your
 Claude subscription. The Mac must stay awake. Triggers can start a run (e.g.
@@ -486,8 +483,8 @@ Keychain. Connectors can also run on one shared host
 
 ### 4.12 Backups (flag `backup`)
 
-`duckterm backup` requires the `backup` flag (section 4.13); without it, it
-fails with "Backup is disabled by its feature flag".
+`duckterm backup` fails with "Backup is disabled by its feature flag" when the
+`backup` switch is set false (section 4.13).
 
 ```sh
 duckterm backup                                  # to <home>/backups
@@ -522,37 +519,31 @@ duckterm backup --sync --to gs://BUCKET/mac/     # changed-file sync to GCS
 Settings → **Feature flags** shows each flag's release default and its state
 on this installation (read-only). Restart DuckTerm after changing flag files.
 
-Release switches, off by default in all editions, set in
-`<home>/feature-flags.json`:
+Release switches are on in every edition (`byoc` only in Full). Turn one off
+in `<home>/feature-flags.json`:
 
 ```json
-{"flags": {"backup": true, "skill_kits": true}}
+{"flags": {"send_report": false}}
 ```
 
-| Flag | Turns on |
+| Flag | Controls |
 |---|---|
 | `backup` | Backup controls and `duckterm backup` |
 | `byoc` | Remote/cloud workspaces and `gs://` backups (Full only) |
 | `byok` | Using and managing your own API key (Settings → AI models) |
-| `skill_kits` | Settings → Skill kits, Flows tab, `duckterm kit` |
+| `skill_kits` | Settings → MetaHarnesses, Flows tab, `duckterm kit` |
 | `harness_management` | Agent installation and setup (Settings → Agent setup) |
 | `cross_computer_collaboration` | Settings → Collaboration across computers |
+| `send_report` | Sending a bug report from the reporter (download and email still work) |
 
-Rules: the file must contain only `{"flags": {...}}` with known names and
-`true`/`false` values; anything else is treated as invalid and **all** release
-switches turn off. Once `feature-flags.json` exists it is authoritative; an
-omitted flag is off.
+Rules: a missing file, or a flag the file leaves out, is on; only `false`
+turns one off. The file must contain only `{"flags": {...}}` with known names
+and `true`/`false` values; anything else is treated as invalid and **all**
+release switches turn off until it is fixed.
 
-Development flags (unfinished work) go in `<home>/flags.json`:
-
-```json
-{"enabled": ["autopilot"]}
-```
-
-Names: `home`, `autopilot`, `background_rule_suggestions`, `support` (this
-Support chat, Full only) (and `skill_kits`,
-honored here only when `feature-flags.json` does not exist). Unknown names are
-ignored. A malformed `flags.json` stops the server from starting.
+Development flags (unfinished work) go in `<home>/flags.json` as
+`{"enabled": ["name"]}`. None is in development in this version. Unknown names
+are ignored. A malformed `flags.json` stops the server from starting.
 
 A route for a disabled feature returns 403 (dashboard code
 `feature_unavailable`). Flags are a local opt-in, not a security boundary.
@@ -680,8 +671,8 @@ Fix or remove the file, then start again.
 
 ### A feature is missing or returns "disabled by its feature flag" / "unavailable in DuckTeams"
 
-- "… is disabled by its feature flag (X)": add `"X": true` to
-  `feature-flags.json` (section 4.13) and restart.
+- "… is disabled by its feature flag (X)": `feature-flags.json` sets X false
+  or is invalid (section 4.13). Remove the entry or fix the file, and restart.
 - "… is still in development": add it to `flags.json` and restart.
 - "… is unavailable in DuckTeams": that feature needs a different
   edition (section 1).
@@ -763,7 +754,8 @@ login. DuckTerm uses the agent's existing login.
 
 ### Backup fails
 
-- "Backup is disabled by its feature flag": enable `backup` (section 4.13).
+- "Backup is disabled by its feature flag": `feature-flags.json` turns
+  `backup` off (section 4.13).
 - "A backup is already running": wait for the current job (Settings → Back up
   to remote shows it).
 - GCS errors: check `gcloud` is installed and logged in, the bucket exists,

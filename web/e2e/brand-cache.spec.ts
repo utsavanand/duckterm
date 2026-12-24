@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { ownerToken } from "./helpers";

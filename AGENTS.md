@@ -24,7 +24,7 @@ Rules labeled with a scope apply only to that agent runtime (or runtime/model); 
 
 - The server stays zero-dependency Python stdlib. Don't add pip deps to solve a problem stdlib can solve.
 
-- Product terminology is defined in `docs/specs/terminology.md` and that file wins any conflict. DuckTerm is a **multi-agent orchestrator**; a **harness** is an agent CLI (Claude Code, Codex); a **MetaHarness** (one word, owner 2026-11-25; formerly "skill kit") is the installable package of skills, hooks, instructions, flows and a procedure that a team runs on the orchestrator, never DuckTerm itself. "Skill kit", "suite" and "overlay" are retired — never use them in new UI or docs; routes, tables and flags keep `kit` until a migration.
+- Product terminology: DuckTerm is a **multi-agent orchestrator**; a **harness** is an agent CLI (Claude Code, Codex); a **MetaHarness** (one word, owner 2026-11-25; formerly "skill kit") is the installable package of skills, hooks, instructions, flows and a procedure that a team runs on the orchestrator, never DuckTerm itself. "Skill kit", "suite" and "overlay" are retired — never use them in new UI or docs; routes, tables and flags keep `kit` until a migration.
 
 - Append a lesson to RETRO.md after every real fix, newest first.
 

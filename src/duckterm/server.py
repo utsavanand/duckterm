@@ -88,7 +88,6 @@ from duckterm.core import (
     fleet_pulse,
     fleet_questions,
     oracle,
-    oracle_intent,
     support,
 )
 from duckterm.core.approvals import Approval, ApprovalRegistry
@@ -177,7 +176,6 @@ from duckterm.transport.websocket import (
     read_frame,
     read_frame_opcode,
 )
-from duckterm.voice.service import LocalVoice, VoiceError
 
 # How long the blocking hook polls for a decision before giving up (the
 # duckterm-hook.sh DEADLINE). A blocking approval older than this whose session
@@ -433,13 +431,6 @@ _ROUTES: list[Route] = [
     Route("GET", "/home/pulse", lambda s, r, w, h, b, seg: s._fleet_pulse(w)),
     Route("GET", "/fleet/mail", lambda s, r, w, h, b, seg: s._fleet_mail(w)),
     Route("GET", "/relay", lambda s, r, w, h, b, seg: s._relay_list(w)),
-    # ── Oracle voice: the optional local neural voice ──
-    Route("GET", "/voice/status", lambda s, r, w, h, b, seg: s._voice_status(w)),
-    Route("POST", "/voice/install", lambda s, r, w, h, b, seg: s._voice_install(w)),
-    Route("POST", "/voice/say", lambda s, r, w, h, b, seg: s._voice_say(w, b)),
-    Route("POST", "/voice/warm", lambda s, r, w, h, b, seg: s._voice_warm(w)),
-    Route("POST", "/voice/stop", lambda s, r, w, h, b, seg: s._voice_stop(w)),
-    Route("DELETE", "/voice", lambda s, r, w, h, b, seg: s._voice_remove(w)),
     Route("GET", "/relay/count", lambda s, r, w, h, b, seg: s._relay_count(w)),
     Route("POST", "/relay/rules/propose", lambda s, r, w, h, b, seg: s._relay_propose(w, b)),
     Route("POST", "/relay/rules", lambda s, r, w, h, b, seg: s._relay_create_rule(w, b)),
@@ -666,8 +657,6 @@ class Server:
         self.relay = Relay(paths.home() / "relay.json")
         # Mail arriving is an event: an idle recipient hears of it now.
         self.history.session_api.on_mail = self._oracle_look_soon
-        self.voice = LocalVoice(paths.home() / "voice")
-        self._voice_warming: asyncio.Task[None] | None = None
         self._relay_confirmed: set[str] = set()  # approvals seen asking on screen
         self._relay_watching: set[str] = set()
         # Sessions whose screen can settle something: a "waiting" badge that may
@@ -1987,7 +1976,7 @@ class Server:
         query: dict[str, list[str]],
         body: bytes,
     ) -> None:
-        """Review workspace routes (docs/pr-review-platform-spec.md §9)."""
+        """Review workspace routes."""
         from duckterm.review import workspace
 
         if not security.token_valid(headers, self.token):
@@ -2299,8 +2288,7 @@ class Server:
         return {**record, "task": {k: task[k] for k in ("status", "note", "updated_at")}}
 
     async def _review_approval(self, target: Any, part: str, payload: dict[str, Any]) -> Any:
-        """Approve = merge and release, signed with Touch ID in the Mac app
-        (docs/specs/pr-widget-approve-delta-spec.md)."""
+        """Approve = merge and release, signed with Touch ID in the Mac app."""
         from duckterm.review import approvals, workspace
 
         number = target.pr["number"] if target.pr else None
@@ -2534,7 +2522,7 @@ class Server:
         target: str,
         query: str,
     ) -> None:
-        """Pull request rows for one session or one folder (docs/pr-review-platform-spec.md)."""
+        """Pull request rows for one session or one folder."""
         from duckterm.review import approvals
         from duckterm.review import lists as review_lists
 
@@ -4793,40 +4781,6 @@ class Server:
             }
         }
 
-    async def _oracle_message(self, question: str) -> dict[str, Any] | None:
-        """An Ask Oracle message that tells one agent something. Nothing is
-        sent here: the model chose the recipient, so the owner confirms a plan
-        or picks from candidates (Contracts §7.4). None means it is a question
-        to answer."""
-        agents = [
-            {
-                "id": str(r["session_key"]),
-                "name": str(r.get("name") or r["session_key"]),
-                "folder": str(r.get("grp") or ""),
-            }
-            for r in self.history.sessions()
-            if r.get("state") not in AT_REST_STATES
-        ]
-        if not agents:
-            return None
-        result = await asyncio.to_thread(
-            summarize, oracle_intent.routing_prompt(question, agents), tier="fast"
-        )
-        if not result.text:
-            return None
-        by_id = {a["id"]: a for a in agents}
-        intent = oracle_intent.parse_intent(result.text, set(by_id))
-        if intent["action"] == "answer":
-            return None
-        if intent["action"] == "clarify":
-            return {
-                "clarify": {
-                    "text": intent["text"],
-                    "candidates": [by_id[c] for c in intent["candidates"]],
-                }
-            }
-        return {"plan": {**by_id[intent["session_id"]], "text": intent["text"]}}
-
     async def _ask_intents(self, question: str, messages: bool) -> dict[str, Any] | None:
         """Classify, resolve, then read only what the intent needs. None means
         the intent isn't built yet, so the caller answers as before."""
@@ -5346,7 +5300,6 @@ class Server:
         if not question:
             await _write_json(writer, 400, {"error": "question required"})
             return
-        classified = False
         if folder is None and self.edition.includes("ask_intents"):
             messages = "request_key" in req and self.edition.includes("oracle_messages")
             if messages and not (
@@ -5357,26 +5310,6 @@ class Server:
                 return
             try:
                 routed = await self._ask_intents(question, messages)
-            except APIError as exc:
-                await _write_json(writer, exc.status, {"error": str(exc)})
-                return
-            if routed is not None:
-                await _write_json(writer, 200, routed)
-                return
-            classified = True
-        if (
-            folder is None
-            and not classified
-            and "request_key" in req
-            and self.edition.includes("oracle_messages")
-        ):
-            key = req["request_key"]
-            if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,59}", key):
-                await _write_json(writer, 400, {"error": "Invalid request_key"})
-                return
-            try:
-                chat_progress.mark("routing")
-                routed = await self._oracle_message(question)
             except APIError as exc:
                 await _write_json(writer, exc.status, {"error": str(exc)})
                 return
@@ -8688,7 +8621,6 @@ class Server:
                         asyncio.create_task(manager.close_listener()),
                         asyncio.create_task(close_viewers()),
                         asyncio.create_task(self.collaboration.close()),
-                        asyncio.create_task(asyncio.to_thread(self.voice.stop)),
                         asyncio.create_task(self.archives.close()),
                         asyncio.create_task(self.checkpoint_requests.close()),
                         asyncio.create_task(self.memory_preparation.close()),
@@ -8712,63 +8644,6 @@ class Server:
                 await server.wait_closed()
             if home_lock is None:
                 _release_home_lock(lock)
-
-    # ── Oracle voice ──
-    # Speech runs in a separately installed worker (duckterm/voice/service.py);
-    # every failure here is a 503 the dashboard answers with a macOS voice.
-
-    async def _voice_status(self, writer: asyncio.StreamWriter) -> None:
-        await _write_json(writer, 200, await asyncio.to_thread(self.voice.status))
-
-    async def _voice_install(self, writer: asyncio.StreamWriter) -> None:
-        status = self.voice.status()
-        if status["state"] == "unsupported":
-            await _write_json(writer, 409, status)
-            return
-        self.voice.install_in_background()
-        await _write_json(writer, 202, self.voice.status())
-
-    async def _voice_say(self, writer: asyncio.StreamWriter, body: bytes) -> None:
-        try:
-            req = json.loads(body or b"{}")
-            path = await asyncio.to_thread(
-                self.voice.say, str(req.get("text") or ""), str(req.get("voice") or "")
-            )
-        except (ValueError, VoiceError) as exc:
-            await _write_json(writer, 503, {"error": str(exc)})
-            return
-        audio = await asyncio.to_thread(path.read_bytes)
-        head = (
-            "HTTP/1.1 200 OK\r\n"
-            f"Content-Length: {len(audio)}\r\n"
-            "Content-Type: audio/wav\r\n"
-            "Cache-Control: no-store\r\n"
-            "Connection: close\r\n\r\n"
-        )
-        writer.write(head.encode() + audio)
-        await writer.drain()
-
-    async def _voice_warm(self, writer: asyncio.StreamWriter) -> None:
-        """Load the model before the first announcement: starting the worker
-        takes about 12 s, too long for "needs your input" to wait."""
-
-        def warm() -> None:
-            # A failure here shows up as a fallback when the dashboard next speaks.
-            with contextlib.suppress(VoiceError):
-                self.voice.say("ready", "af_heart")
-
-        installed = await asyncio.to_thread(self.voice.installed)
-        if installed:
-            self._voice_warming = asyncio.create_task(asyncio.to_thread(warm))
-        await _write_json(writer, 202, {"warming": installed})
-
-    async def _voice_stop(self, writer: asyncio.StreamWriter) -> None:
-        await asyncio.to_thread(self.voice.stop)
-        await _write_json(writer, 200, {"stopped": True})
-
-    async def _voice_remove(self, writer: asyncio.StreamWriter) -> None:
-        await asyncio.to_thread(self.voice.remove)
-        await _write_json(writer, 200, await asyncio.to_thread(self.voice.status))
 
     async def _sweep_dead_loop(self) -> None:
         """Auto-archive sessions whose terminal is gone. Launched tabs ping every

@@ -10,6 +10,16 @@ The same review found two quieter gaps. A broken added kit used to vanish from
 Autopilot with no reason given, and the overview now says why. A workflow that
 isn't UTF-8 used to fail the run with a codec error, and it is now refused by name.
 
+## 2026-12-22 — Turning a flag on can wake a poll nobody measured
+
+Turning every flag on for 0.4.247 put autopilot in Full. Its sidebar summary is
+polled from App, and each poll stored a new object even when nothing changed,
+so every poll re-rendered the whole dashboard, terminal included. With the flag
+off, the poll never ran, so no test had measured it. The clock test that counts
+terminal renders caught it once the edition list included autopilot. An
+unchanged summary now keeps its object. When a flag graduates, its pollers'
+render cost needs checking too, not just its routes.
+
 ## 2026-12-21 — A check on "the repo changed" misses the workspace changing
 
 #696 limited an automation to its workspace's repositories and checked on

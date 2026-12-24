@@ -58,7 +58,7 @@ function poll(load: (signal: AbortSignal) => Promise<void>, intervalMs: number):
 }
 
 // Oracle Relay notes and rules, refreshed every few seconds while mounted and
-// enabled (voice mode reads them only while it is on).
+// enabled.
 export function useRelay(enabled = true): RelayState & { refresh: () => void; loaded: boolean } {
   const [state, setState] = useState<RelayState>(EMPTY);
   const [loaded, setLoaded] = useState(false);

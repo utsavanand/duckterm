@@ -10,7 +10,7 @@ payloads in — keystrokes + resize), and `ping_frame` (keepalive).
 This stays a hand-rolled, zero-dependency module as long as it carries only
 single, unfragmented frames — which is all our two consumers send. If we ever
 need fragmentation/continuation or permessage-deflate, swap in a vetted WS
-library rather than growing this. (docs/terminal-forward-design.md)
+library rather than growing this.
 """
 
 import asyncio
