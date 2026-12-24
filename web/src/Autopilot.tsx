@@ -1734,7 +1734,7 @@ export function WorkspaceFlows({ workspace }: { workspace: string }) {
       <p className="ap-muted ap-small">From the folders this workspace's sessions run in.</p>
     </aside>
 
-    {picking && <NewAutomationDialog flows={mine.automations} triggers={data.triggers} onClose={() => setPicking(false)}
+    {picking && <NewAutomationDialog flows={mine.automations} kitErrors={mine.kit_errors} triggers={data.triggers} onClose={() => setPicking(false)}
       onChoose={flow => { setPicking(false); setSetup({ flow, editing: null }); }} />}
     {setup && <SetupDialog overview={data} flow={setup.flow} editing={setup.editing} workspace={workspace} repoChoices={mine.repos}
       onClose={() => setSetup(null)} onSaved={() => { setSetup(null); void load(); }} />}
@@ -1763,8 +1763,9 @@ function HandState({ run }: { run: HandRun }) {
   return <span className={`ap-state ap-state-${run.state}`}>{label}</span>;
 }
 
-function NewAutomationDialog({ flows, triggers, onClose, onChoose }: {
-  flows: AutopilotFlow[]; triggers: AutopilotOverview["triggers"]; onClose: () => void; onChoose: (flow: AutopilotFlow) => void;
+function NewAutomationDialog({ flows, kitErrors, triggers, onClose, onChoose }: {
+  flows: AutopilotFlow[]; kitErrors: Record<string, string>; triggers: AutopilotOverview["triggers"];
+  onClose: () => void; onChoose: (flow: AutopilotFlow) => void;
 }) {
   return <Modal title="New automation" onClose={onClose} width={640}>
     <p className="ap-muted">Pick what should happen, then choose the repo and when.</p>
@@ -1784,5 +1785,8 @@ function NewAutomationDialog({ flows, triggers, onClose, onChoose }: {
       </div>;
     })}</div>
     <p className="ap-muted ap-small">From MetaHarnesses enabled in this workspace: {[...new Set(flows.map(f => f.kit))].join(", ")}.</p>
+    {Object.entries(kitErrors).map(([kit, why]) => <p key={kit} className="ap-error-text">
+      Can't list <span className="ap-mono">{kit}</span>'s automations ({why.replace(`${kit}/`, "").replace(/\.$/, "")}). Fix it, then review it again on the MetaHarnesses page.
+    </p>)}
   </Modal>;
 }

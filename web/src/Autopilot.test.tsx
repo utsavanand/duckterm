@@ -38,6 +38,7 @@ beforeEach(() => {
       triggers: ["github-issue"], gated: true },
     { id: "sample/review-on-pr", kit: "sample", name: "review-on-pr", description: "Reviews each pull request.",
       triggers: ["github-pr"], gated: false }],
+    kit_errors: {},
     commands: ["/build", "/ship"],
     hand_runs: [{ run_id: "r-9", flow: "autopilot/ship", state: "running", started_at: Date.now() / 1000 - 120,
       current: { step: "tests" }, steps_done: 2, inputs: { spec: "Release 0.4.244" }, agent: "release-dev" }],
@@ -273,6 +274,7 @@ it("a workspace's Flows tab lists its automations, its agents' hand-started flow
 });
 
 it("New automation picks from the workspace's MetaHarnesses and sets up on its repos only", async () => {
+  workspaceFlows.kit_errors = { triage: "triage/label-issues: unknown trigger 'github-issues'" };
   render(<WorkspaceFlows workspace="Team/web" />);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   fireEvent.click(screen.getByRole("button", { name: "New automation" }));
@@ -281,6 +283,9 @@ it("New automation picks from the workspace's MetaHarnesses and sets up on its r
   expect(within(picker).getAllByRole("button", { name: "Choose" })).toHaveLength(1);
   expect(within(picker).getByText("Soon")).toBeInTheDocument();
   expect(within(picker).getByText(/enabled in this workspace: autopilot, sample/)).toBeInTheDocument();
+  // a broken MetaHarness says why instead of vanishing
+  expect(picker.textContent).toContain(
+    "Can't list triage's automations (label-issues: unknown trigger 'github-issues'). Fix it, then review it again");
   fireEvent.click(within(picker).getByRole("button", { name: "Choose" }));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   expect(screen.getByRole("heading", { name: "Set up Issue to merge" })).toBeInTheDocument();

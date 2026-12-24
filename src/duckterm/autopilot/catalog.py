@@ -81,15 +81,25 @@ MAX_AUTOMATION_BYTES = 256 * 1024
 
 
 def flows(root: Path = KITS, added: list[tuple[str, Path]] | None = None) -> list[Flow]:
+    return load(root, added)[0]
+
+
+def load(
+    root: Path = KITS, added: list[tuple[str, Path]] | None = None
+) -> tuple[list[Flow], dict[str, str]]:
+    """Every automation, and why each added MetaHarness that has none listed
+    failed to load, so a broken one doesn't just vanish."""
     out = []
-    for kit, source in _kits(root, added):
+    errors: dict[str, str] = {}
+    for kit, source in _kits(root, added, errors):
         try:
             out += _automations(kit, source, source == "bundled" or _reviewed(kit))
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             if source == "bundled":
                 raise
             # an added kit's bad shape or 200k-deep JSON hides only its own automations
-    return out
+            errors[kit.name] = _why(exc)
+    return out, errors
 
 
 def manual(root: Path = KITS, added: list[tuple[str, Path]] | None = None) -> dict[str, list[str]]:
@@ -98,7 +108,14 @@ def manual(root: Path = KITS, added: list[tuple[str, Path]] | None = None) -> di
     return {kit.name: sorted(c.name for c in kit.by_kind("flow")) for kit, _ in _kits(root, added)}
 
 
-def _kits(root: Path, added: list[tuple[str, Path]] | None) -> list[tuple[manifest.Kit, str]]:
+def _why(exc: Exception) -> str:
+    return (str(exc) or type(exc).__name__)[:300]
+
+
+def _kits(
+    root: Path, added: list[tuple[str, Path]] | None, errors: dict[str, str] | None = None
+) -> list[tuple[manifest.Kit, str]]:
+    errors = {} if errors is None else errors
     bundled = [manifest.load(p) for p in sorted(root.iterdir()) if manifest.has_manifest(p)]
     out = [(kit, "bundled") for kit in bundled]
     names = {kit.name for kit in bundled}
@@ -110,10 +127,12 @@ def _kits(root: Path, added: list[tuple[str, Path]] | None) -> list[tuple[manife
                 continue  # the registry also holds suites, which have no automations
             kit = manifest.load(path)
             if kit.name != name:  # a renamed manifest must not stand in for a reviewed kit
+                errors[name] = f"its manifest now names it {kit.name!r}"
                 continue
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             # An added kit's files are input: a 200k-deep TOML (RecursionError)
             # or any other error hides only that kit.
+            errors[name] = _why(exc)
             continue
         out.append((kit, "added"))
         names.add(kit.name)
@@ -158,10 +177,14 @@ def _automations(kit: manifest.Kit, source: str, reviewed: bool) -> list[Flow]:
 
 def _reviewed(kit: manifest.Kit) -> bool:
     """Enabled, and its folder still hashes as the tree the owner reviewed."""
+    return reviewed_at(kit.name, kit.root)
+
+
+def reviewed_at(name: str, folder: Path) -> bool:
     from duckterm.kits import api as kits_api  # heavy, and only added kits need it
 
-    policy = kits_api.policies().get(kit.name)
-    return bool(policy and policy.get("digest") == kit_plan.kit_digest(kit.root))
+    policy = kits_api.policies().get(name)
+    return bool(policy and policy.get("digest") == kit_plan.kit_digest(folder))
 
 
 def changed(flow: Flow) -> str:

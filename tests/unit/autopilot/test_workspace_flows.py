@@ -168,3 +168,22 @@ def test_a_fifo_or_huge_git_file_is_skipped_not_read(home: Path) -> None:
         )
         == []
     )
+
+
+def test_a_workspace_says_why_its_own_broken_metaharness_lists_nothing(home: Path) -> None:
+    from duckterm.autopilot import catalog
+
+    for name in ("mine", "elsewhere"):
+        (home / name).mkdir(parents=True)
+        (home / name / "metaharness.toml").write_text("not toml [")
+    kits_api._save_policies(
+        {
+            "mine": {"scope": "workspaces", "workspaces": ["ws"]},
+            "elsewhere": {"scope": "workspaces", "workspaces": ["other"]},
+        }
+    )
+    catalog.set_added([{"name": n, "path": str(home / n)} for n in ("mine", "elsewhere")])
+    try:
+        assert list(workspace.flows("ws", [])["kit_errors"]) == ["mine"]
+    finally:
+        catalog.set_added([])

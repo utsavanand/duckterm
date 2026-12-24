@@ -1,3 +1,15 @@
+## 2026-12-22 — Check the copy you use, not the folder you copied from
+
+An autopilot run checked that an added MetaHarness still hashed as reviewed,
+installed it from its folder, then hashed the folder again. Anyone who can
+write that folder could swap a file in between and swap it back before the
+second hash, and the run would install what the owner never reviewed. A run
+now copies the kit into its own folder, hashes the copy, and installs the copy.
+Nothing else writes the run's folder, so what was checked is what goes in.
+The same review found two quieter gaps. A broken added kit used to vanish from
+Autopilot with no reason given, and the overview now says why. A workflow that
+isn't UTF-8 used to fail the run with a codec error, and it is now refused by name.
+
 ## 2026-12-22 — Turning a flag on can wake a poll nobody measured
 
 Turning every flag on for 0.4.247 put autopilot in Full. Its sidebar summary is

@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from duckterm.autopilot import catalog, github_ci, github_watch, store
+from duckterm.autopilot import catalog, github_ci, github_watch, runs, store
 
 FLOW = "autopilot/issue-to-merge"
 
@@ -134,7 +134,9 @@ def test_a_malformed_added_automation_hides_only_its_own_kit(home: Path, text: s
     catalog.set_added([{"name": "mine", "path": str(root)}])
     try:
         assert catalog.find("autopilot/issue-to-merge").reviewed
-        assert "mine/triage" not in {f.id for f in catalog.flows()}
+        flows, errors = catalog.load()
+        assert "mine/triage" not in {f.id for f in flows}
+        assert list(errors) == ["mine"] and errors["mine"]
     finally:
         catalog.set_added([])
 
@@ -143,7 +145,34 @@ def test_a_kit_whose_manifest_names_another_kit_is_skipped(home: Path) -> None:
     root = _added_kit(home)
     catalog.set_added([{"name": "other", "path": str(root)}])
     try:
-        assert "mine/triage" not in {f.id for f in catalog.flows()}
+        flows, errors = catalog.load()
+        assert "mine/triage" not in {f.id for f in flows}
+        assert errors == {"other": "its manifest now names it 'mine'"}
+    finally:
+        catalog.set_added([])
+
+
+def test_a_run_installs_a_checked_copy_of_an_added_kit(home: Path) -> None:
+    root = _added_kit(home)
+    (root / ".git").mkdir()
+    (root / ".git" / "HEAD").write_text("ref: x\n")
+    (root / "outside").symlink_to(home)
+    catalog.set_added([{"name": "mine", "path": str(root)}])
+    try:
+        flow = catalog.find("mine/triage")
+        run = home / "run"
+        run.mkdir()
+        copy = runs._reviewed_copy(flow, run)
+        assert copy == run / "kit"
+        assert sorted(p.name for p in copy.iterdir()) == ["automations", "metaharness.toml"]
+        # an edit after the check reaches neither the copy nor this run
+        (root / "automations" / "triage.json").write_text("{}")
+        assert catalog.reviewed_at("mine", copy)
+        # an edit before the check stops the run
+        with pytest.raises(RuntimeError, match="changed since you reviewed it"):
+            runs._reviewed_copy(flow, run)
+        bundled = catalog.find("autopilot/issue-to-merge")
+        assert runs._reviewed_copy(bundled, run) == bundled.kit_path
     finally:
         catalog.set_added([])
 

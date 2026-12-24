@@ -45,7 +45,7 @@ it("a run file this machine did not write isn't counted as this agent's, whateve
 it("shows only the flows this agent started, then the /commands it can start", async () => {
   vi.mocked(api.kitsRuns).mockResolvedValue({ runs: [{ ...running, session: "s2" }, { ...waiting, state: "succeeded" }] });
   vi.mocked(api.kitsRunDetail).mockResolvedValue({ run: { ...run, gates: [] }, steps });
-  vi.mocked(autopilotApi.workspace).mockResolvedValue({ repos: [], automations: [], commands: ["/build", "/ship"], hand_runs: [] });
+  vi.mocked(autopilotApi.workspace).mockResolvedValue({ repos: [], automations: [], kit_errors: {}, commands: ["/build", "/ship"], hand_runs: [] });
   render(<FlowsView project="/ws/duckterm" sessionKey="s1" context="s1" workspace="Team" />);
   expect(await screen.findByText("feature")).toBeVisible();
   // another agent's run in the same repository isn't this agent's

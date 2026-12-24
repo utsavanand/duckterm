@@ -146,9 +146,11 @@ def active_hand_runs(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def flows(workspace: str, sessions: list[dict[str, Any]]) -> dict[str, Any]:
     kits = enabled(workspace)
+    found, errors = catalog.load()
     return {
         "repos": repos(sessions),
-        "automations": [f.public() for f in catalog.flows() if f.kit in kits],
+        "automations": [f.public() for f in found if f.kit in kits],
+        "kit_errors": {kit: why for kit, why in errors.items() if kit in kits},
         "commands": sorted(
             f"/{n}" for kit, ns in catalog.manual().items() if kit in kits for n in ns
         ),
