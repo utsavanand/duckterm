@@ -43,10 +43,11 @@ def _tiny_kit(tmp_path: Path, manifest_toml: str, files: dict[str, str]) -> mani
 
 
 def test_validate_refuses_symlinks_anywhere_sources_under_git_and_a_second_manifest(tmp_path):
-    """Security MEDIUMs after #676: a symlink nothing names, a hook or team
-    under .git (which kit_digest skips) and a dormant second manifest each let
-    installed content change with the digest unmoved. A .git inside a skill
-    folder was accepted and then failed install with a bare 409 (LOW on #695)."""
+    """Security MEDIUMs after #676: a symlink nothing names, a .git inside a
+    component folder and a dormant second manifest each let installed content
+    change with the digest unmoved (a .git inside a skill folder was accepted
+    and then failed install with a bare 409, LOW on #695). A hook or team
+    under .git no longer loads at all; see the loader test."""
     (tmp_path / "outside.sh").write_text("#!/bin/sh\n")
     kit = _tiny_kit(
         tmp_path,
@@ -55,16 +56,13 @@ manifest_version = 1
 name = "k"
 description = "d"
 version = "1.0.0"
-teams = [".git/t.toml"]
 
 [[components]]
-kind = "hook"
-command = ".git/h.sh"
-event = "before_tool"
+kind = "knowledge"
+path = "notes.md"
 """,
         {
-            ".git/h.sh": "#!/bin/sh\n",
-            ".git/t.toml": 'name = "t"\n[roles.a]\ncard = { purpose = "p" }\n',
+            "notes.md": "notes\n",
             "skills/raise-pr/.git/HEAD": "ref: refs/heads/main\n",
             "skills/other/.git": "gitdir: ../../../elsewhere\n",
         },
@@ -82,10 +80,6 @@ event = "before_tool"
         "error: manifest: skills/other/.git is a repository inside the kit; "
         "a MetaHarness ships files, not a .git"
     ) in errors
-    assert any("is under .git, which the digest never covers" in e and "h.sh" in e for e in errors)
-    assert any(
-        "is under .git, which the digest never covers" in e and "t.toml" in e for e in errors
-    )
     assert (
         "error: manifest: more than one manifest (flock.toml, metaharness.toml); keep one" in errors
     )
@@ -95,31 +89,29 @@ def test_derived_pycache_is_outside_the_digest_and_never_a_source(tmp_path):
     """pip byte-compiles the bundled kit's scripts, so a `__pycache__` counted
     in the digest made every registered copy differ from the shipped tree and
     Update never cleared the card (MEDIUM on #697). Left out of the digest, it
-    may not hold a source either, like .git."""
+    may not hold a source either, like .git: the loader refuses that."""
+    hook = (
+        'manifest_version = 1\nname = "k"\ndescription = "d"\nversion = "1.0.0"\n\n'
+        '[[components]]\nkind = "hook"\nname = "h"\ncommand = "{command}"\nevent = "before_tool"\n'
+    )
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    with pytest.raises(
+        manifest.ManifestError, match="is under __pycache__, which the digest never"
+    ):
+        _tiny_kit(tmp_path / "a", hook.format(command="scripts/__pycache__/h.cpython-313.pyc"), {})
     kit = _tiny_kit(
-        tmp_path,
-        """
-manifest_version = 1
-name = "k"
-description = "d"
-version = "1.0.0"
-
-[[components]]
-kind = "hook"
-name = "cached"
-command = "scripts/__pycache__/h.cpython-313.pyc"
-event = "before_tool"
-""",
-        {"scripts/h.py": "print()\n"},
+        tmp_path / "b", hook.format(command="scripts/h.py"), {"scripts/h.py": "print()\n"}
     )
     before = plan.kit_digest(kit.root)
     (kit.root / "scripts" / "__pycache__").mkdir()
     (kit.root / "scripts" / "__pycache__" / "h.cpython-313.pyc").write_bytes(b"\x00compiled")
     assert plan.kit_digest(kit.root) == before
     errors = [str(f) for f in validate.validate(kit) if f.level == "error"]
-    assert any(
-        "is under __pycache__, which the digest never covers" in e and "cached" in e for e in errors
-    ), errors
+    assert (
+        "error: manifest: scripts/__pycache__ is compiled Python the review cannot show; delete it"
+        in errors
+    )
 
 
 _SKILL_WITH_SCRIPTS = (
@@ -194,20 +186,28 @@ def test_the_bundled_copy_pip_byte_compiled_still_validates(tmp_path, monkeypatc
         ('[[components]]\nkind = "knowledge"\npath = "/etc/notes.md"', "must stay inside"),
         ('[[components]]\nkind = "hook"\ncommand = "../h.sh"\nevent = "before_tool"', "must stay"),
         ('teams = ["../t.toml"]', "must stay inside"),
-        ('[[components]]\nkind = "automation"\npath = "linked/flow.json"', "resolves outside"),
+        ('[[components]]\nkind = "automation"\npath = "linked/flow.json"', "is a symlink at"),
+        ('[[components]]\nkind = "automation"\npath = "link.json"', "is a symlink at"),
+        ('[[components]]\nkind = "automation"\npath = ".git/flow.json"', "digest never covers"),
+        ('teams = [".git/t.toml"]', "digest never covers"),
+        ('[[components]]\nkind = "automation"\npath = "__PYCACHE__/f.json"', "digest never covers"),
     ],
 )
 def test_the_loader_refuses_a_path_outside_the_kit(tmp_path, line, message):
     """Release-dev MEDIUM on main (2026-12-23): validate refused `..`, but the
     automation catalog and the runner load without validating, so an
     automation at ../outside/flow.json listed as reviewed while kit_digest,
-    which covers the tree alone, never saw its edits. The loader now holds
-    the rule, so every reader gets it."""
+    which covers the tree alone, never saw its edits. Second round: the same
+    for a path under .git or __PYCACHE__ (left out of the digest) and for a
+    symlink inside the kit (skipped by the digest, repointable). The loader
+    now holds validate's rule, so every reader gets it."""
     (tmp_path / "outside").mkdir()
     (tmp_path / "outside" / "flow.json").write_text("{}")
     root = tmp_path / "kit"
     root.mkdir()
     (root / "linked").symlink_to(tmp_path / "outside")
+    (root / "a.json").write_text("{}")
+    (root / "link.json").symlink_to("a.json")  # inside the kit, but repointable unseen
     (root / manifest.MANIFEST).write_text(
         'manifest_version = 1\nname = "k"\ndescription = "d"\nversion = "1.0.0"\n' + line + "\n"
     )

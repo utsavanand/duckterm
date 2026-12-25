@@ -237,17 +237,35 @@ def _from_raw(raw: dict[str, Any], root: Path) -> Kit:
     )
 
 
-def _inside(root: Path, rel: str, where: str) -> None:
-    """A component path, hook script or team file stays under the kit root.
-    kit_digest covers the tree and nothing else, so a loaded path outside it
-    (`../outside/flow.json`) listed as reviewed while the file changed unseen
-    (MEDIUM on main, 2026-12-23); validate refused it, but the automation
+def path_problem(root: Path, rel: str) -> str:
+    """Why `rel` may not be read as a kit source, or "" when it may. It stays
+    inside the kit, never under a folder the digest leaves out, with no symlink
+    anywhere on the way: kit_digest covers the regular files of the tree and
+    nothing else, so a path outside it (`../outside/flow.json`), under
+    `__PYCACHE__/`, or through a symlink that can be repointed listed as
+    reviewed while its content changed unseen (release-dev, 2026-12-23/25).
+    validate and the loader share this one rule, because the automation
     catalog and the runner load without validating."""
-    p = Path(rel)
-    if p.is_absolute() or ".." in p.parts:
-        raise ManifestError(f"{MANIFEST}: {where} {rel!r} must stay inside the kit")
-    if not (root / p).resolve().is_relative_to(root.resolve()):
-        raise ManifestError(f"{MANIFEST}: {where} {rel!r} resolves outside the kit (a symlink)")
+    if not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
+        return "must stay inside the kit"
+    skipped = [part for part in Path(rel).parts if undigested(part)]
+    if skipped:
+        return f"is under {skipped[0]}, which the digest never covers"
+    walk = root
+    for part in Path(rel).parts:
+        walk = walk / part
+        if walk.is_symlink():
+            where = walk.relative_to(root).as_posix()
+            return f"is a symlink at {where!r}; kits ship real files"
+    if walk.exists() and not walk.resolve().is_relative_to(root.resolve()):
+        return "resolves outside the kit"
+    return ""
+
+
+def _inside(root: Path, rel: str, where: str) -> None:
+    problem = path_problem(root, rel)
+    if problem:
+        raise ManifestError(f"{MANIFEST}: {where} {rel!r} {problem}")
 
 
 def frontmatter(text: str) -> dict[str, str]:
