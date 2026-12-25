@@ -128,16 +128,30 @@ def event_source(
         "SELECT rowid, id, payload_json, event_type FROM events "
         "WHERE session_key=? AND rowid<=? ORDER BY rowid",
         (key, end if end is not None else 9223372036854775807),
-    ).fetchall()
-    if work_only:
-        rows = [r for r in rows if not is_status_observation(r[3], r[2])]
+    )
+    digest = hashlib.sha256(b"[")
+    first = last = count = 0
+    first_id = last_id = None
+    for row in rows:
+        if work_only and is_status_observation(row[3], row[2]):
+            continue
+        if count:
+            digest.update(b",")
+        else:
+            first, first_id = row[0], row[1]
+        # Match fingerprint([list(r[:3]) for r in rows]) byte for byte without
+        # retaining the full history or its serialized copy in Python memory.
+        digest.update(json.dumps(list(row[:3]), sort_keys=True, separators=(",", ":")).encode())
+        last, last_id = row[0], row[1]
+        count += 1
+    digest.update(b"]")
     return {
-        "first": rows[0][0] if rows else 0,
-        "last": rows[-1][0] if rows else 0,
-        "first_id": rows[0][1] if rows else None,
-        "last_id": rows[-1][1] if rows else None,
-        "count": len(rows),
-        "fingerprint": fingerprint([list(r[:3]) for r in rows]),
+        "first": first,
+        "last": last,
+        "first_id": first_id,
+        "last_id": last_id,
+        "count": count,
+        "fingerprint": digest.hexdigest(),
         # Older markers retain the original all-events interpretation.
         **({"filter": WORK_EVENTS_FILTER} if work_only else {}),
     }
