@@ -173,6 +173,8 @@ stamped = cli.read_text().replace('@DESKTOP_PROFILE@', profile['profile_id'])
 if '@DESKTOP_PROFILE@' in stamped or profile['profile_id'] not in stamped:
     sys.exit('could not stamp the app CLI profile')
 cli.write_text(stamped)
+# Add the new command without replacing the existing profile-aware entry point.
+(contents / 'Resources/bin/fjord').symlink_to('duckterm')
 with (contents / 'Info.plist').open('wb') as f:
     plistlib.dump(info, f)
 PYBUILD

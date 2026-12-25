@@ -12,7 +12,7 @@ vi.mock("./RuntimeSetupTerminal", async () => {
   }) };
 });
 vi.mock("./AiModelsModal", () => ({ AiModelsModal: ({ onClose }: { onClose: () => void }) => <section><h2>Existing AI model settings</h2><button onClick={onClose}>Close existing AI settings</button></section> }));
-vi.mock("./edition", () => ({ useEdition: () => ({ id: "lite", displayName: "DuckTeams" }) }));
+vi.mock("./edition", () => ({ useEdition: () => ({ id: "lite", displayName: "Fjord Teams" }) }));
 
 type Call = { operation: string; params: Record<string, string | boolean | number> };
 const status: RuntimeSetupStatus = { protocol: 1, type: "status", runtime: "claude-code", installed: true, version: "2.1.304",
@@ -146,7 +146,7 @@ it("uses only a native selection handle for checking and completion", async () =
   await screen.findByText("Claude Code is installed");
   expect(request).toHaveBeenCalledWith({ operation: "status", params: { runtime: "claude-code", request_id: expect.any(String), selection_handle: "native-selection" } });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  fireEvent.click(screen.getByRole("button", { name: "Open DuckTeams" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open Fjord Teams" }));
   await waitFor(() => expect(request).toHaveBeenCalledWith({ operation: "complete", params: { skipped: false, agent: "claude", selection_handle: "native-selection" } }));
 });
 
@@ -186,8 +186,8 @@ it("the optional AI step reuses existing settings and never saves a hidden provi
   fireEvent.click(screen.getByRole("button", { name: "Configure API key…" }));
   expect(screen.getByRole("heading", { name: "Existing AI model settings" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Close existing AI settings" }));
-  expect(screen.getByRole("heading", { name: "DuckTeams AI · Optional" })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Open DuckTeams" }));
+  expect(screen.getByRole("heading", { name: "Fjord Teams AI · Optional" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Open Fjord Teams" }));
   await waitFor(() => expect(close).toHaveBeenCalledOnce());
   expect(request).toHaveBeenCalledExactlyOnceWith({ operation: "complete", params: { skipped: false, agent: "custom", command: "zsh" } });
   expect(fetch).toHaveBeenCalledTimes(1);

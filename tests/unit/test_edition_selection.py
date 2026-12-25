@@ -71,7 +71,7 @@ def test_removed_cli_capabilities_block_before_optional_handler(home, monkeypatc
         editions.EditionConfig("lite", editions.LITE.features - {"connectors"}),
     )
     assert cli.main(command) == 1
-    assert "unavailable in DuckTeams" in capsys.readouterr().err
+    assert "unavailable in Fjord Teams" in capsys.readouterr().err
     assert list(home.iterdir()) == [home / "edition.json"]
 
 
