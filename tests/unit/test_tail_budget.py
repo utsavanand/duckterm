@@ -1,8 +1,10 @@
 """Continuous terminal output must leave room for other sessions and requests."""
 
 import asyncio
+import os
 import select
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -329,6 +331,52 @@ def test_recreated_log_does_not_replay_stale_previous(tmp_path, monkeypatch, rot
         monkeypatch.setattr(tmux, "session_exists", lambda target: False)
         await sup._tail_pipe()
         assert b"".join(delivered) == b"first\r\n" + b"".join(middle) + b"last\r\n"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("observed_rotation", [False, True])
+def test_reused_retained_inode_does_not_skip_new_output(tmp_path, monkeypatch, observed_rotation):
+    async def scenario():
+        sup = supervisor(tmp_path)
+        path = Path(sup._pipe_path)
+        previous = path.with_suffix(".previous")
+        previous.write_bytes(b"stale\r\n")
+        path.write_bytes(b"first\r\n")
+        old = (path if observed_rotation else previous).stat()
+        real_fstat = os.fstat
+        reused = None
+        delivered = []
+
+        def fstat(fd):
+            stat = real_fstat(fd)
+            if stat.st_ino == reused:
+                # Model ext4/tmpfs reusing an inode after an older retained
+                # generation was unlinked. The new generation has a new ctime.
+                return SimpleNamespace(
+                    st_dev=old.st_dev, st_ino=old.st_ino, st_ctime_ns=old.st_ctime_ns + 1
+                )
+            return stat
+
+        def record(chunk):
+            nonlocal reused
+            delivered.append(chunk)
+            if observed_rotation and chunk == b"first\r\n":
+                path.replace(previous)
+                path.write_bytes(b"second\r\n")
+            elif chunk == (b"second\r\n" if observed_rotation else b"first\r\n"):
+                path.replace(previous)
+                path.write_bytes(b"middle\r\n")
+                reused = path.stat().st_ino
+                path.replace(previous)
+                path.write_bytes(b"last\r\n")
+
+        monkeypatch.setattr(os, "fstat", fstat)
+        monkeypatch.setattr(sup, "_record_bytes", record)
+        monkeypatch.setattr(tmux, "session_exists", lambda target: False)
+        await sup._tail_pipe()
+        prefix = b"first\r\nsecond\r\n" if observed_rotation else b"first\r\n"
+        assert b"".join(delivered) == prefix + b"middle\r\nlast\r\n"
 
     asyncio.run(scenario())
 

@@ -1,3 +1,12 @@
+## 2026-12-25 — Retained log identity must survive inode reuse
+
+The stale-output guard remembered device and inode alone. Filesystems can reuse
+an unlinked file's inode, so a later retained generation could be mistaken for
+old output and skipped after two rotations. Include nanosecond change time in
+the retained identity. Two simulated-reuse regressions fail before and pass
+after, covering both the initial retained file and one observed during rotation.
+Keep current-open-file identity separate: an open inode cannot be recycled.
+
 ## 2026-12-23 — A retained terminal log is not always the next generation
 
 Following `.previous` on every inode change can replay old output when a same-key

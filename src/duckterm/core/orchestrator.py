@@ -365,7 +365,11 @@ class SessionSupervisor:
             # path (e.g. a relaunch) cannot send us backwards through old output.
             try:
                 previous_stat = previous.stat()
-                seen_previous = (previous_stat.st_dev, previous_stat.st_ino)
+                seen_previous = (
+                    previous_stat.st_dev,
+                    previous_stat.st_ino,
+                    previous_stat.st_ctime_ns,
+                )
             except FileNotFoundError:
                 seen_previous = None
             fh = path.open("rb")
@@ -410,7 +414,14 @@ class SessionSupervisor:
                                 continue  # another rotation can race stat/open
                             opened_stat = os.fstat(opened.fileno())
                             if candidate == previous:
-                                identity = (opened_stat.st_dev, opened_stat.st_ino)
+                                # An unlinked retained file's inode may be reused
+                                # for new output. Include its change time so the
+                                # new generation does not look already drained.
+                                identity = (
+                                    opened_stat.st_dev,
+                                    opened_stat.st_ino,
+                                    opened_stat.st_ctime_ns,
+                                )
                                 if identity == seen_previous:
                                     opened.close()
                                     continue
