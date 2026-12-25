@@ -523,13 +523,16 @@ function HomeGrid({ registry, source }: { registry: WidgetType[]; source: Widget
     const fit = () => {
       const gap = parseFloat(getComputedStyle(el).rowGap) || 0;
       const room = page.clientHeight - (el.getBoundingClientRect().top - page.getBoundingClientRect().top) - 16;
-      el.style.setProperty("--home-row", `${Math.max(MIN_ROW, (room - gap * (ROWS - 1)) / ROWS)}px`);
+      // Fit navigation text before fitting the twelve rows to the viewport.
+      const contentHeight = Math.max(0, ...Array.from(el.querySelectorAll<HTMLElement>(".rd-home-nav"), nav => nav.scrollHeight));
+      el.style.setProperty("--home-row", `${Math.max(MIN_ROW, contentHeight, (room - gap * (ROWS - 1)) / ROWS)}px`);
     };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(page);
+    el.querySelectorAll(".rd-home-nav").forEach(nav => observer.observe(nav));
     return () => observer.disconnect();
-  }, []);
+  }, [layout.instances]);
 
   // Layout changes apply at once; saves run one at a time, and the newest
   // pending layout is the one sent next.

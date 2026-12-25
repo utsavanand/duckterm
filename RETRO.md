@@ -1,3 +1,7 @@
+## 2026-12-25 — Home cards must fit content before the viewport
+
+One-row Teams and Autopilot cards compressed an 18px subtitle to 8px while fitting twelve rows to the window. Pulse deliberately ellipsized titles. Let navigation content set the row minimum, prevent flex text compression, and wrap Pulse titles; narrow cards put metadata above the title. Browser regression checks must measure content overflow at multiple widths, not merely assert that text exists in the DOM.
+
 ## 2026-12-22 — Preserve browser selection while offering comments
 
 Messages immediately focused the comment textarea after selecting response text,
