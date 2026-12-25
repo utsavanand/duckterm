@@ -2,7 +2,7 @@
 """Acceptance test for DuckTerm editions installed and running side by side.
 
     python3 mac/Tests/parallel-editions-acceptance.py \
-        "build/full/DuckWorks Test.app" "build/lite/DuckTeams Test.app" "build/code/DuckTeams Test.app"
+        "build/full/Fjord Works Test.app" "build/lite/Fjord Teams Test.app" "build/code/Fjord Teams Test.app"
 
 Each bundle is ditto-copied under a path with spaces and driven through its own
 Contents/Resources/bin/duckterm with DUCKTERM_DESKTOP_PROFILE set from its

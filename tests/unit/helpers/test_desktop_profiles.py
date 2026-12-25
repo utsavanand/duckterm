@@ -114,7 +114,7 @@ def test_display_names_preserve_full_profile_identity(monkeypatch, edition, test
     from duckterm import editions
 
     before = instance.desktop_profile(edition, test=test)
-    assert before["app_name"] == ("DuckWorks" if edition == "full" else "DuckTeams") + (
+    assert before["app_name"] == ("Fjord Works" if edition == "full" else "Fjord Teams") + (
         " Test" if test else ""
     )
     original = getattr(editions, edition.upper()).description()
@@ -134,6 +134,6 @@ def test_future_brand_literals_have_one_runtime_source():
         str(path.relative_to(source))
         for path in source.rglob("*.py")
         if path != Path(instance.__file__)
-        and any(name in path.read_text() for name in ("DuckTeams", "DuckWorks"))
+        and any(name in path.read_text() for name in ("Fjord Teams", "Fjord Works"))
     ]
     assert offenders == []

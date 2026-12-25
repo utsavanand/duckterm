@@ -6,7 +6,7 @@ test("Settings exposes manual update download controls at desktop and narrow wid
   await page.setViewportSize({ width: 1440, height: 1000 }); await page.emulateMedia({ colorScheme: "dark" }); await page.goto("/");
   expect(checks).toBe(0);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  const update = page.getByRole("region", { name: /^Update Duck(Teams|Works)$/  });
+  const update = page.getByRole("region", { name: /^Update Fjord (Teams|Works)$/  });
   await update.scrollIntoViewIfNeeded();
   await expect(update).toContainText("Installed"); await expect(update).toContainText("Couldn’t check for updates.");
   await expect(update.getByRole("button", { name: "Install update" })).toHaveCount(0);

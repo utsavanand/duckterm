@@ -1,3 +1,7 @@
+# 2026-12-24 — Rebrand display names without migrating identities
+
+The Fjord rename changes display names and adds command/download aliases. Preserve legacy aliases, bundle IDs, profile paths, approval-key locations and update feeds. Verify all six desktop profiles and release alias payloads; a textual rename must not become a data migration.
+
 ## 2026-12-22 — Preserve browser selection while offering comments
 
 Messages immediately focused the comment textarea after selecting response text,

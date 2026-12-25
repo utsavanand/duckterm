@@ -94,6 +94,8 @@ final class ApprovalSignerTests: XCTestCase {
                        support.appendingPathComponent("DuckTerm/approval-key.se"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: support.appendingPathComponent("DuckTeams").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: support.appendingPathComponent("DuckWorks").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: support.appendingPathComponent("Fjord Teams").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: support.appendingPathComponent("Fjord Works").path))
     }
 
     func testFingerprintMatchesTheServerFormat() {

@@ -75,11 +75,11 @@ public sealed class Workspace
                 // Display only controlled protocol errors, never an arbitrary subprocess response.
                 throw new LauncherException(code switch
                 {
-                    "root_user" => "Choose a WSL distribution with a regular user. DuckTerm cannot run as root.",
-                    "wsl2_required" => "DuckTerm requires WSL 2. Convert the selected distribution with wsl --set-version <name> 2.",
+                    "root_user" => "Choose a WSL distribution with a regular user. Fjord cannot run as root.",
+                    "wsl2_required" => "Fjord requires WSL 2. Convert the selected distribution with wsl --set-version <name> 2.",
                     "missing_dependencies" => "Install the WSL prerequisites listed in the Windows package README, then retry.",
                     "not_installed" => "Install the bundled backend first: DuckTerm.Windows.Cli install --distro <name>.",
-                    "port_conflict" or "identity_conflict" => "Port 4317 belongs to another or unverified workspace. DuckTerm left it running.",
+                    "port_conflict" or "identity_conflict" => "Port 4317 belongs to another or unverified workspace. Fjord left it running.",
                     "workspace_conflict" or "unsafe_directory" or "unsafe_file" => "An existing directory or file is not owned by this Windows package. No existing workspace was adopted.",
                     "busy" => "Another Windows installation or launch is in progress. Try again shortly.",
                     "launch_timeout" => "The backend is still starting. Run status before trying again.",
