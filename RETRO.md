@@ -1,5 +1,9 @@
 ## 2026-12-25 — Home cards must fit content before the viewport
 
+## 2026-12-25 — App access must not depend on agent MCP installation
+
+GitHub PR access was blocked by a custom MCP definition because connecting the app also installed agent entries. Provide an explicit app-only action, validate the chosen credential source before saving, and preserve custom configurations. Refuse the action while agent sharing is enabled and serialize dashboard mutations so simultaneous requests cannot silently change that grant. Regression coverage must include custom configs, absent MCP executables, failed identity checks, source/profile isolation, concurrent enable, and the actual browser action.
+
 One-row Teams and Autopilot cards compressed an 18px subtitle to 8px while fitting twelve rows to the window. Pulse deliberately ellipsized titles. Let navigation content set the row minimum, prevent flex text compression, and wrap Pulse titles; narrow cards put metadata above the title. Browser regression checks must measure content overflow at multiple widths, not merely assert that text exists in the DOM.
 
 ## 2026-12-22 — Preserve browser selection while offering comments

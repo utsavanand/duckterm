@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { Connectors } from "./Connectors";
 import { api, Connector } from "./api";
 
-vi.mock("./api", () => ({ api: { connectors: vi.fn(), enableConnector: vi.fn(), disableConnector: vi.fn(), forgetConnector: vi.fn(), verifyConnector: vi.fn() } }));
+vi.mock("./api", () => ({ api: { connectors: vi.fn(), enableConnector: vi.fn(), connectAppConnector: vi.fn(), disableConnector: vi.fn(), forgetConnector: vi.fn(), verifyConnector: vi.fn() } }));
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
 const row: Connector = {
@@ -64,7 +64,7 @@ it("warns that agents get nothing when no MCP server can run here", async () => 
   render(<Connectors />);
   // Previously a detail string beside a row that still offered Connect, so the
   // owner could connect successfully and find agents had no GitHub.
-  expect(await screen.findByText(/Before connecting: install github-mcp-server or Docker/)).toBeVisible();
+  expect(await screen.findByText(/Before sharing with agents: install github-mcp-server or Docker/)).toBeVisible();
 });
 
 it("accepts a pasted token and says a fine-grained one can be narrower", async () => {
@@ -238,4 +238,18 @@ it("shows the share switch on when only a harness entry is missing", async () =>
     .toHaveAttribute("aria-checked", "true");
   expect(screen.getByText(/On, but Codex cannot reach it/)).toBeVisible();
   expect(screen.queryByText(/The app still uses this credential/)).toBeNull();
+});
+
+it("connects the app without installing agents and shows App only despite custom entries", async () => {
+  vi.mocked(api.connectors).mockResolvedValue({ connectors: [row] });
+  vi.mocked(api.connectAppConnector).mockResolvedValue({
+    ...live, enabled: false, agents_use: false, agents_off_by_choice: true,
+    unreachable_harnesses: ["claude-code", "codex"], installed: { "claude-code": false, codex: false },
+  });
+  render(<Connectors />);
+  fireEvent.click(await screen.findByRole("button", { name: "Connect for DuckWorks only" }));
+  await waitFor(() => expect(api.connectAppConnector).toHaveBeenCalledWith("github", undefined, "gh-cli", ""));
+  expect(api.enableConnector).not.toHaveBeenCalled();
+  expect(await screen.findByText("App only")).toBeVisible();
+  expect(screen.getByRole("switch", { name: /Share GitHub with agents/ })).toHaveAttribute("aria-checked", "false");
 });
