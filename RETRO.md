@@ -14,6 +14,24 @@ GitHub PR access was blocked by a custom MCP definition because connecting the a
 
 One-row Teams and Autopilot cards compressed an 18px subtitle to 8px while fitting twelve rows to the window. Pulse deliberately ellipsized titles. Let navigation content set only its occupied track minimum, prevent flex text compression, and wrap Pulse titles; narrow cards put metadata above the title. Browser regression checks must measure content overflow at multiple widths, not merely assert that text exists in the DOM.
 
+## 2026-12-25 — Retained log identity must survive inode reuse
+
+The stale-output guard remembered device and inode alone. Filesystems can reuse
+an unlinked file's inode, so a later retained generation could be mistaken for
+old output and skipped after two rotations. Include nanosecond change time in
+the retained identity. Two simulated-reuse regressions fail before and pass
+after, covering both the initial retained file and one observed during rotation.
+Keep current-open-file identity separate: an open inode cannot be recycled.
+
+## 2026-12-23 — A retained terminal log is not always the next generation
+
+Following `.previous` on every inode change can replay old output when a same-key
+relaunch replaces only the current log. Snapshot the retained generation before
+opening the current file, then remember each retained generation observed during
+handoff, including one already being drained. Only a new retained identity can be
+an intermediate generation. Regression tests must cover relaunch both before and
+after rotation, as well as rapid rotations that genuinely need the intermediate.
+
 # 2026-12-25 — Check secondary branding surfaces
 
 A display-name audit missed CLI usage, Windows status output and plan documentation. Check the help and status commands as well as the app screens. Both CLI aliases use the canonical Fjord usage label; command behavior and installation paths remain unchanged.
