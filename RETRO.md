@@ -9,6 +9,9 @@ a 20 MB payload regression cover compatibility and peak Python allocation.
 This bounds Python copies by the largest row, not the complete history; it does
 not eliminate the scan, SQLite sorting, or event-loop blocking. Those require
 separate query and snapshot/invalidation designs.
+# 2026-12-25 — Check secondary branding surfaces
+
+A display-name audit missed CLI usage, Windows status output and plan documentation. Check the help and status commands as well as the app screens. Both CLI aliases use the canonical Fjord usage label; command behavior and installation paths remain unchanged.
 
 # 2026-12-24 — Rebrand display names without migrating identities
 
