@@ -359,6 +359,19 @@ class SessionSupervisor:
             last_output = loop.time()
             next_liveness = 0.0
             missing_since = None
+            previous = path.with_suffix(".previous")
+            # A retained file already here predates this reader. Remember it,
+            # and each later retained generation, so replacing only the current
+            # path (e.g. a relaunch) cannot send us backwards through old output.
+            try:
+                previous_stat = previous.stat()
+                seen_previous = (
+                    previous_stat.st_dev,
+                    previous_stat.st_ino,
+                    previous_stat.st_ctime_ns,
+                )
+            except FileNotFoundError:
+                seen_previous = None
             fh = path.open("rb")
             wakeup = FileWakeup(fh.fileno())
             try:
@@ -394,12 +407,26 @@ class SessionSupervisor:
                     if rotated:
                         replacement = None
                         inode = os.fstat(fh.fileno()).st_ino
-                        for candidate in (path.with_suffix(".previous"), path):
+                        for candidate in (previous, path):
                             try:
                                 opened = candidate.open("rb")
                             except FileNotFoundError:
                                 continue  # another rotation can race stat/open
-                            if os.fstat(opened.fileno()).st_ino == inode:
+                            opened_stat = os.fstat(opened.fileno())
+                            if candidate == previous:
+                                # An unlinked retained file's inode may be reused
+                                # for new output. Include its change time so the
+                                # new generation does not look already drained.
+                                identity = (
+                                    opened_stat.st_dev,
+                                    opened_stat.st_ino,
+                                    opened_stat.st_ctime_ns,
+                                )
+                                if identity == seen_previous:
+                                    opened.close()
+                                    continue
+                                seen_previous = identity
+                            if opened_stat.st_ino == inode:
                                 opened.close()
                                 continue
                             replacement = opened

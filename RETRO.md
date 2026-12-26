@@ -9,6 +9,23 @@ a 20 MB payload regression cover compatibility and peak Python allocation.
 This bounds Python copies by the largest row, not the complete history; it does
 not eliminate the scan, SQLite sorting, or event-loop blocking. Those require
 separate query and snapshot/invalidation designs.
+## 2026-12-25 — Retained log identity must survive inode reuse
+
+The stale-output guard remembered device and inode alone. Filesystems can reuse
+an unlinked file's inode, so a later retained generation could be mistaken for
+old output and skipped after two rotations. Include nanosecond change time in
+the retained identity. Two simulated-reuse regressions fail before and pass
+after, covering both the initial retained file and one observed during rotation.
+Keep current-open-file identity separate: an open inode cannot be recycled.
+
+## 2026-12-23 — A retained terminal log is not always the next generation
+
+Following `.previous` on every inode change can replay old output when a same-key
+relaunch replaces only the current log. Snapshot the retained generation before
+opening the current file, then remember each retained generation observed during
+handoff, including one already being drained. Only a new retained identity can be
+an intermediate generation. Regression tests must cover relaunch both before and
+after rotation, as well as rapid rotations that genuinely need the intermediate.
 # 2026-12-25 — Check secondary branding surfaces
 
 A display-name audit missed CLI usage, Windows status output and plan documentation. Check the help and status commands as well as the app screens. Both CLI aliases use the canonical Fjord usage label; command behavior and installation paths remain unchanged.
