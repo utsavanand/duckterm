@@ -1,3 +1,4 @@
+import { BrandWordmark } from "./BrandWordmark";
 import { useEdition } from "./edition";
 import { useCallback, useEffect, useState } from "react";
 import "./updateDuckTerm.css";
@@ -40,7 +41,7 @@ export function NativeAppUpdate() {
   const busy = ["checking", "downloading", "verifying", "restarting"].includes(phase);
   const label = phase === "checking" ? "Checking for updates…" : phase === "downloading" ? "Downloading update…" : phase === "verifying" ? "Verifying and preparing update…" : `Restarting ${displayName}…`;
   return <section className="rd-update-control" aria-label={`Update ${displayName}`}>
-    <h3>Update {displayName}</h3>
+    <h3>Update <BrandWordmark name={displayName} /></h3>
     {state && !busy && <p className="rd-update-version">Installed {state.installed_version}
       {phase === "available" && <span>{state.latest_version} available</span>}
       {phase === "current" && <span>Up to date</span>}

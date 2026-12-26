@@ -1,3 +1,4 @@
+import { BrandWordmark } from "./BrandWordmark";
 import { BrowserPaneButton, useBrowserPane } from "./browserPane";
 import { FloatButton, useFloatingRestore } from "./floatingAgents";
 import { FloatingAgentApp } from "./FloatingAgentApp";
@@ -433,7 +434,7 @@ function Dashboard() {
             width={22}
             height={22}
           />
-          <span className="rd-brand-name">{editionId ? displayName : ""}</span>
+          <span className="rd-brand-name">{editionId ? <BrandWordmark name={displayName} /> : ""}</span>
         </span>
         <span className="rd-live">
           <span className={`dot ${connected ? "on" : "off"}`} />

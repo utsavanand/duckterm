@@ -1,3 +1,7 @@
+# 2026-12-26 — Separate the wordmark from installation filenames
+
+Both editions can display Fjord, but naming both files Fjord.app would make fresh installations collide. Keep edition-specific bundle filenames and existing identities; stamp the visible name independently and render edition labels as secondary text.
+
 ## 2026-12-25 — Exercise both sides of responsive layout changes
 
 Inline desktop grid tracks overrode the narrow single-column layout and overlapped cards. Clear desktop sizing below the CSS breakpoint and test wide-to-narrow-to-wide transitions, card separation, and blank-area navigation clicks. Content-fit checks alone cannot establish that the page remains usable.

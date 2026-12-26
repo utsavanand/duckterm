@@ -227,7 +227,21 @@ for (const [id, features, name] of [["lite", LITE, "Fjord Teams"], ["code", CODE
       await expect(page).toHaveTitle(new RegExp(name));
       await page.getByRole("button", { name: "Settings" }).click();
       await expect(page.getByRole("heading", { name: `Update ${name}` })).toBeVisible();
-      await page.screenshot({ path: info.outputPath(`${id}-branding.png`), fullPage: true });
+      for (const theme of ["dark", "light"]) {
+        await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
+        for (const width of [1440, 390]) {
+          await page.setViewportSize({ width, height: 1000 });
+          const wordmark = page.locator(".rd-brand-name .rd-wordmark");
+          await expect(wordmark.locator(".rd-wordmark-primary")).toHaveText("Fjord");
+          await expect(wordmark.locator(".rd-wordmark-edition")).toHaveText(id === "full" ? "Works" : "Teams");
+          await expect(wordmark.locator(".rd-wordmark-primary")).toHaveCSS("font-size", "19px");
+          await expect(wordmark.locator(".rd-wordmark-edition")).toHaveCSS("font-size", "10px");
+          const box = await wordmark.boundingBox();
+          expect(box).not.toBeNull();
+          expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+          await page.screenshot({ path: info.outputPath(`${id}-${theme}-${width}-branding.png`), fullPage: true });
+        }
+      }
     });
   });
 }
