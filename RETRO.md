@@ -1,3 +1,14 @@
+## 2026-12-25 — Hash event history without retaining every payload
+
+Checkpoint source checks fetched all event payloads, copied their rows, and
+encoded one history-sized JSON array solely to calculate its fingerprint.
+Iterate the same SQLite cursor and hash each encoded row with the original
+array separators. Keep filtered boundaries, owner-thread transaction behavior
+and every fingerprint byte unchanged. Generated legacy-oracle comparisons and
+a 20 MB payload regression cover compatibility and peak Python allocation.
+This bounds Python copies by the largest row, not the complete history; it does
+not eliminate the scan, SQLite sorting, or event-loop blocking. Those require
+separate query and snapshot/invalidation designs.
 ## 2026-12-25 — Retained log identity must survive inode reuse
 
 The stale-output guard remembered device and inode alone. Filesystems can reuse
