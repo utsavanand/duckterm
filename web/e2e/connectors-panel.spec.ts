@@ -180,7 +180,7 @@ test("the connect flow and its editor fit the sidebar", async ({ page }, testInf
   }
 });
 
-test("app-only connection leaves agent sharing off", async ({ page }) => {
+test("app-only connection leaves agent sharing off", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const key = await launch("connector-app-only-check");
   try {
@@ -198,7 +198,7 @@ test("app-only connection leaves agent sharing off", async ({ page }) => {
     await expect(pane.getByText("App only", { exact: true })).toBeVisible();
     expect(submitted).toEqual({ app_only: true, source: "gh-cli" });
     await expect(pane.getByRole("switch", { name: /Share GitHub with agents/ })).toHaveAttribute("aria-checked", "false");
-    await page.screenshot({ path: "/private/tmp/github-app-only-dec25.png" });
+    await page.screenshot({ path: testInfo.outputPath("github-app-only.png") });
   } finally {
     await apiDelete(`/sessions/${key}`);
   }

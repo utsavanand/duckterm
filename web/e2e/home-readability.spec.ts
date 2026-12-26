@@ -58,3 +58,28 @@ for (const [y, h] of [[12, 1], [11, 2], [16, 1]]) {
     expect(await page.locator(".rd-home-layer").evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
   });
 }
+
+for (const width of [700, 390]) {
+  test(`Home cards stay separate across the ${width}px breakpoint transition`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    const grid = page.locator(".rd-home-grid");
+    await expect.poll(() => grid.evaluate(el => (el as HTMLElement).style.gridTemplateRows)).not.toBe("");
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(() => grid.evaluate(el => (el as HTMLElement).style.gridTemplateRows)).toBe("");
+    await expect.poll(() => page.locator(".rd-home-widget").evaluateAll(cards => {
+      const rects = cards.map(card => card.getBoundingClientRect());
+      return rects.every((a, i) => rects.slice(i + 1).every(b =>
+        a.bottom <= b.top + 1 || b.bottom <= a.top + 1 || a.right <= b.left + 1 || b.right <= a.left + 1));
+    })).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`home-narrow-${width}.png`), fullPage: true });
+    const teams = page.locator(".rd-home-w-teams");
+    await teams.scrollIntoViewIfNeeded();
+    const box = (await teams.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height - 5);
+    await expect(page.locator(".rd-home-grid")).not.toBeVisible();
+    await page.goto("/");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect.poll(() => grid.evaluate(el => (el as HTMLElement).style.gridTemplateRows)).not.toBe("");
+  });
+}

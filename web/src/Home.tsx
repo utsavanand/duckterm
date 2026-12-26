@@ -521,6 +521,12 @@ function HomeGrid({ registry, source }: { registry: WidgetType[]; source: Widget
     const el = grid.current, page = el?.closest(".rd-home-layer");
     if (!el || !page) return;
     const fit = () => {
+      // Single-column cards use intrinsic heights, not desktop grid tracks.
+      if (window.matchMedia("(max-width: 760px)").matches) {
+        el.style.removeProperty("grid-template-rows");
+        el.style.removeProperty("--home-row");
+        return;
+      }
       const gap = parseFloat(getComputedStyle(el).rowGap) || 0;
       const room = page.clientHeight - (el.getBoundingClientRect().top - page.getBoundingClientRect().top) - 16;
       // Only tracks occupied by navigation cards need their content minimum.

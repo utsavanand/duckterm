@@ -57,6 +57,8 @@
 .editing .rd-home-nav { pointer-events:none }
 .rd-home-nav { display:flex; flex-direction:column; gap:2px; width:100%; padding:12px 14px; border:0; background:none; color:var(--fg); text-align:left; font:inherit }
 button.rd-home-nav { cursor:pointer }
+/* Extend the click target without making intrinsic content height depend on its track. */
+button.rd-home-nav::after { content:""; position:absolute; inset:0 }
 button.rd-home-nav:hover { background:var(--panel) }
 .rd-home-nav > * { flex-shrink:0 }
 .rd-home-nav-title { font-size:15px; font-weight:500 }
