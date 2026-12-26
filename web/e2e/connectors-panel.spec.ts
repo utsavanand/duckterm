@@ -194,7 +194,7 @@ test("app-only connection leaves agent sharing off", async ({ page }) => {
       return route.fulfill({ json: appOnly });
     });
     const pane = await openPanel(page, "connector-app-only-check");
-    await pane.getByRole("button", { name: "Connect for DuckWorks only" }).click();
+    await pane.getByRole("button", { name: /^Connect for .+ only$/ }).click();
     await expect(pane.getByText("App only", { exact: true })).toBeVisible();
     expect(submitted).toEqual({ app_only: true, source: "gh-cli" });
     await expect(pane.getByRole("switch", { name: /Share GitHub with agents/ })).toHaveAttribute("aria-checked", "false");

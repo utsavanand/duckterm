@@ -1,5 +1,9 @@
 ## 2026-12-25 — Home cards must fit content before the viewport
 
+## 2026-12-25 — Verify the viewport, not only the card
+
+The first Home text fix let one navigation card determine every grid row's height. Text-fit assertions passed while the dashboard became much taller than its window. Reserve content space only for the affected tracks, fit remaining tracks to the viewport, and check both text visibility and total page height at real window sizes. Variable track sizing also requires pointer dragging to use actual track boundaries. Save browser evidence in per-test output paths so independent reviewers cannot overwrite each other's screenshots.
+
 ## 2026-12-25 — App access must not depend on agent MCP installation
 
 GitHub PR access was blocked by a custom MCP definition because connecting the app also installed agent entries. Provide an explicit app-only action, validate the chosen credential source before saving, and preserve custom configurations. Refuse the action while agent sharing is enabled and serialize dashboard mutations so simultaneous requests cannot silently change that grant. Regression coverage must include custom configs, absent MCP executables, failed identity checks, source/profile isolation, concurrent enable, and the actual browser action.

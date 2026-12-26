@@ -501,7 +501,7 @@ function PulseWidget() {
 }
 
 // origin is the layout when the drag began, so passing over a widget and back leaves it in place.
-type Drag = { id: string; mode: "move" | "resize"; x: number; y: number; start: Box; origin: WidgetInstance[]; cell: { w: number; h: number } };
+type Drag = { id: string; mode: "move" | "resize"; x: number; y: number; start: Box; origin: WidgetInstance[]; cell: { w: number; h: number }; rowEdges: number[] };
 
 function HomeGrid({ registry, source }: { registry: WidgetType[]; source: WidgetStreams }) {
   const defaults = useMemo(() => homeDefaults().filter(item => registry.some(type => type.type === item.type)), [registry]);
@@ -523,9 +523,24 @@ function HomeGrid({ registry, source }: { registry: WidgetType[]; source: Widget
     const fit = () => {
       const gap = parseFloat(getComputedStyle(el).rowGap) || 0;
       const room = page.clientHeight - (el.getBoundingClientRect().top - page.getBoundingClientRect().top) - 16;
-      // Fit navigation text before fitting the twelve rows to the viewport.
-      const contentHeight = Math.max(0, ...Array.from(el.querySelectorAll<HTMLElement>(".rd-home-nav"), nav => nav.scrollHeight));
-      el.style.setProperty("--home-row", `${Math.max(MIN_ROW, contentHeight, (room - gap * (ROWS - 1)) / ROWS)}px`);
+      // Only tracks occupied by navigation cards need their content minimum.
+      const minimums = Array<number>(ROWS).fill(MIN_ROW);
+      el.querySelectorAll<HTMLElement>(".rd-home-nav").forEach(nav => {
+        const card = nav.closest<HTMLElement>(".rd-home-widget")!;
+        const start = parseInt(card.style.gridRowStart) - 1;
+        const span = parseInt(card.style.gridRowEnd.replace("span", "")) || 1;
+        const minimum = (nav.scrollHeight - gap * (span - 1)) / span;
+        for (let row = start; row < Math.min(ROWS, start + span); row++) minimums[row] = Math.max(minimums[row], minimum);
+      });
+      const available = room - gap * (ROWS - 1);
+      let low = MIN_ROW, high = Math.max(MIN_ROW, available / ROWS);
+      for (let i = 0; i < 20; i++) {
+        const candidate = (low + high) / 2;
+        if (minimums.reduce((sum, minimum) => sum + Math.max(minimum, candidate), 0) > available) high = candidate;
+        else low = candidate;
+      }
+      el.style.setProperty("--home-row", `${low}px`);
+      el.style.gridTemplateRows = minimums.map(minimum => `${Math.max(minimum, low)}px`).join(" ");
     };
     fit();
     const observer = new ResizeObserver(fit);
@@ -556,14 +571,24 @@ function HomeGrid({ registry, source }: { registry: WidgetType[]; source: Widget
     event.preventDefault();
     const style = getComputedStyle(grid.current), gap = parseFloat(style.columnGap) || 0;
     const width = (grid.current.getBoundingClientRect().width - gap * (COLUMNS - 1)) / COLUMNS;
-    drag.current = { id, mode, x: event.clientX, y: event.clientY, start: boxOf(item), origin: layout.instances, cell: { w: width + gap, h: (parseFloat(style.gridAutoRows) || MIN_ROW) + gap } };
+    const rowEdges = [0];
+    style.gridTemplateRows.split(" ").forEach(value => rowEdges.push(rowEdges.at(-1)! + parseFloat(value) + gap));
+    drag.current = { rowEdges, id, mode, x: event.clientX, y: event.clientY, start: boxOf(item), origin: layout.instances, cell: { w: width + gap, h: (parseFloat(style.gridAutoRows) || MIN_ROW) + gap } };
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     setDragging(id);
   };
   const move = (event: ReactPointerEvent) => {
     const d = drag.current;
     if (!d) return;
-    const dx = Math.round((event.clientX - d.x) / d.cell.w), dy = Math.round((event.clientY - d.y) / d.cell.h);
+    const dx = Math.round((event.clientX - d.x) / d.cell.w);
+    const anchor = d.mode === "resize" ? d.start.y + d.start.h : d.start.y;
+    const edge = (row: number) => d.rowEdges[row] ?? d.rowEdges.at(-1)! + (row - d.rowEdges.length + 1) * d.cell.h;
+    const target = edge(anchor) + event.clientY - d.y;
+    let nearest = 0;
+    for (let row = 1; row <= Math.max(ROWS, anchor + Math.ceil(Math.abs(event.clientY - d.y) / d.cell.h)); row++) {
+      if (Math.abs(edge(row) - target) < Math.abs(edge(nearest) - target)) nearest = row;
+    }
+    const dy = nearest - anchor;
     setLayout(previous => ({ ...previous, instances: adjust(d.origin, d.id, d.start, d.mode, dx, dy) }));
   };
   const end = () => {

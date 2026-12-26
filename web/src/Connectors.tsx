@@ -1,6 +1,7 @@
 import { hostName, sessionRef, splitSessionRef } from "./hostTransport";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, Connector, ConnectorCheck } from "./api";
+import { useEdition } from "./edition";
 import { useToast } from "./ui";
 
 // Hook-derived, so silence means "nothing reported it", never "never used".
@@ -43,6 +44,7 @@ const sourceNames: Record<string, string> = {
 
 export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
   const toast = useToast();
+  const { displayName } = useEdition();
   const panel = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<Connector[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -138,7 +140,7 @@ export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
       setToken("");
       // Name the door that moved. "Disabled" was read as Duckterm dropping the
       // credential, which is what Sign out does, not what this does.
-      toast(action === "app-only" ? `${c.title} connected for DuckWorks only`
+      toast(action === "app-only" ? `${c.title} connected for ${displayName} only`
         : action === "enable"
         ? `${c.title} shared with ${harnessList(next.harnesses ?? HARNESS_ORDER)}`
         : action === "forget" ? `Signed out of ${c.title} — stored token deleted`
@@ -195,7 +197,7 @@ export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
                   Paste a token
                 </button>
                 {(c.sources ?? []).includes("gh-cli") && <button className="rd-btn rd-btn-sm" disabled={busy !== null} onClick={() => change({ ...c, credential: "gh-cli" }, "app-only")}>
-                  Connect for DuckWorks only
+                  Connect for {displayName} only
                 </button>}
               </div>
             </>}
@@ -290,7 +292,7 @@ export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
               </fieldset>
               <div className="rd-connector-actions">
                 {c.agents_off_by_choice && <button className="rd-btn rd-btn-sm" disabled={busy !== null || !source} onClick={() => change(c, "app-only")}>
-                  Connect for DuckWorks only
+                  Connect for {displayName} only
                 </button>}
                 <button className="rd-btn rd-btn-sm rd-btn-primary" disabled={busy !== null || !source || harnesses.length === 0} onClick={() => change(c, "enable")}>
                   {harnesses.length ? "Verify and share" : "Verify"}

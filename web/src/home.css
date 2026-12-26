@@ -55,7 +55,7 @@
    instead of taking a row, and the tile stops navigating. */
 .rd-home-w-teams > header, .rd-home-w-autopilot > header { position:absolute; top:0; left:0; right:0; z-index:1 }
 .editing .rd-home-nav { pointer-events:none }
-.rd-home-nav { display:flex; flex-direction:column; gap:2px; width:100%; min-height:108px; padding:12px 14px; border:0; background:none; color:var(--fg); text-align:left; font:inherit }
+.rd-home-nav { display:flex; flex-direction:column; gap:2px; width:100%; padding:12px 14px; border:0; background:none; color:var(--fg); text-align:left; font:inherit }
 button.rd-home-nav { cursor:pointer }
 button.rd-home-nav:hover { background:var(--panel) }
 .rd-home-nav > * { flex-shrink:0 }

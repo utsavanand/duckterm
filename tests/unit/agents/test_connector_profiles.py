@@ -500,7 +500,7 @@ def test_app_only_does_not_change_other_profile(home, monkeypatch):
     assert connectors.load_secret("github") == "full-token"
 
 
-def test_app_only_waits_for_inflight_agent_enable(home, monkeypatch):
+def test_app_only_rejects_stale_validation_without_blocking_enable(home, monkeypatch):
     import threading
 
     select(monkeypatch, "code")
@@ -508,18 +508,22 @@ def test_app_only_waits_for_inflight_agent_enable(home, monkeypatch):
     finish_validation = threading.Event()
 
     def identity(token):
-        validating.set()
-        assert finish_validation.wait(5)
+        if token == "app-token":
+            validating.set()
+            assert finish_validation.wait(5)
         return "fixture"
 
     monkeypatch.setattr(connectors, "github_identity", identity)
     monkeypatch.setattr(connectors, "_install", lambda *a, **kw: None)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        enabling = pool.submit(connectors.enable, "github", source="gh-cli")
+        connecting = pool.submit(connectors.connect_app, "github", "app-token", source="stored")
         assert validating.wait(5)
-        connecting = pool.submit(connectors.connect_app, "github", source="gh-cli")
-        finish_validation.set()
-        enabling.result(timeout=5)
-        with pytest.raises(RuntimeError, match="Turn off Share with agents"):
+        try:
+            # Completes while the app-only network call is deliberately blocked.
+            pool.submit(connectors.enable, "github", source="gh-cli").result(timeout=2)
+        finally:
+            finish_validation.set()
+        with pytest.raises(RuntimeError, match="changed while validating"):
             connecting.result(timeout=5)
     assert connectors.policy("github")["enabled"] is True
+    assert connectors.load_secret("github") is None

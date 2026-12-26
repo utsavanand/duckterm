@@ -30,7 +30,7 @@ HARNESSES = ("claude-code", "codex")
 # inside Duckterm read them, so removing them cost no features.
 NAMES = ("github",)
 
-# Serialize dashboard mutations, including identity validation, across request threads.
+# Serialize policy mutations; slow validation uses a checked policy snapshot.
 _mutation_lock = threading.RLock()
 
 
@@ -321,23 +321,25 @@ def connect_app(
     name: str, token: str | None = None, *, source: str | None = None
 ) -> dict[str, object]:
     """Select an app credential without registering or changing agent access."""
-    with _mutation_lock:
-        from duckterm import connector_client
+    from duckterm import connector_client
 
-        if os.environ.get("DUCKTERM_HOSTED") or connector_client.configured():
-            raise RuntimeError("Manage credentials through the connector administrator")
-        previous = policy(name)
-        if previous.get("enabled"):
-            raise RuntimeError("Turn off Share with agents before changing an app-only connection")
-        source = source or ("stored" if token else None)
-        if source not in ("stored", "gh-cli"):
-            raise RuntimeError("Choose GitHub CLI login or stored personal access token")
-        if token and source != "stored":
-            raise RuntimeError("A pasted token requires the stored credential source")
-        credential = (token, "stored") if token else github_token(source)
-        if credential is None:
-            raise RuntimeError("no GitHub credential for the selected source")
-        identity = github_identity(credential[0])
+    if os.environ.get("DUCKTERM_HOSTED") or connector_client.configured():
+        raise RuntimeError("Manage credentials through the connector administrator")
+    previous = policy(name)
+    if previous.get("enabled"):
+        raise RuntimeError("Turn off Share with agents before changing an app-only connection")
+    source = source or ("stored" if token else None)
+    if source not in ("stored", "gh-cli"):
+        raise RuntimeError("Choose GitHub CLI login or stored personal access token")
+    if token and source != "stored":
+        raise RuntimeError("A pasted token requires the stored credential source")
+    credential = (token, "stored") if token else github_token(source)
+    if credential is None:
+        raise RuntimeError("no GitHub credential for the selected source")
+    identity = github_identity(credential[0])
+    with _mutation_lock:
+        if policy(name) != previous:
+            raise RuntimeError("Connector changed while validating; retry")
         # Validate first; then invalidate any old runner before changing a secret.
         _save_policy(name, {**previous, "enabled": False, "generation": uuid.uuid4().hex})
         if token:
@@ -352,7 +354,7 @@ def connect_app(
                 "generation": uuid.uuid4().hex,
             },
         )
-        return status(name)
+    return status(name)
 
 
 def enable(
@@ -363,46 +365,49 @@ def enable(
     source: str | None = None,
     harnesses: list[str] | None = None,
 ) -> dict[str, object]:
-    with _mutation_lock:
-        previous = policy(name, home=home)
-        if harnesses is not None:
-            unknown = [h for h in harnesses if h not in HARNESSES]
-            if unknown:
-                raise RuntimeError(f"Unknown harness {unknown[0]!r}")
-            if not harnesses:
-                raise RuntimeError("Choose at least one agent for this connector")
-        chosen = list(harnesses) if harnesses is not None else harness_choice(name, home=home)
-        from duckterm import connector_client
+    previous = policy(name, home=home)
+    if harnesses is not None:
+        unknown = [h for h in harnesses if h not in HARNESSES]
+        if unknown:
+            raise RuntimeError(f"Unknown harness {unknown[0]!r}")
+        if not harnesses:
+            raise RuntimeError("Choose at least one agent for this connector")
+    chosen = list(harnesses) if harnesses is not None else harness_choice(name, home=home)
+    from duckterm import connector_client
 
-        if os.environ.get("DUCKTERM_HOSTED"):
-            raise RuntimeError(
-                "Manage hosted credentials through the separate connector administrator"
-            )
-        if connector_client.configured():
-            if token:
-                raise RuntimeError("Configure provider credentials on the shared connector host")
-            available = {row["name"]: row for row in connector_client.statuses()}
-            if not available.get(name, {}).get("enabled"):
-                raise RuntimeError("Connector is not enabled for this workspace on the shared host")
+    if os.environ.get("DUCKTERM_HOSTED"):
+        raise RuntimeError("Manage hosted credentials through the separate connector administrator")
+    if connector_client.configured():
+        if token:
+            raise RuntimeError("Configure provider credentials on the shared connector host")
+        available = {row["name"]: row for row in connector_client.statuses()}
+        if not available.get(name, {}).get("enabled"):
+            raise RuntimeError("Connector is not enabled for this workspace on the shared host")
+        with _mutation_lock:
+            if policy(name, home=home) != previous:
+                raise RuntimeError("Connector changed while validating; retry")
             _install(name, home=home, harnesses=chosen)
             _save_policy(
                 name, {"enabled": True, "harnesses": chosen, "generation": uuid.uuid4().hex}
             )
-            return status(name, home=home)
-        source = source or ("stored" if token else None)
-        if source not in ("stored", "gh-cli"):
-            raise RuntimeError("Choose GitHub CLI login or stored personal access token")
-        if token and source != "stored":
-            raise RuntimeError("A pasted token requires the stored credential source")
-        cred = (token, "stored") if token else github_token(source)
-        if cred is None:
-            raise RuntimeError("no GitHub credential for the selected source")
-        github_server_argv()
-        identity = github_identity(cred[0])
-        if token:
-            save_secret(name, token)
+        return status(name, home=home)
+    source = source or ("stored" if token else None)
+    if source not in ("stored", "gh-cli"):
+        raise RuntimeError("Choose GitHub CLI login or stored personal access token")
+    if token and source != "stored":
+        raise RuntimeError("A pasted token requires the stored credential source")
+    cred = (token, "stored") if token else github_token(source)
+    if cred is None:
+        raise RuntimeError("no GitHub credential for the selected source")
+    github_server_argv()
+    identity = github_identity(cred[0])
+    with _mutation_lock:
+        if policy(name, home=home) != previous:
+            raise RuntimeError("Connector changed while validating; retry")
         # Publish disabled first: an old live runner must not use a replaced identity.
         _save_policy(name, {**previous, "enabled": False, "generation": uuid.uuid4().hex})
+        if token:
+            save_secret(name, token)
         try:
             _install(name, home=home, harnesses=chosen)
         except Exception:
@@ -419,7 +424,7 @@ def enable(
                 "generation": uuid.uuid4().hex,
             },
         )
-        return status(name, home=home)
+    return status(name, home=home)
 
 
 def disable(name: str, *, home: Path | None = None) -> dict[str, object]:

@@ -247,7 +247,7 @@ it("connects the app without installing agents and shows App only despite custom
     unreachable_harnesses: ["claude-code", "codex"], installed: { "claude-code": false, codex: false },
   });
   render(<Connectors />);
-  fireEvent.click(await screen.findByRole("button", { name: "Connect for DuckWorks only" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Connect for the app only" }));
   await waitFor(() => expect(api.connectAppConnector).toHaveBeenCalledWith("github", undefined, "gh-cli", ""));
   expect(api.enableConnector).not.toHaveBeenCalled();
   expect(await screen.findByText("App only")).toBeVisible();
