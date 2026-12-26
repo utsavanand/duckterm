@@ -55,11 +55,14 @@
    instead of taking a row, and the tile stops navigating. */
 .rd-home-w-teams > header, .rd-home-w-autopilot > header { position:absolute; top:0; left:0; right:0; z-index:1 }
 .editing .rd-home-nav { pointer-events:none }
-.rd-home-nav { display:flex; flex-direction:column; gap:2px; width:100%; height:100%; padding:12px 14px; border:0; background:none; color:var(--fg); text-align:left; font:inherit }
+.rd-home-nav { display:flex; flex-direction:column; gap:2px; width:100%; padding:12px 14px; border:0; background:none; color:var(--fg); text-align:left; font:inherit }
 button.rd-home-nav { cursor:pointer }
+/* Extend the click target without making intrinsic content height depend on its track. */
+button.rd-home-nav::after { content:""; position:absolute; inset:0 }
 button.rd-home-nav:hover { background:var(--panel) }
+.rd-home-nav > * { flex-shrink:0 }
 .rd-home-nav-title { font-size:15px; font-weight:500 }
-.rd-home-nav-sub { color:var(--muted); font-size:0.75rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.rd-home-nav-sub { color:var(--muted); font-size:0.75rem; white-space:normal; overflow-wrap:anywhere }
 .rd-home-chips { display:flex; flex-wrap:wrap; gap:4px 14px; margin-top:auto; padding-top:6px }
 .rd-home-chip { font-size:11px; color:var(--muted); white-space:nowrap }
 .rd-home-chip.wait { color:var(--warn) }
@@ -165,11 +168,18 @@ button.rd-home-nav:hover { background:var(--panel) }
 /* Pull requests: risk first, then where to look. */
 .rd-home-prs li { display:block }
 .rd-home-pulse li { display:grid; grid-template-columns:64px minmax(0,1fr) auto; gap:10px; align-items:baseline }
+.rd-home-w-pulse { container-type:inline-size }
+@container (max-width:300px) {
+  .rd-home-pulse li { grid-template-columns:minmax(0,1fr) auto; gap:4px 10px }
+  .rd-home-pulse-kind { grid-column:1 }
+  .rd-home-pulse-what { grid-column:1 / -1; grid-row:2 }
+  .rd-home-pulse-age { grid-column:2; grid-row:1 }
+}
 .rd-home-pulse-kind { font-family:var(--mono); font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--faint) }
 .rd-home-pulse li.pr .rd-home-pulse-kind { color:var(--ok) }
 .rd-home-pulse li.release .rd-home-pulse-kind { color:var(--fg) }
 .rd-home-pulse-what { display:flex; flex-direction:column; gap:2px; min-width:0 }
-.rd-home-pulse-title { color:var(--fg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.rd-home-pulse-title { color:var(--fg); white-space:normal; overflow-wrap:anywhere }
 .rd-home-pulse-what small { font-size:12px; color:var(--faint); font-family:var(--mono); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .rd-home-pulse-what small .rd-home-row-link { font-family:inherit; font-size:inherit; color:var(--muted) }
 .rd-home-pulse-age { font-family:var(--mono); font-size:11px; color:var(--faint); font-variant-numeric:tabular-nums }

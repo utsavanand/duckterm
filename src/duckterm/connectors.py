@@ -30,6 +30,9 @@ HARNESSES = ("claude-code", "codex")
 # inside Duckterm read them, so removing them cost no features.
 NAMES = ("github",)
 
+# Serialize policy mutations; slow validation uses a checked policy snapshot.
+_mutation_lock = threading.RLock()
+
 
 # ── secret store ──
 
@@ -314,6 +317,46 @@ def _duckterm_bin() -> str:
 # ── enable / disable / status ──
 
 
+def connect_app(
+    name: str, token: str | None = None, *, source: str | None = None
+) -> dict[str, object]:
+    """Select an app credential without registering or changing agent access."""
+    from duckterm import connector_client
+
+    if os.environ.get("DUCKTERM_HOSTED") or connector_client.configured():
+        raise RuntimeError("Manage credentials through the connector administrator")
+    previous = policy(name)
+    if previous.get("enabled"):
+        raise RuntimeError("Turn off Share with agents before changing an app-only connection")
+    source = source or ("stored" if token else None)
+    if source not in ("stored", "gh-cli"):
+        raise RuntimeError("Choose GitHub CLI login or stored personal access token")
+    if token and source != "stored":
+        raise RuntimeError("A pasted token requires the stored credential source")
+    credential = (token, "stored") if token else github_token(source)
+    if credential is None:
+        raise RuntimeError("no GitHub credential for the selected source")
+    identity = github_identity(credential[0])
+    with _mutation_lock:
+        if policy(name) != previous:
+            raise RuntimeError("Connector changed while validating; retry")
+        # Validate first; then invalidate any old runner before changing a secret.
+        _save_policy(name, {**previous, "enabled": False, "generation": uuid.uuid4().hex})
+        if token:
+            save_secret(name, token)
+        _save_policy(
+            name,
+            {
+                **previous,
+                "enabled": False,
+                "source": source,
+                "identity": identity,
+                "generation": uuid.uuid4().hex,
+            },
+        )
+    return status(name)
+
+
 def enable(
     name: str,
     token: str | None = None,
@@ -340,8 +383,13 @@ def enable(
         available = {row["name"]: row for row in connector_client.statuses()}
         if not available.get(name, {}).get("enabled"):
             raise RuntimeError("Connector is not enabled for this workspace on the shared host")
-        _install(name, home=home, harnesses=chosen)
-        _save_policy(name, {"enabled": True, "harnesses": chosen, "generation": uuid.uuid4().hex})
+        with _mutation_lock:
+            if policy(name, home=home) != previous:
+                raise RuntimeError("Connector changed while validating; retry")
+            _install(name, home=home, harnesses=chosen)
+            _save_policy(
+                name, {"enabled": True, "harnesses": chosen, "generation": uuid.uuid4().hex}
+            )
         return status(name, home=home)
     source = source or ("stored" if token else None)
     if source not in ("stored", "gh-cli"):
@@ -353,52 +401,57 @@ def enable(
         raise RuntimeError("no GitHub credential for the selected source")
     github_server_argv()
     identity = github_identity(cred[0])
-    if token:
-        save_secret(name, token)
-    # Publish disabled first: an old live runner must not use a replaced identity.
-    _save_policy(name, {**previous, "enabled": False, "generation": uuid.uuid4().hex})
-    try:
-        _install(name, home=home, harnesses=chosen)
-    except Exception:
-        mcp_install.managed_remove(name, "claude-code", home=home)
-        mcp_install.managed_remove(name, "codex", home=home)
-        raise
-    _save_policy(
-        name,
-        {
-            "enabled": True,
-            "source": source,
-            "identity": identity,
-            "harnesses": chosen,
-            "generation": uuid.uuid4().hex,
-        },
-    )
+    with _mutation_lock:
+        if policy(name, home=home) != previous:
+            raise RuntimeError("Connector changed while validating; retry")
+        # Publish disabled first: an old live runner must not use a replaced identity.
+        _save_policy(name, {**previous, "enabled": False, "generation": uuid.uuid4().hex})
+        if token:
+            save_secret(name, token)
+        try:
+            _install(name, home=home, harnesses=chosen)
+        except Exception:
+            mcp_install.managed_remove(name, "claude-code", home=home)
+            mcp_install.managed_remove(name, "codex", home=home)
+            raise
+        _save_policy(
+            name,
+            {
+                "enabled": True,
+                "source": source,
+                "identity": identity,
+                "harnesses": chosen,
+                "generation": uuid.uuid4().hex,
+            },
+        )
     return status(name, home=home)
 
 
 def disable(name: str, *, home: Path | None = None) -> dict[str, object]:
-    current = policy(name, home=home)
-    if os.environ.get("DUCKTERM_HOSTED"):
-        raise RuntimeError("Disable hosted connectors through the connector administrator")
-    _save_policy(name, {**current, "enabled": False, "generation": uuid.uuid4().hex})
-    mcp_install.managed_remove(name, "claude-code", home=home)
-    mcp_install.managed_remove(name, "codex", home=home)
-    return status(name, home=home)
+    with _mutation_lock:
+        current = policy(name, home=home)
+        if os.environ.get("DUCKTERM_HOSTED"):
+            raise RuntimeError("Disable hosted connectors through the connector administrator")
+        _save_policy(name, {**current, "enabled": False, "generation": uuid.uuid4().hex})
+        mcp_install.managed_remove(name, "claude-code", home=home)
+        mcp_install.managed_remove(name, "codex", home=home)
+        return status(name, home=home)
 
 
 def forget(name: str, *, home: Path | None = None) -> dict[str, object]:
-    disable(name, home=home)
-    delete_secret(name)
-    _save_policy(
-        name,
-        {
-            "enabled": False,
-            "source": None,
-            "identity": None,
-            "generation": uuid.uuid4().hex,
-        },
-    )
-    return status(name, home=home)
+    with _mutation_lock:
+        disable(name, home=home)
+        delete_secret(name)
+        _save_policy(
+            name,
+            {
+                "enabled": False,
+                "source": None,
+                "identity": None,
+                "generation": uuid.uuid4().hex,
+            },
+        )
+        return status(name, home=home)
 
 
 def status(name: str, *, home: Path | None = None) -> dict[str, object]:

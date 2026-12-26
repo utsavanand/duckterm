@@ -413,3 +413,117 @@ def test_config_or_runtime_symlink_is_refused_without_touching_target(home, monk
     with pytest.raises(ValueError, match="unsafe plugin directory"):
         connectors._install("github", harnesses=["codex"])
     assert list(outside.iterdir()) == []
+
+
+def test_app_only_connect_preserves_custom_entries_without_mcp_binary(home, monkeypatch):
+    from duckterm.review import github
+
+    select(monkeypatch, "code")
+    paths = [
+        mcp_install.claude_install("github", "/custom/github", ["custom-stdio"]),
+        mcp_install.codex_install("github", "/custom/github", ["custom-stdio"]),
+    ]
+    before = [p.read_bytes() for p in paths]
+
+    def unavailable():
+        raise RuntimeError("No MCP binary")
+
+    monkeypatch.setattr(connectors, "github_server_argv", unavailable)
+    result = connectors.connect_app("github", source="gh-cli")
+    assert result["duckterm_uses"] is True
+    assert result["agents_use"] is False
+    assert result["agents_off_by_choice"] is True
+    assert [p.read_bytes() for p in paths] == before
+    assert github.token() == ("fixture-token", None)
+
+
+def test_app_only_validation_failure_leaves_existing_connection_unchanged(home, monkeypatch):
+    select(monkeypatch, "code")
+    connectors.connect_app("github", source="gh-cli")
+    before = connectors._policy_path("github").read_bytes()
+
+    def invalid(_token):
+        raise RuntimeError("Rejected account")
+
+    monkeypatch.setattr(connectors, "github_identity", invalid)
+    with pytest.raises(RuntimeError, match="Rejected account"):
+        connectors.connect_app("github", "fake-new-token", source="stored")
+    assert connectors._policy_path("github").read_bytes() == before
+    assert connectors.load_secret("github") is None
+
+
+def test_app_only_refuses_to_change_live_agent_grant(home, monkeypatch):
+    activate(home, monkeypatch, "code")
+    before = connectors._policy_path("github").read_bytes()
+    with pytest.raises(RuntimeError, match="Turn off Share"):
+        connectors.connect_app("github", "different-fixture", source="stored")
+    assert connectors._policy_path("github").read_bytes() == before
+    assert connectors.load_secret("github") is None
+
+
+def test_app_only_source_change_rotates_generation_and_keeps_agents_off(home, monkeypatch):
+    select(monkeypatch, "code")
+    connectors.connect_app("github", source="gh-cli")
+    before = connectors.policy("github")["generation"]
+    connectors.connect_app("github", "stored-fixture", source="stored")
+    assert connectors.policy("github")["generation"] != before
+    assert connectors.policy("github")["enabled"] is False
+    assert connectors.github_token() == ("stored-fixture", "stored")
+    monkeypatch.setattr(connectors, "_gh_cli_token", lambda: None)
+    with pytest.raises(RuntimeError, match="no GitHub credential"):
+        connectors.connect_app("github", source="gh-cli")
+    assert connectors.github_token() == ("stored-fixture", "stored")
+
+
+@pytest.mark.parametrize("hosted", [True, False])
+def test_app_only_rejects_hosted_and_shared_connector_modes(home, monkeypatch, hosted):
+    from duckterm import connector_client
+
+    select(monkeypatch, "code")
+    if hosted:
+        monkeypatch.setenv("DUCKTERM_HOSTED", "1")
+    else:
+        monkeypatch.setattr(connector_client, "configured", lambda: True)
+    with pytest.raises(RuntimeError, match="connector administrator"):
+        connectors.connect_app("github", source="gh-cli")
+    assert not connectors._policy_path("github").exists()
+
+
+def test_app_only_does_not_change_other_profile(home, monkeypatch):
+    select(monkeypatch, "full")
+    connectors.connect_app("github", "full-token", source="stored")
+    before = connectors.policy("github")
+    select(monkeypatch, "code")
+    connectors.connect_app("github", source="gh-cli")
+    select(monkeypatch, "full")
+    assert connectors.policy("github") == before
+    assert connectors.load_secret("github") == "full-token"
+
+
+def test_app_only_rejects_stale_validation_without_blocking_enable(home, monkeypatch):
+    import threading
+
+    select(monkeypatch, "code")
+    validating = threading.Event()
+    finish_validation = threading.Event()
+
+    def identity(token):
+        if token == "app-token":
+            validating.set()
+            assert finish_validation.wait(5)
+        return "fixture"
+
+    monkeypatch.setattr(connectors, "github_identity", identity)
+    monkeypatch.setattr(connectors, "_install", lambda *a, **kw: None)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        connecting = pool.submit(connectors.connect_app, "github", "app-token", source="stored")
+        assert validating.wait(5)
+        try:
+            # Completes while the app-only network call is deliberately blocked.
+            pool.submit(connectors.enable, "github", source="gh-cli").result(timeout=2)
+        finally:
+            finish_validation.set()
+        with pytest.raises(RuntimeError, match="changed while validating"):
+            connecting.result(timeout=5)
+    assert connectors.policy("github")["enabled"] is True
+    assert connectors.load_secret("github") is None

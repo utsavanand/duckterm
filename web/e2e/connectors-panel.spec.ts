@@ -149,7 +149,7 @@ test("the connect flow and its editor fit the sidebar", async ({ page }, testInf
     const row = pane.locator(".rd-ccard", { hasText: "GitHub" });
 
     // The CLI login is the primary path and needs no editor at all.
-    await expect(row.getByRole("button", { name: "Connect" })).toBeVisible();
+    await expect(row.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
     await row.getByRole("button", { name: "Paste a token" }).click();
 
     for (const width of [1440, 1024]) {
@@ -175,6 +175,30 @@ test("the connect flow and its editor fit the sidebar", async ({ page }, testInf
     await page.screenshot({ path: testInfo.outputPath("connector-editor.png") });
     await row.getByRole("button", { name: "Close GitHub connection settings" }).click();
     await expect(row.getByLabel("GitHub credential source")).toHaveCount(0);
+  } finally {
+    await apiDelete(`/sessions/${key}`);
+  }
+});
+
+test("app-only connection leaves agent sharing off", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const key = await launch("connector-app-only-check");
+  try {
+    const appOnly = { ...connected, enabled: false, agents_use: false, agents_off_by_choice: true,
+      installed: {}, unreachable_harnesses: ["claude-code", "codex"], runner_ready: false };
+    await page.route("**/connectors", route => route.fulfill({ json: { connectors: [{ ...appOnly,
+      credential: null, identity: null, duckterm_uses: false, ready: false }] } }));
+    let submitted: unknown;
+    await page.route("**/connectors/github/enable", route => {
+      submitted = route.request().postDataJSON();
+      return route.fulfill({ json: appOnly });
+    });
+    const pane = await openPanel(page, "connector-app-only-check");
+    await pane.getByRole("button", { name: /^Connect for .+ only$/ }).click();
+    await expect(pane.getByText("App only", { exact: true })).toBeVisible();
+    expect(submitted).toEqual({ app_only: true, source: "gh-cli" });
+    await expect(pane.getByRole("switch", { name: /Share GitHub with agents/ })).toHaveAttribute("aria-checked", "false");
+    await page.screenshot({ path: testInfo.outputPath("github-app-only.png") });
   } finally {
     await apiDelete(`/sessions/${key}`);
   }

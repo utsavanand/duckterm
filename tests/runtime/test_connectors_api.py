@@ -187,3 +187,32 @@ def test_connector_change_does_not_reuse_a_pre_change_probe(
             server.digests.close()
 
     asyncio.run(run())
+
+
+def test_app_only_preserves_custom_mcp(isolated: Path, tmp_path: Path) -> None:
+    custom = '{"mcpServers":{"github":{"command":"custom-github"}}}'
+    (isolated / ".claude.json").write_text(custom)
+    server = _server(tmp_path)
+    w = _W()
+    asyncio.run(server._enable_connector(w, "github", b'{"source":"gh-cli","app_only":true}'))
+    code, body = _status_and_body(w)
+    assert code == 200
+    assert body["duckterm_uses"] is True
+    assert body["agents_off_by_choice"] is True
+    assert (isolated / ".claude.json").read_text() == custom
+    assert not (isolated / ".codex/config.toml").exists()
+
+
+@pytest.mark.parametrize("extra", ['"app_only":"yes"', '"app_only":true,"harnesses":["codex"]'])
+def test_app_only_invalid_options_do_not_change_policy(
+    isolated: Path, tmp_path: Path, extra: str
+) -> None:
+    before = connectors.policy("github")
+    w = _W()
+    asyncio.run(
+        _server(tmp_path)._enable_connector(
+            w, "github", ('{"source":"gh-cli",' + extra + "}").encode()
+        )
+    )
+    assert _status_and_body(w)[0] == 400
+    assert connectors.policy("github") == before
