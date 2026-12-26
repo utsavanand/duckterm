@@ -530,13 +530,14 @@ function HomeGrid({ registry, source }: { registry: WidgetType[]; source: Widget
         const start = parseInt(card.style.gridRowStart) - 1;
         const span = parseInt(card.style.gridRowEnd.replace("span", "")) || 1;
         const minimum = (nav.scrollHeight - gap * (span - 1)) / span;
-        for (let row = start; row < Math.min(ROWS, start + span); row++) minimums[row] = Math.max(minimums[row], minimum);
+        while (minimums.length < start + span) minimums.push(MIN_ROW);
+        for (let row = start; row < start + span; row++) minimums[row] = Math.max(minimums[row], minimum);
       });
       const available = room - gap * (ROWS - 1);
       let low = MIN_ROW, high = Math.max(MIN_ROW, available / ROWS);
       for (let i = 0; i < 20; i++) {
         const candidate = (low + high) / 2;
-        if (minimums.reduce((sum, minimum) => sum + Math.max(minimum, candidate), 0) > available) high = candidate;
+        if (minimums.slice(0, ROWS).reduce((sum, minimum) => sum + Math.max(minimum, candidate), 0) > available) high = candidate;
         else low = candidate;
       }
       el.style.setProperty("--home-row", `${low}px`);

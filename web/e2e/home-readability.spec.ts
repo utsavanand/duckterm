@@ -38,3 +38,23 @@ for (const [width, height] of [[900, 800], [1440, 900], [1920, 1200]]) {
     }
   });
 }
+
+for (const [y, h] of [[12, 1], [11, 2], [16, 1]]) {
+  test(`navigation fits a custom layout at row ${y + 1} spanning ${h}`, async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 800 });
+    await page.route("**/layouts/home", route => route.fulfill({ json: {
+      revision: "fixture", instances: [{ id: "teams", type: "teams", slot: "home", position: 0,
+        params: { x: 0, y, w: 3, h } }],
+    } }));
+    await page.goto("/");
+    const nav = page.locator(".rd-home-nav");
+    await expect(nav).toHaveCount(1);
+    await nav.scrollIntoViewIfNeeded();
+    const fits = () => nav.evaluate(el => el.scrollHeight <= el.parentElement!.clientHeight + 1);
+    await expect.poll(fits).toBe(true);
+    // Content can grow after the initial layout (counts, names or translations).
+    await nav.locator(".rd-home-nav-sub").evaluate(el => { el.textContent = "Long workspace information ".repeat(12); });
+    await expect.poll(fits).toBe(true);
+    expect(await page.locator(".rd-home-layer").evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  });
+}
