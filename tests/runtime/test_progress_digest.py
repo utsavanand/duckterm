@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from duckterm import editions
 from duckterm.persistence.history import HistoryStore
 from duckterm.server import Server
 
@@ -44,6 +45,12 @@ def _server() -> Server:
     server = Server(history=HistoryStore(Path(tempfile.mkdtemp()) / "db.sqlite"))
     server.orchestrator.on_completed = None
     return server
+
+
+# Full without background capture, for tests that turn it on part-way.
+NO_CAPTURE = editions.EditionConfig(
+    "full", editions.FULL.features - {"background_rule_suggestions"}
+)
 
 
 def test_refresh_progress_stores_digest_on_session(fake_summarizer: Path) -> None:
@@ -164,6 +171,7 @@ def test_digest_bridge_reconciles_original_sources_without_installing_rules(
 
     monkeypatch.setenv("DUCKTERM_HOME", str(tmp_path / "home"))
     server = _server()
+    server.edition = NO_CAPTURE
     workdir = tmp_path / "proj"
     workdir.mkdir()
     try:
@@ -214,12 +222,9 @@ def test_digest_bridge_reconciles_original_sources_without_installing_rules(
         (workdir / ".duckterm-rules.json").write_text('{"rules": []}')
         asyncio.run(server._refresh_rule_candidates(row))
         assert not calls  # a cloned rules file does not enable background capture
-        from duckterm import editions
         from duckterm.core.agents_rules import read_catalog
 
-        server.edition = editions.EditionConfig(
-            "full", editions.FULL.features | {"background_rule_suggestions"}
-        )
+        server.edition = editions.FULL
         asyncio.run(server._refresh_rule_candidates(row))
         assert json.loads((workdir / ".duckterm-rules.json").read_text()) == {"rules": []}
         state = read_catalog(workdir)
@@ -239,11 +244,6 @@ def test_repeated_digest_strings_are_not_original_evidence(
 ) -> None:
     monkeypatch.setenv("DUCKTERM_HOME", str(tmp_path / "home"))
     server = _server()
-    from duckterm import editions
-
-    server.edition = editions.EditionConfig(
-        "full", editions.FULL.features | {"background_rule_suggestions"}
-    )
     workdir = tmp_path / "proj"
     workdir.mkdir()
     (workdir / ".duckterm-rules.json").write_text('{"rules": []}')
@@ -288,7 +288,6 @@ def test_checkpoint_refresh_captures_rules_across_thread_boundary(
 
     from tests.runtime.test_agents_md_suggest import _new
 
-    from duckterm import editions
     from duckterm.core.agents_rules import read_catalog, save_rules
     from duckterm.llm.summarizer import Summary
     from duckterm.runtimes.generic import GenericRuntime
@@ -322,6 +321,7 @@ def test_checkpoint_refresh_captures_rules_across_thread_boundary(
     async def scenario() -> None:
         nonlocal original_ref
         server = _server()
+        server.edition = NO_CAPTURE
         key = "checkpoint-rule-capture"
         try:
             server.bus.publish(
@@ -350,11 +350,7 @@ def test_checkpoint_refresh_captures_rules_across_thread_boundary(
             await server._refresh_progress(key)
             assert server.history.session(key)["progress"]
             assert not model_threads
-            home = tmp_path / "home"
-            (home / "flags.json").write_text(
-                json.dumps({"enabled": ["background_rule_suggestions"]})
-            )
-            server.edition = editions.configured()
+            server.edition = editions.FULL
             await server._refresh_progress(key)
             assert len(model_threads) == 1
             assert model_threads[0] != owner_thread

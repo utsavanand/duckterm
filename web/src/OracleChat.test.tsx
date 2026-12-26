@@ -227,7 +227,7 @@ it("with standing_orders, a keep-it-moving sentence proposes an order and the st
   };
   const expired: RelayRule = { ...order, id: "R2", text: "an old order", expires_at: now - 1, activity: [] };
   const onChange = vi.fn();
-  render(<OracleChat relay={{ ...NO_RELAY, rules: [expired, order] }} onRelayChange={onChange} />, { wrapper: edition([...FULL, "standing_orders"]) });
+  render(<OracleChat relay={{ ...NO_RELAY, rules: [expired, order] }} onRelayChange={onChange} />, { wrapper: edition(FULL) });
   const strip = screen.getByRole("region", { name: "Standing order R3" });
   expect(strip).toHaveTextContent(words);
   expect(strip).toHaveTextContent("Duckterm · ends in 2 days");

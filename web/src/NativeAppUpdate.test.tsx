@@ -30,7 +30,7 @@ it("shows native download progress, cancellation, and preserves progress when re
 });
 it("waits for native verification before showing Updated and displays failures", async () => {
   bridge({ ...available, phase: "restarting", can_cancel: false });
-  render(<StaticEdition id="code" features={[]}><UpdateDuckTerm /></StaticEdition>); await screen.findByText("Restarting DuckTeams…");
+  render(<StaticEdition id="code" features={[]}><UpdateDuckTerm /></StaticEdition>); await screen.findByText("Restarting Fjord Teams…");
   expect(screen.queryByText(/Updated to/)).toBeNull();
   expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
   act(() => window.dispatchEvent(new CustomEvent("app-update", { detail: { ...available, phase: "failed", error: "Backend version did not match" } })));

@@ -1,6 +1,6 @@
 """Duckterm: local-first orchestrator for AI coding agents."""
 
-__version__ = "0.4.246"
+__version__ = "0.4.248"
 
 # The account service (duckterm.cloud) lives in a private repository; putting its
 # src/ on sys.path adds it to this package without installing a second duckterm.

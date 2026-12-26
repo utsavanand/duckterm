@@ -63,7 +63,7 @@ import urllib.parse
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, TextIO, TypedDict
 
 from duckterm import (
     __version__,
@@ -268,12 +268,17 @@ class Route:
         *,
         prefix: str | None = None,
         suffix: str | None = None,
+        stable: bool = False,
     ) -> None:
         self.method = method
         self.matcher = matcher  # exact path, or "" when prefix/suffix used
         self.prefix = prefix
         self.suffix = suffix
         self.call = call
+        # Part of the public API (tests/contract/stable_routes.json): within 0.x
+        # a field is never removed, renamed or repurposed without a release
+        # note and one release serving both shapes. Adding fields is fine.
+        self.stable = stable
 
     def matches(self, method: str, path: str) -> bool:
         if method != self.method:
@@ -298,7 +303,12 @@ class Route:
 RouteCall = Any  # an async callable; kept loose to allow per-route adapters
 
 
-def _mid(prefix: str, suffix: str) -> dict[str, str]:
+class _Mid(TypedDict):
+    prefix: str
+    suffix: str
+
+
+def _mid(prefix: str, suffix: str) -> _Mid:
     return {"prefix": prefix, "suffix": suffix}
 
 
@@ -331,7 +341,9 @@ _LOCKED_PAGE = """<!doctype html><meta charset="utf-8"><title>DuckTerm</title>
 
 # fmt: off
 _ROUTES: list[Route] = [
-    Route("GET", "/edition", lambda s, r, w, h, b, seg: s._edition(w)),
+    Route("GET", "/edition", lambda s, r, w, h, b, seg: s._edition(w), stable=True),
+    Route("GET", "/feature-flags",
+          lambda s, r, w, h, b, seg: _write_json(w, 200, s.feature_flags), stable=True),
     Route("GET", "/harness-preferences", lambda s, r, w, h, b, seg: s._harness_preferences(w)),
     Route("POST", "/harness-preferences",
           lambda s, r, w, h, b, seg: s._harness_preferences(w, b)),
@@ -352,8 +364,8 @@ _ROUTES: list[Route] = [
     Route("POST", "/heartbeat", lambda s, r, w, h, b, seg: s._heartbeat(w, b)),
     # ── query ──
     Route("GET", "/events", lambda s, r, w, h, b, seg: s._recent(w)),
-    Route("GET", "/sessions", lambda s, r, w, h, b, seg: s._sessions(w)),
-    Route("GET", "/tree", lambda s, r, w, h, b, seg: s._tree(w)),
+    Route("GET", "/sessions", lambda s, r, w, h, b, seg: s._sessions(w), stable=True),
+    Route("GET", "/tree", lambda s, r, w, h, b, seg: s._tree(w), stable=True),
     Route("GET", "", lambda s, r, w, h, b, seg: s._browse(w, seg), prefix="/browse"),
     Route("GET", "", lambda s, r, w, h, b, seg: s._branches(w, seg), prefix="/branches"),
     Route("POST", "/agents-md/suggest", lambda s, r, w, h, b, seg: s._suggest_agents_md(w, b)),
@@ -371,11 +383,11 @@ _ROUTES: list[Route] = [
     Route("GET", "/update/status", lambda s, r, w, h, b, seg: s._update_status(w, h)),
     Route("GET", "/snapshots", lambda s, r, w, h, b, seg: s._list_snapshots(w)),
     Route("GET", "", lambda s, r, w, h, b, seg: s._session_events(w, seg),
-          **_mid("/sessions/", "/events")),
+          **_mid("/sessions/", "/events"), stable=True),
     Route("POST", "", lambda s, r, w, h, b, seg: s._session_enroll(w, seg, b),
           **_mid("/sessions/", "/collaboration")),
     Route("GET", "", lambda s, r, w, h, b, seg: s._messages(w, seg),
-          **_mid("/sessions/", "/messages")),
+          **_mid("/sessions/", "/messages"), stable=True),
     Route("GET", "", lambda s, r, w, h, b, seg: s._mobile_pending_messages(w, seg),
           **_mid("/sessions/", "/mobile-messages")),
     Route("GET", "", lambda s, r, w, h, b, seg: s._list_annotations(w, seg),
@@ -412,7 +424,7 @@ _ROUTES: list[Route] = [
     Route("GET", "/runtimes/discovery", lambda s, r, w, h, b, seg: s._runtime_discovery(w)),
     Route("GET", "/runtimes/opencode/launch-options",
           lambda s, r, w, h, b, seg: s._opencode_options(w)),
-    Route("POST", "/sessions/launch", lambda s, r, w, h, b, seg: s._launch(w, b)),
+    Route("POST", "/sessions/launch", lambda s, r, w, h, b, seg: s._launch(w, b), stable=True),
     Route("POST", "/sessions/compare", lambda s, r, w, h, b, seg: s._compare(w, b)),
     Route("POST", "/fleet/ask", lambda s, r, w, h, b, seg: s._fleet_ask(w, b)),
     Route("GET", "/oracle/chat", lambda s, r, w, h, b, seg: s._oracle_chat(w)),
@@ -439,7 +451,7 @@ _ROUTES: list[Route] = [
     Route("POST", "", lambda s, r, w, h, b, seg: s._relay_answer(w, seg, b),
           **_mid("/relay/", "/answer")),
     Route("POST", "", lambda s, r, w, h, b, seg: s._session_message(w, seg, b),
-          **_mid("/sessions/", "/message")),
+          **_mid("/sessions/", "/message"), stable=True),
     Route("POST", "", lambda s, r, w, h, b, seg: s._session_attended(w, seg),
           **_mid("/sessions/", "/attended")),
     Route("DELETE", "/oracle/chat", lambda s, r, w, h, b, seg: s._oracle_chat(w, clear=True)),
@@ -535,21 +547,22 @@ _ROUTES: list[Route] = [
     Route("POST", "", lambda s, r, w, h, b, seg: s._verify_connector(w, seg),
           **_mid("/connectors/", "/verify")),
     # ── left-panel folders ──
-    Route("GET", "/session-inbox-counts", lambda s, r, w, h, b, seg: s._inbox_counts(w, h)),
-    Route("GET", "/folders", lambda s, r, w, h, b, seg: s._list_folders(w)),
-    Route("POST", "/folders", lambda s, r, w, h, b, seg: s._create_folder(w, b)),
+    Route("GET", "/session-inbox-counts", lambda s, r, w, h, b, seg: s._inbox_counts(w, h),
+          stable=True),
+    Route("GET", "/folders", lambda s, r, w, h, b, seg: s._list_folders(w), stable=True),
+    Route("POST", "/folders", lambda s, r, w, h, b, seg: s._create_folder(w, b), stable=True),
     Route("PATCH", "", lambda s, r, w, h, b, seg: s._move_folder(w, seg, b),
-          prefix="/folders/"),
+          prefix="/folders/", stable=True),
     Route("DELETE", "", lambda s, r, w, h, b, seg: s._delete_folder(w, seg),
-          prefix="/folders/"),
+          prefix="/folders/", stable=True),
     Route("PATCH", "", lambda s, r, w, h, b, seg: s._update_session(w, seg, b),
-          prefix="/sessions/"),
+          prefix="/sessions/", stable=True),
     Route("DELETE", "", lambda s, r, w, h, b, seg: s._restart(w, seg, "DELETE"),
           **_mid("/sessions/", "/restart")),
     Route("DELETE", "", lambda s, r, w, h, b, seg: s._archive_request(w, seg, "DELETE", b),
           **_mid("/sessions/", "/archive-undo")),
     Route("DELETE", "", lambda s, r, w, h, b, seg: s._delete_session(w, seg, b),
-          prefix="/sessions/"),
+          prefix="/sessions/", stable=True),
     Route("POST", "", lambda s, r, w, h, b, seg: s._fork_conversation(w, seg, b),
           **_mid("/sessions/", "/fork-conversation")),
     Route("POST", "", lambda s, r, w, h, b, seg: s._fork(w, seg, b),
@@ -557,7 +570,7 @@ _ROUTES: list[Route] = [
     Route("POST", "", lambda s, r, w, h, b, seg: s._promote(w, seg, b),
           **_mid("/sessions/", "/promote")),
     Route("POST", "", lambda s, r, w, h, b, seg: s._stop(w, seg),
-          **_mid("/sessions/", "/stop")),
+          **_mid("/sessions/", "/stop"), stable=True),
     Route("GET", "", lambda s, r, w, h, b, seg: s._models(w, seg),
           **_mid("/sessions/", "/models")),
     Route("GET", "", lambda s, r, w, h, b, seg: s._restart(w, seg, "OPTIONS"),
@@ -580,7 +593,7 @@ _ROUTES: list[Route] = [
     Route("POST", "", lambda s, r, w, h, b, seg: s._spotlight(w, seg),
           **_mid("/sessions/", "/spotlight")),
     Route("POST", "", lambda s, r, w, h, b, seg: s._input(w, seg, b),
-          **_mid("/sessions/", "/input")),
+          **_mid("/sessions/", "/input"), stable=True),
     Route("POST", "/approvals", lambda s, r, w, h, b, seg: s._register_approval(w, b)),
     Route("POST", "", lambda s, r, w, h, b, seg: s._decide_approval(w, seg, b),
           **_mid("/approvals/", "/decide")),
@@ -589,13 +602,14 @@ _ROUTES: list[Route] = [
           **_mid("/snapshots/", "/restore")),
     # ── streams ──
     Route("GET", "", lambda s, r, w, h, b, seg: s._output(r, w, seg),
-          **_mid("/sessions/", "/output")),
+          **_mid("/sessions/", "/output"), stable=True),
     Route("GET", "", lambda s, r, w, h, b, seg: s._terminal(r, w, h, seg),
-          **_mid("/sessions/", "/terminal")),
-    Route("GET", "/stream", lambda s, r, w, h, b, seg: s._stream(r, w)),
-    Route("GET", "/ws", lambda s, r, w, h, b, seg: s._websocket(r, w, h)),
+          **_mid("/sessions/", "/terminal"), stable=True),
+    Route("GET", "/stream", lambda s, r, w, h, b, seg: s._stream(r, w), stable=True),
+    Route("GET", "/ws", lambda s, r, w, h, b, seg: s._websocket(r, w, h), stable=True),
     # ── single session (prefix-only; AFTER /sessions/:key/* sub-routes) ──
-    Route("GET", "", lambda s, r, w, h, b, seg: s._get_session(w, seg), prefix="/sessions/"),
+    Route("GET", "", lambda s, r, w, h, b, seg: s._get_session(w, seg), prefix="/sessions/",
+          stable=True),
     # ── snapshot fetch (prefix-only; keep AFTER /snapshots/:id/restore) ──
     Route("GET", "", lambda s, r, w, h, b, seg: s._get_snapshot(w, seg), prefix="/snapshots/"),
     # ── dashboard (prefix-only catch for / and /assets/*) ──
@@ -957,10 +971,6 @@ class Server:
                     await self._dispatch(method, path, reader, writer, forwarded, body)
             except chat_progress.InvalidProgress as exc:
                 await _write_json(writer, 400, {"error": str(exc)})
-            return
-
-        if method == "GET" and urllib.parse.urlsplit(path).path == "/feature-flags":
-            await _write_json(writer, 200, self.feature_flags)
             return
 
         if urllib.parse.urlsplit(path).path.startswith("/collaboration/"):

@@ -50,7 +50,7 @@ it("opens Teams from its tile and counts sessions by state across folders", asyn
   expect(teams).toHaveTextContent("1 idle");
   fireEvent.click(teams);
   expect(onTeams).toHaveBeenCalledOnce();
-  expect(within(screen.getByRole("article", { name: "Autopilot" })).getByText("Not available yet")).toBeVisible();
+  expect(screen.queryByRole("article", { name: "Autopilot" })).toBeNull();
   expect(screen.getByRole("textbox", { name: "Ask about your work" })).toBeVisible();
 });
 
@@ -65,7 +65,6 @@ it("opens Autopilot from its tile, leading with runs waiting on the owner, and s
   await show(undefined, { autopilot: { summary: null, open } });
   const bare = within(screen.getByRole("article", { name: "Autopilot" })).getByRole("button");
   expect(bare.querySelector(".rd-home-chip")).toBeNull();
-  expect(bare).not.toHaveTextContent("Not available yet");
 });
 
 it("leaves out the chat and pull requests when the edition lacks Oracle and PR review", async () => {

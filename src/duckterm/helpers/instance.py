@@ -23,8 +23,8 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 # Display names are independent of profile IDs, paths, sockets and updater assets.
-APP_NAME = "DuckTeams"
-EDITION_NAMES = {"lite": APP_NAME, "code": APP_NAME, "full": "DuckWorks"}
+APP_NAME = "Fjord Teams"
+EDITION_NAMES = {"lite": APP_NAME, "code": APP_NAME, "full": "Fjord Works"}
 
 # Names for newly built bundles. Sparkle preserves an installed bundle's path;
 # profile IDs, bundle IDs, homes, ports and updater archives stay unchanged.

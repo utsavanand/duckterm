@@ -53,6 +53,7 @@ def test_editions_keep_the_agreed_core_and_separate_the_full_additions():
         "remote_workspaces",
         "fleet_monitor",
         "support",
+        "standing_orders",
     }
     for feature in ("explorer", "folder_chat", "connectors", "rule_suggestions", "pr_review"):
         assert CODE.includes(feature) and LITE.includes(feature)
@@ -88,7 +89,8 @@ def test_edition_route_is_owner_read_only_and_preserves_data(memory_rig):
         "runtime_version": __version__,
         "app_update_blocked": None,
     }
-    assert "remote_workspaces" not in expected["features"]
+    # Release switches are on unless the instance sets them false.
+    assert {"backup", "skill_kits", "send_report"} <= set(expected["features"])
     assert dispatch(server, "GET", "/edition", owner) == (200, expected)
     assert status(server, "POST", owner, json.dumps({"id": "lite"}).encode()) == 404
     assert dispatch(server, "GET", "/edition", owner) == (200, expected)

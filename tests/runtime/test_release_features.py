@@ -1,4 +1,5 @@
-"""Release defaults gate work before side effects; local core stays available."""
+"""Release switches are on unless set false; a switch set false gates work before
+side effects, and local core stays available."""
 
 import asyncio
 import json
@@ -26,8 +27,24 @@ def configure(root, **flags):
     (root / "feature-flags.json").write_text(json.dumps({"flags": flags}))
 
 
+def all_off(root):
+    configure(root, **dict.fromkeys(release_features.FLAGS, False))
+
+
 @pytest.mark.parametrize("edition", [editions.LITE, editions.CODE, editions.FULL])
-def test_release_defaults_preserve_core(isolated, edition):
+def test_release_defaults_are_on(isolated, edition):
+    expected = release_features.FLAGS.keys() - ({"byoc"} if edition.name != "full" else set())
+    for release in (None, {}, {"backup": True}):
+        if release is not None:
+            configure(isolated, **release)
+        effective = release_features.apply(edition)
+        assert effective.features & release_features.FLAGS.keys() == expected
+        assert effective.includes("remote_workspaces") == (edition.name == "full")
+
+
+@pytest.mark.parametrize("edition", [editions.LITE, editions.CODE, editions.FULL])
+def test_switches_set_false_preserve_core(isolated, edition):
+    all_off(isolated)
     effective = release_features.apply(edition)
     assert not effective.features & release_features.FLAGS.keys()
     assert not effective.includes("remote_workspaces")
@@ -60,6 +77,7 @@ def test_invalid_configuration_fails_closed(isolated, text):
     (isolated / "feature-flags.json").write_text(text)
     assert release_features.overrides()[1]
     assert not release_features.enabled("backup")
+    assert not release_features.apply(editions.FULL).features & release_features.FLAGS.keys()
 
 
 def request(server, method, path, body=None):
@@ -96,6 +114,7 @@ def request(server, method, path, body=None):
     ],
 )
 def test_server_denies_disabled_work(isolated, method, path, body, flag):
+    all_off(isolated)
     history = HistoryStore(isolated / "db.sqlite")
     try:
         server = Server(history=history, edition=editions.FULL)
@@ -110,31 +129,27 @@ def test_server_denies_disabled_work(isolated, method, path, body, flag):
 
 
 def test_inventory_and_local_override_survive_restart(isolated):
-    configure(isolated, **dict.fromkeys(release_features.FLAGS, True))
+    configure(isolated, backup=False)
     for _ in range(2):
         history = HistoryStore(isolated / "db.sqlite")
         try:
             server = Server(history=history, edition=editions.FULL)
             code, inventory = request(server, "GET", "/feature-flags")
-            assert code == 200 and len(inventory["flags"]) == len(
-                editions.DEVELOPMENT | release_features.FLAGS.keys()
-            )
-            assert {
-                "autopilot",
-                "idle_stopping",
-                "ducky_remote",
-                "standing_orders",
-            } <= {f["id"] for f in inventory["flags"]}
-            assert all(
-                f["enabled"] == (f["id"] in release_features.FLAGS) and not f["default"]
-                for f in inventory["flags"]
-            )
-            assert request(server, "GET", "/backup")[0] == 200
+            assert code == 200
+            rows = {f["id"]: f for f in inventory["flags"]}
+            assert rows.keys() == release_features.FLAGS.keys()
+            assert all(f["default"] for f in rows.values())
+            assert {k for k, f in rows.items() if not f["enabled"]} == {"backup"}
+            assert rows["backup"]["reason"] == "Local override"
+            assert rows["byok"]["reason"] == "Release default"
+            assert request(server, "GET", "/backup")[0] == 403
+            assert request(server, "GET", "/harnesses")[0] == 200
         finally:
             history.close()
 
 
 def test_disabled_saved_byok_never_reads_keys_or_falls_back(isolated, monkeypatch):
+    configure(isolated, byok=False)
     ai_settings.save({"backend": "api"})
     key = Mock(side_effect=AssertionError("must not read keys"))
     generate = Mock(side_effect=AssertionError("must not silently switch provider"))
@@ -149,6 +164,7 @@ def test_disabled_saved_byok_never_reads_keys_or_falls_back(isolated, monkeypatc
 def test_backup_disabled_preserves_saved_configuration(isolated):
     state = isolated / "backup-state.json"
     state.write_text('{"destination":"/Volumes/Backup"}')
+    configure(isolated, backup=False)
     with pytest.raises(APIError, match="disabled"):
         backup.create()
     assert state.read_text() == '{"destination":"/Volumes/Backup"}'
@@ -156,40 +172,32 @@ def test_backup_disabled_preserves_saved_configuration(isolated):
 
 
 def test_cloud_backup_needs_both_flags(isolated):
-    configure(isolated, backup=True)
+    configure(isolated, byoc=False)
     with pytest.raises(APIError, match="disabled"):
         backup.create("gs://fixture/backups")
     assert not (isolated / "backups").exists()
 
 
 def test_flag_file_is_instance_local(isolated, monkeypatch, tmp_path):
-    configure(isolated, backup=True)
-    assert release_features.enabled("backup")
+    configure(isolated, backup=False)
+    assert not release_features.enabled("backup")
     other = tmp_path / "other"
     other.mkdir()
     monkeypatch.setenv("DUCKTERM_HOME", str(other))
-    assert not release_features.enabled("backup")
+    assert release_features.enabled("backup")
 
 
-def test_existing_skill_kit_opt_in_survives_until_release_configuration_exists(isolated):
+def test_a_left_over_development_flags_file_changes_no_release_switch(isolated):
     (isolated / "flags.json").write_text(json.dumps({"enabled": ["skill_kits"]}))
-    assert release_features.enabled("skill_kits")
-    assert release_features.apply(editions.FULL).includes("skill_kits")
-    assert not release_features.enabled("backup")
+    assert release_features.overrides() == ({}, None)
     configure(isolated, skill_kits=False)
     assert not release_features.enabled("skill_kits")
-    configure(isolated)
-    assert not release_features.enabled("skill_kits")
-
-
-def test_malformed_legacy_flag_file_does_not_enable_release_features(isolated):
-    (isolated / "flags.json").write_text("{broken")
-    assert release_features.overrides()[1]
-    assert not release_features.enabled("skill_kits")
+    assert release_features.enabled("backup")
 
 
 @pytest.mark.parametrize("edition", [editions.LITE, editions.CODE, editions.FULL])
 def test_disabled_errors_distinguish_flags_from_edition(isolated, edition):
+    all_off(isolated)
     history = HistoryStore(isolated / "errors.sqlite")
     try:
         server = Server(history=history, edition=edition)
@@ -206,7 +214,7 @@ def test_disabled_errors_distinguish_flags_from_edition(isolated, edition):
         expected = (
             "disabled by its feature flag"
             if edition == editions.FULL
-            else "unavailable in DuckTeams"
+            else "unavailable in Fjord Teams"
         )
         with pytest.raises(APIError, match=expected):
             server.require_feature("remote_workspaces")
@@ -238,21 +246,23 @@ def test_optional_cli_gate_uses_release_flags_over_legacy(isolated, monkeypatch,
 
 @pytest.mark.parametrize("preset", [editions.LITE, editions.CODE, editions.FULL])
 @pytest.mark.parametrize("release", [None, {}, {"skill_kits": False}, {"skill_kits": True}])
-def test_development_flags_survive_release_config_without_duplicate_rows(isolated, preset, release):
-    (isolated / "flags.json").write_text(json.dumps({"enabled": sorted(editions.DEVELOPMENT)}))
+def test_development_flags_survive_release_config_without_duplicate_rows(
+    isolated, monkeypatch, preset, release
+):
+    # No flag is under development since 0.4.247; the mechanism stays for the next.
+    monkeypatch.setattr(editions, "DEVELOPMENT", frozenset({"probe_flag"}))
+    (isolated / "flags.json").write_text(json.dumps({"enabled": ["probe_flag"]}))
     if release is not None:
         configure(isolated, **release)
     values, error = release_features.overrides()
     effective = release_features.apply(editions._with_flags(preset), values)
-    assert effective.includes("home")
-    assert effective.includes("background_rule_suggestions")
-    assert effective.includes("skill_kits") == (release is None or release.get("skill_kits", False))
+    assert effective.includes("probe_flag")
+    assert effective.includes("skill_kits") == (release is None or release.get("skill_kits", True))
     rows = release_features.inventory(effective, values, error)["flags"]
     ids = [row["id"] for row in rows]
     assert len(ids) == len(set(ids))
-    assert set(ids) == editions.DEVELOPMENT | release_features.FLAGS.keys()
+    assert set(ids) == {"probe_flag"} | release_features.FLAGS.keys()
     assert all(row["enabled"] == effective.includes(row["id"]) for row in rows)
-    assert editions.request_features("GET", "/layouts/home") == ("home",)
 
 
 def test_flag_document_has_one_row_per_effective_flag():

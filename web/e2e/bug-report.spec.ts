@@ -14,6 +14,12 @@ test("bug report downloads the exact reviewed body and captured attachments", as
     expect(result.status).toBe(200); key = String(result.body.session_key);
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.emulateMedia({ colorScheme: 'dark' });
+    // Send report is on by default; this spec covers the local export, so the
+    // page sees it switched off (BugReport.test.tsx covers sending).
+    await page.route(url => url.pathname === '/bugreport/context', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), send_report_enabled: false } });
+    });
     await page.goto(base());
     await page.getByRole('button', { name: 'Settings', exact: false }).click();
     // Context includes bounded installed-harness probes; wait for their response
