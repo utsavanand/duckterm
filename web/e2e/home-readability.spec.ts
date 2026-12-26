@@ -47,6 +47,10 @@ for (const [y, h] of [[12, 1], [11, 2], [16, 1]]) {
         params: { x: 0, y, w: 3, h } }],
     } }));
     await page.goto("/");
+    // Initial default layout can briefly contain one navigation card before
+    // feature discovery adds Autopilot. Wait for the actual fixture position.
+    await expect(page.locator(".rd-home-w-teams")).toHaveCSS("grid-row-start", String(y + 1));
+    await expect(page.getByRole("button", { name: "Edit layout", exact: true })).toBeEnabled();
     const nav = page.locator(".rd-home-nav");
     await expect(nav).toHaveCount(1);
     await nav.scrollIntoViewIfNeeded();
