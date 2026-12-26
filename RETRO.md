@@ -1,6 +1,6 @@
 ## 2026-12-25 — Verify the viewport, not only the card
 
-The first Home text fix let one navigation card determine every grid row's height. Text-fit assertions passed while the dashboard became much taller than its window. Reserve content space only for the affected tracks, fit remaining tracks to the viewport, and check both text visibility and total page height at real window sizes. Variable track sizing also requires pointer dragging to use actual track boundaries. Save browser evidence in per-test output paths so independent reviewers cannot overwrite each other's screenshots.
+The first Home text fix let one navigation card determine every grid row's height. Text-fit assertions passed while the dashboard became much taller than its window. Reserve content space only for the affected tracks, fit remaining tracks to the viewport, and check both text visibility and total page height at real window sizes. Variable track sizing also requires pointer dragging to use actual track boundaries. Save browser evidence in per-test output paths so independent reviewers cannot overwrite each other's screenshots. Content minima must also cover moved and appended cards beyond the default twelve rows, including spans crossing that boundary; only the default rows share the viewport budget, while custom extra rows remain scrollable.
 
 ## 2026-12-25 — App access must not depend on agent MCP installation
 
