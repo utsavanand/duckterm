@@ -145,7 +145,7 @@ enum ApprovalSigner {
 
     /// Storage identities predate the public names. Keep the original directory
     /// for both existing and fresh installs: no key migration, copying or rebinding.
-    /// Lite and Code must remain distinct even though both display DuckTeams.
+    /// Lite and Code must remain distinct even though both display Fjord Teams.
     static func keyURL(support: URL, edition: String?, isTest: Bool) -> URL {
         let directory: String
         switch edition {

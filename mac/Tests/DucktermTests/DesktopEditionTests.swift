@@ -10,9 +10,9 @@ final class DesktopEditionTests: XCTestCase {
         XCTAssertThrowsError(try named.validate(edition: "full", profile: full))
         for value: Any in [NSNull(), 12, "", "   "] {
             let legacy = try DesktopEdition(response: ["id": "code", "display_name": value, "features": ["terminal"]])
-            XCTAssertEqual(legacy.displayName, "DuckTeams")
+            XCTAssertEqual(legacy.displayName, "Fjord Teams")
         }
-        XCTAssertEqual(try DesktopEdition(response: ["id": "full", "features": []]).displayName, "DuckWorks")
+        XCTAssertEqual(try DesktopEdition(response: ["id": "full", "features": []]).displayName, "Fjord Works")
         XCTAssertEqual(EditionDisplayNames.name("full", metadata: ["DucktermEditionNames": ["full": "Example Edition"]]), "Example Edition")
     }
 
@@ -197,7 +197,7 @@ final class DesktopEditionTests: XCTestCase {
             try server("code", code).validate(edition: "lite", profile: lite)
             XCTFail("expected a conflict")
         } catch {
-            XCTAssertTrue(error.localizedDescription.contains("Port 4519 is in use by DuckTeams Test"))
+            XCTAssertTrue(error.localizedDescription.contains("Port 4519 is in use by Fjord Teams Test"))
             XCTAssertFalse(error.localizedDescription.contains("restart"))
         }
     }

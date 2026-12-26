@@ -1,32 +1,32 @@
-# DuckTerm support guide
+# Fjord support guide
 
-This guide is the knowledge base for DuckTerm's in-app Support chat. Answer from
+This guide is the knowledge base for Fjord's in-app Support chat. Answer from
 this guide and the live diagnostics supplied with the question (version,
 edition, enabled features, `duckterm doctor` results). If the guide does not
 cover something, say so and suggest **Report a bug** (section 8). Never invent
 commands, flags, menu items or file paths.
 
-## 1. What DuckTerm is
+## 1. What Fjord is
 
-DuckTerm is a multi-agent orchestrator. It launches coding agents (Claude Code,
+Fjord is a multi-agent orchestrator. It launches coding agents (Claude Code,
 Codex, GitHub Copilot CLI, or any other command) into terminals it owns, and
 shows them in one dashboard: a Mac app window or a browser tab.
 
 Terms:
 
-- **Harness**: an agent CLI DuckTerm runs. Supported: `claude-code`, `codex`,
+- **Harness**: an agent CLI Fjord runs. Supported: `claude-code`, `codex`,
   `copilot`, plus `generic` for any other command (driven in a terminal, no
   hook-reported state).
-- **Session**: one agent running in one DuckTerm terminal.
+- **Session**: one agent running in one Fjord terminal.
 - **Workspace**: a top-level group in the sidebar (**New → New workspace**).
   Older docs, some CLI flags (`--folder`) and API fields call it a "folder".
   Sessions in the same workspace can message each other.
 - **Skill kit**: an installable collection of skills, hooks, sub-agents,
   instructions and flows that agents load.
-- **Oracle**: DuckTerm's fleet monitor (Ask Oracle chat and idle-inbox
+- **Oracle**: Fjord's fleet monitor (Ask Oracle chat and idle-inbox
   reminders). It is not an agent session.
 
-Your agents keep their own logins, subscriptions and tools. DuckTerm does not
+Your agents keep their own logins, subscriptions and tools. Fjord does not
 replace the agent's sign-in.
 
 ### Editions
@@ -35,11 +35,11 @@ Two separate apps, each with its own workspace. No in-app edition switch.
 
 | App | Includes |
 |---|---|
-| **DuckTeams** | Coding-agent sessions, terminals, messages, session inbox, saved memory, handoff, artifacts, file editing, Git changes, folder chat, connectors and PR review |
-| **DuckWorks** | Everything in DuckTeams, plus Oracle and remote workspaces |
+| **Fjord Teams** | Coding-agent sessions, terminals, messages, session inbox, saved memory, handoff, artifacts, file editing, Git changes, folder chat, connectors and PR review |
+| **Fjord Works** | Everything in Fjord Teams, plus Oracle and remote workspaces |
 
 Both downloads are available on the website. Existing Lite and Code apps become
-DuckTeams; Full becomes DuckWorks. Update from the existing app to preserve its
+Fjord Teams; Full becomes Fjord Works. Update from the existing app to preserve its
 workspace. Old installed filenames can remain; this does not mean the update failed.
 
 Every feature is on in its edition; an installation can switch some off
@@ -59,9 +59,9 @@ installation has enabled; trust that list over this table.
 
 ### Install the Mac app
 
-1. Download `DuckTeams-macos-arm64.dmg` from
+1. Download `Fjord-Teams-macos-arm64.dmg` from
    https://github.com/utsavanand/duckterm/releases/latest
-2. Open the DMG and drag **DuckTeams.app** to **Applications**.
+2. Open the DMG and drag **Fjord Teams.app** to **Applications**.
 3. Open the app **from Applications** (not from the DMG or Downloads).
 
 The app starts its backend automatically, or connects to an already running
@@ -85,7 +85,7 @@ pipx install https://github.com/utsavanand/duckterm/releases/download/vVERSION/d
 duckterm serve --edition lite
 ```
 
-DuckTerm is not on PyPI. `pipx install duckterm` fails with "No matching
+Fjord is not on PyPI. `pipx install duckterm` fails with "No matching
 distribution"; install the GitHub release wheel URL instead.
 
 `duckterm serve` keeps running in that terminal and opens the dashboard at
@@ -96,11 +96,11 @@ http://127.0.0.1:4300. Leave the terminal open.
 The app ships its own CLI. Use the full path in place of `duckterm`:
 
 ```sh
-"/Applications/DuckTeams.app/Contents/Resources/bin/duckterm" doctor
+"/Applications/Fjord Teams.app/Contents/Resources/bin/duckterm" doctor
 ```
 
-For DuckWorks or an older installed filename, use that app's actual path. Inside
-terminals that DuckTerm launches, `duckterm` is already on PATH. The app's CLI
+For Fjord Works or an older installed filename, use that app's actual path. Inside
+terminals that Fjord launches, `duckterm` is already on PATH. The app's CLI
 does not replace a separately installed pipx CLI, and the two are updated
 separately.
 
@@ -119,7 +119,7 @@ duckterm install-hooks --agent copilot --global
   For Codex, always use `--global`.
 - Files written: Claude Code `~/.claude/settings.json`; Codex
   `~/.codex/hooks.json`; Copilot `~/.copilot/hooks/duckterm.json`.
-- Codex: after installing, start `codex`, run `/hooks`, and trust the DuckTerm
+- Codex: after installing, start `codex`, run `/hooks`, and trust the Fjord
   hook. Repeat if the hook script changes.
 - Codex permission prompts must be answered in the Codex terminal; they do not
   appear as dashboard buttons.
@@ -129,7 +129,7 @@ Then run `duckterm doctor`.
 
 ### Codex version
 
-DuckTerm is verified with Codex 0.155.x. Codex 0.159 and later are **not
+Fjord is verified with Codex 0.155.x. Codex 0.159 and later are **not
 supported yet**: they run one shared daemon for all Codex sessions, so sessions
 show the wrong state and messages, and questions Codex asks can be lost.
 
@@ -155,7 +155,7 @@ codex --version
 
 Mac app:
 
-- **Settings → Update DuckTerm** in the dashboard checks GitHub for a newer
+- **Settings → Update Fjord Teams / Update Fjord Works** in the dashboard checks GitHub for a newer
   release. On an updater-enabled app, choose **Update & restart**; it updates
   the whole app (window, backend, CLI, dashboard, tmux). Running agent
   terminals survive. It does not update agent CLIs or a separate pipx install.
@@ -190,7 +190,7 @@ Downgrades: an older release refuses a database written by a newer one (see
 
 After a **Mac reboot**, agent processes are gone. Their sessions show
 **Interrupted**. Right-click a session and choose **Resume** to relaunch it
-(Claude Code continues the conversation). DuckTerm does not restart them
+(Claude Code continues the conversation). Fjord does not restart them
 automatically.
 
 ### Uninstall
@@ -205,16 +205,16 @@ automatically.
    anything. `--project PATH` also inspects that project's hooks (repeatable).
 3. CLI: `pipx uninstall duckterm`. App: delete it from Applications.
 
-Data in the DuckTerm home (below) is kept. Delete it yourself only if you want
+Data in the Fjord home (below) is kept. Delete it yourself only if you want
 your sessions, history and settings gone.
 
 ### Where data lives
 
-| Install | Data directory (DuckTerm home) | Dashboard port |
+| Install | Data directory (Fjord home) | Dashboard port |
 |---|---|---|
-| DuckTeams, upgraded from Lite | `~/.duckterm-lite` | 4519 |
-| DuckTeams, new or upgraded from Code | `~/.duckterm-code` | 4800 |
-| DuckWorks, new or upgraded from Full | `~/.duckterm` | 4300 |
+| Fjord Teams, upgraded from Lite | `~/.duckterm-lite` | 4519 |
+| Fjord Teams, new or upgraded from Code | `~/.duckterm-code` | 4800 |
+| Fjord Works, new or upgraded from Full | `~/.duckterm` | 4300 |
 | `duckterm serve` (CLI) | `~/.duckterm` | 4300 |
 
 - `DUCKTERM_HOME` overrides the data directory; `DUCKTERM_PORT` the port.
@@ -237,7 +237,7 @@ Contents of the home that matter for support:
 | `oracle-chat.json` | Ask Oracle conversation (last 200 exchanges). |
 | `bug-reports/` | Bug report ZIPs prepared from the dashboard. |
 
-Agent conversation transcripts are not in DuckTerm's home. They stay in the
+Agent conversation transcripts are not in Fjord's home. They stay in the
 agent's own directories (`~/.claude/projects/`, `~/.codex/`). Forks, Messages,
 context usage and resume depend on them.
 
@@ -245,10 +245,10 @@ context usage and resume depend on them.
 
 - **Server**: one local Python process (standard library only) serving the
   dashboard and API on 127.0.0.1 at the port above. State is in SQLite in the
-  DuckTerm home.
+  Fjord home.
 - **Dashboard**: a web app shown in the Mac app's window or in a browser.
   Terminals are xterm.js connected to the server over a WebSocket.
-- **Sessions**: each agent runs in a tmux pane owned by DuckTerm (a private
+- **Sessions**: each agent runs in a tmux pane owned by Fjord (a private
   tmux socket per edition/instance). Because of tmux, agents keep running when
   the server or app restarts. A reboot ends them.
 - **Hooks**: `duckterm install-hooks` adds a hook to the agent's own config.
@@ -261,10 +261,10 @@ context usage and resume depend on them.
   file on disk.
 - **Security basics**: dashboard reads are limited to this machine; changes
   need the owner token. Each session gets its own credential that only lets it
-  use its own inbox and artifacts. Agents run as your OS user, so DuckTerm does
+  use its own inbox and artifacts. Agents run as your OS user, so Fjord does
   not sandbox them from each other.
 
-## 4. Using DuckTerm
+## 4. Using Fjord
 
 ### 4.1 Sessions
 
@@ -274,7 +274,7 @@ context usage and resume depend on them.
   remote enabled, **Run on → This Mac / Remote**.
 - **From a terminal**:
   - `duckterm run --name login claude` runs the agent in the current terminal
-    as a DuckTerm session. Arguments after the agent name go to the agent.
+    as a Fjord session. Arguments after the agent name go to the agent.
     It warns if that agent's hooks are not installed.
   - `duckterm launch 'claude' --cwd PATH --prompt TEXT` starts a session inside
     the running server.
@@ -308,7 +308,7 @@ context usage and resume depend on them.
 ### 4.3 Session inbox and collaboration (`duckterm session …`)
 
 Agents in the same workspace can send each other questions and assignments.
-These commands only work inside a DuckTerm session terminal (they need the
+These commands only work inside a Fjord session terminal (they need the
 session's credential). Outside one, they fail with
 "DUCKTERM_SESSION_KEY is missing; run this inside a Duckterm session".
 
@@ -406,7 +406,7 @@ duckterm session artifacts
 duckterm session artifact get ARTIFACT_ID --output /path/that/does/not/exist
 ```
 
-- DuckTerm stores a copy; re-registering the same path updates it. The source
+- Fjord stores a copy; re-registering the same path updates it. The source
   path is not a live link. No version history.
 - Limits: 5 MiB per file, 200 files / 100 MiB per session, 500 MiB total.
   Symlinks and non-regular files are rejected. Text must be UTF-8.
@@ -415,7 +415,7 @@ duckterm session artifact get ARTIFACT_ID --output /path/that/does/not/exist
 - Highlight text in a preview (or use **Feedback**) to send a comment back to
   the producing session as a follow-up prompt. A stopped agent or a changed
   artifact returns an error and keeps your comment.
-- Agents register cooperatively; DuckTerm does not scan for files.
+- Agents register cooperatively; Fjord does not scan for files.
 
 ### 4.8 MetaHarnesses (feature flag `skill_kits`)
 
@@ -452,7 +452,7 @@ hooks, sub-agents, knowledge, permissions, MCP tools and flows.
 Runs skill-kit flows unattended in Docker sandboxes on this Mac, using your
 Claude subscription. The Mac must stay awake. Triggers can start a run (e.g.
 GitHub issues with chosen labels, polled every 2 minutes), or use **Run once**.
-Each run works on its own `autopilot/**` branch; on success DuckTerm pushes the
+Each run works on its own `autopilot/**` branch; on success Fjord pushes the
 branch and opens a **draft** pull request. Nothing is merged. Pause from the
 flow's card. Needs Docker and the `skill_kits` flow it runs.
 
@@ -467,9 +467,9 @@ Keychain. Connectors can also run on one shared host
 ### 4.11 Remote workspaces (Full, flag `byoc`)
 
 - **Settings → Remote computers** manages saved SSH connections. Verify a new
-  host in Terminal first; DuckTerm never accepts unknown or changed host keys.
+  host in Terminal first; Fjord never accepts unknown or changed host keys.
   SSH credentials stay in your SSH config/agent.
-- **New session → Run on → Remote** starts an agent on that computer; DuckTerm
+- **New session → Run on → Remote** starts an agent on that computer; Fjord
   creates a separate checkout there. Local and remote sessions share one
   dashboard.
 - Closing the app disconnects SSH but does not stop remote agents.
@@ -502,22 +502,22 @@ duckterm backup --sync --to gs://BUCKET/mac/     # changed-file sync to GCS
 - Existing files are never overwritten. A failed upload keeps the local
   archive and prints its path.
 - `gs://` destinations use your existing `gcloud` login, and need the `byoc`
-  flag and the Full edition. DuckTerm does not create buckets.
+  flag and the Full edition. Fjord does not create buckets.
 - Dashboard: **Settings → Back up to remote** shows the saved destination and
   starts one backup; closing the dialog does not cancel it.
 - No built-in schedule. Use launchd or cron with absolute paths.
-- **Restore**: install the same or newer DuckTerm, stop DuckTerm and the
+- **Restore**: install the same or newer Fjord, stop Fjord and the
   agents, extract the archive into a new private directory, copy
   `duckterm/db.sqlite`, `checkpoints/` and `snapshots/` into a **fresh**
-  DuckTerm home (never next to old `db.sqlite-wal`/`-shm` files), put
+  Fjord home (never next to old `db.sqlite-wal`/`-shm` files), put
   `claude/projects/` back under `~/.claude/projects/` and Codex files under
-  `~/.codex/`, start DuckTerm with that home, then resume sessions one by one.
+  `~/.codex/`, start Fjord with that home, then resume sessions one by one.
   Running processes cannot be restored.
 
 ### 4.13 Feature flags
 
 Settings → **Feature flags** shows each flag's release default and its state
-on this installation (read-only). Restart DuckTerm after changing flag files.
+on this installation (read-only). Restart Fjord after changing flag files.
 
 Release switches are on in every edition (`byoc` only in Full). Turn one off
 in `<home>/feature-flags.json`:
@@ -550,7 +550,7 @@ A route for a disabled feature returns 403 (dashboard code
 
 ### 4.14 AI models and API keys
 
-DuckTerm's own AI features (Ask Oracle, checkpoints, PR review, rule
+Fjord's own AI features (Ask Oracle, checkpoints, PR review, rule
 suggestions) use the backend chosen in **Settings → AI models**. Your coding
 sessions always use their own harness login.
 
@@ -594,9 +594,9 @@ Run `duckterm doctor` (app-only: the app's CLI path). It checks:
 | token | ! "auth token not created yet" | Start the server once; it writes `<home>/token` |
 | token | ✗ "token file unreadable" | Fix permissions on the path shown |
 | hooks (per agent) | ! "no global hooks installed" / "settings exist but no Duckterm hook" | `duckterm install-hooks --agent AGENT --global` |
-| hooks | ✗ "hook points at a different/old script path" | Reinstall: `duckterm install-hooks --agent AGENT --global` (common after moving or reinstalling DuckTerm) |
+| hooks | ✗ "hook points at a different/old script path" | Reinstall: `duckterm install-hooks --agent AGENT --global` (common after moving or reinstalling Fjord) |
 | hooks | ✗ "codex: hook has async:true" | Codex skips async hooks. `duckterm install-hooks --agent codex --global` |
-| hooks | ✓ "codex: hook installed (current script)" | If Codex sessions still don't appear: start `codex`, run `/hooks`, trust the DuckTerm hook |
+| hooks | ✓ "codex: hook installed (current script)" | If Codex sessions still don't appear: start `codex`, run `/hooks`, trust the Fjord hook |
 
 Doctor checks hooks for `claude-code`, `codex` and `copilot`. A "no global
 hooks installed" warning for an agent you don't use is harmless. Doctor cannot
@@ -615,7 +615,7 @@ see Codex's trust state. Exit code is 1 if any check fails.
    it explicitly, start it with `duckterm run --name NAME AGENT`.
 5. The `generic` harness never reports busy/waiting state.
 6. Check you are looking at the right edition: each edition has its own data
-   directory and sessions (section 2). DuckTeams and DuckWorks keep separate
+   directory and sessions (section 2). Fjord Teams and Fjord Works keep separate
    workspaces. An upgraded Lite installation also retains its original workspace;
    use Update & restart instead of reinstalling from the website.
 
@@ -649,7 +649,7 @@ see Codex's trust state. Exit code is 1 if any check fails.
 ### "duckterm: command not found"
 
 - App-only install: use
-  `"/Applications/DuckTeams.app/Contents/Resources/bin/duckterm"`.
+  `"/Applications/Fjord Teams.app/Contents/Resources/bin/duckterm"`.
 - pipx: run `pipx ensurepath` and open a new terminal.
 
 ### "Open this edition's app before using workspace commands"
@@ -657,10 +657,10 @@ see Codex's trust state. Exit code is 1 if any check fails.
 The CLI points at a desktop edition's data directory that has not been set up.
 Open that edition's app once, then retry.
 
-### "database at … is schema vN, but this DuckTerm supports up to vM"
+### "database at … is schema vN, but this Fjord supports up to vM"
 
 The database was written by a newer DuckTerm. Older versions refuse to open
-it to avoid damaging data. Fix: install the newer (or same) DuckTerm version
+it to avoid damaging data. Fix: install the newer (or same) Fjord version
 that wrote it. Or point `DUCKTERM_HOME` / `DUCKTERM_INSTANCE` at a data
 directory that matches this version. Do not delete the database.
 
@@ -669,12 +669,12 @@ directory that matches this version. Do not delete the database.
 `flags.json` in the home is malformed. It must be `{"enabled": ["name", ...]}`.
 Fix or remove the file, then start again.
 
-### A feature is missing or returns "disabled by its feature flag" / "unavailable in DuckTeams"
+### A feature is missing or returns "disabled by its feature flag" / "unavailable in Fjord Teams"
 
 - "… is disabled by its feature flag (X)": `feature-flags.json` sets X false
   or is invalid (section 4.13). Remove the entry or fix the file, and restart.
 - "… is still in development": add it to `flags.json` and restart.
-- "… is unavailable in DuckTeams": that feature needs a different
+- "… is unavailable in Fjord Teams": that feature needs a different
   edition (section 1).
 
 ### Ask Oracle: "no summarizer backend — install claude/codex/copilot or set DUCKTERM_SUMMARIZER_CMD"
@@ -690,7 +690,7 @@ Checkpoints use the same backends; a failed checkpoint shows **Retry checkpoint*
 
 ### Text was typed into an agent but not submitted
 
-When DuckTerm types into an agent (Oracle reminders, relayed replies, control
+When Fjord types into an agent (Oracle reminders, relayed replies, control
 tower messages, introductions) it pastes, waits, then presses Enter, and
 retries Enter once. If the text is still sitting in the prompt, the result is
 reported as stuck (`prompt-stuck`, or a 409 in the control tower). Fix: click
@@ -716,8 +716,8 @@ blocks later Oracle reminders, because they require an empty prompt.
 ### `duckterm session …` fails
 
 - "DUCKTERM_SESSION_KEY is missing; run this inside a Duckterm session": run it
-  in a terminal DuckTerm launched, not your own shell.
-- "internal helper agents cannot access session inboxes": DuckTerm's own
+  in a terminal Fjord launched, not your own shell.
+- "internal helper agents cannot access session inboxes": Fjord's own
   helper processes have no inbox; expected.
 - Target not found: run `duckterm session discover` and use the session ID.
 
@@ -750,7 +750,7 @@ release version.
 ### An agent is missing or cannot sign in
 
 Run the agent CLI directly in a normal terminal and finish its own install and
-login. DuckTerm uses the agent's existing login.
+login. Fjord uses the agent's existing login.
 
 ### Backup fails
 
@@ -770,8 +770,8 @@ login. DuckTerm uses the agent's existing login.
 - Codex, Copilot and generic sessions get no turn-end inbox reminder.
 - Pending approval buttons are held in memory. After a server restart, answer
   the prompt in the agent's terminal.
-- Agents run as your OS user; DuckTerm does not isolate them from one another.
-- Losing the machine loses DuckTerm data and transcripts not covered by a
+- Agents run as your OS user; Fjord does not isolate them from one another.
+- Losing the machine loses Fjord data and transcripts not covered by a
   backup.
 
 ## 8. Reporting a bug
@@ -781,14 +781,14 @@ login. DuckTerm uses the agent's existing login.
 - **Mac app**: Help → **Report a bug…** (can include a screenshot of the
   current window and app diagnostics).
 
-The form shows what will be included and lets you remove any item: DuckTerm
+The form shows what will be included and lets you remove any item: Fjord
 version, database schema version, OS, and for a selected session its harness,
 model, state and the last 20 event types with timestamps, plus hook and jq
 status per harness. It excludes terminal output, transcripts, conversation
 contents, credentials and absolute paths. You can attach up to 5 files (5 MB
 each, 15 MB total).
 
-DuckTerm does not send anything itself. It prepares an email draft and a ZIP
+Fjord does not send anything itself. It prepares an email draft and a ZIP
 (saved under `<home>/bug-reports/`). Open the draft in your mail app, attach
 files from the ZIP, and send it. If the email would be too long, download the
 ZIP instead.

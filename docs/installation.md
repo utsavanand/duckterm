@@ -1,6 +1,6 @@
-# Install DuckTeams or DuckWorks
+# Install Fjord Teams or Fjord Works
 
-DuckTerm runs locally. The Apple Silicon Mac app includes its own Python,
+Fjord runs locally. The Apple Silicon Mac app includes its own Python,
 backend, dashboard, tmux and hook tools. You only install and sign in to the
 coding agents you want to use; Git is needed for Git workstreams. The app does
 not change system Python or project virtual environments.
@@ -11,10 +11,10 @@ is needed only for source development and tools or connectors that use it.
 ## Install and launch
 
 Follow the [README quick start](../README.md#install) for the current release
-Mac app download. For the app, move **DuckTeams.app** or **DuckWorks.app**
+Mac app download. For the app, move **Fjord Teams.app** or **Fjord Works.app**
 to Applications and open it; there is no separate backend installation.
-For browser-only use, follow the [CLI setup below](#browser-and-cli-installation). The command is `duckterm`;
-the two desktop apps are DuckTeams and DuckWorks.
+For browser-only use, follow the [CLI setup below](#browser-and-cli-installation). Both `fjord` and `duckterm` run the same CLI;
+the two desktop apps are Fjord Teams and Fjord Works.
 
 Open the installed app to start its server and dashboard automatically.
 The app finds tools installed in the standard Homebrew and `~/.local/bin`
@@ -23,14 +23,15 @@ edition is active, the app explains how to switch; it does not stop that server
 automatically. No Terminal command is needed for an ordinary app launch.
 
 The commands below use `duckterm`. In an app-only installation, replace it with
-`"/Applications/DuckTeams.app/Contents/Resources/bin/duckterm"`. For Code or
+`"/Applications/Fjord Teams.app/Contents/Resources/bin/duckterm"`. For Code or
 Full, use the corresponding app name. This CLI is also on PATH inside newly
-launched DuckTerm agent terminals; installing the app does not replace an
-existing global CLI.
+launched Fjord agent terminals; installing the app does not replace an
+existing global CLI. Updated installations may keep their original `.app` filename;
+use the actual installed path rather than renaming the app.
 
 Opening the app reconnects terminals that are still running. After a Mac
 reboot, saved sessions whose terminals ended remain **Interrupted** until you
-right-click a session and choose **Resume**. Opening DuckTerm does not restart
+right-click a session and choose **Resume**. Opening Fjord does not restart
 those agents automatically.
 
 Install and sign in to your chosen agent separately:
@@ -41,8 +42,8 @@ Install and sign in to your chosen agent separately:
 
 ### Codex version
 
-DuckTerm is verified with **Codex 0.155.x**. Codex **0.159 and later are not
-supported yet**: they run one shared daemon for every Codex session, so DuckTerm
+Fjord is verified with **Codex 0.155.x**. Codex **0.159 and later are not
+supported yet**: they run one shared daemon for every Codex session, so Fjord
 receives each session's events under whichever session launched first. Sessions
 show the wrong state and messages, and questions Codex asks you can be lost.
 
@@ -85,12 +86,12 @@ install Python 3.11+, pipx, and tmux using your distribution's package manager.
 Then install the published wheel:
 
 ```sh
-pipx install https://github.com/utsavanand/duckterm/releases/download/v0.4.247/duckterm-0.4.247-py3-none-any.whl
+pipx install https://github.com/utsavanand/duckterm/releases/download/v0.4.248/duckterm-0.4.248-py3-none-any.whl
 duckterm serve --edition lite
 ```
 
 The dashboard opens at **http://127.0.0.1:4300**. Leave that terminal running.
-DuckTerm is distributed through [GitHub Releases](https://github.com/utsavanand/duckterm/releases),
+Fjord is distributed through [GitHub Releases](https://github.com/utsavanand/duckterm/releases),
 not currently PyPI; `pipx install duckterm` is not a supported installation path.
 
 The browser path remains supported for Intel Macs and Linux. On Windows, use
@@ -99,16 +100,16 @@ The Mac app does not require this separate CLI installation.
 
 ## Upgrade
 
-Back up your data first. Quit DuckTerm and stop any `duckterm serve`
+Back up your data first. Quit Fjord and stop any `duckterm serve`
 terminal, then copy its home folder:
 
 ```sh
 cp -Rp ~/.duckterm ~/duckterm-backup-$(date +%Y%m%d)
 ```
 
-New DuckTeams installations keep data in `~/.duckterm-code`; DuckWorks uses
+New Fjord Teams installations keep data in `~/.duckterm-code`; Fjord Works uses
 `~/.duckterm`. Existing Lite installations retain `~/.duckterm-lite` when they
-update to DuckTeams. Bundle IDs, local ports, sessions and update feeds remain
+update to Fjord Teams. Bundle IDs, local ports, sessions and update feeds remain
 unchanged. An existing installed app can retain its original filename.
 
 Use **Settings → Update & restart** in the existing native app. This updates
@@ -116,7 +117,7 @@ the complete app and bundled runtime while retaining its workspace. Do not
 replace an existing Lite installation with the fresh Code-profile download.
 
 **Existing DuckTerm Lite users: use Update & restart. Do not reinstall from the
-website, or you will start a new, empty DuckTeams workspace.** Your original Lite
+website, or you will start a new, empty Fjord Teams workspace.** Your original Lite
 data remains separate; there is no automatic cross-app data migration.
 
 `duckterm backup` requires the `backup` feature flag; see [backup and restore](backups.md).
@@ -160,7 +161,7 @@ pipx uninstall duckterm
 ```
 
 The pipx command applies only if you installed the browser CLI. Remove the
-DuckTerm app from Applications to uninstall the native app. Data under
+Fjord app from Applications to uninstall the native app. Data under
 `~/.duckterm` is retained. To remove hooks, run
 `duckterm uninstall-hooks --agent AGENT --global` for each configured agent
 **before** removing the app or CLI, using the app's CLI path if applicable.

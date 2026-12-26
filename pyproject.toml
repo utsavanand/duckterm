@@ -25,6 +25,7 @@ Homepage = "https://github.com/utsavanand/duckterm"
 Repository = "https://github.com/utsavanand/duckterm"
 
 [project.scripts]
+fjord = "duckterm.cli:main"
 duckterm = "duckterm.cli:main"
 
 [project.optional-dependencies]
