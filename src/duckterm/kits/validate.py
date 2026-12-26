@@ -224,23 +224,12 @@ def _tree_problems(root: Path) -> list[str]:
 
 
 def _outside(kit: m.Kit, rel: str) -> str:
-    """Why `rel` may not be read as a kit source, or "" when it may: it has to
-    stay inside the kit with no symlink anywhere on the way (a symlinked
-    folder would let a kit ship files from outside its own tree)."""
-    if not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
-        return "must stay inside the kit"
-    skipped = [part for part in Path(rel).parts if m.undigested(part)]
-    if skipped:
-        return f"is under {skipped[0]}, which the digest never covers"
-    walk = kit.root
-    for part in Path(rel).parts:
-        walk = walk / part
-        if walk.is_symlink():
-            where = walk.relative_to(kit.root).as_posix()
-            return f"is a symlink at {where!r}; kits ship real files"
-    if walk.exists() and not walk.resolve().is_relative_to(kit.root.resolve()):
-        return "resolves outside the kit"
-    if not walk.exists():
+    """Why `rel` may not be read as a kit source, or "" when it may: the
+    loader's containment rule (m.path_problem), plus existence."""
+    problem = m.path_problem(kit.root, rel)
+    if problem:
+        return problem
+    if not (kit.root / rel).exists():
         return "does not exist"
     return ""
 

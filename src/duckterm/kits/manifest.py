@@ -213,11 +213,17 @@ def _from_raw(raw: dict[str, Any], root: Path) -> Kit:
         if not isinstance(entry, dict) or "kind" not in entry:
             raise ManifestError(f"{MANIFEST}: components[{index}] needs a `kind`")
         kind = str(entry["kind"])
+        if entry.get("path"):
+            _inside(root, str(entry["path"]), f"components[{index}] path")
+        if kind == "hook" and entry.get("command"):
+            _inside(root, str(entry["command"]), f"components[{index}] command")
         components.append(Component(kind, component_name(kind, entry), dict(entry), index))
     options = raw.get("options") or {}
     if not isinstance(options, dict):
         raise ManifestError(f"{MANIFEST}: `options` must be a table")
     teams = raw.get("teams") or []
+    for team in teams if isinstance(teams, list) else []:
+        _inside(root, str(team), "team file")
     return Kit(
         name=str(raw["name"]),
         description=str(raw["description"]),
@@ -229,6 +235,37 @@ def _from_raw(raw: dict[str, Any], root: Path) -> Kit:
         teams=[str(t) for t in teams] if isinstance(teams, list) else [],
         raw=raw,
     )
+
+
+def path_problem(root: Path, rel: str) -> str:
+    """Why `rel` may not be read as a kit source, or "" when it may. It stays
+    inside the kit, never under a folder the digest leaves out, with no symlink
+    anywhere on the way: kit_digest covers the regular files of the tree and
+    nothing else, so a path outside it (`../outside/flow.json`), under
+    `__PYCACHE__/`, or through a symlink that can be repointed listed as
+    reviewed while its content changed unseen (release-dev, 2026-12-23/25).
+    validate and the loader share this one rule, because the automation
+    catalog and the runner load without validating."""
+    if not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
+        return "must stay inside the kit"
+    skipped = [part for part in Path(rel).parts if undigested(part)]
+    if skipped:
+        return f"is under {skipped[0]}, which the digest never covers"
+    walk = root
+    for part in Path(rel).parts:
+        walk = walk / part
+        if walk.is_symlink():
+            where = walk.relative_to(root).as_posix()
+            return f"is a symlink at {where!r}; kits ship real files"
+    if walk.exists() and not walk.resolve().is_relative_to(root.resolve()):
+        return "resolves outside the kit"
+    return ""
+
+
+def _inside(root: Path, rel: str, where: str) -> None:
+    problem = path_problem(root, rel)
+    if problem:
+        raise ManifestError(f"{MANIFEST}: {where} {rel!r} {problem}")
 
 
 def frontmatter(text: str) -> dict[str, str]:
