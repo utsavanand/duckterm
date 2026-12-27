@@ -1,5 +1,7 @@
 # 2026-12-26 — Saved Desks must not compete for terminal ownership
 
+- Desks review: use shared radius tokens and flat dialogs from the start; focused feature tests do not cover the global visual-vocabulary check. Open an isolated native review directly on its populated feature rather than the default empty Home.
+
 A saved layout is separate from pins and from live terminal viewers. Keep offline
 slots and the previous Focus snapshot, route floating-window edits through the
 main writer, and release every member before another window attaches. Reject
