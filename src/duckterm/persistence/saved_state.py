@@ -121,6 +121,20 @@ def transaction(conn: sqlite3.Connection) -> Iterator[None]:
         raise
 
 
+def event_mark(conn: sqlite3.Connection, key: str) -> tuple[int, int, str | None]:
+    """Changes when any writer adds or removes one of the session's events.
+
+    A new row's rowid is above every existing one, or reuses the deleted
+    newest rowid with a new id, so (count, newest rowid, its id) moves on every
+    insert and delete. Events are never updated in place; a payload rewrite by
+    another connection shows in PRAGMA data_version instead."""
+    count, newest = conn.execute(
+        "SELECT COUNT(*), MAX(rowid) FROM events WHERE session_key=?", (key,)
+    ).fetchone()
+    row = conn.execute("SELECT id FROM events WHERE rowid=?", (newest,)).fetchone()
+    return int(count), int(newest or 0), row[0] if row else None
+
+
 def event_source(
     conn: sqlite3.Connection, key: str, end: int | None = None, *, work_only: bool = False
 ) -> dict[str, Any]:

@@ -1,3 +1,16 @@
+## 2026-12-26 — A check moved to a worker reads a past the loop keeps writing
+
+Hashing the event history in a worker (fd12b61e) left a window: the loop
+committed a new event after the worker's snapshot, the hash still matched,
+and write_span reused an old summary. No locked save runs on that path to catch
+it. perf-dev reproduced it. The worker now takes a cheap mark of the session's
+events (count, newest rowid, its id) in the same snapshot. The loop compares
+that mark with its own connection before using the hash. A changed mark fails
+the check closed. A write by another connection, which could rewrite a payload
+the mark cannot see, or an open transaction on the loop's own connection, falls
+back to hashing on the loop. An answer from a worker is only as fresh as its
+snapshot, so it needs a fence on the side that acts on it.
+
 ## 2026-12-26 — Move a check off the loop only where it isn't guarding a write
 
 A manual checkpoint hashed the agent's whole event history four times on the

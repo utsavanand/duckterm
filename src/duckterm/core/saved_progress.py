@@ -23,6 +23,7 @@ from duckterm.persistence.saved_state import (
     checkpoint_marker,
     conversation,
     current_revision,
+    event_mark,
     event_source,
     fingerprint,
     memory_scope,
@@ -335,13 +336,35 @@ class ProgressCoordinator:
 
         That hash reads every event the session has, which took 1.4 s on a
         256 MB history (perf-dev, 2026-12-25) and stalled the loop for it.
-        Checks made under the save's write lock still read on `_conn`."""
+        Checks made under the save's write lock still read on `_conn`.
 
-        def scan() -> dict[str, Any]:
-            with self.server.history.reader() as conn:
-                return event_source(conn, key, work_only=True)
+        The worker hashes a committed snapshot that the loop keeps writing past,
+        so the result is checked against `_conn` before it is used. None means
+        the session's events changed during the hash: callers compare facts, so
+        that fails their check closed instead of passing a stale hash."""
+        conn = self.server.history._conn
 
-        return self.facts(key, await asyncio.to_thread(scan))
+        def version() -> int:
+            return int(conn.execute("PRAGMA data_version").fetchone()[0])
+
+        if conn.in_transaction:
+            # A sibling connection cannot see this connection's uncommitted rows.
+            return self.facts(key)
+        before = version()
+
+        def scan() -> tuple[dict[str, Any], tuple[int, int, str | None]]:
+            with self.server.history.reader() as reader:
+                reader.execute("BEGIN")  # one snapshot for the hash and its mark
+                return event_source(reader, key, work_only=True), event_mark(reader, key)
+
+        events, mark = await asyncio.to_thread(scan)
+        if conn.in_transaction or version() != before:
+            # Another connection wrote meanwhile, possibly rewriting a payload,
+            # which the mark cannot see. Rare: DuckTerm writes through `_conn`.
+            return self.facts(key)
+        if event_mark(conn, key) != mark:
+            return None
+        return self.facts(key, events)
 
     async def capture(self, key: str) -> dict[str, Any] | None:
         facts = await self.read_facts(key)
