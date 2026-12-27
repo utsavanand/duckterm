@@ -149,6 +149,9 @@ def start(autopilot: dict[str, Any], trigger: str, item: dict[str, Any]) -> str:
     return run_id
 
 
+MAX_KIT_BYTES = 16 * 1024 * 1024
+
+
 def _reviewed_copy(flow: catalog.Flow, root: Path) -> Path:
     """The kit folder a run installs from. An added kit's folder can change
     between the digest check and the install, so the run copies it into its
@@ -157,15 +160,41 @@ def _reviewed_copy(flow: catalog.Flow, root: Path) -> Path:
         return flow.kit_path
     copy = root / "kit"
     shutil.rmtree(copy, ignore_errors=True)
-    shutil.copytree(flow.kit_path, copy, ignore=_unhashed)
-    if not catalog.reviewed_at(flow.kit, copy):
-        raise RuntimeError(catalog.changed(flow))
+    try:
+        _copy_hashed(flow.kit_path, copy)
+        if not catalog.reviewed_at(flow.kit, copy):
+            raise RuntimeError(catalog.changed(flow))
+    except BaseException:
+        shutil.rmtree(copy, ignore_errors=True)
+        raise
     return copy
 
 
-def _unhashed(folder: str, names: list[str]) -> set[str]:
-    """What plan.kit_digest leaves out, so the copy holds only what it hashed."""
-    return {n for n in names if n == ".git" or os.path.islink(os.path.join(folder, n))}
+def _copy_hashed(src: Path, dst: Path) -> None:
+    """What plan.kit_digest hashes and nothing else: regular files, each read
+    without following a link, outside the folders it leaves out, at most
+    MAX_KIT_BYTES in all. A link or a FIFO swapped in mid-copy is skipped, as
+    the digest skips it."""
+    total = 0
+    for folder, dirs, files in os.walk(src):  # doesn't descend into linked folders
+        dirs[:] = [d for d in dirs if not kit_manifest.undigested(d)]
+        for name in files:
+            if kit_manifest.undigested(name):
+                continue
+            path = Path(folder, name)
+            try:
+                data = catalog.read_small(path, MAX_KIT_BYTES - total)
+            except catalog.TooLarge:
+                raise RuntimeError(
+                    f"the {src.name} MetaHarness is larger than {MAX_KIT_BYTES >> 20} MB"
+                ) from None
+            except OSError:  # a link (ELOOP) or not a regular file
+                continue
+            total += len(data)
+            target = dst / path.relative_to(src)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            target.chmod(path.lstat().st_mode & 0o755)
 
 
 def _at_failed_commit(project: Path, meta: dict[str, Any], item: dict[str, Any]) -> None:
@@ -195,9 +224,14 @@ def _execute(meta: dict[str, Any], item: dict[str, Any]) -> None:
         if meta["trigger"] == "github-ci":
             _at_failed_commit(dirs.project, meta, item)
         _update(root, base_sha=_git_out(dirs.project, "rev-parse", "HEAD"))
-        kit = kit_manifest.load(_reviewed_copy(flow, root))
-        # Codex reviews what Claude Code builds, so the kit goes in for both.
-        install.apply(plan.build(kit, dirs.project, [HARNESS, "codex"]))
+        kit_root = _reviewed_copy(flow, root)
+        try:
+            kit = kit_manifest.load(kit_root)
+            # Codex reviews what Claude Code builds, so the kit goes in for both.
+            install.apply(plan.build(kit, dirs.project, [HARNESS, "codex"]))
+        finally:
+            if kit_root != flow.kit_path:
+                shutil.rmtree(kit_root, ignore_errors=True)
         executor.hide_install(dirs)
         inputs = (
             {flow.triggers[meta["trigger"]]: json.dumps(item)}

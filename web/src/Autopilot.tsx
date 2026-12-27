@@ -1786,7 +1786,7 @@ function NewAutomationDialog({ flows, kitErrors, triggers, onClose, onChoose }: 
     })}</div>
     <p className="ap-muted ap-small">From MetaHarnesses enabled in this workspace: {[...new Set(flows.map(f => f.kit))].join(", ")}.</p>
     {Object.entries(kitErrors).map(([kit, why]) => <p key={kit} className="ap-error-text">
-      Can't list <span className="ap-mono">{kit}</span>'s automations ({why.replace(`${kit}/`, "").replace(/\.$/, "")}). Fix it, then review it again on the MetaHarnesses page.
+      Can't list <span className="ap-mono">{kit}</span>'s automations ({why}). Fix it, then review it again on the MetaHarnesses page.
     </p>)}
   </Modal>;
 }

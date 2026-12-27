@@ -175,7 +175,7 @@ def test_a_workspace_says_why_its_own_broken_metaharness_lists_nothing(home: Pat
 
     for name in ("mine", "elsewhere"):
         (home / name).mkdir(parents=True)
-        (home / name / "metaharness.toml").write_text("not toml [")
+        (home / name / "flock.toml").write_text("not toml [")
     kits_api._save_policies(
         {
             "mine": {"scope": "workspaces", "workspaces": ["ws"]},

@@ -274,7 +274,7 @@ it("a workspace's Flows tab lists its automations, its agents' hand-started flow
 });
 
 it("New automation picks from the workspace's MetaHarnesses and sets up on its repos only", async () => {
-  workspaceFlows.kit_errors = { triage: "triage/label-issues: unknown trigger 'github-issues'" };
+  workspaceFlows.kit_errors = { triage: "label-issues has a trigger type DuckTerm doesn't know" };
   render(<WorkspaceFlows workspace="Team/web" />);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   fireEvent.click(screen.getByRole("button", { name: "New automation" }));
@@ -285,7 +285,7 @@ it("New automation picks from the workspace's MetaHarnesses and sets up on its r
   expect(within(picker).getByText(/enabled in this workspace: autopilot, sample/)).toBeInTheDocument();
   // a broken MetaHarness says why instead of vanishing
   expect(picker.textContent).toContain(
-    "Can't list triage's automations (label-issues: unknown trigger 'github-issues'). Fix it, then review it again");
+    "Can't list triage's automations (label-issues has a trigger type DuckTerm doesn't know). Fix it, then review it again");
   fireEvent.click(within(picker).getByRole("button", { name: "Choose" }));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   expect(screen.getByRole("heading", { name: "Set up Issue to merge" })).toBeInTheDocument();

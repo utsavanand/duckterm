@@ -1,3 +1,15 @@
+## 2026-12-26 — An error shown on screen is output too
+
+#705 showed why an added MetaHarness lists no automations, using the exception's
+own text. That text held absolute paths on the owner's machine, and values read
+from the kit's files: a trigger type of "sk-SECRET…" came back word for word.
+The kit's files are input, so an error built from them is untrusted text going
+to the screen. Errors meant for display are now their own type, written with
+the automation's name and no file values. Anything else shows a generic reason.
+The same review found automation files read with stat() then read_text(), which
+blocks on a FIFO. They now go through the bounded, no-follow read the workspace
+code already used for git files.
+
 ## 2026-12-22 — Check the copy you use, not the folder you copied from
 
 An autopilot run checked that an added MetaHarness still hashed as reviewed,
