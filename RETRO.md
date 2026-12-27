@@ -1,3 +1,15 @@
+## 2026-12-26 — Move a check off the loop only where it isn't guarding a write
+
+A manual checkpoint hashed the agent's whole event history four times on the
+loop thread: twice while capturing, and twice inside the saves' write
+transactions. The hash reads every event, about 1.4 s on a 256 MB history, so
+each one stalled the server. Capture's reads, and the unlocked rechecks on the
+automatic path, now hash on a read-only connection in a worker thread. They
+are early warnings. The checks inside the write transactions stay on the
+loop's connection, because they are what makes check-then-save atomic. A test
+schedules a loop callback from inside each scan and fails on main, where the
+callback cannot run until the scan returns.
+
 ## 2026-12-25 — Exercise both sides of responsive layout changes
 
 Inline desktop grid tracks overrode the narrow single-column layout and overlapped cards. Clear desktop sizing below the CSS breakpoint and test wide-to-narrow-to-wide transitions, card separation, and blank-area navigation clicks. Content-fit checks alone cannot establish that the page remains usable.

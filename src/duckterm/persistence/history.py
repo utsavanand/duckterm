@@ -985,6 +985,14 @@ class HistoryStore:
         ).fetchall()
         return [(str(r["session_key"]), json.loads(r["payload_json"]), int(r["ts"])) for r in rows]
 
+    def reader(self) -> contextlib.closing[sqlite3.Connection]:
+        """A read-only connection for a scan run in a worker thread.
+
+        `_conn` belongs to the loop's thread. This one sees only committed rows."""
+        return contextlib.closing(
+            sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+        )
+
     def push_commands(self, since_ms: int) -> list[tuple[str, int, str, str]]:
         """(session key, ts, command, directory) for recorded shell commands
         that may push a branch, open a pull request or add a worktree (so a
@@ -993,9 +1001,7 @@ class HistoryStore:
         cannot take a real branch. The scan reads every recent event, so it opens its own
         read-only connection: callers run it in a worker, off the loop that
         owns `_conn`."""
-        with contextlib.closing(
-            sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
-        ) as conn:
+        with self.reader() as conn:
             rows = conn.execute(
                 "SELECT e.session_key, e.ts, "
                 "json_extract(e.payload_json, '$.tool_input.command') AS c, "

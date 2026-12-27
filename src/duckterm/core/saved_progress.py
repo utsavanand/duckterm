@@ -314,20 +314,37 @@ class ProgressCoordinator:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    def facts(self, key: str) -> dict[str, Any] | None:
+    def facts(self, key: str, events: dict[str, Any] | None = None) -> dict[str, Any] | None:
         row = self.server.history.session(key)
         if row is None:
             return None
         required = required_context(self.server, key, row)
         return {
             "conversation": conversation(self.server.history, key, row),
-            "events": event_source(self.server.history._conn, key, work_only=True),
+            "events": (
+                event_source(self.server.history._conn, key, work_only=True)
+                if events is None
+                else events
+            ),
             "required": required,
             "mail_boundary": work_pointers.mail_boundary(self.server.history._conn, key, required),
         }
 
+    async def read_facts(self, key: str) -> dict[str, Any] | None:
+        """facts(), with the event history hashed in a worker thread.
+
+        That hash reads every event the session has, which took 1.4 s on a
+        256 MB history (perf-dev, 2026-12-25) and stalled the loop for it.
+        Checks made under the save's write lock still read on `_conn`."""
+
+        def scan() -> dict[str, Any]:
+            with self.server.history.reader() as conn:
+                return event_source(conn, key, work_only=True)
+
+        return self.facts(key, await asyncio.to_thread(scan))
+
     async def capture(self, key: str) -> dict[str, Any] | None:
-        facts = self.facts(key)
+        facts = await self.read_facts(key)
         if facts is None:
             return None
         message_source = self.server._message_source(key)
@@ -348,7 +365,7 @@ class ProgressCoordinator:
             raise APIError(413, "Conversation record exceeds the current read bound") from exc
         if not stable:
             return None
-        if facts != self.facts(key):
+        if facts != await self.read_facts(key):
             return None
         required = json.dumps(facts["required"], ensure_ascii=False, sort_keys=True)
         source = {
@@ -404,7 +421,10 @@ class ProgressCoordinator:
                     "capture:memory_conflict" if exc.status == 409 else "capture:memory_unavailable"
                 ),
             )
-        if "checkpoint_selection" not in captured and self.facts(key) != captured["facts"]:
+        if (
+            "checkpoint_selection" not in captured
+            and await self.read_facts(key) != captured["facts"]
+        ):
             return SummaryUpdate.failed("source_changed", diagnostic="capture:facts_changed")
         if "memory_sources" in captured:
             from duckterm.core import memory_refresh
@@ -487,7 +507,7 @@ class ProgressCoordinator:
                     SummaryUpdate.failed("source_changed", diagnostic="snapshot:" + reason),
                     planned,
                 )
-        elif self.facts(key) != captured["facts"]:
+        elif await self.read_facts(key) != captured["facts"]:
             return SummaryUpdate.failed("source_changed", diagnostic="span:facts_changed"), planned
         input_key = planned["input_key"]
         existing = self.server.digests.find_revision(key, input_key)
