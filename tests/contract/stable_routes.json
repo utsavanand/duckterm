@@ -1,0 +1,482 @@
+[
+  {
+    "method": "GET",
+    "path": "/api/v1/session/inbox",
+    "transport": "json",
+    "response": {
+      "features": [],
+      "messages": [
+        {
+          "answer": null,
+          "answered_at": null,
+          "created_at": null,
+          "delivery": {
+            "attempts": null,
+            "outcome": null
+          },
+          "expires_at": null,
+          "id": null,
+          "kind": null,
+          "priority": null,
+          "question": null,
+          "recipient": null,
+          "requires_reply": null,
+          "sender": null,
+          "sender_kind": null,
+          "sender_name": null,
+          "status": null
+        }
+      ],
+      "next_cursor": null
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/session/peers",
+    "transport": "json",
+    "response": {
+      "cross_computer_status": null,
+      "next_cursor": null,
+      "reason": null,
+      "sessions": [
+        {
+          "activity": null,
+          "api_name": null,
+          "capabilities": [],
+          "cwd": null,
+          "deliverables": [],
+          "folder": null,
+          "last_tool": null,
+          "name": null,
+          "next_actions": [],
+          "purpose": null,
+          "root": null,
+          "session_id": null,
+          "state": null,
+          "updated_at": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/session/questions",
+    "transport": "json",
+    "request": {
+      "target_session_id": "contract-b",
+      "question": "Ready?",
+      "timeout_seconds": 0
+    },
+    "response": {
+      "answer": null,
+      "answered_at": null,
+      "created_at": null,
+      "expires_at": null,
+      "id": null,
+      "kind": null,
+      "priority": null,
+      "question": null,
+      "recipient": null,
+      "requires_reply": null,
+      "sender": null,
+      "sender_kind": null,
+      "sender_name": null,
+      "status": null
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/session/questions/<id>",
+    "transport": "json",
+    "response": {
+      "answer": null,
+      "answered_at": null,
+      "created_at": null,
+      "expires_at": null,
+      "id": null,
+      "kind": null,
+      "priority": null,
+      "question": null,
+      "recipient": null,
+      "requires_reply": null,
+      "sender": null,
+      "sender_kind": null,
+      "sender_name": null,
+      "status": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/session/questions/<id>/<transition>",
+    "transport": "json",
+    "request": {
+      "text": "Yes"
+    },
+    "response": {
+      "answer": null,
+      "answered_at": null,
+      "created_at": null,
+      "expires_at": null,
+      "id": null,
+      "kind": null,
+      "priority": null,
+      "question": null,
+      "recipient": null,
+      "requires_reply": null,
+      "sender": null,
+      "sender_kind": null,
+      "sender_name": null,
+      "status": null
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/session/self",
+    "transport": "json",
+    "response": {
+      "activity": null,
+      "api_name": null,
+      "capabilities": [],
+      "cwd": null,
+      "deliverables": [],
+      "features": [],
+      "folder": null,
+      "last_tool": null,
+      "name": null,
+      "next_actions": [],
+      "purpose": null,
+      "root": null,
+      "session_id": null,
+      "state": null,
+      "updated_at": null
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/edition",
+    "transport": "json",
+    "response": {
+      "app_update_blocked": null,
+      "display_name": null,
+      "features": [],
+      "id": null,
+      "instance": {
+        "home": null,
+        "identity_version": null,
+        "instance_id": null,
+        "port": null,
+        "profile_id": null,
+        "tmux_socket": null,
+        "url": null
+      },
+      "runtime_version": null
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/feature-flags",
+    "transport": "json",
+    "response": {
+      "flags": [
+        {
+          "default": null,
+          "enabled": null,
+          "id": null,
+          "name": null,
+          "reason": null
+        }
+      ],
+      "restart_required": null
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/folders",
+    "transport": "json",
+    "response": {
+      "folders": []
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/folders",
+    "transport": "json",
+    "request": {
+      "name": "Contract",
+      "parent": ""
+    },
+    "response": {
+      "created": null
+    }
+  },
+  {
+    "method": "DELETE",
+    "path": "/folders/<folder>",
+    "transport": "json",
+    "response": {
+      "deleted": null
+    }
+  },
+  {
+    "method": "PATCH",
+    "path": "/folders/<folder>",
+    "transport": "json",
+    "request": {
+      "name": "Contract 2"
+    },
+    "response": {
+      "moved": null,
+      "to": null
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/session-inbox-counts",
+    "transport": "json",
+    "response": {
+      "counts": {
+        "<key>": null
+      },
+      "unanswered_counts": {
+        "<key>": null
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/sessions",
+    "transport": "json",
+    "response": {
+      "collaboration_enabled": null,
+      "sessions": [
+        {
+          "agent_pid": null,
+          "archive_json": null,
+          "attention_since": null,
+          "branch": null,
+          "command": null,
+          "compare_group": null,
+          "context_tokens": null,
+          "context_window_tokens": null,
+          "conversation_identity": {
+            "assignable": null,
+            "source": null,
+            "status": null
+          },
+          "cwd": null,
+          "ended_at": null,
+          "event_count": null,
+          "grp": null,
+          "heartbeat": null,
+          "intention": null,
+          "last_event_type": null,
+          "last_seen": null,
+          "last_tool": null,
+          "launched": null,
+          "merged_into": null,
+          "metrics": {},
+          "model": null,
+          "name": null,
+          "notes": null,
+          "outcome_summary": null,
+          "parent_session_key": null,
+          "pinned": null,
+          "progress": null,
+          "progress_at": null,
+          "repo_path": null,
+          "runtime": null,
+          "session_key": null,
+          "source_app": null,
+          "started_at": null,
+          "state": null,
+          "subagents": [],
+          "suites": [],
+          "test": null,
+          "tty": null,
+          "updated_at": null,
+          "worktree_path": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "DELETE",
+    "path": "/sessions/<key>",
+    "transport": "json",
+    "response": {
+      "deleted": null,
+      "session_key": null
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/sessions/<key>",
+    "transport": "json",
+    "response": {
+      "agent_pid": null,
+      "archive_json": null,
+      "attention_since": null,
+      "branch": null,
+      "command": null,
+      "compare_group": null,
+      "cwd": null,
+      "ended_at": null,
+      "event_count": null,
+      "grp": null,
+      "heartbeat": null,
+      "intention": null,
+      "last_event_type": null,
+      "last_seen": null,
+      "last_tool": null,
+      "launched": null,
+      "merged_into": null,
+      "model": null,
+      "name": null,
+      "notes": null,
+      "outcome_summary": null,
+      "parent_session_key": null,
+      "pinned": null,
+      "progress": null,
+      "progress_at": null,
+      "repo_path": null,
+      "restart_json": null,
+      "runtime": null,
+      "session_key": null,
+      "source_app": null,
+      "started_at": null,
+      "state": null,
+      "test": null,
+      "tty": null,
+      "updated_at": null,
+      "worktree_path": null
+    }
+  },
+  {
+    "method": "PATCH",
+    "path": "/sessions/<key>",
+    "transport": "json",
+    "request": {
+      "name": "contract"
+    },
+    "response": {
+      "updated": null
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/sessions/<key>/events",
+    "transport": "json",
+    "response": {
+      "events": [
+        {
+          "_id": null,
+          "_ts": null,
+          "command": null,
+          "cwd": null,
+          "event_type": null,
+          "launched": null,
+          "name": null,
+          "runtime": null,
+          "session_key": null,
+          "source_app": null,
+          "test": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/sessions/<key>/input",
+    "transport": "json",
+    "request": {
+      "text": "hello"
+    },
+    "response": {
+      "submitted": null,
+      "written": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/sessions/<key>/message",
+    "transport": "json",
+    "request": {
+      "text": "Owner note for the contract test",
+      "mode": "inbox"
+    },
+    "response": {
+      "delivered": null,
+      "message_id": null
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/sessions/<key>/messages",
+    "transport": "json",
+    "response": {
+      "messages": []
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/sessions/<key>/output",
+    "transport": "sse"
+  },
+  {
+    "method": "POST",
+    "path": "/sessions/<key>/stop",
+    "transport": "json",
+    "response": {
+      "session_key": null,
+      "stopped": null
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/sessions/<key>/terminal",
+    "transport": "websocket"
+  },
+  {
+    "method": "POST",
+    "path": "/sessions/launch",
+    "transport": "json",
+    "request": {
+      "runtime": "generic",
+      "command": "sh -c 'exec cat'",
+      "cwd": "<cwd>",
+      "name": "contract-agent",
+      "group": "Contract",
+      "in_terminal": false,
+      "test": true
+    },
+    "response": {
+      "opened_in_terminal": null,
+      "session_key": null
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/stream",
+    "transport": "sse"
+  },
+  {
+    "method": "GET",
+    "path": "/tree",
+    "transport": "json",
+    "response": {
+      "nodes": [
+        {
+          "parent_session_key": null,
+          "session_key": null,
+          "started_at": null,
+          "state": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/ws",
+    "transport": "websocket"
+  }
+]

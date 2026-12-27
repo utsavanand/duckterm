@@ -1,4 +1,4 @@
-# DuckTerm release SOP
+# Fjord release SOP
 
 **Three tiers of one product. A fix is written once and flows downhill as it
 earns trust — never rewritten per tier.**
@@ -105,8 +105,10 @@ the final signed and notarized Lite, Code and Full ZIPs and DMGs to
 
 | Public download | Verified source build |
 | --- | --- |
-| `DuckTeams-macos-arm64.zip` and `.dmg` | Code |
-| `DuckWorks-macos-arm64.zip` and `.dmg` | Full |
+| `DuckTeams-macos-arm64.zip` and `.dmg` (compatibility) | Code |
+| `DuckWorks-macos-arm64.zip` and `.dmg` (compatibility) | Full |
+| `Fjord-Teams-macos-arm64.zip` and `.dmg` | Code |
+| `Fjord-Works-macos-arm64.zip` and `.dmg` | Full |
 | Existing unversioned `DuckTerm-Lite-*` aliases | Lite, for compatibility |
 | Existing unversioned `DuckTerm-Code-*` aliases | Code |
 | Existing unversioned `DuckTerm-Full-*` aliases | Full |
@@ -116,13 +118,13 @@ three Sparkle feeds keep their original profile. In particular, an installed
 Lite app still updates from the Lite archive, preserving its workspace.
 Aliases copy verified bytes; they do not rename or repack signed bundles.
 
-New bundles are named DuckTeams.app (Lite/Code) and DuckWorks.app (Full). Build
+New bundles are named Fjord Teams.app (Lite/Code) and Fjord Works.app (Full). Build
 them under separate `mac/build/<edition>/` directories. Keep the release and
 website deployment on hold until signed updater acceptance passes: existing installations from
 0.4.209 and the preceding release must update in a spare user or VM, and fresh
-DuckTeams and DuckWorks must run side by side with separate workspaces.
+Fjord Teams and Fjord Works must run side by side with separate workspaces.
 Verify both new DMG assets before publishing the website download links.
 
 Keep the legacy Lite alias on Lite after the rename as well. Old links must not
 change which workspace an installation opens. Fresh website downloads use only
-the DuckTeams and DuckWorks aliases; existing users should use Update & restart.
+the Fjord Teams and Fjord Works aliases; existing users should use Update & restart.

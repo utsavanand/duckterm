@@ -70,10 +70,11 @@ def test_release_stages_two_app_downloads_and_preserves_three_profile_updates(
         assert result.returncode != 0
         assert not list(tmp_path.rglob("DuckTeams-macos-arm64.*"))
         assert not list(tmp_path.rglob("DuckWorks-macos-arm64.*"))
+        assert not list(tmp_path.rglob("Fjord-*-macos-arm64.*"))
         return
     assert result.returncode == 0, result.stderr
     assets = [Path(line) for line in result.stdout.splitlines()]
-    assert len(assets) == len(set(assets)) == 19
+    assert len(assets) == len(set(assets)) == 23
     assert all(path.is_absolute() and path.is_file() for path in assets)
     assert set(originals).issubset(assets)
     by_name = {path.name: path for path in assets}
@@ -87,3 +88,6 @@ def test_release_stages_two_app_downloads_and_preserves_three_profile_updates(
     for ext in ("zip", "dmg"):
         assert by_name[f"DuckTeams-macos-arm64.{ext}"].read_bytes() == f"Code:{ext}".encode()
         assert by_name[f"DuckWorks-macos-arm64.{ext}"].read_bytes() == f"Full:{ext}".encode()
+
+        assert by_name[f"Fjord-Teams-macos-arm64.{ext}"].read_bytes() == f"Code:{ext}".encode()
+        assert by_name[f"Fjord-Works-macos-arm64.{ext}"].read_bytes() == f"Full:{ext}".encode()

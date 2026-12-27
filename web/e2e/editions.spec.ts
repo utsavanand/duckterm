@@ -218,7 +218,7 @@ test("an unavailable edition keeps only the core instead of assuming Full", asyn
   expect(requests.filter(path => ADVANCED.some(pattern => pattern.test(path)))).toEqual([]);
 });
 
-for (const [id, features, name] of [["lite", LITE, "DuckTeams"], ["code", CODE, "DuckTeams"], ["full", FULL, "DuckWorks"]] as const) {
+for (const [id, features, name] of [["lite", LITE, "Fjord Teams"], ["code", CODE, "Fjord Teams"], ["full", FULL, "Fjord Works"]] as const) {
   test(`${id} shows the reviewed public name and keeps the profile`, async ({ page }, info) => {
     await forEdition(page, id, features);
     await withSession("release-review", async folder => {

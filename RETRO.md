@@ -10,6 +10,70 @@ The same review found two quieter gaps. A broken added kit used to vanish from
 Autopilot with no reason given, and the overview now says why. A workflow that
 isn't UTF-8 used to fail the run with a codec error, and it is now refused by name.
 
+## 2026-12-25 — Exercise both sides of responsive layout changes
+
+Inline desktop grid tracks overrode the narrow single-column layout and overlapped cards. Clear desktop sizing below the CSS breakpoint and test wide-to-narrow-to-wide transitions, card separation, and blank-area navigation clicks. Content-fit checks alone cannot establish that the page remains usable.
+
+## 2026-12-25 — Verify the viewport, not only the card
+
+The first Home text fix let one navigation card determine every grid row's height. Text-fit assertions passed while the dashboard became much taller than its window. Reserve content space only for the affected tracks, fit remaining tracks to the viewport, and check both text visibility and total page height at real window sizes. Variable track sizing also requires pointer dragging to use actual track boundaries. Save browser evidence in per-test output paths so independent reviewers cannot overwrite each other's screenshots. Content minima must also cover moved and appended cards beyond the default twelve rows, including spans crossing that boundary; only the default rows share the viewport budget, while custom extra rows remain scrollable.
+
+## 2026-12-25 — App access must not depend on agent MCP installation
+
+GitHub PR access was blocked by a custom MCP definition because connecting the app also installed agent entries. Provide an explicit app-only action, validate the chosen credential source before saving, and preserve custom configurations. Refuse the action while agent sharing is enabled and serialize dashboard mutations so simultaneous requests cannot silently change that grant. Regression coverage must include custom configs, absent MCP executables, failed identity checks, source/profile isolation, concurrent enable, and the actual browser action.
+
+## 2026-12-25 — Home cards must fit content before the viewport
+
+One-row Teams and Autopilot cards compressed an 18px subtitle to 8px while fitting twelve rows to the window. Pulse deliberately ellipsized titles. Let navigation content set only its occupied track minimum, prevent flex text compression, and wrap Pulse titles; narrow cards put metadata above the title. Browser regression checks must measure content overflow at multiple widths, not merely assert that text exists in the DOM.
+
+## 2026-12-25 — Hash event history without retaining every payload
+
+Checkpoint source checks fetched all event payloads, copied their rows, and
+encoded one history-sized JSON array solely to calculate its fingerprint.
+Iterate the same SQLite cursor and hash each encoded row with the original
+array separators. Keep filtered boundaries, owner-thread transaction behavior
+and every fingerprint byte unchanged. Generated legacy-oracle comparisons and
+a 20 MB payload regression cover compatibility and peak Python allocation.
+This bounds Python copies by the largest row, not the complete history; it does
+not eliminate the scan, SQLite sorting, or event-loop blocking. Those require
+separate query and snapshot/invalidation designs.
+## 2026-12-25 — Retained log identity must survive inode reuse
+
+The stale-output guard remembered device and inode alone. Filesystems can reuse
+an unlinked file's inode, so a later retained generation could be mistaken for
+old output and skipped after two rotations. Include nanosecond change time in
+the retained identity. Two simulated-reuse regressions fail before and pass
+after, covering both the initial retained file and one observed during rotation.
+Keep current-open-file identity separate: an open inode cannot be recycled.
+
+## 2026-12-23 — A retained terminal log is not always the next generation
+
+Following `.previous` on every inode change can replay old output when a same-key
+relaunch replaces only the current log. Snapshot the retained generation before
+opening the current file, then remember each retained generation observed during
+handoff, including one already being drained. Only a new retained identity can be
+an intermediate generation. Regression tests must cover relaunch both before and
+after rotation, as well as rapid rotations that genuinely need the intermediate.
+
+# 2026-12-25 — Check secondary branding surfaces
+
+A display-name audit missed CLI usage, Windows status output and plan documentation. Check the help and status commands as well as the app screens. Both CLI aliases use the canonical Fjord usage label; command behavior and installation paths remain unchanged.
+
+# 2026-12-24 — Rebrand display names without migrating identities
+
+The Fjord rename changes display names and adds command/download aliases. Preserve legacy aliases, bundle IDs, profile paths, approval-key locations and update feeds. Verify all six desktop profiles and release alias payloads; a textual rename must not become a data migration.
+
+## 2026-12-22 — Preserve browser selection while offering comments
+
+Messages immediately focused the comment textarea after selecting response text,
+clearing the native selection. Saved comment highlighting also unwrapped and
+replaced live text nodes when equivalent comment props were refreshed, moving
+selection endpoints. Generate highlights in a detached element and let React
+leave unchanged markup alone; focus the comment input only when the owner chooses
+it. Regression tests select a word and drag across inline markup, with and without
+saved comments. Lesson: assert the browser's actual selection as well as the
+quoted comment text; a correct quote can hide a broken selection.
+
 ## 2026-12-22 — Turning a flag on can wake a poll nobody measured
 
 Turning every flag on for 0.4.247 put autopilot in Full. Its sidebar summary is

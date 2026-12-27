@@ -94,7 +94,7 @@ it("refreshes display names independently of identity and capabilities", async (
     .mockResolvedValueOnce({ id: "code", display_name: "Example Edition", features: CODE });
   render(<EditionProvider><NameProbe /></EditionProvider>);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-  expect(screen.getByText("DuckTeams (code) oracle:false")).toBeVisible();
+  expect(screen.getByText("Fjord Teams (code) oracle:false")).toBeVisible();
   await act(async () => { window.dispatchEvent(new Event("focus")); await vi.advanceTimersByTimeAsync(0); });
   expect(screen.getByText("Example Edition (code) oracle:false")).toBeVisible();
 });
@@ -103,7 +103,7 @@ it.each([undefined, null, 12, "", "   "])("uses current fallback labels for inva
   vi.spyOn(api, "edition").mockResolvedValue({ id: "lite", display_name, features: LITE } as never);
   render(<EditionProvider><NameProbe /></EditionProvider>);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-  expect(screen.getByText("DuckTeams (lite) oracle:false")).toBeVisible();
+  expect(screen.getByText("Fjord Teams (lite) oracle:false")).toBeVisible();
 });
 
 
@@ -113,5 +113,5 @@ it("does not guess a brand before the edition arrives", async () => {
   const view = renderHook(() => useEdition(), { wrapper: EditionProvider });
   expect(view.result.current.displayName).toBe("the app");
   await act(async () => { resolve({ id: "full", features: FULL }); });
-  expect(view.result.current.displayName).toBe("DuckWorks");
+  expect(view.result.current.displayName).toBe("Fjord Works");
 });

@@ -726,6 +726,8 @@ export const api = {
       ...(harnesses ? { harnesses } : {}),
     }, context),
   forgetConnector: (name: string, context?: string) => post<Connector>(`/connectors/${name}/forget`, {}, context),
+  connectAppConnector: (name: string, token?: string, source?: string, context?: string) =>
+    post<Connector>(`/connectors/${name}/enable`, { app_only: true, source, ...(token ? { token } : {}) }, context),
   disableConnector: (name: string, context?: string) =>
     post<Connector>(`/connectors/${name}/disable`, {}, context),
   verifyConnector: (name: string, context?: string) =>
