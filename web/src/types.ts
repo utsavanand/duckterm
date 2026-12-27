@@ -95,8 +95,7 @@ export interface SessionView {
   parentKey?: string | null; // active parent; null is a confirmed absence, undefined is not yet known
   notes?: string; // personal, local-only notes
   idleSince?: number; // ts of the last Stop; drives the idle settling grace
-  waitingSince?: number; // when the current wait began; a new wait gets a new time
-  waitingCause?: WaitingCause; // what it is waiting on; approvals get voice mode's chime
+  waitingCause?: WaitingCause; // what it is waiting on
   attentionSince?: number; // set when it asked for the owner; cleared only when the owner attends
   launched?: boolean; // true if Duckterm launched it (owns the tab); else watched
   ptyOwned?: boolean; // Duckterm owns a live PTY (in-process launch) — terminal-attachable
@@ -208,7 +207,6 @@ export function viewFromPersisted(s: PersistedSession): SessionView {
     // so effectiveState shows idle immediately rather than after a fresh grace.
     state: s.state === "idle" ? "busy" : s.state,
     idleSince: s.state === "idle" ? 0 : undefined,
-    waitingSince: s.state === "waiting" ? s.updated_at : undefined,
     attentionSince: s.attention_since ?? undefined,
     waitingCause: s.state === "waiting" ? waitingCauseOf(s.last_event_type ?? undefined, undefined, s.last_tool ?? undefined) : undefined,
     lastEventType: s.last_event_type ?? "",

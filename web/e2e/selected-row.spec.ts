@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiPost, base } from "./helpers";
 
 // Clicking a session highlights its left-panel row, so it's obvious which row

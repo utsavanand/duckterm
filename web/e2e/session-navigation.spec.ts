@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { api, apiDelete, apiPost, base, postEvent, seedSession } from "./helpers";
 
 test("session Back and Forward preserve drafts; Focus search reveals an unpinned folder match without changing pins or its grid", async ({ page }) => {

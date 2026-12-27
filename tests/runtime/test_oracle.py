@@ -269,6 +269,13 @@ def test_ask_oracle_conversation_is_stored_and_feeds_follow_ups(tmp_path, monkey
 
     monkeypatch.setattr("duckterm.server.summarize", fake)
 
+    # Intent routing is test_ask_intents' subject; here the question falls
+    # through, as one routing doesn't handle yet does, to the general answer.
+    async def unrouted(*_args: object) -> None:
+        return None
+
+    monkeypatch.setattr(Server, "_ask_intents", unrouted)
+
     def ask(q: str) -> tuple:
         return dispatch(server, "POST", "/fleet/ask", owner, json.dumps({"question": q}).encode())
 

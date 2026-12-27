@@ -45,7 +45,7 @@ it("sends on Enter, not Shift+Enter, and appends the stored exchange", async () 
   fireEvent.keyDown(box, { key: "Enter" });
   fireEvent.keyDown(box, { key: "Enter" });
   expect(api.fleetAsk).toHaveBeenCalledTimes(1);
-  expect(api.fleetAsk).toHaveBeenCalledWith("status?", undefined, undefined, expect.any(AbortSignal), expect.stringMatching(/^[a-f0-9]{32}$/));
+  expect(api.fleetAsk).toHaveBeenCalledWith("status?", undefined, expect.stringMatching(/^[a-f0-9]{32}$/), expect.any(AbortSignal), expect.stringMatching(/^[a-f0-9]{32}$/));
   expect(box).toHaveValue("");
   expect(screen.getByRole("status")).toHaveTextContent("Starting");
   await act(async () => {
@@ -72,7 +72,7 @@ it("offers example questions on an empty chat and sends one when clicked", async
   render(<OracleChat relay={NO_RELAY} onRelayChange={() => {}} onClose={() => {}} />);
   const example = await screen.findByRole("button", { name: "Which sessions are waiting on me?" });
   fireEvent.click(example);
-  expect(api.fleetAsk).toHaveBeenCalledWith("Which sessions are waiting on me?", undefined, undefined, expect.any(AbortSignal), expect.stringMatching(/^[a-f0-9]{32}$/));
+  expect(api.fleetAsk).toHaveBeenCalledWith("Which sessions are waiting on me?", undefined, expect.stringMatching(/^[a-f0-9]{32}$/), expect.any(AbortSignal), expect.stringMatching(/^[a-f0-9]{32}$/));
   expect(screen.queryByRole("button", { name: "Which sessions are waiting on me?" })).toBeNull();
 });
 
@@ -227,7 +227,7 @@ it("with standing_orders, a keep-it-moving sentence proposes an order and the st
   };
   const expired: RelayRule = { ...order, id: "R2", text: "an old order", expires_at: now - 1, activity: [] };
   const onChange = vi.fn();
-  render(<OracleChat relay={{ ...NO_RELAY, rules: [expired, order] }} onRelayChange={onChange} />, { wrapper: edition([...FULL, "standing_orders"]) });
+  render(<OracleChat relay={{ ...NO_RELAY, rules: [expired, order] }} onRelayChange={onChange} />, { wrapper: edition(FULL) });
   const strip = screen.getByRole("region", { name: "Standing order R3" });
   expect(strip).toHaveTextContent(words);
   expect(strip).toHaveTextContent("Duckterm · ends in 2 days");

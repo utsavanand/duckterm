@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { api, apiPost, base, fixtureHookIdentity } from "./helpers";
 
 // The Messages view (structured-render foundation, step 1) renders a claude
@@ -71,10 +71,10 @@ test("messages view renders structured conversation as HTML", async ({
   await page.locator(".rd-view-toggle").getByRole("button", { name: "Messages", exact: true }).click();
 
   // The latest reply's markdown rendered to HTML (heading + bold + list).
-  await expect(page.locator(".rd-msg-text strong")).toContainText("demo", {
+  await expect(page.locator(".rd-msg-text:visible strong")).toContainText("demo", {
     timeout: 8_000,
   });
-  await expect(page.locator(".rd-msg-text li").first()).toContainText("one");
+  await expect(page.locator(".rd-msg-text:visible li").first()).toContainText("one");
   // Tool records remain compact rather than becoming extra pin rows.
   await expect(page.locator(".rd-message")).toHaveCount(2);
   // Tools the agent ran collapse into one compact line, not a row each.
@@ -130,12 +130,12 @@ test("annotating a span stores it and sends it back to the agent", async ({
   await page.goto(base());
   await page.locator(".rd-row-name", { hasText: "annot-agent" }).click();
   await page.locator(".rd-view-toggle").getByRole("button", { name: "Messages", exact: true }).click();
-  await expect(page.locator(".rd-msg-text strong")).toBeVisible({
+  await expect(page.locator(".rd-msg-text:visible strong")).toBeVisible({
     timeout: 8_000,
   });
 
   // Select the bold word, which pops the annotation box.
-  await page.locator(".rd-msg-text strong").dblclick();
+  await page.locator(".rd-msg-text:visible strong").dblclick();
   await expect(page.locator(".rd-annotate-pop")).toBeVisible();
   await page.locator(".rd-annotate-pop textarea").fill("explain this");
   await page.locator(".rd-annotate-actions button").click();
@@ -150,12 +150,12 @@ test("annotating a span stores it and sends it back to the agent", async ({
     .toBeGreaterThan(0);
 
   const saved = await (await api(`/sessions/${key}/annotations`)).json();
-  const originalKey = await page.locator(".rd-message").filter({ has: page.locator(".rd-msg-text strong") }).getAttribute("data-message-key");
+  const originalKey = await page.locator(".rd-message").filter({ has: page.locator(".rd-msg-text:visible strong") }).getAttribute("data-message-key");
   expect(saved.annotations[0].message_key).toBe(originalKey);
 
   // A newly saved note becomes visible immediately without changing tabs.
-  await expect(page.locator(".rd-msg-text mark")).toHaveText("demo");
-  await page.locator(".rd-msg-text mark").hover();
+  await expect(page.locator(".rd-msg-text:visible mark")).toHaveText("demo");
+  await page.locator(".rd-msg-text:visible mark").hover();
   await expect(page.getByRole("tooltip")).toHaveText("explain this");
 
   // Sent to the agent: cat echoes the follow-up into the terminal.
@@ -173,8 +173,8 @@ test("annotating a span stores it and sends it back to the agent", async ({
     ].map(record => JSON.stringify(record)).join("\n"));
   await page.reload();
   await page.locator(".rd-view-toggle").getByRole("button", { name: "Messages", exact: true }).click();
-  await expect(page.locator(".rd-msg-text")).toContainText("A later demo");
-  await expect(page.locator(".rd-msg-text mark")).toHaveCount(0);
+  await expect(page.locator(".rd-msg-text:visible")).toContainText("A later demo");
+  await expect(page.locator(".rd-msg-text:visible mark")).toHaveCount(0);
   await page.getByRole("button", { name: "Previous turn", exact: true }).click();
-  await expect(page.locator(".rd-msg-text mark")).toHaveText("demo");
+  await expect(page.locator(".rd-msg-text:visible mark")).toHaveText("demo");
 });

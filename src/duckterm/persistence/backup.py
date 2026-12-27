@@ -192,8 +192,8 @@ def create(destination: str | None = None) -> str:
                             "logs",
                             "symlinks",
                             "session memory snapshots and derived indexes (local-only)",
-                            # About 800 MB and reinstallable from Settings.
-                            "voice (natural-voice environment, model, and cache)",
+                            # About 800 MB, left by versions that had Oracle voice.
+                            "voice (an older version's natural-voice model and cache)",
                         ],
                     },
                     indent=2,

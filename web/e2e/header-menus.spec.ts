@@ -1,4 +1,4 @@
-import { expect, test, type WebSocketRoute } from "@playwright/test";
+import { expect, test, type WebSocketRoute } from "./test";
 import { apiDelete, apiPost } from "./helpers";
 
 test("late session discovery leaves the New menu open", async ({ page }) => {

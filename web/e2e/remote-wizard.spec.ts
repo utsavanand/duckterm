@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 
 test("three short steps create a remote checkout and show retry after a failed clone", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });

@@ -19,7 +19,7 @@ const SESSIONS: ChatSession[] = [
   { key: "k-dev-b", name: "dev", folder: "Beta", state: "busy" },
   { key: "k-qa", name: "qa lead", folder: "Alpha", state: "idle" },
 ];
-const Wrapper = edition([...FULL, "oracle_messages"]);
+const Wrapper = edition(FULL);
 
 async function chat(sessions = SESSIONS) {
   let view!: ReturnType<typeof render>;

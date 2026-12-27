@@ -1,5 +1,5 @@
 import { sessionMenu } from "./helpers";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPost, findSession, seedSession } from "./helpers";
 
 // After the undo window, archive is FINAL: the row leaves the agents list, history is kept in the

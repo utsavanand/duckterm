@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 import { apiPost, apiDelete, base } from './helpers';
 
 // Oracle's control tower is a layer over the panes: the terminal underneath keeps
@@ -32,7 +32,7 @@ test('Oracle open and close restores terminal wrapping and keeps input usable', 
         await rail.getByRole("button", { name: /^Color for/ }).click();
         await expect(page.locator(".rd-shortcut-menu")).toBeVisible();
       }
-      await page.getByRole('button',{name:'Oracle',exact:true}).click();
+      await page.getByRole('button',{name:/^Fleet monitor/}).click();
       await expect(page.getByLabel('Message Oracle')).toBeVisible();
       // Assert absence, not just accessibility visibility: inert content can still paint.
       await expect(page.locator(".rd-floating-shortcuts, .rd-shortcut-picker, .rd-shortcut-menu")).toHaveCount(0);

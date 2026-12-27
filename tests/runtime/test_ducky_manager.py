@@ -369,10 +369,11 @@ def test_running_desktop_survives_discovery_error_and_hot_setup(app, monkeypatch
     asyncio.run(run())
 
 
-def test_relay_connector_runs_with_the_listener_only_behind_the_flag(app, monkeypatch):
+def test_relay_connector_runs_with_the_listener_only_with_ducky_remote(app, monkeypatch):
     server, root = app
     monkeypatch.setattr(manager_module.network, "detect_address", lambda **_: "127.0.0.1")
     setup(root)
+    server.edition = EditionConfig("lite", LITE.features - {"ducky_remote"})
 
     async def run():
         manager = Manager(server, root)
@@ -380,7 +381,7 @@ def test_relay_connector_runs_with_the_listener_only_behind_the_flag(app, monkey
             await manager.tick()
             assert manager.bridge is not None and manager.connector is None
             await manager.close_listener()
-            server.edition = EditionConfig("lite", LITE.features | {"ducky_remote"})
+            server.edition = LITE
             await manager.tick()
             assert manager.connector is not None
             connector, runner = manager.connector

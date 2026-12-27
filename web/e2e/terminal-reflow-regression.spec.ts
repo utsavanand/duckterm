@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 import { apiPost, apiDelete, base } from './helpers';
 
 // Prose must retain soft-wrap boundaries when replayed, not just resize the PTY.

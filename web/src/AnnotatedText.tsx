@@ -1,5 +1,5 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Annotation, clearHighlights, highlightAnnotations } from "./annotationHighlights";
+import { useMemo, useState } from "react";
+import { Annotation, highlightAnnotations } from "./annotationHighlights";
 import { modelHtml } from "./render";
 
 export function messageMarkup(source: string, plain = false) {
@@ -22,15 +22,15 @@ export function messageMarkup(source: string, plain = false) {
 export function AnnotatedText({ source, plain = false, annotations, className }: {
   source: string; plain?: boolean; annotations: Annotation[]; className: string;
 }) {
-  const root = useRef<HTMLDivElement>(null);
-  const markup = useMemo(() => messageMarkup(source, plain), [source, plain]);
+  const markup = useMemo(() => {
+    // Build highlights off-DOM. Replacing live text nodes on a rerender moves
+    // the browser's selection endpoints, even when the comment is unchanged.
+    const content = document.createElement("div");
+    content.innerHTML = messageMarkup(source, plain);
+    highlightAnnotations(content, annotations);
+    return content.innerHTML;
+  }, [source, plain, annotations]);
   const [popup, setPopup] = useState<{ ids: string[]; left: number; top?: number; bottom?: number } | null>(null);
-  useLayoutEffect(() => {
-    const el = root.current;
-    if (!el) return;
-    highlightAnnotations(el, annotations);
-    return () => clearHighlights(el);
-  }, [markup, annotations]);
   function reveal(target: EventTarget | null) {
     const mark = target instanceof Element ? target.closest<HTMLElement>("mark[data-annotation-ids]") : null;
     if (!mark) { setPopup(null); return; }
@@ -39,7 +39,7 @@ export function AnnotatedText({ source, plain = false, annotations, className }:
       ...(rect.bottom < window.innerHeight / 2 ? { top: rect.bottom + 6 } : { bottom: window.innerHeight - rect.top + 6 }) });
   }
   return <>
-    <div ref={root} className={className} dangerouslySetInnerHTML={{ __html: markup }}
+    <div className={className} dangerouslySetInnerHTML={{ __html: markup }}
       onMouseOver={event => reveal(event.target)} onMouseLeave={() => setPopup(null)}
       onFocusCapture={event => reveal(event.target)} onBlurCapture={() => setPopup(null)}
       onKeyDown={event => { if (event.key === "Escape") setPopup(null); }} />

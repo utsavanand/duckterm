@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { api, apiPost, seedSession } from "./helpers";
 
 test("AGENTS.md waits for existing rules and reconciles a manual addition before save", async ({ page }) => {

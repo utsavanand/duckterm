@@ -40,6 +40,13 @@ describe("a fleet question the web view drops", () => {
     expect(vi.mocked(routedFetch).mock.calls.map(c => c[0])).toEqual(["/fleet/ask", "/oracle/chat", "/oracle/chat"]);
   });
 
+  it("waits for a routed question's saved answer too", async () => {
+    vi.mocked(routedFetch).mockImplementationOnce(dropAt60s).mockResolvedValueOnce(chatOf(exchange("What is ongoing?", 70_000)));
+    const answer = api.fleetAsk("What is ongoing?", undefined, "k1");
+    await vi.advanceTimersByTimeAsync(65_000);
+    await expect(answer).resolves.toEqual({ answer: "The 0.4.226 release is in progress.", exchange: exchange("What is ongoing?", 70_000), sessions: [] });
+  });
+
   it("fails after the wait when no answer is saved", async () => {
     vi.mocked(routedFetch).mockImplementationOnce(dropAt60s).mockImplementation(async () => chatOf());
     const failed = expect(api.fleetAsk("What is ongoing?")).rejects.toThrow("Load failed");
@@ -73,7 +80,6 @@ describe("a fleet question the web view drops", () => {
 
 it.each([
   ["the server is down", () => api.fleetAsk("What is ongoing?"), () => Promise.reject(new TypeError("Load failed")), "Load failed"],
-  ["it is a routed question", () => api.fleetAsk("What is ongoing?", undefined, "k1"), dropAt60s, "Load failed"],
   ["the server refuses it", () => api.fleetAsk(" "), async () => new Response(JSON.stringify({ error: "question required" }), { status: 400 }), "question required"],
 ])("a fleet question fails without waiting when %s", async (_, ask, response, message) => {
   vi.useFakeTimers({ now: 1_000 });

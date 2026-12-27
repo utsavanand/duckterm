@@ -1,5 +1,5 @@
 import { sessionMenu } from "./helpers";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { findSession, seedSession, sessions } from "./helpers";
 
 // Delete a session from the UI and verify it's gone from both the DOM and the

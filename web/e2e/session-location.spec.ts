@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, base, seedSession } from "./helpers";
 import { sessionRef } from "../src/hostTransport";
 
@@ -37,7 +37,14 @@ test("location icons preserve names and expose remote identity, disconnection an
       expect(name.width).toBeGreaterThan(100);
       await page.screenshot({ path: `/tmp/session-location-${mode}-implemented.png` });
     }
-    await page.locator('.rd-topbar').getByRole('button', { name: /^Oracle/ }).click();
+    await page.locator('.rd-topbar').getByRole('button', { name: /^Fleet monitor/ }).click();
+    // The Fleet monitor shows the ducks on Agent fleet and Needs you in a window.
+    const fleetTab = page.getByRole('tab', { name: 'Agent fleet', exact: true });
+    const openNeeds = async () => {
+      await page.getByRole('tab', { name: 'Ask Oracle', exact: true }).click();
+      await page.getByRole('button', { name: 'Open Needs you' }).click();
+    };
+    await fleetTab.click();
     const oracleLocal = page.locator('.rd-tower-duck', { hasText: 'local-reviewer' });
     const oracleRemote = page.locator('.rd-tower-duck', { hasText: 'remote-reviewer' });
     await expect(oracleLocal).toBeVisible();
@@ -53,12 +60,11 @@ test("location icons preserve names and expose remote identity, disconnection an
     await page.mouse.move(0,0);
     await oracleRemote.focus();
     await expect(page.getByRole('tooltip')).toContainText('Remote · Build server');
-    const needsButton = page.getByRole('button', { name: 'Show everything that needs you' });
     // Finish the keyboard-tooltip check before clicking another control that
     // the focused card can cover when earlier tests leave a longer agent list.
-    await needsButton.focus();
+    await fleetTab.focus();
     await expect(page.getByRole('tooltip')).toHaveCount(0);
-    await needsButton.click();
+    await openNeeds();
     const need = page.locator('.rd-tower-need', {hasText:'remote-reviewer'});
     await expect(need.locator('.rd-location-cloud')).toBeVisible();
     await expect(need.locator('[tabindex]')).toHaveCount(0);
@@ -69,6 +75,8 @@ test("location icons preserve names and expose remote identity, disconnection an
     await need.getByRole('button', { name: /terminal/ }).focus();
     await page.screenshot({path:'/tmp/needs-focus.png'});
     expect(await need.locator('.rd-session-location').evaluate(n=>getComputedStyle(n,'::after').visibility), 'Needs-you host tooltip visible on keyboard focus').toBe('visible');
+    await page.keyboard.press('Escape');
+    await fleetTab.click();
     await oracleRemote.click();
     await expect(page.getByRole('dialog', { name: 'remote-reviewer details' })).toContainText('Remote · Build server');
     await page.keyboard.press('Escape');
@@ -77,10 +85,12 @@ test("location icons preserve names and expose remote identity, disconnection an
     await page.evaluate(() => { localStorage.setItem('probe.remoteOffline', 'true'); window.dispatchEvent(new Event('remote-sessions-refresh')); });
     const disconnected = remote.getByRole('group', { name: 'Remote · Build server · Disconnected', exact: true });
     await expect(oracleRemote).toHaveAccessibleName(/Disconnected/);
+    await expect(oracleRemote.locator('.rd-location-cloud path')).toHaveCount(2);
+    await openNeeds();
     await expect(need.locator('.rd-location-cloud path')).toHaveCount(2);
     await expect(need.locator('.rd-session-location[aria-label]')).toHaveAttribute('aria-label','Remote · Build server · Disconnected');
-    await expect(oracleRemote.locator('.rd-location-cloud path')).toHaveCount(2);
     await page.screenshot({ path: '/tmp/oracle-remote-cloud-offline.png' });
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: '← Sessions', exact: true }).click();
     await expect(disconnected).toBeVisible();
     await expect(remote.locator('.rd-location-cloud path')).toHaveCount(2);
@@ -89,7 +99,8 @@ test("location icons preserve names and expose remote identity, disconnection an
     await page.screenshot({ path: '/tmp/session-location-offline-implemented.png' });
     await page.evaluate(() => { localStorage.removeItem('probe.remoteOffline'); window.dispatchEvent(new Event('remote-sessions-refresh')); });
     await expect(cloud).toBeVisible();
-    await page.locator('.rd-topbar').getByRole('button', { name: /^Oracle/ }).click();
+    await page.locator('.rd-topbar').getByRole('button', { name: /^Fleet monitor/ }).click();
+    await fleetTab.click();
     await expect(oracleRemote).not.toHaveAccessibleName(/Disconnected/);
     await expect(oracleRemote.locator('.rd-location-cloud path')).toHaveCount(1);
     await page.getByRole('button', { name: '← Sessions', exact: true }).click();

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, seedSession } from "./helpers";
 
 test("session Timeline keeps readable vertical rows with PR history styles loaded", async ({ page }) => {

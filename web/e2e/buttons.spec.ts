@@ -2,7 +2,7 @@ import { workspaceAction, sessionMenu } from "./helpers";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { api, apiPost, seedSession } from "./helpers";
 
 // Browser-click coverage for the row/topbar actions that the flow specs don't

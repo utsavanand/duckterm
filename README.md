@@ -1,8 +1,11 @@
 <div align="center">
 
-<img src="web/src/assets/duckmark.svg" width="72" alt="DuckWorks logo" />
+<img src="web/src/assets/duckmark.svg" width="72" alt="Fjord Works logo" />
 
-# DuckTeams and DuckWorks
+# Fjord Teams and Fjord Works
+
+DuckTeams is now Fjord Teams; DuckWorks is now Fjord Works. Existing installations
+update in place. The `fjord` command and the existing `duckterm` command run the same CLI.
 
 **One workspace for your coding agents: live terminals, nested sessions, shared connectors, and project files.**
 
@@ -13,7 +16,7 @@
 
 [Install](#install) · [First session](#your-first-session) · [Features](#features) · [Mac app](#mac-app) · [How it works](#how-it-works) · [Development](#development)
 
-<img src="docs/screenshot.png" alt="DuckTerm dashboard with nested coding agents, a live terminal, the Edit file action, and the connectors panel" width="100%" />
+<img src="docs/screenshot.png" alt="Fjord dashboard with nested coding agents, a live terminal, the Edit file action, and the connectors panel" width="100%" />
 
 </div>
 
@@ -32,7 +35,7 @@ viewer. Around the terminals it shows what a terminal can't:
 - **context pressure** per session — tokens used, model, and a "checkpoint or
   compact" warning before the window fills
 - **approvals as buttons** — permission prompts resolve from the dashboard
-- in DuckWorks, an **Ask Oracle** button — ask questions about all running sessions at once
+- in Fjord Works, an **Ask Oracle** button — ask questions about all running sessions at once
   ("who's stuck?", "what has refactor-auth done so far?")
 
 Sessions survive server restarts (tmux), run in isolated git worktrees when you
@@ -42,16 +45,16 @@ want parallel attempts, and fork — including conversation forks for Claude Cod
 
 **Two separate apps are available for Apple Silicon Macs running macOS 13+:**
 
-- [DuckTeams](https://github.com/utsavanand/duckterm/releases/latest/download/DuckTeams-macos-arm64.dmg): coding-agent sessions, workspaces, files, PR review, folder chat and saved memory.
-- [DuckWorks](https://github.com/utsavanand/duckterm/releases/latest/download/DuckWorks-macos-arm64.dmg): those features plus Oracle and remote workspaces.
+- [Fjord Teams](https://github.com/utsavanand/duckterm/releases/latest/download/Fjord-Teams-macos-arm64.dmg): coding-agent sessions, workspaces, files, PR review, folder chat and saved memory.
+- [Fjord Works](https://github.com/utsavanand/duckterm/releases/latest/download/Fjord-Works-macos-arm64.dmg): those features plus Oracle and remote workspaces.
 
 Open the installer, drag the app to **Applications**, then open it from there.
 Each app includes Python, tmux, the dashboard and its local backend. They can
 run side by side with separate workspaces. Install and sign in to your coding
 agent separately; Git is needed for Git workstreams.
 
-Existing Lite and Code installations become DuckTeams when updated; Full
-becomes DuckWorks. Use **Settings → Update & restart** in the existing app to
+Existing Lite and Code installations become Fjord Teams when updated; Full
+becomes Fjord Works. Use **Settings → Update & restart** in the existing app to
 keep its workspace and update profile. Its filename may retain the old name.
 There is no in-app edition switch and no automatic data move between apps.
 
@@ -79,9 +82,10 @@ These commands update that agent's user-level configuration. Hook capabilities
 vary by runtime; Codex approval prompts must still be answered in its terminal.
 Run `duckterm doctor` to check dependencies, hooks, and server connectivity.
 For an app-only installation, use
-`"/Applications/DuckTeams.app/Contents/Resources/bin/duckterm"` in place of
+`"/Applications/Fjord Teams.app/Contents/Resources/bin/duckterm"` in place of
 `duckterm` in these commands. The app also makes that CLI available inside new
-DuckTerm agent terminals. It does not replace a CLI installed with pipx.
+Fjord agent terminals. It does not replace a CLI installed with pipx. Updated
+apps may retain their original filename; use that installed path.
 See [installation, upgrades, and troubleshooting](docs/installation.md) for help.
 
 ## Features
@@ -123,7 +127,7 @@ See [installation, upgrades, and troubleshooting](docs/installation.md) for help
 Ducky shows this Mac's sessions in collapsible folders, with search and filters
 for active sessions and agents needing you. Finished and interrupted sessions
 remain visible; archived and merged sessions are hidden. Remote computers and
-other DuckTerm edition workspaces are separate.
+other Fjord edition workspaces are separate.
 
 In the Mac app, choose **Pair iPhone…**, scan the invitation and approve the
 phone with Mac authentication. Enable **Allow conversations with agents** to
@@ -138,7 +142,7 @@ queue expires after 15 minutes. An uncertain delivery is never automatically
 replayed. Restarting the backend cancels unsent queued messages.
 
 The phone shows the latest 100 plain user/assistant messages, bounded to 256 KiB,
-from supported local transcripts. It refreshes while open. Keep DuckTerm open
+from supported local transcripts. It refreshes while open. Keep Fjord open
 and use a network that permits phone-to-Mac connections; networks with client
 isolation can block pairing and refresh even when both devices have Wi-Fi.
 
@@ -152,7 +156,7 @@ See [inbox delivery and safeguards](docs/inbox-delivery.md).
 
 `duckterm backup` archives the database, checkpoints, and Claude/Codex transcripts.
 It is off by default: turn on the `backup` feature flag first
-([feature flags](docs/feature-flags.md)). Until then, quit DuckTerm and copy
+([feature flags](docs/feature-flags.md)). Until then, quit Fjord and copy
 `~/.duckterm` instead. Use `--to PATH` for another local destination or
 `--to gs://BUCKET/prefix` for upload with your existing gcloud login (cloud
 upload also needs the `byoc` flag). See [backup and restore](docs/backups.md).
@@ -166,14 +170,14 @@ certificate. See [shared connector setup and enrollment](docs/shared-connectors.
 ## Mac app
 
 For a **new installation** on an Apple Silicon Mac running macOS 13+, download
-[DuckTeams](https://github.com/utsavanand/duckterm/releases/latest/download/DuckTeams-macos-arm64.dmg)
-or [DuckWorks](https://github.com/utsavanand/duckterm/releases/latest/download/DuckWorks-macos-arm64.dmg).
+[Fjord Teams](https://github.com/utsavanand/duckterm/releases/latest/download/Fjord-Teams-macos-arm64.dmg)
+or [Fjord Works](https://github.com/utsavanand/duckterm/releases/latest/download/Fjord-Works-macos-arm64.dmg).
 Open the installer and drag the app to Applications, then open it there. Its
 Python, backend, tmux and hook tools are packaged together and updated with it.
 Your installed Python and project virtual environments are unchanged.
 
 **Existing users: use Settings → Update & restart in your installed app.**
-Existing Lite users must not reinstall from the website: that fresh DuckTeams
+Existing Lite users must not reinstall from the website: that fresh Fjord Teams
 build opens a separate, empty workspace. The updater preserves the existing
 workspace, profile and update feed. The two apps remain separate installations.
 
@@ -192,7 +196,7 @@ WebSocket carrying raw PTY bytes to xterm.js; context-pressure numbers are read
 from the agent's transcript on disk. Everything runs on 127.0.0.1: GETs are
 loopback-gated, state-changing POSTs are token-gated.
 
-DuckTerm is the terminal-forward sibling of
+Fjord is the terminal-forward sibling of
 [Rubberduck](https://github.com/utsavanand/rubber-duck), which *watches* agents
 you run in your own terminal tabs instead of owning the PTY. Install either or
 both.
@@ -219,6 +223,6 @@ scripts/gate.sh
 ## License
 
 [FSL-1.1-MIT](LICENSE) — the Functional Source License. You can read, run,
-modify, and redistribute DuckTerm for any purpose except offering a
+modify, and redistribute Fjord for any purpose except offering a
 competing product; each release automatically becomes plain MIT two years
 after it ships.

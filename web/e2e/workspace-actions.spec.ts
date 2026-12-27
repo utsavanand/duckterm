@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPost, expandFolder, seedSession, workspaceHeader } from "./helpers";
 
 test("compact workspace rows reveal stable actions on hover and keyboard focus", async ({ page }) => {

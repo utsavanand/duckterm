@@ -651,11 +651,11 @@ def test_a_standing_order_nudges_idle_agents_and_asks_the_owner_when_they_stall(
     monkeypatch.setattr(
         "duckterm.server.summarize", lambda prompt, **_kw: Summary(text=reply, backend="cli")
     )
-    # Off by default: the same words are not an order.
+    # Without the feature (outside Full) the same words are not an order.
+    full = server.edition
+    server.edition = EditionConfig(full.name, full.features - {"standing_orders"})
     assert post(server, owner, "/relay/rules/propose", {"text": words})[0] == 422
-    server.edition = EditionConfig(
-        server.edition.name, server.edition.features | {"standing_orders"}
-    )
+    server.edition = full
     status, body = post(server, owner, "/relay/rules/propose", {"text": words})
     # Agents are shown the owner's words, never the model's.
     assert status == 200 and body["rule"]["text"] == words

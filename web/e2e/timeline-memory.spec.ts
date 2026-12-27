@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, seedSession } from "./helpers";
 
 test("Timeline opens an exact historical revision; the session panel opens a dated saved revision", async ({ page }) => {

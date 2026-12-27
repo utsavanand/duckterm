@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 
 test("remote destination reopens New Session with the carried task", async ({ page }) => {
   await page.addInitScript(() => {

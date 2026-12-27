@@ -18,6 +18,8 @@ beforeEach(() => {
       : url.startsWith("/analytics/mail") ? MAIL
       : { revision: "default", instances: defaultLayout("oracle", oracleWidgets(() => {}, { backup: true })) }))));
   vi.mocked(api.oracleChat).mockResolvedValue({ messages: [] });
+  vi.mocked(api.fleetPulse).mockResolvedValue({ events: [] });
+  vi.mocked(api.fleetMail).mockResolvedValue({ messages: [] });
   vi.mocked(api.relay).mockResolvedValue({ notes: [{ id: "n1", session_key: "qa", name: "qa", folder: "Nourish", runtime: "claude-code", kind: "question", status: "open", created_at: NOW - 4 * 86_400_000, question: "Deploy now?" }], rules: [], open: 1 });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
@@ -44,6 +46,7 @@ function renderTower(features = [...FULL, "backup"]) {
 it("shows fleet tiles with the cache share and a missing backup as a warning", async () => {
   vi.mocked(api.controlTower).mockResolvedValue(insights);
   renderTower();
+  fireEvent.click(screen.getByRole("tab", { name: "Analytics" }));
   expect(await screen.findByText("1k")).toBeVisible();
   expect(screen.getByText(/95% read from cache/)).toBeVisible();
   expect(screen.getByText(/Destination set \(Google Cloud Storage\), no completed backup/)).toBeVisible();
@@ -54,6 +57,7 @@ it("shows what an agent is working on when hovered, and sends a pinned message t
   vi.mocked(api.controlTower).mockResolvedValue(insights);
   vi.mocked(api.messageSession).mockResolvedValue({ delivered: "inbox" });
   renderTower();
+  showFleet();
   const duck = screen.getByRole("button", { name: "main-qa, Duckterm, Idle" });
   fireEvent.mouseEnter(duck);
   expect(screen.getByRole("tooltip")).toHaveTextContent("Fixed the fork race.");
@@ -73,6 +77,7 @@ it("offers typing into the prompt only for idle agents and shows the server's re
   vi.mocked(api.controlTower).mockResolvedValue(insights);
   vi.mocked(api.messageSession).mockRejectedValue(new Error("Its prompt isn't empty, so there may be a draft. Send it to the inbox instead."));
   renderTower();
+  showFleet();
   fireEvent.click(screen.getByRole("button", { name: "architect, Duckterm, Busy" }));
   expect(screen.getByRole("button", { name: "Type into its prompt" })).toBeDisabled();
   fireEvent.keyDown(window, { key: "Escape" });
@@ -88,6 +93,7 @@ it("Escape closes a pinned card first, then returns to the sessions, but not whi
   vi.mocked(api.controlTower).mockResolvedValue(insights);
   const onBack = vi.fn();
   render(<ControlTower onAnalytics={() => {}} agents={agents} now={NOW} onBack={onBack} onOpenTerminal={() => {}} />, { wrapper: edition(FULL) });
+  showFleet();
   fireEvent.click(screen.getByRole("button", { name: "main-qa, Duckterm, Idle" }));
   fireEvent.keyDown(screen.getByLabelText("Message main-qa"), { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -98,23 +104,15 @@ it("Escape closes a pinned card first, then returns to the sessions, but not whi
   expect(onBack).toHaveBeenCalledTimes(1);
 });
 
-async function openNeeds() {
-  fireEvent.click(await screen.findByRole("button", { name: "Show everything that needs you" }));
-  return screen.getByRole("region", { name: "Needs you" });
+function showFleet() {
+  fireEvent.click(screen.getByRole("tab", { name: "Agent fleet" }));
 }
 
-it("opens every note that needs you under Your agents, answerable there, from the tile", async () => {
-  vi.mocked(api.controlTower).mockResolvedValue(insights);
-  render(<ControlTower onAnalytics={() => {}} agents={agents} now={NOW} onBack={() => {}} onOpenTerminal={() => {}} />, { wrapper: edition(FULL) });
-  await screen.findByRole("button", { name: "Show everything that needs you" });
-  expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
-  const needs = await openNeeds();
-  expect(needs.compareDocumentPosition(screen.getByRole("region", { name: "Teams" }))).toBe(Node.DOCUMENT_POSITION_PRECEDING);
-  expect(within(needs).getByText("Deploy now?")).toBeVisible();
-  expect(within(needs).getByRole("textbox", { name: "Reply to qa" })).toBeVisible();
-  fireEvent.click(within(needs).getByRole("button", { name: "Close" }));
-  expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
-});
+async function openNeeds() {
+  fireEvent.click(screen.getByRole("tab", { name: "Ask Oracle" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open Needs you" }));
+  return screen.getByRole("dialog", { name: "Needs you" });
+}
 
 it("sends a menu question straight to the agent's terminal", async () => {
   vi.mocked(api.controlTower).mockResolvedValue(insights);
@@ -137,6 +135,7 @@ it("shows the remote cloud in Oracle fleet and needs-you ducks without adding ne
   vi.mocked(api.controlTower).mockResolvedValue(insights);
   const remote = agent({ key: "qa", host: "build", hostLabel: "Build server", shownState: "waiting", hostOffline: true });
   render(<ControlTower onAnalytics={() => {}} agents={[...agents.filter(a => a.key !== "qa"), remote]} now={NOW} onBack={() => {}} onOpenTerminal={() => {}} />, { wrapper: edition(FULL) });
+  showFleet();
   const duck = screen.getByRole("button", { name: /qa, Duckterm, Waiting on you, Remote · Build server · Disconnected/ });
   expect(duck.querySelector('.rd-location-cloud')).not.toBeNull();
   expect(duck.querySelector('[tabindex]')).toBeNull();
@@ -173,12 +172,12 @@ it("drops cached Oracle notes and stops its polls when the capability is withdra
   const content = <ControlTower onAnalytics={() => {}} agents={agents} now={NOW} onBack={() => {}} onOpenTerminal={() => {}} />;
   const view = render(<StaticEdition features={FULL}>{content}</StaticEdition>);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-  fireEvent.click(screen.getByRole("button", { name: "Show everything that needs you" }));
-  expect(screen.getByRole("region", { name: "Needs you" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Open Needs you" }));
+  expect(screen.getByRole("dialog", { name: "Needs you" })).toBeVisible();
   vi.mocked(api.relay).mockClear(); vi.mocked(api.oracleChat).mockClear();
   view.rerender(<StaticEdition features={LITE} id="lite">{content}</StaticEdition>);
   await act(async () => { await vi.advanceTimersByTimeAsync(12000); });
-  expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Needs you" })).toBeNull();
   expect(screen.queryByText("Deploy now?")).toBeNull();
   expect(screen.queryByLabelText("Message Oracle")).toBeNull();
   expect(api.relay).not.toHaveBeenCalled();
@@ -199,10 +198,10 @@ function fleetMonitor(pulse: PulseEvent[] = [], fleet: TowerAgent[] = agents, on
   vi.mocked(api.controlTower).mockResolvedValue(insights);
   vi.mocked(api.fleetPulse).mockResolvedValue({ events: pulse });
   if (!vi.mocked(api.fleetMail).getMockImplementation()) vi.mocked(api.fleetMail).mockResolvedValue({ messages: [] });
-  render(<ControlTower onAnalytics={onAnalytics} agents={fleet} now={NOW} onBack={() => {}} onOpenTerminal={() => {}} />, { wrapper: edition([...FULL, "fleet_monitor"]) });
+  render(<ControlTower onAnalytics={onAnalytics} agents={fleet} now={NOW} onBack={() => {}} onOpenTerminal={() => {}} />, { wrapper: edition(FULL) });
 }
 
-it("with fleet_monitor, the Analytics tab shows the analytics itself and its tiles switch category in place", async () => {
+it("the Analytics tab shows the analytics itself and its tiles switch category in place", async () => {
   const onAnalytics = vi.fn();
   fleetMonitor([], agents, onAnalytics);
   fireEvent.click(screen.getByRole("tab", { name: "Analytics" }));
@@ -218,7 +217,7 @@ it("with fleet_monitor, the Analytics tab shows the analytics itself and its til
   expect(screen.getByRole("tabpanel", { name: "Analytics" })).toBeVisible();
 });
 
-it("with fleet_monitor, Agent fleet splits a team into pods by subfolder and says what each duck is doing", () => {
+it("Agent fleet splits a team into pods by subfolder and says what each duck is doing", () => {
   fleetMonitor([], [
     agent({ key: "lead", group: "Duckterm", progress: { summary: "Shipped the Pulse. Next the pods.", deliverables: [], learnings: [], user_learnings: [], next_actions: [] } }),
     agent({ key: "dev", group: "Duckterm/core", state: "busy", shownState: "busy", lastTool: "Bash" }),
@@ -233,7 +232,7 @@ it("with fleet_monitor, Agent fleet splits a team into pods by subfolder and say
   expect([doing("lead"), doing("dev"), doing("writer"), doing("qa")]).toEqual(["Idle", "Using Bash", "Rewriting the README intro.", "Waiting on you"]);
 });
 
-it("with fleet_monitor, a new message between agents draws one arrow, and only on Agent fleet", async () => {
+it("a new message between agents draws one arrow, and only on Agent fleet", async () => {
   vi.mocked(api.fleetMail).mockResolvedValueOnce({ messages: [] }).mockResolvedValue({ messages: [{ id: "q1", sender: "main-qa", recipient: "architect", kind: "question", created_at: Date.now() }] });
   fleetMonitor();
   expect(api.fleetMail).not.toHaveBeenCalled();
@@ -252,7 +251,7 @@ it("with fleet_monitor, a new message between agents draws one arrow, and only o
   expect(vi.mocked(api.fleetMail).mock.calls.length).toBe(calls);
 });
 
-it("with fleet_monitor, opens on Ask Oracle with tabs for the fleet and analytics", async () => {
+it("opens on Ask Oracle with tabs for the fleet and analytics", async () => {
   fleetMonitor();
   expect(screen.getByRole("heading", { name: /Fleet monitor/ })).toBeVisible();
   expect(screen.queryByText(/Control tower/)).toBeNull();
@@ -266,7 +265,7 @@ it("with fleet_monitor, opens on Ask Oracle with tabs for the fleet and analytic
   expect(await screen.findByRole("button", { name: "Show everything that needs you" })).toBeVisible();
 });
 
-it("with fleet_monitor, an unsent Oracle draft survives a look at the other tabs", async () => {
+it("an unsent Oracle draft survives a look at the other tabs", async () => {
   fleetMonitor();
   fireEvent.change(screen.getByLabelText("Message Oracle"), { target: { value: "Unsent owner draft" } });
   for (const other of ["Agent fleet", "Analytics"]) {
@@ -276,7 +275,7 @@ it("with fleet_monitor, an unsent Oracle draft survives a look at the other tabs
   }
 });
 
-it("with fleet_monitor, arrow keys move between tabs and only the selected tab is a tab stop", () => {
+it("arrow keys move between tabs and only the selected tab is a tab stop", () => {
   fleetMonitor();
   const chat = screen.getByRole("tab", { name: "Ask Oracle" });
   expect(screen.getAllByRole("tab").map((t) => t.tabIndex)).toEqual([0, -1, -1]);
@@ -290,7 +289,7 @@ it("with fleet_monitor, arrow keys move between tabs and only the selected tab i
   expect(screen.getByRole("tabpanel", { name: "Analytics" })).toBeVisible();
 });
 
-it("with fleet_monitor, the banner and the tile open one Needs you window that Escape closes", async () => {
+it("the banner and the tile open one Needs you window that Escape closes", async () => {
   fleetMonitor();
   const open = await screen.findByRole("button", { name: "Open Needs you" });
   expect(open.parentElement).toHaveTextContent("1 request from 1 agent. Oldest: qa, 4 days ago");
@@ -324,17 +323,10 @@ it("with fleet_monitor, the banner and the tile open one Needs you window that E
 it.each([
   [["qa", "qa", "qa"], "3 requests from 1 agent."],
   [["qa", "architect", "main-qa"], "3 requests from 3 agents."],
-])("with fleet_monitor, the banner counts requests and the agents they come from (%j)", async (from, text) => {
+])("the banner counts requests and the agents they come from (%j)", async (from, text) => {
   vi.mocked(api.relay).mockResolvedValue({ notes: from.map((key, i) => ({ id: `n${i}`, session_key: key, name: key, folder: "Duckterm", runtime: "claude-code", kind: "question", status: "open", created_at: NOW - (3 - i) * 60_000, question: `Q${i}?` })), rules: [], open: 3 });
   fleetMonitor();
   expect((await screen.findByRole("button", { name: "Open Needs you" })).parentElement).toHaveTextContent(text);
-});
-
-it("without fleet_monitor, the page is still the Control tower", async () => {
-  vi.mocked(api.controlTower).mockResolvedValue(insights);
-  render(<ControlTower onAnalytics={() => {}} agents={agents} now={NOW} onBack={() => {}} onOpenTerminal={() => {}} />, { wrapper: edition(FULL) });
-  expect(screen.getByRole("heading", { name: /Control tower/ })).toBeVisible();
-  expect(screen.queryByRole("tab")).toBeNull();
 });
 
 

@@ -30,7 +30,7 @@ it("opening Pulse doesn't resume; its explicit action resumes the recorded stop"
   vi.mocked(api.fleetPulse).mockResolvedValue({ events: [notice] });
   vi.mocked(api.resumeIdleStop).mockResolvedValue({ resumed: true });
   const open = vi.fn();
-  render(<FleetPulse needs={[]} now={100} onNeeds={vi.fn()} onOpenTerminal={open} />, { wrapper: edition([...FULL, "idle_stopping"]) });
+  render(<FleetPulse needs={[]} now={100} onNeeds={vi.fn()} onOpenTerminal={open} />, { wrapper: edition(FULL) });
   const resume = await screen.findByRole("button", { name: "Resume" });
   expect(api.resumeIdleStop).not.toHaveBeenCalled();
   expect(screen.getByText("stopped after 30 minutes idle", { exact: false })).toBeVisible();
@@ -52,9 +52,9 @@ it("keeps failed Resume visible without opening a terminal, and hides stale acti
 });
 
 
-it("hides idle-stop Pulse records and filter when the development flag is off", async () => {
+it("hides idle-stop Pulse records and filter in an edition without idle stopping", async () => {
   vi.mocked(api.fleetPulse).mockResolvedValue({ events: [notice] });
-  render(<FleetPulse needs={[]} now={100} onNeeds={vi.fn()} onOpenTerminal={vi.fn()} />, { wrapper: edition(FULL) });
+  render(<FleetPulse needs={[]} now={100} onNeeds={vi.fn()} onOpenTerminal={vi.fn()} />, { wrapper: edition(FULL.filter(f => f !== "idle_stopping")) });
   await act(async () => {});
   expect(screen.queryByRole("button", { name: "Idle stops" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();

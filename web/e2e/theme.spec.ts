@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiPost, base } from "./helpers";
 
 // The terminal follows the app's light/dark toggle. We assert on the host

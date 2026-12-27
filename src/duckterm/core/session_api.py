@@ -192,6 +192,19 @@ RETIRE_INTERVAL_SECONDS = 600
 
 
 class SessionAPI:
+    # The agent half of the public API (tests/contract/stable_routes.json),
+    # under /api/v1/session; same promise as Route.stable in server.py.
+    STABLE = frozenset(
+        {
+            ("GET", "/self"),
+            ("GET", "/peers"),
+            ("GET", "/inbox"),
+            ("POST", "/questions"),
+            ("GET", "/questions/<id>"),
+            ("POST", "/questions/<id>/<transition>"),
+        }
+    )
+
     def __init__(
         self,
         conn: sqlite3.Connection,

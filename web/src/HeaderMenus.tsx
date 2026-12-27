@@ -7,13 +7,10 @@ import { UpdateDuckTerm } from "./UpdateDuckTerm";
 import { useEffect, useRef, useState } from "react";
 import { SidebarDensity } from "./useSidebarDensity";
 import "./headerMenus.css";
-import { VOICE_LEVELS, VoiceChoice, VoiceLevel } from "./voice";
-import { NaturalVoicePanel, VoicePicker } from "./VoiceControl";
-import { LocalVoiceStatus } from "./api";
 import { useEdition } from "./edition";
 
 type Menu = "settings" | "new";
-export function HeaderMenus({ glassControls, theme, onTheme, density, onDensity, notifyOn, onNotify, notificationHelp, voiceLevel, onVoiceLevel, voice, harness, onAction }: {
+export function HeaderMenus({ glassControls, theme, onTheme, density, onDensity, notifyOn, onNotify, notificationHelp, harness, onAction }: {
   glassControls?: GlassControls;
   theme?: Theme;
   onTheme?: (theme: Theme) => void;
@@ -22,19 +19,6 @@ export function HeaderMenus({ glassControls, theme, onTheme, density, onDensity,
   notifyOn: boolean;
   onNotify: () => void;
   notificationHelp?: string;
-  voiceLevel?: VoiceLevel;
-  onVoiceLevel?: (level: VoiceLevel) => void;
-  voice?: {
-    voices: VoiceChoice[];
-    selected: string | null;
-    ready: boolean;
-    onSelect: (name: string) => void;
-    onPreview: (name: string) => void;
-    local: LocalVoiceStatus | null;
-    fallbackReason: string | null;
-    onInstall: () => void;
-    onRemove: () => void;
-  };
   harness?: { present: string[]; value: string | null; effective: string | null; onChange: (value: string | null) => void };
   onAction: (action: "launch" | "folder" | "team" | "harnesses" | "backup" | "bugreport" | "collaboration" | "checkpointing" | "aimodels" | "appearance" | "agentsetup" | "featureflags") => void;
 }) {
@@ -96,18 +80,6 @@ export function HeaderMenus({ glassControls, theme, onTheme, density, onDensity,
           <label>Desktop notifications<input type="checkbox" checked={notifyOn} disabled={!notificationsAvailable} onChange={onNotify} aria-describedby="header-notification-help" /></label>
           <p id="header-notification-help">{notificationHelp ?? (notificationsAvailable ? "Notify when an agent needs an answer." : "Desktop notifications are unavailable in this browser.")}</p>
         </div>
-        {voice && onVoiceLevel && <div className="rd-header-notifications">
-          <label>Voice announcements<select value={voice.ready ? voiceLevel : "off"} disabled={!voice.ready} onChange={(event) => onVoiceLevel(event.target.value as VoiceLevel)} aria-describedby="header-voice-help">
-            {VOICE_LEVELS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
-          </select></label>
-          <p id="header-voice-help">
-            {voice.ready
-              ? "Oracle says when an agent needs your input or finishes. It only speaks while a dashboard is open."
-              : "Download a voice below to turn voice announcements on."}
-          </p>
-          <VoicePicker voices={voice.voices} selected={voice.selected} onSelect={voice.onSelect} onPreview={voice.onPreview} />
-          <NaturalVoicePanel status={voice.local} fallbackReason={voice.fallbackReason} onInstall={voice.onInstall} onRemove={voice.onRemove} />
-        </div>}
         <div className="rd-header-menu-divider" />
         {has("cross_computer_collaboration") && <button className="rd-header-menu-item" onClick={() => action("collaboration")}>Collaboration <span aria-hidden="true">›</span></button>}
         {has("checkpoints") && <button className="rd-header-menu-item" onClick={() => action("checkpointing")}>Checkpointing <span aria-hidden="true">›</span></button>}

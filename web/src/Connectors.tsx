@@ -1,6 +1,7 @@
 import { hostName, sessionRef, splitSessionRef } from "./hostTransport";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, Connector, ConnectorCheck } from "./api";
+import { useEdition } from "./edition";
 import { useToast } from "./ui";
 
 // Hook-derived, so silence means "nothing reported it", never "never used".
@@ -43,6 +44,7 @@ const sourceNames: Record<string, string> = {
 
 export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
   const toast = useToast();
+  const { displayName } = useEdition();
   const panel = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<Connector[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -120,13 +122,15 @@ export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
     setToken("");
   }
 
-  async function change(c: Connector, action: "enable" | "disable" | "forget", chosen?: string[]) {
+  async function change(c: Connector, action: "enable" | "disable" | "forget" | "app-only", chosen?: string[]) {
     const epoch = lifetime.current;
     const current = () => lifetime.current === epoch && currentHost.current === host;
     if (action === "forget" && !window.confirm(`Sign out of ${c.title} and delete the token this app stored? Your GitHub CLI login and the authorization on github.com are untouched.`)) return;
     setBusy(c.name);
     try {
-      const next = action === "enable"
+      const next = action === "app-only"
+        ? await api.connectAppConnector(c.name, editing === c.name ? token.trim() || undefined : undefined, editing === c.name ? source : c.credential ?? undefined, sessionKey)
+        : action === "enable"
         ? await api.enableConnector(c.name, editing === c.name ? token.trim() || undefined : undefined, editing === c.name ? source : c.credential ?? undefined, sessionKey, chosen ?? (editing === c.name ? harnesses : undefined))
         : action === "forget" ? await api.forgetConnector(c.name, sessionKey) : await api.disableConnector(c.name, sessionKey);
       if (!current()) return;
@@ -136,7 +140,8 @@ export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
       setToken("");
       // Name the door that moved. "Disabled" was read as Duckterm dropping the
       // credential, which is what Sign out does, not what this does.
-      toast(action === "enable"
+      toast(action === "app-only" ? `${c.title} connected for ${displayName} only`
+        : action === "enable"
         ? `${c.title} shared with ${harnessList(next.harnesses ?? HARNESS_ORDER)}`
         : action === "forget" ? `Signed out of ${c.title} — stored token deleted`
         : `${c.title} withdrawn from agents — the app still uses it`);
@@ -158,7 +163,7 @@ export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
       // One badge, one fixed place. Connection state was spread across a dot,
       // a word and two door lines; read in one spot it needs none of that.
       const badge = !connected ? { cls: "off", text: "Off" }
-        : lost.length > 0 ? { cls: "warn", text: "Needs attention" }
+        : lost.length > 0 && !c.agents_off_by_choice ? { cls: "warn", text: "Needs attention" }
         : c.agents_use ? { cls: "on", text: "Connected" }
         : { cls: "warn", text: "App only" };
       // A card's footer only exists if something would sit in it.
@@ -183,7 +188,7 @@ export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
         <div className="rd-ccard-body">
           {c.managed ? <div className="rd-connector-desc">Managed through the remote connector administrator.</div> : <>
             {!connected && !editingThis && <>
-              {c.runner_ready === false && <div className="rd-alert">Before connecting: {c.detail}</div>}
+              {c.runner_ready === false && <div className="rd-alert">Before sharing with agents: {c.detail}</div>}
               <div className="rd-connector-actions">
                 {(c.sources ?? []).includes("gh-cli") && <button className="rd-btn rd-btn-sm rd-btn-primary" disabled={busy !== null} onClick={() => { setSource("gh-cli"); setToken(""); setHarnesses(c.harnesses ?? HARNESS_ORDER); void change({ ...c, credential: "gh-cli" }, "enable", c.harnesses ?? HARNESS_ORDER); }}>
                   Connect
@@ -191,6 +196,9 @@ export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
                 <button className="rd-btn rd-btn-ghost rd-btn-sm" disabled={busy !== null} onClick={() => { setEditing(c.name); setSource("stored"); setToken(""); setHarnesses(c.harnesses ?? HARNESS_ORDER); }}>
                   Paste a token
                 </button>
+                {(c.sources ?? []).includes("gh-cli") && <button className="rd-btn rd-btn-sm" disabled={busy !== null} onClick={() => change({ ...c, credential: "gh-cli" }, "app-only")}>
+                  Connect for {displayName} only
+                </button>}
               </div>
             </>}
 
@@ -283,6 +291,9 @@ export function Connectors({ sessionKey = "" }: { sessionKey?: string }) {
                 })}
               </fieldset>
               <div className="rd-connector-actions">
+                {c.agents_off_by_choice && <button className="rd-btn rd-btn-sm" disabled={busy !== null || !source} onClick={() => change(c, "app-only")}>
+                  Connect for {displayName} only
+                </button>}
                 <button className="rd-btn rd-btn-sm rd-btn-primary" disabled={busy !== null || !source || harnesses.length === 0} onClick={() => change(c, "enable")}>
                   {harnesses.length ? "Verify and share" : "Verify"}
                 </button>

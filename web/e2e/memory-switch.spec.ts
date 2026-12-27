@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPost, base, postEvent, seedSession, sessionMenu } from "./helpers";
 
 test("approved preparation dialog and milestone Timeline preserve existing controls", async ({ page }) => {

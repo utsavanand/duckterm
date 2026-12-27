@@ -1,4 +1,5 @@
-"""`metaharness.toml` → Kit (`skill-kit.toml`, the name until 2026-11-25, is still read).
+"""`flock.toml` → Kit (`metaharness.toml` and `skill-kit.toml`, the names until
+2026-12-15 and 2026-11-25, are still read).
 Parsing only; see validate.py for the authoring rules."""
 
 from __future__ import annotations
@@ -10,8 +11,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-MANIFEST = "metaharness.toml"
-OLD_MANIFEST = "skill-kit.toml"  # the name until 2026-11-25; still read, validate asks for a rename
+MANIFEST = "flock.toml"
+# the names until 2026-12-15 and 2026-11-25; still read, validate asks for a rename
+OLD_MANIFESTS = ("metaharness.toml", "skill-kit.toml")
 LEGACY_MANIFEST = "duckterm-harness.json"
 KINDS = (
     "knowledge",
@@ -29,6 +31,22 @@ KINDS = (
 FLOW_KINDS = ("flow", "automation")
 HARNESSES = ("claude-code", "codex", "copilot", "opencode")
 NAME_RE = re.compile(r"^[a-z0-9-]{1,64}$")
+UNDIGESTED = frozenset({".git", "__pycache__"})
+"""Folder names kit_digest leaves out, install never copies and no component
+source may sit under. `__pycache__` is derived: pip byte-compiles the bundled
+kit's scripts, so with it counted no registered copy of a bundled kit ever
+matched the shipped tree; validate refuses it anywhere but under BUNDLED_KITS."""
+BUNDLED_KITS = Path(__file__).resolve().parent.parent / "autopilot" / "kits"
+
+
+def undigested(name: str) -> bool:
+    """Is this path segment one the digest leaves out? Compared case-folded:
+    APFS opens `__PYCACHE__/helper.cpython-313.PYC` as the lower-case path
+    Python looks for, so an exact-case check let that one through (HIGH on
+    #700)."""
+    return name.casefold() in UNDIGESTED
+
+
 # a flow step id names a folder under .duckterm/runs/<run>/, so it is a name, never a path
 STEP_ID_RE = re.compile(r"^[a-z0-9_-]{1,64}$")
 # Component names become path parts (skills/<name>, agents/<name>.md): one segment, no dots.
@@ -91,7 +109,7 @@ class Kit:
     teams: list[str] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
     legacy: bool = False
-    old_manifest: bool = False  # read from skill-kit.toml
+    old_manifest: str | None = None  # the old file name it was read from, if any
 
     def component_id(self, component: Component) -> str:
         return f"{self.name}/{component.kind}/{component.name}"
@@ -134,13 +152,13 @@ def component_name(kind: str, fields: dict[str, Any]) -> str:
 
 
 def has_manifest(root: Path) -> bool:
-    """Does this folder hold a manifest, under the current name or the old one?"""
-    return (root / MANIFEST).is_file() or (root / OLD_MANIFEST).is_file()
+    """Does this folder hold a manifest, under the current name or an old one?"""
+    return any((root / name).is_file() for name in (MANIFEST, *OLD_MANIFESTS))
 
 
 def load(root: Path) -> Kit:
     """Read a kit from its directory, or from a manifest file named directly
-    (`uv-suite/skill-kit.fast.toml`: one repository, several kits sharing its
+    (`uv-suite/flock.fast.toml`: one repository, several kits sharing its
     files; the kit root is the file's folder). A legacy `duckterm-harness.json`
     is accepted with `legacy=True` so callers can warn; it carries no
     components."""
@@ -148,15 +166,15 @@ def load(root: Path) -> Kit:
     manifest = root / MANIFEST
     if root.is_file() and root.suffix == ".toml":
         manifest, root = root, root.parent
-    elif not manifest.is_file() and (root / OLD_MANIFEST).is_file():
-        manifest = root / OLD_MANIFEST
+    elif not manifest.is_file():
+        manifest = next((root / n for n in OLD_MANIFESTS if (root / n).is_file()), manifest)
     if manifest.is_file():
         try:
             raw = tomllib.loads(manifest.read_text())
         except tomllib.TOMLDecodeError as exc:
             raise ManifestError(f"{manifest}: {exc}") from exc
         kit = _from_raw(raw, root)
-        kit.old_manifest = manifest.name == OLD_MANIFEST
+        kit.old_manifest = manifest.name if manifest.name in OLD_MANIFESTS else None
         return kit
     legacy = root / LEGACY_MANIFEST
     if legacy.is_file():
@@ -184,6 +202,9 @@ def _from_raw(raw: dict[str, Any], root: Path) -> Kit:
         raise ManifestError(f"{MANIFEST}: missing {', '.join(missing)}")
     if raw["manifest_version"] != 1:
         raise ManifestError(f"{MANIFEST}: manifest_version {raw['manifest_version']!r} unknown")
+    if not NAME_RE.match(str(raw["name"])):
+        # the name is a path segment in the bundled-kit lookup and the kept folder
+        raise ManifestError(f"{MANIFEST}: name {raw['name']!r} must match [a-z0-9-], 1-64 chars")
     entries = raw.get("components", [])  # absent in a kit that ships only a team template
     if not isinstance(entries, list):
         raise ManifestError(f"{MANIFEST}: `components` must be an array of tables")
@@ -192,11 +213,17 @@ def _from_raw(raw: dict[str, Any], root: Path) -> Kit:
         if not isinstance(entry, dict) or "kind" not in entry:
             raise ManifestError(f"{MANIFEST}: components[{index}] needs a `kind`")
         kind = str(entry["kind"])
+        if entry.get("path"):
+            _inside(root, str(entry["path"]), f"components[{index}] path")
+        if kind == "hook" and entry.get("command"):
+            _inside(root, str(entry["command"]), f"components[{index}] command")
         components.append(Component(kind, component_name(kind, entry), dict(entry), index))
     options = raw.get("options") or {}
     if not isinstance(options, dict):
         raise ManifestError(f"{MANIFEST}: `options` must be a table")
     teams = raw.get("teams") or []
+    for team in teams if isinstance(teams, list) else []:
+        _inside(root, str(team), "team file")
     return Kit(
         name=str(raw["name"]),
         description=str(raw["description"]),
@@ -208,6 +235,37 @@ def _from_raw(raw: dict[str, Any], root: Path) -> Kit:
         teams=[str(t) for t in teams] if isinstance(teams, list) else [],
         raw=raw,
     )
+
+
+def path_problem(root: Path, rel: str) -> str:
+    """Why `rel` may not be read as a kit source, or "" when it may. It stays
+    inside the kit, never under a folder the digest leaves out, with no symlink
+    anywhere on the way: kit_digest covers the regular files of the tree and
+    nothing else, so a path outside it (`../outside/flow.json`), under
+    `__PYCACHE__/`, or through a symlink that can be repointed listed as
+    reviewed while its content changed unseen (release-dev, 2026-12-23/25).
+    validate and the loader share this one rule, because the automation
+    catalog and the runner load without validating."""
+    if not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
+        return "must stay inside the kit"
+    skipped = [part for part in Path(rel).parts if undigested(part)]
+    if skipped:
+        return f"is under {skipped[0]}, which the digest never covers"
+    walk = root
+    for part in Path(rel).parts:
+        walk = walk / part
+        if walk.is_symlink():
+            where = walk.relative_to(root).as_posix()
+            return f"is a symlink at {where!r}; kits ship real files"
+    if walk.exists() and not walk.resolve().is_relative_to(root.resolve()):
+        return "resolves outside the kit"
+    return ""
+
+
+def _inside(root: Path, rel: str, where: str) -> None:
+    problem = path_problem(root, rel)
+    if problem:
+        raise ManifestError(f"{MANIFEST}: {where} {rel!r} {problem}")
 
 
 def frontmatter(text: str) -> dict[str, str]:

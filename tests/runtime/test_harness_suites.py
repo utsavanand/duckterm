@@ -14,10 +14,6 @@ from duckterm import editions, release_features
 from duckterm.persistence.history import HistoryStore
 from duckterm.server import Server
 
-# Skill kits are a development flag (docs/feature-flags.md): every server here
-# runs with it on, except the one test that proves the default refuses.
-KITS_ON = editions.EditionConfig("full", editions.FULL.features | {"skill_kits"})
-
 
 def _make_legacy_suite(root: Path) -> Path:
     """A kit whose manifest still declares the retired script keys, with an
@@ -86,7 +82,7 @@ def test_legacy_manifest_registers_but_its_scripts_never_run(tmp_path: Path) -> 
     store = HistoryStore(tmp_path / "db.sqlite")
 
     async def scenario() -> tuple[dict, dict, int, int]:
-        server = Server(history=store, edition=KITS_ON)
+        server = Server(history=store, edition=editions.FULL)
         srv = await asyncio.start_server(server.handle, "127.0.0.1", 0)
         port = srv.sockets[0].getsockname()[1]
         async with srv:
@@ -118,7 +114,7 @@ def test_register_rejects_a_folder_with_only_an_install_script(tmp_path: Path) -
     store = HistoryStore(tmp_path / "db.sqlite")
 
     async def scenario() -> tuple[int, dict]:
-        server = Server(history=store, edition=KITS_ON)
+        server = Server(history=store, edition=editions.FULL)
         srv = await asyncio.start_server(server.handle, "127.0.0.1", 0)
         port = srv.sockets[0].getsockname()[1]
         async with srv:
@@ -166,7 +162,7 @@ def test_sessions_report_detected_skill_kit(tmp_path: Path) -> None:
     )
 
     async def scenario() -> list[dict]:
-        server = Server(history=store, edition=KITS_ON)
+        server = Server(history=store, edition=editions.FULL)
         srv = await asyncio.start_server(server.handle, "127.0.0.1", 0)
         port = srv.sockets[0].getsockname()[1]
         async with srv:
@@ -201,7 +197,7 @@ def test_harness_contents_lists_what_ships_with_descriptions(tmp_path: Path) -> 
     store = HistoryStore(tmp_path / "db.sqlite")
 
     async def scenario() -> dict:
-        server = Server(history=store, edition=KITS_ON)
+        server = Server(history=store, edition=editions.FULL)
         srv = await asyncio.start_server(server.handle, "127.0.0.1", 0)
         port = srv.sockets[0].getsockname()[1]
         async with srv:
@@ -217,10 +213,10 @@ def test_harness_contents_lists_what_ships_with_descriptions(tmp_path: Path) -> 
     assert by_kind[("sub-agent", "reviewer")] == "Reviews diffs for correctness."
 
 
-def test_without_the_flag_every_kit_route_refuses_and_sessions_list_no_kits(
+def test_with_the_switch_off_every_kit_route_refuses_and_sessions_list_no_kits(
     tmp_path: Path, monkeypatch
 ) -> None:
-    monkeypatch.setattr(release_features, "overrides", lambda: ({}, None))
+    monkeypatch.setattr(release_features, "overrides", lambda: ({"skill_kits": False}, None))
     store = HistoryStore(tmp_path / "db.sqlite")
     store.record(
         {

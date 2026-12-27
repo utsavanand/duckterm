@@ -14,6 +14,9 @@ export interface AutopilotFlow {
   description: string;
   triggers: TriggerType[];
   gated: boolean;
+  source?: "bundled" | "added";
+  // an added MetaHarness: still the version the owner reviewed
+  reviewed?: boolean;
 }
 
 export interface AutopilotEntry {
@@ -252,10 +255,35 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return data as T;
 }
 
+export type HandRun = {
+  run_id: string;
+  flow: string;
+  state: "running" | "succeeded" | "failed" | "waiting_gate" | string;
+  started_at: number;
+  current?: { step?: string } | null;
+  steps_done: number;
+  inputs: Record<string, unknown>;
+  agent: string;
+  workspace?: string;
+};
+
+export type WorkspaceFlowsData = {
+  repos: string[];
+  automations: AutopilotFlow[];
+  commands: string[];
+  hand_runs: HandRun[];
+};
+
 export const autopilotApi = {
   // A workspace includes its subfolders.
   overview: (workspace?: string) =>
     call<AutopilotOverview>("GET", workspace === undefined ? "/api/autopilot" : `/api/autopilot?workspace=${encodeURIComponent(workspace)}`),
+  // One workspace's repositories, the automations and /commands its
+  // MetaHarnesses offer, and the flows its agents started by hand.
+  workspace: (name: string) =>
+    call<WorkspaceFlowsData>("GET", `/api/autopilot/workspace?name=${encodeURIComponent(name)}`),
+  // Hand-started flows still going, in every workspace.
+  handRuns: () => call<HandRun[]>("GET", "/api/autopilot/hand-runs"),
   summary: () => call<AutopilotSummary>("GET", "/api/autopilot/summary"),
   repositories: () => call<string[]>("GET", "/api/autopilot/repositories"),
   create: (draft: AutopilotDraft) => call<AutopilotEntry>("POST", "/api/autopilot/autopilots", draft),

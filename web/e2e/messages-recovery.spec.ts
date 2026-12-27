@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, base, seedSession } from "./helpers";
 
 test("Messages leaves a stalled loading state and recovers on retry", async ({ page }) => {

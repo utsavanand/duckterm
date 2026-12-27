@@ -1,5 +1,5 @@
 """Approve = merge and release, signed with Touch ID
-(docs/specs/pr-widget-approve-delta-spec.md; owner chose Touch ID on 2026-10-26).
+(owner chose Touch ID on 2026-10-26).
 
 The install token proves a request came from this machine, and every agent
 session holds it. An approval also carries an ECDSA P-256 signature from a

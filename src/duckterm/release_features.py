@@ -1,8 +1,10 @@
 """Local release switches, independent of edition eligibility and authorization.
 
-Missing or invalid configuration disables experimental features. The file lives
-in the instance home, never in a bundle or release asset. Restart after editing.
-No settings, credentials, sessions or backups are removed when a flag is off.
+Every switch is on unless feature-flags.json sets it false (owner, 2026-12-22).
+Invalid configuration turns them all off and the inventory says why. The file
+lives in the instance home, never in a bundle or release asset. Restart after
+editing. No settings, credentials, sessions or backups are removed when a flag
+is off.
 """
 
 from __future__ import annotations
@@ -27,33 +29,26 @@ FLAGS = {
 
 
 def overrides() -> tuple[dict[str, bool], str | None]:
+    # A file DuckTerm cannot read may hold an explicit false, so it turns all off.
     try:
         data = json.loads((instance.home() / "feature-flags.json").read_text())
     except FileNotFoundError:
-        # Reuse the shipped development-flag parser for existing installations.
-        # Once present, feature-flags.json is authoritative, including false.
-        from duckterm import editions
-
-        try:
-            legacy = editions._with_flags(editions.LITE)
-        except ValueError:
-            return {}, "Invalid local flag configuration"
-        return ({"skill_kits": True} if legacy.includes("skill_kits") else {}), None
+        return {}, None
     except (OSError, ValueError):
-        return {}, "Invalid local flag configuration"
+        return dict.fromkeys(FLAGS, False), "Invalid local flag configuration"
     if (
         not isinstance(data, dict)
         or set(data) != {"flags"}
         or not isinstance(data["flags"], dict)
         or any(k not in FLAGS or type(v) is not bool for k, v in data["flags"].items())
     ):
-        return {}, "Invalid local flag configuration"
+        return dict.fromkeys(FLAGS, False), "Invalid local flag configuration"
     return data["flags"], None
 
 
 def enabled(flag: str) -> bool:
     values, _error = overrides()
-    return flag in FLAGS and values.get(flag, False)
+    return flag in FLAGS and values.get(flag, True)
 
 
 def unavailable_message(feature: str, edition: EditionConfig) -> str:
@@ -83,7 +78,7 @@ def apply(edition: EditionConfig, values: dict[str, bool] | None = None) -> Edit
         values, _error = overrides()
     features = set(edition.features) - FLAGS.keys()
     for key in FLAGS:
-        if values.get(key, False) and (key != "byoc" or "remote_workspaces" in features):
+        if values.get(key, True) and (key != "byoc" or "remote_workspaces" in features):
             features.add(key)
     if "byoc" not in features:
         features.discard("remote_workspaces")
@@ -102,7 +97,7 @@ def inventory(
             {
                 "id": key,
                 "name": name,
-                "default": False,
+                "default": True,
                 "enabled": edition.includes(key),
                 "reason": error or reason,
             }

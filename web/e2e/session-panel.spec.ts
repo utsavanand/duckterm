@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readOwnedState } from "./run-state";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, base, seedSession, sessionMenu } from "./helpers";
 
 test("session sections preserve meaningful state, notes and checkpoint review without background writes", async ({ page }) => {
