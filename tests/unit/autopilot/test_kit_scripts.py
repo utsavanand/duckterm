@@ -62,3 +62,26 @@ def test_the_verdict_ships_only_when_every_reviewer_passed(
     tmp_path: Path, verdicts: dict[str, Any], choice: str
 ) -> None:
     assert _script("verdict.py", verdicts, tmp_path)["choice"] == choice
+
+
+# Commands that can run a program or write a file through some argument, so a
+# prefix rule like `find *` approves that too.
+# Every shell command the kit allows without asking. Each must be safe with
+# any arguments, in any repository: adding one means checking it can't run a
+# program, write outside a path it names, or read secrets (RETRO.md, #699).
+SAFE_WITH_ANY_ARGUMENTS = [
+    "ls *", "wc *", "du *", "df *", "stat *", "basename *", "dirname *", "realpath *", "mkdir *",
+]  # fmt: skip
+
+
+def test_the_kit_allows_without_asking_only_commands_safe_with_any_arguments() -> None:
+    import tomllib
+
+    manifest = tomllib.loads((SCRIPTS.parent / "flock.toml").read_text())
+    [permission] = [c for c in manifest["components"] if c["kind"] == "permission"]
+    allowed = [
+        r["match"] for r in permission["rules"] if r["tool"] == "shell" and r["decision"] == "allow"
+    ]
+    assert allowed == SAFE_WITH_ANY_ARGUMENTS
+    # the deny rules stay
+    assert any(r["decision"] == "deny" for r in permission["rules"])

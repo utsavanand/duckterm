@@ -1,3 +1,26 @@
+## 2026-12-26 — Pin what is allowed, not a list of what isn't
+
+#699 took the unsafe commands out of the autopilot kit's allowlist and added a
+test listing the commands that escape: find, awk, bash -c and others. It still
+allowed bash -n and node --check, which the list didn't name, and both run a
+program through their arguments (bash -n +n -c, node --check --require). It
+also kept git status, which runs a cloned repository's core.fsmonitor. A
+denylist only catches what its author already thought of. The test now pins
+the exact allowlist, so every new rule has to be added to it on purpose, with
+the reason it's safe. Every git command is out, because a repository's own
+config can run programs, and so is anything that reads a file's contents.
+
+## 2026-12-21 — An allow rule approves every argument
+
+The autopilot MetaHarness's permission component, labelled read-only,
+auto-approved `find *`, `awk *`, `sed -n *`, `rg *`, `git diff *`, test runners
+and more. A prefix rule matches the whole command line, so `find *` approved
+`find -exec`, `awk *` approved `system()`, `rg *` approved `--pre`, and
+`git diff *` approved `--output` to any path. It surfaced while checking what
+enabling the kit for the Duckterm workspace would install. An allow rule now
+names only commands that are safe with any argument, and a test checks the
+list against commands known to escape.
+
 ## 2026-12-25 — Exercise both sides of responsive layout changes
 
 Inline desktop grid tracks overrode the narrow single-column layout and overlapped cards. Clear desktop sizing below the CSS breakpoint and test wide-to-narrow-to-wide transitions, card separation, and blank-area navigation clicks. Content-fit checks alone cannot establish that the page remains usable.
