@@ -26,7 +26,7 @@ import { SessionView } from "./types";
 // bottom strip as chips.
 export function GridView({
   title,
-  deskLayout, onDeskLayout, locked = false, deskHeader, deskActions, browserSlot, browserSessionKey,
+  deskLayout, onDeskLayout, locked = false, deskHeader, deskActions, browserSlot, browserSessionKey, dockExtras,
   agents,
   folders,
   themeFor,
@@ -43,6 +43,7 @@ export function GridView({
   deskHeader?: ReactNode;
   deskActions?: ReactNode;
   browserSlot?: ReactNode;
+  dockExtras?: ReactNode;
   browserSessionKey?: string | null;
   searchSessions?: SessionView[];
   focusTarget?: { key: string; revision: number } | null;
@@ -299,7 +300,7 @@ export function GridView({
           <option value={3}>3 columns</option>
           {!focus && <option value={4}>4 columns</option>}
         </select>
-        {focus && <button className="rd-btn rd-btn-sm rd-btn-ghost" onClick={() => setSpotlight(null)} title="Restore the Focus grid">▦ Grid</button>}
+        {focused && <button className="rd-btn rd-btn-sm rd-btn-ghost" onClick={() => setSpotlight(null)} title="Return to the saved pane arrangement">Show all agents</button>}
         {deskActions}
         <span className="rd-grid-hint">
           drag a title bar onto a tile's edge to split
@@ -326,8 +327,9 @@ export function GridView({
         {renderNode({ type: "leaf", key }, [])}
       </div>)}
       </div>{browserSlot}</div>
-      {dockedList.length > 0 && (
+      {(dockedList.length > 0 || dockExtras) && (
         <div className="rd-grid-dock">
+          {dockExtras}
           {dockedList.map((s) => (
             <button
               key={s.key}

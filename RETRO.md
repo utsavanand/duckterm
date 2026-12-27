@@ -1,5 +1,7 @@
 # 2026-12-26 — Saved Desks must not compete for terminal ownership
 
+- Desk browser minimization is temporary viewing state, not a saved layout edit: allow it while locked, keep native browser tabs alive, and retain terminal components/drafts. Show the return-to-all-panes action only when a pane is expanded.
+
 - Desks review: use shared radius tokens and flat dialogs from the start; focused feature tests do not cover the global visual-vocabulary check. Open an isolated native review directly on its populated feature rather than the default empty Home.
 
 A saved layout is separate from pins and from live terminal viewers. Keep offline

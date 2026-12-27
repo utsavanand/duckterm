@@ -15,6 +15,7 @@ it("searches folders, opens unpinned sessions, preserves the grid and drafts, an
       folders={[]} themeFor={() => "dark"} onClose={close} onSwitchFolder={() => undefined} />;
   }
   render(<View />);
+  expect(screen.queryByRole("button", { name: "Show all agents" })).not.toBeInTheDocument();
   const terminal = screen.getByRole("textbox", { name: "Terminal main" });
   fireEvent.change(terminal, { target: { value: "unsent draft" } });
   expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
@@ -30,9 +31,10 @@ it("searches folders, opens unpinned sessions, preserves the grid and drafts, an
   expect(screen.getByRole("textbox", { name: "Terminal job" })).toBeVisible();
   expect(terminal).not.toBeVisible();
   expect(pin).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "▦ Grid" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show all agents" }));
   expect(screen.getByRole("textbox", { name: "Terminal main" })).toBe(terminal);
   expect(terminal).toHaveValue("unsent draft");
+  expect(screen.queryByRole("button", { name: "Show all agents" })).not.toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: "Terminal job" })).not.toBeInTheDocument();
 });
 

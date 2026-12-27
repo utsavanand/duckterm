@@ -61,7 +61,7 @@ test("session Back and Forward preserve drafts; Focus search reveals an unpinned
     await expect(page.locator(".rd-grid-tile:visible .xterm-rows")).toContainText("GRID_DRAFT");
     await page.getByRole("button", { name: `Forward to ${names[3]}`, exact: true }).click();
     await expect(page.locator(".rd-grid-tile:visible .rd-grid-tile-name")).toHaveText([names[3]]);
-    await page.getByRole("button", { name: "▦ Grid", exact: true }).click();
+    await page.getByRole("button", { name: "Show all agents", exact: true }).click();
     await expect(page.locator(".rd-grid-tile:visible")).toHaveCount(3);
     await expect(page.locator(".rd-grid-tile").filter({ hasText: names[0] }).locator(".xterm-rows")).toContainText("GRID_DRAFT");
     await page.setViewportSize({ width: 1024, height: 768 });
