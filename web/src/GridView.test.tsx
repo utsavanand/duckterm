@@ -64,3 +64,16 @@ it("keeps the Focus arrangement after leaving Focus and coming back", () => {
   expect(screen.getByRole("button", { name: "first" })).toBeInTheDocument();
   localStorage.removeItem("rd.grid.test-focus");
 });
+
+it("locks Desk layout changes while retaining terminals and unavailable slots", () => {
+  const rows = [{ key: "first", label: "first", state: "idle", ptyOwned: true } as SessionView];
+  const change = vi.fn();
+  const saved = { tree: { type: "split" as const, dir: "row" as const, children: [{ type: "leaf" as const, key: "first" }, { type: "leaf" as const, key: "offline" }], weights: [1, 2] }, docked: [] };
+  render(<GridView title="Release desk" focus deskLayout={saved} onDeskLayout={change} locked agents={rows} folders={[]} themeFor={() => "dark"} onClose={() => undefined} onSwitchFolder={() => undefined} />);
+  expect(screen.getByRole("textbox", { name: "Terminal first" })).toBeVisible();
+  expect(screen.getByText("Agent unavailable")).toBeVisible();
+  expect(screen.getByTitle("Collapse to the dock")).toBeDisabled();
+  expect(screen.getByTitle("Reset the arrangement to an even layout")).toBeDisabled();
+  fireEvent.click(screen.getByTitle("Collapse to the dock"));
+  expect(change).not.toHaveBeenCalled();
+});

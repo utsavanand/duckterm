@@ -1,5 +1,5 @@
 import { expect, test } from "./test";
-import { apiDelete, apiPost, apiPatch, base, postEvent, expandFolder } from "./helpers";
+import { api, apiDelete, apiPost, apiPatch, base, postEvent, expandFolder } from "./helpers";
 
 test("Focus pins: cap, live input, top-three entry, stopped sessions and unpin", async ({ page }) => {
   test.setTimeout(90_000);
@@ -12,7 +12,7 @@ test("Focus pins: cap, live input, top-three entry, stopped sessions and unpin",
       expect(r.status).toBe(200); keys.push(r.body.session_key as string);
     }
     await page.goto(base());
-    await expect(page.getByRole("button", {name:"Focus · 0",exact:true})).toBeDisabled();
+    await expect(page.getByTitle("Open saved Desks", { exact: true })).toBeEnabled();
     await page.locator(".rd-row-name", {hasText: "focus-d"}).click();
     await page.getByRole("button", {name:"Collapse Context panel",exact:true}).click();
     for (const name of ["focus-a", "focus-b", "focus-c"]) {
@@ -23,9 +23,9 @@ test("Focus pins: cap, live input, top-three entry, stopped sessions and unpin",
     await page.locator(".rd-row-name", {hasText: "focus-d"}).click();
     await page.locator(".rd-agents").getByRole("button", {name:"Pin focus-d",exact:true}).click();
     await expect(page.locator(".rd-agents").getByRole("button", {name:"Unpin focus-d",exact:true})).toBeVisible();
-    await expect(page.getByRole("button", {name:"Focus · 4",exact:true})).toBeEnabled();
+    await expect(page.getByTitle("Open saved Desks", { exact: true })).toBeEnabled();
     await page.locator(".rd-agents").getByRole("button", {name:"Unpin focus-d",exact:true}).click();
-    await expect(page.getByRole("button", {name:"Focus · 3",exact:true})).toBeEnabled();
+    await expect(page.getByTitle("Open saved Desks", { exact: true })).toBeEnabled();
     await page.locator(".rd-row-name",{hasText:"focus-a"}).click();
     await expect(page.locator(".rd-agents").getByRole("button",{name:"Unpin focus-a",exact:true})).toBeVisible();
     for (const density of ["compact", "standard", "relaxed"]) {
@@ -40,7 +40,7 @@ test("Focus pins: cap, live input, top-three entry, stopped sessions and unpin",
     }
     await page.emulateMedia({colorScheme:"light"});
     await page.screenshot({path:"/tmp/sidebar-session-pin-light.png"});
-    await page.getByRole("button", {name:"Focus · 3",exact:true}).click();
+    await page.getByTitle("Open saved Desks", { exact: true }).click();
     const tile = (name:string) => page.locator(".rd-grid-tile",{has:page.locator(".rd-grid-tile-name",{hasText:name})});
     await expect(page.locator(".rd-grid-tile")).toHaveCount(3);
     for (const name of ["focus-a","focus-b","focus-c"]) {
@@ -54,12 +54,12 @@ test("Focus pins: cap, live input, top-three entry, stopped sessions and unpin",
     await tile("focus-c").getByTitle("Collapse to the dock", { exact: true }).click();
     await expect(page.locator(".rd-grid-dock-chip",{hasText:"focus-c"})).toBeVisible();
     await page.reload();
-    await page.getByRole("button", {name:"Focus · 3",exact:true}).click();
+    await page.getByTitle("Open saved Desks", { exact: true }).click();
     // The owner's Focus arrangement survives leaving Focus and reloading.
     await expect(page.locator(".rd-grid-tile")).toHaveCount(2);
     await expect(page.locator(".rd-grid-dock-chip",{hasText:"focus-c"})).toBeVisible();
     await page.getByRole("button", {name:"← Sessions (esc)",exact:true}).click();
-    await page.getByRole("button", {name:"Focus · 3",exact:true}).click();
+    await page.getByTitle("Open saved Desks", { exact: true }).click();
     await expect(page.locator(".rd-grid-dock-chip",{hasText:"focus-c"})).toBeVisible();
     await page.locator(".rd-grid-dock-chip",{hasText:"focus-c"}).click();
     await expect(page.locator(".rd-grid-tile")).toHaveCount(3);
@@ -67,12 +67,15 @@ test("Focus pins: cap, live input, top-three entry, stopped sessions and unpin",
     await expect(tile("focus-b")).toContainText("is stopped. Its pin is saved.");
     await postEvent({session_key:keys[2], event_type:"SessionEnd", lifecycle:"archived"});
     await expect(tile("focus-c")).toContainText("is archived. Its pin is saved.");
-    await expect(page.getByRole("button", {name:"Focus · 3",exact:true})).toBeEnabled();
+    await expect(page.getByTitle("Open saved Desks", { exact: true })).toBeEnabled();
+    await page.getByRole("button", {name:"← Sessions (esc)",exact:true}).click();
     for (const name of ["focus-a","focus-b","focus-c"]) {
-      await page.locator(".rd-grid").getByRole("button",{name:`Unpin ${name}`,exact:true}).click();
+      await api(`/sessions/${keys[["focus-a","focus-b","focus-c"].indexOf(name)]}/focus-pin`, { method: "PUT", body: JSON.stringify({ pinned: false }) });
     }
-    await expect(page.locator(".rd-grid")).toHaveCount(0);
-    await expect(page.getByRole("button", {name:"Focus · 0",exact:true})).toBeDisabled();
+    await page.getByTitle("Open saved Desks", { exact: true }).click();
+    // Saved Desk membership is independent of later pin changes.
+    await expect(page.locator(".rd-grid-tile")).toHaveCount(3);
+    await expect(page.getByTitle("Open saved Desks", { exact: true })).toBeEnabled();
   } finally {
     for (const key of keys) await apiDelete(`/sessions/${key}`);
   }
@@ -107,7 +110,7 @@ test("eight pins open the ordered top three and leaving Focus restores the sideb
     await sidebar.evaluate(el => { el.scrollTop = 160; });
     await expect.poll(() => sidebar.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
     const scrollBefore = await sidebar.evaluate(el => el.scrollTop);
-    await page.getByRole("button", { name: "Focus · 8", exact: true }).click();
+    await page.getByTitle("Open saved Desks", { exact: true }).click();
     await expect(page.locator(".rd-grid-tile-name")).toHaveText(expected);
     await expect(page.locator(".rd-grid-dock-chip")).toHaveCount(5);
     await page.locator(".rd-grid-dock-chip").first().click();
@@ -118,7 +121,7 @@ test("eight pins open the ordered top three and leaving Focus restores the sideb
     await expect(page.locator(".rd-row.selected .rd-row-name")).toHaveText("order-0");
     await expect(page.getByRole("button", { name: "Messages", exact: true })).toHaveClass(/active/);
     await expect.poll(() => sidebar.evaluate(el => el.scrollTop)).toBe(scrollBefore);
-    await page.getByRole("button", { name: "Focus · 8", exact: true }).click();
+    await page.getByTitle("Open saved Desks", { exact: true }).click();
     // The fourth pane the owner brought back from the dock is kept.
     await expect(page.locator(".rd-grid-tile")).toHaveCount(4);
     await expect(page.locator(".rd-grid-dock-chip")).toHaveCount(4);

@@ -1,3 +1,11 @@
+# 2026-12-26 — Saved Desks must not compete for terminal ownership
+
+A saved layout is separate from pins and from live terminal viewers. Keep offline
+slots and the previous Focus snapshot, route floating-window edits through the
+main writer, and release every member before another window attaches. Reject
+floating layouts whose members are already owned by another window. Check real
+terminal input across save/switch/dock; a mock window cannot validate that handoff.
+
 # 2026-12-24 — Rebrand display names without migrating identities
 
 The Fjord rename changes display names and adds command/download aliases. Preserve legacy aliases, bundle IDs, profile paths, approval-key locations and update feeds. Verify all six desktop profiles and release alias payloads; a textual rename must not become a data migration.

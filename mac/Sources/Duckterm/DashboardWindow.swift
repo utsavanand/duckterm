@@ -7,6 +7,8 @@ import WebKit
 final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     private var window: NSWindow?
     private weak var floatingOwner: DashboardWindow?
+    private var floatingDesk: (id: String, members: [String])?
+    private var restoredDesks = false
     private var floatingSession: String?
     private var floatingWindows: [String: DashboardWindow] = [:]
     private var floatingClosing = false
@@ -16,7 +18,21 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     var onFloatingRelease: ((String) -> Void)?
     var onFloatingAllowed: (() async throws -> Void)?
     private var restoredFloating = false
-    private var floatingKeys: [String] { Array(floatingWindows.keys).sorted() }
+    private var floatingKeys: [String] { floatingWindows.flatMap { key, child in child.floatingDesk?.members ?? [key] }.sorted() }
+    private var floatingDesks: [[String: Any]] { floatingWindows.values.compactMap { child in
+        guard let desk = child.floatingDesk else { return nil }; return ["id": desk.id, "members": desk.members]
+    } }
+    private func windowKey(for session: String) -> String {
+        floatingWindows.first(where: { $0.value.floatingDesk?.members.contains(session) == true })?.key ?? session
+    }
+    @MainActor private func broadcastFloating(docked: String? = nil, deleted: Bool = false) async {
+        var detail: [String: Any] = ["keys": floatingKeys]
+        if let docked, !docked.hasPrefix("desk:") { detail["docked"] = docked; detail["deleted"] = deleted }
+        for target in [self] + Array(floatingWindows.values) {
+            await target.dispatchAndWait(name: "floating-agents-changed", detail: detail)
+            await target.dispatchAndWait(name: "floating-desks-changed", detail: ["desks": floatingDesks])
+        }
+    }
 
     private let remoteSettings: RemoteSettingsControls
     private var web: WKWebView?
@@ -63,7 +79,10 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             "testBuild": AppIdentity.isTest,
             "canSetWindowAppearance": true,
             "canBrowseInApp": true,
+            "canEmbedBrowser": true,
             "canFloatAgents": desktopTarget == "local",
+            "canFloatDesks": desktopTarget == "local",
+            "floatingDesks": floatingOwner?.floatingDesks ?? floatingDesks,
             "floatingKeys": floatingOwner?.floatingKeys ?? floatingKeys,
             "canCollaborate": true, "canReportBug": true, "canUpdateApp": true,
             "canApprove": ApprovalSigner.available,
@@ -72,7 +91,8 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             }
         ]
         if let floatingSession {
-            state["floatingSession"] = floatingSession
+            if let desk = floatingDesk { state["floatingDesk"] = ["id": desk.id, "members": desk.members] }
+            else { state["floatingSession"] = floatingSession }
             state["floatingPinned"] = UserDefaults.standard.bool(forKey: "floatingPinned." + floatingSession)
         }
         if let launchDraft { state["draft"] = launchDraft }
@@ -92,6 +112,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         config.userContentController.add(self, name: "remoteSession")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "browserPane")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "agentWindow")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "deskWindow")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "windowAppearance")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "launchRequest")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "approval")
@@ -152,6 +173,9 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                     switch request.operation {
                     case "open": if let url = request.url { pane?.open(url, key: request.key, label: request.label) }
                     case "select": pane?.select(key: request.key, label: request.label)
+                    case "embed":
+                        if let rect = request.rect { pane?.embed(rect: rect, key: request.key, label: request.label) }
+                    case "unembed": pane?.unembed()
                     case "toggle": pane?.select(key: request.key, label: request.label); pane?.toggle()
                     case "clear":
                         let alert = NSAlert(); alert.messageText = "Clear browsing data?"
@@ -165,6 +189,49 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                     }
                     replyHandler(["ok": true], nil)
                 } catch { self.browserPane?.disable(); replyHandler(nil, "Browser pane is unavailable. Check its feature flag.") }
+            }
+            return
+        }
+        if message.name == "deskWindow" {
+            guard message.webView === web, message.frameInfo.isMainFrame,
+                  origin.protocol == url.scheme, origin.host == url.host, origin.port == url.port,
+                  desktopTarget == "local", let request = FloatingDeskRequest(message.body),
+                  let owner = floatingOwner ?? (floatingSession == nil ? self : nil),
+                  floatingSession == nil || floatingDesk?.id == request.id else {
+                replyHandler(nil, "Invalid Desk window request"); return
+            }
+            let generation = pageGeneration
+            Task { @MainActor [weak self] in
+                guard let self else { replyHandler(nil, "Window closed"); return }
+                do {
+                    guard let check = owner.onFloatingAllowed else { throw LaunchDestination.Failure.message("Floating windows unavailable") }
+                    try await check()
+                    guard self.pageGeneration == generation, self.web === message.webView else { throw LaunchDestination.Failure.message("Window changed") }
+                    let key = "desk:" + request.id
+                    switch request.operation {
+                    case "restore":
+                        guard self === owner else { throw LaunchDestination.Failure.message("Open the main window") }
+                        let ids = owner.restoredDesks ? [] : (UserDefaults.standard.stringArray(forKey: "floatingDeskWindows") ?? []).filter(FloatingDeskRequest.validID)
+                        owner.restoredDesks = true
+                        replyHandler(["restore": Array(ids.prefix(8))], nil); return
+                    case "open":
+                        guard self === owner, let members = request.members else { throw LaunchDestination.Failure.message("Open the main window") }
+                        try await owner.openFloating(key, desk: (request.id, members))
+                    case "focus": owner.floatingWindows[key]?.show()
+                    case "dock": await owner.dockFloating(key)
+                    case "pin":
+                        guard let child = owner.floatingWindows[key] else { throw LaunchDestination.Failure.message("Window unavailable") }
+                        child.window?.level = request.pinned ? .floating : .normal
+                        UserDefaults.standard.set(request.pinned, forKey: "floatingPinned." + key)
+                    case "edit":
+                        guard self !== owner, let desk = request.desk,
+                              let members = desk["members"] as? [String], members == self.floatingDesk?.members,
+                              let writer = owner.web else { throw LaunchDestination.Failure.message("Dock the Desk before changing its agents") }
+                        _ = try await writer.callAsyncJavaScript("if (!window.__ducktermUpdateDesk) throw new Error('Main window is loading'); window.__ducktermUpdateDesk(desk); return true;", arguments: ["desk": desk], in: nil, contentWorld: .page)
+                    default: break
+                    }
+                    replyHandler(["ok": true], nil)
+                } catch { replyHandler(nil, error.localizedDescription) }
             }
             return
         }
@@ -186,7 +253,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                     switch request.operation {
                     case "release":
                         guard self === owner else { throw LaunchDestination.Failure.message("Open the main window") }
-                        for key in owner.floatingKeys { await owner.dockFloating(key) }
+                        for key in Array(owner.floatingWindows.keys) { await owner.dockFloating(key) }
                     case "restore":
                         guard self === owner else { throw LaunchDestination.Failure.message("Open the main window") }
                         if !owner.restoredFloating {
@@ -200,11 +267,11 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                         guard self === owner else { throw LaunchDestination.Failure.message("Open the main window") }
                         try await owner.openFloating(request.key)
                     case "focus":
-                        if let child = owner.floatingWindows[request.key], child.window != nil { child.show() }
+                        if let child = owner.floatingWindows[owner.windowKey(for: request.key)], child.window != nil { child.show() }
                     case "dock", "forget":
-                        await owner.dockFloating(request.key, deleted: request.operation == "forget")
+                        await owner.dockFloating(owner.windowKey(for: request.key), deleted: request.operation == "forget")
                     case "pin":
-                        guard let child = owner.floatingWindows[request.key] else { throw LaunchDestination.Failure.message("Window unavailable") }
+                        guard let child = owner.floatingWindows[owner.windowKey(for: request.key)] else { throw LaunchDestination.Failure.message("Window unavailable") }
                         child.window?.level = request.pinned ? .floating : .normal
                         UserDefaults.standard.set(request.pinned, forKey: "floatingPinned." + request.key)
                     default: break
@@ -544,7 +611,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         dashboardLoaded = false
         let config = WKWebViewConfiguration()
         configureDesktop(config)
-        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: floatingSession == nil ? 1100 : 720, height: floatingSession == nil ? 760 : 620), configuration: config)
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: floatingSession == nil || floatingDesk != nil ? 1100 : 720, height: floatingSession == nil || floatingDesk != nil ? 760 : 620), configuration: config)
         if #available(macOS 13.3, *) {
             web.isInspectable = true  // debuggable from Safari's Develop menu
         }
@@ -573,8 +640,8 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             win.tabbingMode = .disallowed
             win.tabbingIdentifier = "floatingAgent." + key
             win.collectionBehavior.insert(.fullScreenAuxiliary)
-            win.title = "Agent — \(AppIdentity.name)"
-            win.minSize = NSSize(width: 480, height: 360)
+            win.title = "\(floatingDesk == nil ? "Agent" : "Desk") — \(AppIdentity.name)"
+            win.minSize = NSSize(width: floatingDesk == nil ? 480 : 800, height: 360)
             win.setFrameAutosaveName("floatingAgent." + key)
             win.level = UserDefaults.standard.bool(forKey: "floatingPinned." + key) ? .floating : .normal
         }
@@ -680,12 +747,17 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         download.delegate = artifactDownloads
     }
 
-    @MainActor private func openFloating(_ key: String) async throws {
+    @MainActor private func openFloating(_ requestedKey: String, desk: (id: String, members: [String])? = nil) async throws {
+        let key = desk == nil ? windowKey(for: requestedKey) : requestedKey
+        if let desk, floatingWindows[key] == nil, desk.members.contains(where: { floatingKeys.contains($0) }) {
+            throw LaunchDestination.Failure.message("Dock the overlapping agent or Desk before floating this Desk")
+        }
         if let child = floatingWindows[key] { if child.window != nil { child.show() }; return }
         guard floatingWindows.count < 8 else { throw LaunchDestination.Failure.message("Up to eight agent windows can be open") }
         let child = DashboardWindow(url: url)
         child.floatingOwner = self
         child.floatingSession = key
+        child.floatingDesk = desk
         child.desktopHosts = desktopHosts
         child.onLaunchRequest = onLaunchRequest
         child.onBrowserAllowed = onBrowserAllowed
@@ -693,17 +765,17 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         floatingWindows[key] = child
         // Flush the main React tree before opening a second native view. Its
         // terminal cleanup runs synchronously in the handoff event listener.
-        await dispatchAndWait(name: "floating-agents-changed", detail: ["keys": floatingKeys])
+        await broadcastFloating()
         do { try await waitForTerminalRelease() }
         catch {
             floatingWindows.removeValue(forKey: key)
-            await dispatchAndWait(name: "floating-agents-changed", detail: ["keys": floatingKeys])
+            await broadcastFloating()
             throw error
         }
         guard floatingWindows[key] === child, !child.floatingClosing else { return }
         for opening in terminalOpenings.values { _ = try? await opening.value }
         guard floatingWindows[key] === child, !child.floatingClosing else { return }
-        onFloatingRelease?(key)
+        for member in child.floatingDesk?.members ?? [key] { onFloatingRelease?(member) }
         persistFloating()
         child.show()
     }
@@ -736,19 +808,20 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             return
         }
         await child.closeOwnedTerminals()
-        onFloatingRelease?(key)
+        for member in child.floatingDesk?.members ?? [key] { onFloatingRelease?(member) }
         child.web?.stopLoading()
         child.web?.configuration.userContentController.removeAllScriptMessageHandlers()
         child.window?.close()
         floatingWindows.removeValue(forKey: key)
         persistFloating()
         refreshDesktop()
-        await dispatchAndWait(name: "floating-agents-changed", detail: ["keys": floatingKeys, "docked": key, "deleted": deleted])
+        await broadcastFloating(docked: key, deleted: deleted)
         if !deleted { show() }
     }
 
     private func persistFloating() {
-        UserDefaults.standard.set(floatingKeys, forKey: "floatingAgentWindows")
+        UserDefaults.standard.set(floatingWindows.filter { $0.value.floatingDesk == nil }.map { $0.key }.sorted(), forKey: "floatingAgentWindows")
+        UserDefaults.standard.set(floatingWindows.values.compactMap { $0.floatingDesk?.id }.sorted(), forKey: "floatingDeskWindows")
     }
 
     private func showArtifactDownloadError(_ error: Error) {

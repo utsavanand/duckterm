@@ -32,14 +32,14 @@ test("thirty pins persist across sidebar, floating shortcuts and Focus without d
     expect((await slot.boundingBox())!.width).toBe(width);
     await page.locator(".rd-agents").getByRole("button", { name: `Pin ${names[30]}`, exact: true }).click();
     await expect(page.getByText("Unpin one first", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Focus · 30", exact: true })).toBeEnabled();
+    await expect(page.getByTitle("Open saved Desks", { exact: true })).toBeEnabled();
     await page.reload();
     await page.locator(".rd-row-name", { hasText: names[0] }).click();
     await expect(rail.locator(".rd-shortcut-tab")).toHaveCount(30);
-    await page.getByRole("button", { name: "Focus · 30", exact: true }).click();
+    await page.getByTitle("Open saved Desks", { exact: true }).click();
     await expect(page.locator(".rd-grid-tile")).toHaveCount(3);
     await expect(page.locator(".rd-grid-dock-chip")).toHaveCount(27);
-    await expect(page.locator(".rd-grid-title")).toHaveText("Focus · 30 pinned");
+    await expect(page.locator(".rd-grid-title")).toHaveText("My desk · 30 agents");
     await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 1440, height: 400 });
     expect(await rail.locator(".rd-shortcut-list").evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);

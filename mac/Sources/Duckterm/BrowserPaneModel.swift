@@ -38,10 +38,11 @@ struct BrowserPaneRequest {
     let key: String
     let label: String
     let url: URL?
+    let rect: CGRect?
     init?(_ body: Any) {
-        guard let data = body as? [String: Any], Set(data.keys).isSubset(of: ["operation", "key", "label", "url"]),
+        guard let data = body as? [String: Any], Set(data.keys).isSubset(of: ["operation", "key", "label", "url", "rect"]),
               let operation = data["operation"] as? String,
-              ["open", "select", "toggle", "clear", "disable"].contains(operation),
+              ["open", "select", "toggle", "clear", "disable", "embed", "unembed"].contains(operation),
               let key = data["key"] as? String, key.isEmpty || FloatingAgentRequest.validKey(key),
               let label = data["label"] as? String, label.utf8.count <= 256,
               !label.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return nil }
@@ -52,6 +53,12 @@ struct BrowserPaneRequest {
             guard data["url"] == nil else { return nil }
             self.url = nil
         }
+        if operation == "embed" {
+            guard let r = data["rect"] as? [String: Double], Set(r.keys) == ["x", "y", "width", "height"],
+                  r.values.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 32768 }),
+                  let x = r["x"], let y = r["y"], let w = r["width"], let h = r["height"] else { return nil }
+            self.rect = CGRect(x: x, y: y, width: w, height: h)
+        } else { guard data["rect"] == nil else { return nil }; self.rect = nil }
         self.operation = operation; self.key = key; self.label = label
     }
 }

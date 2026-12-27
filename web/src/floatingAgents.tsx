@@ -30,7 +30,7 @@ export function useFloatingKeys() {
 }
 export function useFloatedAway(key: string) {
   const keys = useFloatingKeys();
-  return desktop()?.floatingSession !== key && keys.includes(key);
+  return desktop()?.floatingSession !== key && !desktop()?.floatingDesk?.members.includes(key) && keys.includes(key);
 }
 export function FloatIcon() { return <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true"><path d="M3 7H1v12h12v-2"/><rect x="6" y="1" width="13" height="12" rx="0"/><path d="M6 4h13"/></svg>; }
 export function FloatButton({ session, menu = false, onDone }: { session: SessionView; menu?: boolean; onDone?: () => void }) {
