@@ -1,3 +1,7 @@
+# 2026-12-28 — Keep operational identity after simplifying the brand
+
+A shared display name removed edition information from support reports and no longer matched Finder during update recovery. Record the edition separately in diagnostics, retain it in support subjects, and use the actual bundle filename for file-moving instructions. Plain console text avoids an unnecessary encoding dependency.
+
 # 2026-12-26 — Separate the wordmark from installation filenames
 
 Both editions can display Fjord, but naming both files Fjord.app would make fresh installations collide. Keep edition-specific bundle filenames and existing identities; stamp the visible name independently and render edition labels as secondary text.

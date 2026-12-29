@@ -18,6 +18,24 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertTrue(AppUpdater.recoveryMessage(for: NSError(domain: "NSURLErrorDomain", code: 1005)).contains("Update failed (1005)"))
         XCTAssertTrue(AppUpdater.recoveryMessage(for: NSError(domain: SUSparkleErrorDomain, code: 3001)).contains("Update failed (3001)"))
     }
+    @MainActor func testRecoveryNamesTheFileShownInFinder() {
+        for filename in ["Fjord Teams", "Fjord Works", "Fjord Works Test", "My renamed Fjord"] {
+            let message = AppUpdater.recoveryMessage(
+                for: NSError(domain: SUSparkleErrorDomain, code: 1005),
+                bundleURL: URL(fileURLWithPath: "/Downloads/\(filename).app"))
+            XCTAssertTrue(message.hasPrefix("Move \(filename) to Applications"))
+            XCTAssertTrue(message.contains("Quit \(AppIdentity.name)"))
+        }
+    }
+    func testSupportIdentityRetainsEditionAndTestMarker() {
+        for (edition, label) in [("lite", "Teams"), ("code", "Teams"), ("full", "Works")] {
+            XCTAssertEqual(AppIdentity.reportName(edition: edition, isTest: false), "Fjord \(label)")
+            XCTAssertEqual(AppIdentity.reportName(edition: edition, isTest: true), "Fjord \(label) Test")
+        }
+        for edition in [nil, "future", ""] as [String?] {
+            XCTAssertEqual(AppIdentity.reportName(edition: edition, isTest: false), "Fjord (unknown edition)")
+        }
+    }
     func testEditionCannotSwitchThroughFeedOrArchive() throws {
         let policy = try AppUpdatePolicy(info: info("code"))
         let base = "https://github.com/utsavanand/duckterm/releases/download/v0.4.210/"
