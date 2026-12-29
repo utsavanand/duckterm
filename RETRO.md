@@ -1,3 +1,17 @@
+## 2026-12-28 — Three ways an idle agent's reminder still depended on the timer
+
+Review of the event-driven reminders left three small holes. A narrow pane wraps Claude
+Code's "esc to interrupt" across two lines, so the substring test missed it and a working
+agent could be marked idle. An agent launched and never given a prompt has no Stop event,
+so it was repaired to idle and then never reminded of its mail. And each draw of a busy
+screen reset the one-second settle wait and cancelled the 61-second fallback with it, so a
+screen that never paused was only ever checked by the timed sweep.
+
+The match now crosses line breaks, an agent with no Stop counts as idle since it started,
+and a watched screen keeps a time by which it is checked however much it draws.
+
+Lesson: a timer that every event resets needs a deadline no event can move.
+
 ## 2026-12-26 — An error shown on screen is output too
 
 #705 showed why an added MetaHarness lists no automations, using the exception's
