@@ -16,6 +16,13 @@ function validTree(value: unknown, seen: Set<string>, depth = 0): value is Layou
     n.weights.every(w => typeof w === "number" && Number.isFinite(w) && w > 0 && w < 1e6) &&
     n.children.every(c => validTree(c, seen, depth + 1));
 }
+export function isSavedGrid(value: unknown): value is SavedGrid {
+  if (!value || typeof value !== "object") return false;
+  const saved = value as Record<string, unknown>;
+  return Array.isArray(saved.docked) && saved.docked.length <= 500 &&
+    saved.docked.every((key: unknown) => typeof key === "string") &&
+    (saved.tree === null || validTree(saved.tree, new Set()));
+}
 // Sessions new to a saved layout open as panes only while fewer than newPaneLimit
 // are visible; the rest dock, so a long pin list never reopens every terminal.
 export function reconcileGrid(saved: SavedGrid, keys: string[], newPaneLimit = Infinity): SavedGrid {
@@ -40,9 +47,7 @@ export function loadGrid(storageKey: string | undefined, keys: string[], newPane
     const raw = localStorage.getItem(storageKey);
     if (!raw || raw.length > 100_000) return fallback;
     const saved = JSON.parse(raw);
-    if (!saved || !Array.isArray(saved.docked) || saved.docked.length > 500 ||
-      !saved.docked.every((k: unknown) => typeof k === "string") ||
-      (saved.tree !== null && !validTree(saved.tree, new Set()))) return fallback;
+    if (!isSavedGrid(saved)) return fallback;
     return reconcileGrid(saved, keys, newPaneLimit);
   } catch { return fallback; }
 }

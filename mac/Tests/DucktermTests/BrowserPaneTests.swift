@@ -294,3 +294,28 @@ final class BrowserPaneTests: XCTestCase {
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { onFinish?() }
 }
+
+extension BrowserPaneTests {
+    @MainActor func testEmbeddedDeskBrowserKeepsDashboardVisibleAndChangesAgent() throws {
+        _ = NSApplication.shared
+        let profile = "desk-browser-test-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: profile)!
+        defer { defaults.removePersistentDomain(forName: profile) }
+        let dashboard = NSView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+        let pane = BrowserPaneController(dashboard: dashboard, profile: profile, scope: "desk-test", defaults: defaults,
+            dashboards: { [] }, openDashboard: { _ in }, allowed: {})
+        defer { pane.disable() }
+        pane.embed(rect: CGRect(x: 800, y: 100, width: 400, height: 650), key: "a", label: "A")
+        XCTAssertFalse(dashboard.isHidden)
+        let browser = try XCTUnwrap(pane.root.subviews.first { $0 !== dashboard })
+        XCTAssertFalse(browser.isHidden)
+        XCTAssertEqual(browser.frame, CGRect(x: 800, y: 50, width: 400, height: 650))
+        pane.embed(rect: CGRect(x: 700, y: 100, width: 500, height: 650), key: "b", label: "B")
+        XCTAssertFalse(browser.isHidden)
+        XCTAssertFalse(dashboard.isHidden)
+        XCTAssertEqual(browser.frame.width, 500)
+        pane.unembed()
+        XCTAssertTrue(browser.isHidden)
+        XCTAssertFalse(dashboard.isHidden)
+    }
+}

@@ -35,7 +35,7 @@ export function FocusSearch({ sessions, onSelect }: { sessions: SessionView[]; o
       onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && matches[0]) { e.preventDefault(); select(matches[0].key); } }} />}
     <button ref={toggle} type="button" className="rd-btn rd-btn-sm rd-btn-ghost" aria-label="Search Focus sessions" aria-expanded={open} aria-controls={open ? id : undefined}
       onClick={() => { setQuery(""); setOpen(!open); }}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg></button>
-    {open && <div className="rd-focus-search-results" id={id} aria-label="Matching sessions">
+    {open && <div data-native-browser-overlay className="rd-focus-search-results" id={id} aria-label="Matching sessions">
       <p>All sessions · names and folders</p>
       {matches.length ? matches.map(s => <button className="rd-focus-search-result" type="button" key={s.key} onClick={() => select(s.key)}>
         <SessionActivityBadge session={s} initials={s.label.split(/[\s_-]+/).slice(0, 2).map(p => Array.from(p)[0]).join("").toLocaleUpperCase()} />

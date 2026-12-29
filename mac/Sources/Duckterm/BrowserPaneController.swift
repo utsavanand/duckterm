@@ -19,6 +19,8 @@ import WebKit
     private let address = NSTextField()
     private let status = NSTextField(labelWithString: "")
     private let local = NSTextField(labelWithString: "")
+    private var embeddedRect: CGRect?
+    private let returnButton = NSButton()
     private let back = NSButton(), forward = NSButton(), reload = NSButton()
     private let blank = NSTextField(labelWithString: "Enter a web address")
     private let profile: String
@@ -68,6 +70,7 @@ import WebKit
             let char = event.charactersIgnoringModifiers?.lowercased()
             if char == "b", event.modifierFlags.contains(.shift) { self.authorize { self.toggle() }; return nil }
             guard self.state.visible || self.popup != nil else { return event }
+            if self.embeddedRect != nil && !Self.handlesEditMenu { return event }
             switch char {
             case "t": self.authorize { self.newTab() }; return nil
             case "w": self.closeSelected(); return nil
@@ -101,7 +104,7 @@ import WebKit
         source.widthAnchor.constraint(lessThanOrEqualToConstant: 160).isActive = true
         let bar = NSStackView(); bar.orientation = .horizontal; bar.spacing = 6
         bar.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
-        let returnButton = NSButton(title: "Back to session", target: self, action: #selector(returnToSession))
+        returnButton.title = "Back to session"; returnButton.target = self; returnButton.action = #selector(returnToSession)
         returnButton.image = NSImage(systemSymbolName: "arrow.left", accessibilityDescription: nil)
         returnButton.imagePosition = .imageLeading; returnButton.isBordered = false
         returnButton.font = .systemFont(ofSize: 12); returnButton.toolTip = "Back to session (⌘⇧B)"
@@ -170,12 +173,32 @@ import WebKit
         if !state.width.isFinite { state.width = 480 }
         render()
     }
+    func embed(rect: CGRect, key: String, label: String) {
+        let entering = embeddedRect == nil
+        embeddedRect = rect
+        select(key: key, label: label)
+        state.visible = true
+        if state.tabs.isEmpty { state.open(nil) }
+        if entering || panel.isHidden { render() } else { layoutPanel() }
+    }
+    func unembed() {
+        guard embeddedRect != nil else { return }
+        embeddedRect = nil; state.visible = false; render()
+    }
+    private func layoutPanel() {
+        guard popup == nil else { return }
+        if let rect = embeddedRect {
+            panel.autoresizingMask = []
+            panel.frame = NSRect(x: rect.minX, y: max(0, root.bounds.height - rect.maxY), width: rect.width, height: rect.height).intersection(root.bounds)
+        } else { panel.autoresizingMask = [.width, .height]; panel.frame = root.bounds }
+    }
     func open(_ url: URL, key: String, label: String) {
         select(key: key, label: label)
         if BrowserPanePolicy.isDashboard(url, dashboards: dashboards()) { returnToSession(); openDashboard(url); return }
         state.open(url); render(); save()
     }
     func toggle() {
+        if embeddedRect != nil { address.window?.makeFirstResponder(address); return }
         if state.visible || popup != nil { returnToSession(); return }
         enabled = true; state.visible = true
         if state.tabs.isEmpty { state.open(nil) }; render(); save()
@@ -208,9 +231,10 @@ import WebKit
         source.stringValue = label; source.toolTip = "Tabs opened by " + label
         let showingBrowser = enabled && state.visible && popup == nil
         if showingBrowser && !dashboard.isHidden { dashboardResponder = root.window?.firstResponder }
-        dashboard.isHidden = showingBrowser
+        dashboard.isHidden = showingBrowser && embeddedRect == nil
         panel.isHidden = popup == nil && (!enabled || !state.visible)
-        if popup == nil { panel.frame = root.bounds }
+        returnButton.isHidden = embeddedRect != nil
+        layoutPanel()
         tabs.arrangedSubviews.forEach { tabs.removeArrangedSubview($0); $0.removeFromSuperview() }
         for (index, tab) in state.tabs.enumerated() {
             let button = NSButton(title: String(tab.title.prefix(40)), target: self, action: #selector(selectTab(_:)))

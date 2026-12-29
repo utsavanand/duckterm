@@ -169,7 +169,7 @@ test("floating shortcuts preserve geometry, drafts and connections while sharing
     await page.reload();
     await page.locator(".rd-row-name", { hasText: "shortcut-ui" }).click();
     await expect(rail.locator(".rd-shortcut-tab")).toHaveCount(3);
-    await expect(page.getByRole("button", { name: "Focus · 3", exact: true })).toBeVisible();
+    await expect(page.getByTitle("Open saved Desks", { exact: true })).toBeVisible();
     await expect(rows).toContainText("UNSENT_SHORTCUT_DRAFT");
     await expect.poll(tabNames).toEqual(savedOrder);
     await expect(rail.getByRole("combobox", { name: "Shortcut display" })).toHaveValue("expanded");

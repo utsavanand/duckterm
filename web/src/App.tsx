@@ -1,3 +1,6 @@
+import { DesksView } from "./DesksView";
+import { useDesks } from "./useDesks";
+import { FloatingDeskApp } from "./FloatingDeskApp";
 import { BrandWordmark } from "./BrandWordmark";
 import { BrowserPaneButton, useBrowserPane } from "./browserPane";
 import { FloatButton, useFloatingRestore } from "./floatingAgents";
@@ -267,9 +270,7 @@ function Dashboard() {
     if (focusOpen) setFocusTarget(previous => ({ key, revision: (previous?.revision ?? 0) + 1 }));
   }
   const pinnedSessions = orderShortcuts(sessions.filter((s) => s.pinned), shortcutPreferences.order);
-  useEffect(() => {
-    if (focusOpen && pinnedSessions.length === 0) setFocusOpen(false);
-  }, [focusOpen, pinnedSessions.length]);
+  const desks = useDesks(pinnedSessions.map(s => s.key), loadedHosts.includes("local"), focusOpen);
   async function toggleSessionPin(s: SessionView) {
     try {
       const saved = await api.setFocusPin(s.key, !s.pinned);
@@ -446,10 +447,10 @@ function Dashboard() {
           Home
         </button>}
         <button className={`rd-btn rd-btn-ghost rd-btn-sm${focusOpen ? " rd-btn-active" : ""}`}
-          disabled={!pinnedSessions.length} aria-pressed={focusOpen}
-          title={pinnedSessions.length ? "Open pinned terminals" : "Pin a session to open Focus"}
+          aria-pressed={focusOpen}
+          title="Open saved Desks"
           onClick={() => { setFocusTarget(null); setFocusOpen((open) => !open); setTowerOpen(false); setHomeOpen(false); }}>
-          Focus · {pinnedSessions.length}
+          Desks · {desks.state?.desks.length ?? 0}
         </button>
         {has("overview") && <button
           className={`rd-btn rd-btn-ghost rd-btn-sm${towerOpen ? " rd-btn-active" : ""}`}
@@ -502,11 +503,8 @@ function Dashboard() {
       {!sidebarOracle && towerLayer}
       <div className="rd-workspace-panes" {...((towerVisible && !sidebarOracle) || homeOpen ? { inert: "" } : {})}>
       {focusOpen ? (
-        <GridView key="focus" title="Focus" focus storageKey="rd.grid.focus.v2"
-          agents={pinnedSessions} folders={[]} themeFor={themeFor}
-          searchSessions={sessions} focusTarget={focusTarget} onFocusSession={focusSession}
+        <DesksView controller={desks} sessions={sessions} themeFor={themeFor} navigationTarget={focusTarget} onFocusSession={focusSession}
           navigationButtons={<SessionNavigationButtons previous={navigation.previous} next={navigation.next} onBack={() => visitSession("back")} onForward={() => visitSession("forward")} />}
-          onPin={toggleSessionPin} onSwitchFolder={() => undefined}
           onClose={() => setFocusOpen(false)} />
       ) : gridFolder !== null ? (
         <GridView
@@ -808,7 +806,7 @@ function EditionDashboard() {
   const toast = useToast();
   const unavailable = useCallback((message: string) =>
     toast(`Feature list unavailable (${message}). Showing core features until it loads.`, "err"), [toast]);
-  return <EditionProvider onError={unavailable}>{desktop()?.floatingSession ? <FloatingAgentApp sessionKey={desktop()!.floatingSession!} /> : <Dashboard />}</EditionProvider>;
+  return <EditionProvider onError={unavailable}>{desktop()?.floatingDesk ? <FloatingDeskApp /> : desktop()?.floatingSession ? <FloatingAgentApp sessionKey={desktop()!.floatingSession!} /> : <Dashboard />}</EditionProvider>;
 }
 
 export function App() {
