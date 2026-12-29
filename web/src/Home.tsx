@@ -9,6 +9,7 @@ import { adjust, appended, Box, boxOf, COLUMNS, homeDefaults, inReadingOrder, MI
 import { HomeChat } from "./HomeChat";
 import { dollars, money } from "./pricing";
 import { oracleWidgets } from "./OracleWidgets";
+import { PrHistory } from "./PrHistory";
 import { NoteCard } from "./RelayNotes";
 import { ApproveDialog } from "./review/ApproveDialog";
 import { ReviewWorkspace } from "./review/ReviewWorkspace";
@@ -24,8 +25,8 @@ type Relay = ReturnType<typeof useRelay>;
 // Autopilot is null where the edition has no Autopilot page to open, and then
 // Home leaves its tile out.
 type Autopilot = { summary: AutopilotSummary | null; open: () => void } | null;
-type Actions = { active: boolean; agents: TowerAgent[]; relay: Relay | null; now: number; autopilot: Autopilot; onTeams: () => void; onOpenTerminal: (key: string) => void; onAnalytics: (tab: AnalyticsTab) => void; onReview: (row: PrRow) => void };
-const HomeActions = createContext<Actions>({ active: true, agents: [], relay: null, now: 0, autopilot: null, onTeams: () => undefined, onOpenTerminal: () => undefined, onAnalytics: () => undefined, onReview: () => undefined });
+type Actions = { active: boolean; agents: TowerAgent[]; relay: Relay | null; now: number; autopilot: Autopilot; onTeams: () => void; onOpenTerminal: (key: string) => void; onAnalytics: (tab: AnalyticsTab) => void; onReview: (row: PrRow) => void; onHistory: () => void };
+const HomeActions = createContext<Actions>({ active: true, agents: [], relay: null, now: 0, autopilot: null, onTeams: () => undefined, onOpenTerminal: () => undefined, onAnalytics: () => undefined, onReview: () => undefined, onHistory: () => undefined });
 const CATALOG_GROUPS = ["Navigate", "Core", "Pulse", "Teams", "Create"];
 const CATALOG: Record<string, { group: string; description: string }> = {
   teams: { group: "Navigate", description: "Your sessions and folders. Opens the current dashboard." },
@@ -71,12 +72,15 @@ export function Home({ active = true, agents, now, autopilot = null, onTeams, on
     source.emit("needs-you", relay.loaded ? { status: "ready", value: { notes: relay.notes.filter(n => n.status === "open" && n.urgency !== "offer").sort((a, b) => a.created_at - b.created_at), now } } : { status: "loading" });
   }, [source, relay.notes, relay.loaded, now]);
   const [review, setReview] = useState<{ repo: string; ref: string; from?: string } | null>(null);
+  const [history, setHistory] = useState(false);
+  const onHistory = useCallback(() => setHistory(true), []);
   const onReview = useCallback((row: PrRow) => setReview({ repo: row.repo, ref: row.pr ? String(row.pr.number) : row.branch, from: row.session?.name }), []);
-  const actions = useMemo(() => ({ active: active && !review, agents, relay: oracle ? relay : null, now, autopilot, onTeams, onOpenTerminal, onAnalytics: (tab: AnalyticsTab) => analytics.current(tab), onReview }), [active, review, agents, oracle, relay, now, autopilot, onTeams, onOpenTerminal, onReview]);
+  const actions = useMemo(() => ({ active: active && !review && !history, agents, relay: oracle ? relay : null, now, autopilot, onTeams, onOpenTerminal, onAnalytics: (tab: AnalyticsTab) => analytics.current(tab), onReview, onHistory }), [active, review, history, agents, oracle, relay, now, autopilot, onTeams, onOpenTerminal, onReview, onHistory]);
   // The grid stays mounted under a review so its data is there on the way back.
   return <HomeActions.Provider value={actions}>
     {review && <div className="rd-home-review"><ReviewWorkspace key={`${review.repo}:${review.ref}`} repo={review.repo} target={review.ref} from={review.from} onBack={() => setReview(null)} /></div>}
-    <div className="rd-home" hidden={!!review}><HomeGrid registry={registry} source={source} /></div>
+    {history && !review && <div className="rd-home-review"><PrHistory onBack={() => setHistory(false)} /></div>}
+    <div className="rd-home" hidden={!!review || history}><HomeGrid registry={registry} source={source} /></div>
   </HomeActions.Provider>;
 }
 
@@ -387,7 +391,7 @@ export function prGroups(rows: PrRow[], now: number): [string, PrRow[]][] {
 
 // Pull requests across every top-level folder, in prGroups' groups.
 function PrsWidget() {
-  const { agents, now, onReview } = useContext(HomeActions);
+  const { agents, now, onReview, onHistory } = useContext(HomeActions);
   const folders = useMemo(() => [...new Set(agents.map(a => a.group?.split("/")[0]).filter((f): f is string => !!f))].sort(), [agents]);
   const key = folders.join("\n");
   const [rows, setRows] = useState<PrRow[] | null>(null), [error, setError] = useState(""), [notice, setNotice] = useState("");
@@ -431,8 +435,11 @@ function PrsWidget() {
   if (!folders.length) return <p className="rd-home-empty">No sessions in folders yet.</p>;
   if (!rows) return <div className="rd-widget-unavailable" role="status">Loading…</div>;
   const groups = prGroups(rows, now);
-  if (!groups.length) return <p className="rd-home-empty">{notice || "No open pull requests."}</p>;
+  // This list starts from what sessions pushed; the history page has every PR.
+  const all = <button className="rd-home-link rd-home-pr-history" onClick={onHistory}>All pull requests and releases →</button>;
+  if (!groups.length) return <><p className="rd-home-empty">{notice || "No open pull requests."}</p>{all}</>;
   return <>
+    {all}
     {groups.map(([name, list]) => <section key={name} className="rd-home-pr-group" aria-label={name}>
     <h3>{name} <span>{list.length}</span></h3>
     <ul className="rd-home-rows rd-home-prs">{list.map(row => {

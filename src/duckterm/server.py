@@ -147,6 +147,7 @@ from duckterm.persistence.saved_state import (
 )
 from duckterm.persistence.snapshots import SnapshotManager, restore_command_for
 from duckterm.review import git as git_review
+from duckterm.review import pr_history
 from duckterm.review.approvals import ApprovalError
 from duckterm.review.git import ReviewGitError as GitErrorReview
 from duckterm.runtimes import native_history, opencode_options
@@ -1182,6 +1183,9 @@ class Server:
             return
         if method == "GET" and inbox_path.path == "/analytics/mail":
             await self._mail_analytics(writer, headers, inbox_path.query)
+            return
+        if method == "GET" and inbox_path.path == "/prs/history":
+            await self._pr_history(writer, inbox_path.query)
             return
         if method == "GET" and inbox_path.path == "/folder-interactions":
             await self._folder_inbox(writer, headers, inbox_path.query)
@@ -6246,6 +6250,61 @@ class Server:
         pulse = [*cached[1], *self.idle_stops.pulse(now)]
         pulse.sort(key=lambda event: event["at"], reverse=True)
         return pulse[: fleet_pulse.LIMIT]
+
+    # Every open Home polls the history; GitHub is asked at most this often.
+    _PR_SYNC_MS = 5 * 60_000
+
+    async def _pr_history(self, writer: asyncio.StreamWriter, query: str) -> None:
+        """Open PRs and PRs merged in the last `days` days, from the local
+        pull_requests table. A sync from GitHub starts when the last one is
+        older than _PR_SYNC_MS; the first load waits for it."""
+        try:
+            days = int(urllib.parse.parse_qs(query).get("days", ["30"])[0])
+        except ValueError:
+            await _write_json(writer, 400, {"error": "days must be a whole number"})
+            return
+        days = min(max(days, 1), 365)
+        now = int(time.time() * 1000)
+        sync = getattr(self, "_pr_sync", None)
+        if now - getattr(self, "_pr_synced_at", 0) >= self._PR_SYNC_MS and (
+            sync is None or sync.done()
+        ):
+            self._pr_synced_at = now
+            sessions = self.history.sessions()
+            sync = self._pr_sync = asyncio.ensure_future(
+                asyncio.to_thread(self._sync_prs, sessions, now)
+            )
+        if sync is not None and not hasattr(self, "_pr_found"):
+            await asyncio.shield(sync)
+        found: dict[str, Any] = getattr(self, "_pr_found", {})
+
+        def read() -> dict[str, Any]:
+            with self._read_only() as conn:
+                return pr_history.history(conn, now - days * 86_400_000, list(found["repos"]))
+
+        data = await asyncio.to_thread(read) if found else {"open": [], "merged": [], "repos": []}
+        sessions = self.history.sessions()
+        pr_history.attribute(data["open"], sessions)
+        pr_history.attribute(data["merged"], sessions)
+        await _write_json(
+            writer,
+            200,
+            {**data, "releases": found.get("releases", {}), "problem": found.get("problem")},
+        )
+
+    def _sync_prs(self, sessions: list[dict[str, Any]], now: int) -> None:
+        """Worker: find the GitHub repositories sessions worked in during the
+        last 30 days, sync them on a connection of its own, and note each one's
+        release dates (per repository: two repositories can both tag v1.0)."""
+        roots = list(fleet_pulse.clones(sessions, now - 30 * 86_400_000))
+        repos = pr_history.repositories(roots)
+        conn = sqlite3.connect(str(self.history.path), timeout=5)
+        try:
+            problem = pr_history.sync(conn, repos, now)
+        finally:
+            conn.close()
+        releases = {slug: pr_history.release_dates(clone) for slug, clone in repos.items()}
+        self._pr_found = {"repos": list(repos), "releases": releases, "problem": problem}
 
     _FLEET_MAIL_MS = 10 * 60_000
 

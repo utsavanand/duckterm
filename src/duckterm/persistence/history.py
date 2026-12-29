@@ -27,6 +27,7 @@ from duckterm.persistence import mail_analytics, native_identity
 from duckterm.persistence.folder_chats import FolderChats
 from duckterm.persistence.layouts import Layouts
 from duckterm.persistence.saved_state import resolve_checkpoint, retention_predicate
+from duckterm.review import pr_history
 from duckterm.runtimes.base import AT_REST_STATES, SessionState
 
 Event = dict[str, Any]
@@ -382,6 +383,7 @@ class HistoryStore:
         self.fork_merges.refresh_checkpoints()
         self.artifacts = self.session_api.artifacts
         mail_analytics.initialize(self._conn)
+        pr_history.initialize(self._conn)
         self.session_api.backfill()
         # Stamp the current version after migrating so a later older binary is
         # refused. (Can't parameterize a PRAGMA; the value is our own int.)

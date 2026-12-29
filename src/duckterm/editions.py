@@ -258,6 +258,7 @@ def _path_feature(method: str, path: str, body: bytes) -> str | None:
     exact = {
         "/control-tower": "overview",
         "/home/pulse": "home",
+        "/prs/history": "home",
         "/checkpoint-settings": "checkpoints",
         "/agents-md/suggest": "rule_suggestions",
         "/session-inbox-counts": "inbox",
