@@ -14,7 +14,7 @@ import {
   removeLeaf,
   resizeSplit,
 } from "./gridLayout";
-import { addPane, loadGrid, reconcileGrid, saveGrid } from "./gridStorage";
+import { addPane, loadGrid, reconcileGrid, saveGrid, type SavedGrid } from "./gridStorage";
 import { SessionPin } from "./SessionPin";
 import { Terminal } from "./Terminal";
 import { SessionView } from "./types";
@@ -26,6 +26,7 @@ import { SessionView } from "./types";
 // bottom strip as chips.
 export function GridView({
   title,
+  deskLayout, onDeskLayout, locked = false, deskHeader, deskActions, browserSlot, browserSessionKey, dockExtras,
   agents,
   folders,
   themeFor,
@@ -36,6 +37,14 @@ export function GridView({
   onPin, searchSessions, focusTarget, onFocusSession, navigationButtons,
 }: {
   title: string;
+  deskLayout?: SavedGrid;
+  onDeskLayout?: (layout: SavedGrid) => void;
+  locked?: boolean;
+  deskHeader?: ReactNode;
+  deskActions?: ReactNode;
+  browserSlot?: ReactNode;
+  dockExtras?: ReactNode;
+  browserSessionKey?: string | null;
   searchSessions?: SessionView[];
   focusTarget?: { key: string; revision: number } | null;
   onFocusSession?: (key: string) => void;
@@ -55,9 +64,22 @@ export function GridView({
   useEffect(() => { setSpotlight(focusTarget?.key ?? null); }, [focusTarget]);
   const focused = focus && spotlight && byKey.has(spotlight) ? spotlight : null;
   const newPaneLimit = focus ? 3 : Infinity;
-  const [initial] = useState(() => loadGrid(storageKey, agents.map(a => a.key), newPaneLimit));
-  const [tree, setTree] = useState<LayoutNode | null>(initial.tree);
-  const [docked, setDocked] = useState<Set<string>>(() => new Set(initial.docked));
+  const [initial] = useState(() => deskLayout ?? loadGrid(storageKey, agents.map(a => a.key), newPaneLimit));
+  const [localLayout, setLocalLayout] = useState(initial);
+  const layout = deskLayout ?? localLayout;
+  const layoutRef = useRef(layout); layoutRef.current = layout;
+  const lockedRef = useRef(locked); lockedRef.current = locked;
+  const { tree } = layout;
+  const docked = useMemo(() => new Set(layout.docked), [layout.docked]);
+  function setLayout(next: SavedGrid) {
+    if (lockedRef.current) return;
+    layoutRef.current = next;
+    if (onDeskLayout) onDeskLayout(next); else setLocalLayout(next);
+  }
+  function setTree(update: LayoutNode | null | ((node: LayoutNode | null) => LayoutNode | null)) {
+    const current = layoutRef.current;
+    setLayout({ ...current, tree: typeof update === "function" ? update(current.tree) : update });
+  }
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [drop, setDrop] = useState<{ key: string; edge: Edge } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -67,19 +89,20 @@ export function GridView({
     focused && !visibleKeys.includes(focused) ? focused : null);
   const agentKeys = JSON.stringify(agents.map(a => a.key).sort());
   useEffect(() => {
+    if (deskLayout) return;
     const next = reconcileGrid({ tree, docked: [...docked] }, JSON.parse(agentKeys), newPaneLimit);
-    setTree(next.tree);
-    setDocked(new Set(next.docked));
+    setLocalLayout(next);
     // Reconcile membership only; layout edits are handled by the controls below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentKeys]);
   useEffect(() => {
+    if (deskLayout) return;
     saveGrid(storageKey, reconcileGrid({ tree, docked: [...docked] }, JSON.parse(agentKeys), newPaneLimit));
-  }, [storageKey, tree, docked, agentKeys, newPaneLimit]);
+  }, [storageKey, tree, docked, agentKeys, newPaneLimit, deskLayout]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !document.querySelector("dialog[open]")) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -92,17 +115,11 @@ export function GridView({
   }
 
   function collapse(key: string) {
-    setDocked((prev) => new Set(prev).add(key));
-    setTree((t) => (t ? removeLeaf(t, key) : t));
+    setLayout({ tree: tree ? removeLeaf(tree, key) : null, docked: [...new Set([...docked, key])] });
   }
 
   function expand(key: string) {
-    setDocked((prev) => {
-      const next = new Set(prev);
-      next.delete(key);
-      return next;
-    });
-    setTree((t) => addPane(t, key));
+    setLayout({ tree: addPane(tree, key), docked: [...docked].filter(k => k !== key) });
   }
 
   function edgeFor(e: React.DragEvent, el: HTMLElement): Edge {
@@ -125,6 +142,7 @@ export function GridView({
     path: number[],
     index: number,
   ) {
+    if (locked) return;
     e.preventDefault();
     e.stopPropagation();
     const container = rootRef.current;
@@ -152,20 +170,20 @@ export function GridView({
   function renderNode(node: LayoutNode, path: number[]): JSX.Element | null {
     if (node.type === "leaf") {
       const s = byKey.get(node.key);
-      if (!s) return null;
+      if (!s) return deskLayout ? <div className="rd-grid-tile"><div className="rd-grid-tile-head">Agent unavailable</div><p className="rd-focus-at-rest">Its place is saved. Reconnect to its computer to see this agent.</p></div> : null;
       const isDrop = drop?.key === node.key;
       return (
         <div
           className="rd-grid-tile" data-browser-session={s.key}
           onDragOver={(e) => {
-            if (!dragKey || dragKey === node.key) return;
+            if (locked || !dragKey || dragKey === node.key) return;
             e.preventDefault();
             setDrop({ key: node.key, edge: edgeFor(e, e.currentTarget) });
           }}
           onDragLeave={() => setDrop((d) => (d?.key === node.key ? null : d))}
           onDrop={(e) => {
             e.preventDefault();
-            if (dragKey && drop?.key === node.key) {
+            if (!locked && dragKey && drop?.key === node.key) {
               setTree((t) =>
                 t ? moveToEdge(t, dragKey, node.key, drop.edge) : t,
               );
@@ -177,9 +195,9 @@ export function GridView({
           {isDrop && <div className={`rd-grid-dropzone ${drop!.edge}`} />}
           <div
             className="rd-grid-tile-head"
-            draggable={!focused}
+            draggable={!focused && !locked}
             title={focused ? undefined : "Drag onto another tile's edge — left/right sits beside it, top/bottom stacks"}
-            onDragStart={() => setDragKey(node.key)}
+            onDragStart={() => { if (!locked) setDragKey(node.key); }}
             onDragEnd={() => {
               setDragKey(null);
               setDrop(null);
@@ -188,6 +206,7 @@ export function GridView({
             {focus ? <SessionActivityBadge session={s} initials={s.label.split(/[\s_-]+/).slice(0, 2).map(p => Array.from(p)[0]).join("").toLocaleUpperCase()} /> :
               <span className={`rd-state st-${s.state}`}><span className="dot" /></span>}
             <span className="rd-grid-tile-name">{s.label}</span>
+            {browserSessionKey === s.key && <span className="rd-desk-browser-tag">Browser</span>}
             {s.branch && (
               <span className="rd-grid-tile-branch">⎇ {s.branch}</span>
             )}
@@ -199,6 +218,7 @@ export function GridView({
             {focus && onPin && <SessionPin session={s} onToggle={onPin} />}
             <button
               className="rd-grid-tile-collapse"
+              disabled={locked}
               title="Collapse to the dock"
               onClick={() => { setSpotlight(null); if (agents.some(a => a.key === node.key)) collapse(node.key); }}
             >
@@ -230,7 +250,8 @@ export function GridView({
                 className={
                   node.dir === "row" ? "rd-grid-split-v" : "rd-grid-split-h"
                 }
-                title="Drag to resize"
+                title={locked ? "Layout locked" : "Drag to resize"}
+                style={locked ? { cursor: "default" } : undefined}
                 onPointerDown={(e) => startResize(e, node.dir, path, i)}
               />
             )}
@@ -244,11 +265,12 @@ export function GridView({
   const shown = tree ? leaves(tree).length : 0;
 
   return (
-    <div className="rd-grid">
+    <div className={`rd-grid${deskLayout ? " rd-desks-grid" : ""}`}>
+      {deskHeader}
       <div className="rd-grid-bar">
         {focus && navigationButtons}
         <span className="rd-grid-title">
-          {focus ? `Focus · ${agents.length} pinned` : `${shown + dockedList.length} running`}
+          {deskLayout ? title : focus ? `Focus · ${agents.length} pinned` : `${shown + dockedList.length} running`}
         </span>
         {!focus && <select
           className="rd-grid-folder"
@@ -263,6 +285,7 @@ export function GridView({
           ))}
         </select>}
         <select
+          disabled={locked}
           className="rd-grid-folder rd-grid-cols"
           title="Reset the arrangement to an even layout"
           value=""
@@ -277,7 +300,8 @@ export function GridView({
           <option value={3}>3 columns</option>
           {!focus && <option value={4}>4 columns</option>}
         </select>
-        {focus && <button className="rd-btn rd-btn-sm rd-btn-ghost" onClick={() => setSpotlight(null)} title="Restore the Focus grid">▦ Grid</button>}
+        {focused && <button className="rd-btn rd-btn-sm rd-btn-ghost" onClick={() => setSpotlight(null)} title="Return to the saved pane arrangement">Show all agents</button>}
+        {deskActions}
         <span className="rd-grid-hint">
           drag a title bar onto a tile's edge to split
         </span>
@@ -287,6 +311,7 @@ export function GridView({
           {focus ? "← Sessions (esc)" : "Exit grid (esc)"}
         </button>
       </div>
+      <div className="rd-desk-content"><div className="rd-desk-agents">
       {!tree ? (
         <p className="rd-panel-empty" hidden={!!focused}>
           {dockedList.length > 0
@@ -301,12 +326,15 @@ export function GridView({
       {extraKeys.map(key => <div key={key} className="rd-grid-tiles-tree" style={focused === key ? undefined : { display: "none" }}>
         {renderNode({ type: "leaf", key }, [])}
       </div>)}
-      {dockedList.length > 0 && (
+      </div>{browserSlot}</div>
+      {(dockedList.length > 0 || dockExtras) && (
         <div className="rd-grid-dock">
+          {dockExtras}
           {dockedList.map((s) => (
             <button
               key={s.key}
               className="rd-grid-dock-chip"
+              disabled={locked}
               title="Bring back into the grid"
               onClick={() => { setSpotlight(null); expand(s.key); }}
             >

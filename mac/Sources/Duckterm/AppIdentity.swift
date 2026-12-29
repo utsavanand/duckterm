@@ -41,6 +41,25 @@ enum AppIdentity {
     static let name = value("CFBundleDisplayName") ?? (isTest ? "Fjord Test" : "Fjord")
     static let edition: String? = value("DucktermEdition")
 
+    /// Support needs an edition even when the menu/Dock brand is simply Fjord.
+    static func reportName(edition: String?, isTest: Bool) -> String {
+        let label: String
+        switch edition {
+        case "lite", "code": label = "Fjord Teams"
+        case "full": label = "Fjord Works"
+        default: label = "Fjord (unknown edition)"
+        }
+        return label + (isTest ? " Test" : "")
+    }
+
+    static var reportName: String { reportName(edition: edition, isTest: isTest) }
+
+    /// Finder uses the actual bundle filename, including user-renamed installs.
+    static func installationName(bundleURL: URL) -> String {
+        guard bundleURL.pathExtension.lowercased() == "app" else { return name }
+        return bundleURL.deletingPathExtension().lastPathComponent
+    }
+
     /// NSHomeDirectory ignores $HOME; only test builds honor it, so QA can run
     /// a test profile in a private home without overriding profile facets.
     static func userHome(isTest: Bool, environment: [String: String]) -> URL {

@@ -36,7 +36,7 @@ test("session Back and Forward preserve drafts; Focus search reveals an unpinned
     await expect(rail.getByRole("img", { name: "Waiting for your response" })).toBeVisible();
     await expect(rail.locator(".st-waiting .rd-activity-outline")).toHaveCount(0);
     await page.screenshot({ path: "/tmp/session-navigation-pins.png" });
-    await page.getByRole("button", { name: "Focus · 3", exact: true }).click();
+    await page.getByTitle("Open saved Desks", { exact: true }).click();
     await expect(page.getByRole("searchbox", { name: "Search sessions and folders" })).toHaveCount(0);
     await expect(page.locator(".rd-grid-tile:visible")).toHaveCount(3);
     const firstGridTerminal = page.locator(".rd-grid-tile").filter({ hasText: names[0] }).locator(".xterm-helper-textarea");
@@ -49,7 +49,7 @@ test("session Back and Forward preserve drafts; Focus search reveals an unpinned
     await expect(page.locator(".rd-focus-search-result")).toHaveCount(1);
     await page.screenshot({ path: "/tmp/session-navigation-search.png" });
     await page.keyboard.press("Escape");
-    await expect(page.locator(".rd-grid-title")).toHaveText("Focus · 3 pinned");
+    await expect(page.locator(".rd-grid-title")).toHaveText("My desk · 3 agents");
     await expect(page.locator(".rd-focus-search-results")).toHaveCount(0);
     await page.getByRole("button", { name: "Search Focus sessions" }).click();
     await page.getByRole("searchbox", { name: "Search sessions and folders" }).fill("PrepTrack");
@@ -61,7 +61,7 @@ test("session Back and Forward preserve drafts; Focus search reveals an unpinned
     await expect(page.locator(".rd-grid-tile:visible .xterm-rows")).toContainText("GRID_DRAFT");
     await page.getByRole("button", { name: `Forward to ${names[3]}`, exact: true }).click();
     await expect(page.locator(".rd-grid-tile:visible .rd-grid-tile-name")).toHaveText([names[3]]);
-    await page.getByRole("button", { name: "▦ Grid", exact: true }).click();
+    await page.getByRole("button", { name: "Show all agents", exact: true }).click();
     await expect(page.locator(".rd-grid-tile:visible")).toHaveCount(3);
     await expect(page.locator(".rd-grid-tile").filter({ hasText: names[0] }).locator(".xterm-rows")).toContainText("GRID_DRAFT");
     await page.setViewportSize({ width: 1024, height: 768 });
@@ -85,7 +85,7 @@ for (const theme of ["dark", "light"] as const) test(`Focus controls stay reacha
     await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(value => localStorage.setItem("rd-theme", value), theme);
     await page.goto(base());
-    await page.getByRole("button", { name: "Focus · 3", exact: true }).click();
+    await page.getByTitle("Open saved Desks", { exact: true }).click();
     const search = page.getByRole("button", { name: "Search Focus sessions" });
     const exit = page.getByRole("button", { name: "← Sessions (esc)", exact: true });
     await expect(search).toBeInViewport({ ratio: 1 });
@@ -147,7 +147,7 @@ for (const theme of ["dark", "light"] as const) test(`working spinner moves subt
     await expect(dots.first()).toHaveCSS("opacity", "1");
     await expect(dots.nth(1)).toHaveCSS("opacity", "0.25");
     await expect(working).toHaveAccessibleName("Working");
-    await page.getByRole("button", { name: "Focus · 2", exact: true }).click();
+    await page.getByTitle("Open saved Desks", { exact: true }).click();
     await expect(page.locator(".rd-grid-tile-head .rd-activity-spinner")).toHaveCount(1);
     await page.screenshot({ path: `/tmp/activity-spinner-focus-${theme}.png` });
   } finally {

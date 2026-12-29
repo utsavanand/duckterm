@@ -170,6 +170,10 @@ export interface PeerMail {
 }
 
 // One Fleet monitor Pulse item from GET /fleet/pulse (needs-you items come from relay notes).
+// A pull request from the local table Home syncs from GitHub. repo is the
+// GitHub slug; release is the first v* tag containing the merge, once found.
+export interface HistoryPr { repo: string; number: number; title: string; url: string; state: "open" | "merged" | "closed"; draft: number; author: string; head: string; base: string; created_at: number | null; updated_at: number | null; merged_at: number | null; release: string | null; session: string | null; session_key: string | null }
+export interface PrHistory { open: HistoryPr[]; merged: HistoryPr[]; repos: { repo: string; synced_at: number; error: string | null }[]; releases: Record<string, Record<string, number>>; problem: string | null }
 export interface PulseEvent { kind: "needs" | "pr" | "release" | "artifact" | "idle_stop"; notice_id?: string; can_resume?: boolean; at: number; title: string; name?: string; session_key?: string; repo?: string; detail?: string; count?: number }
 
 export interface FleetAnswer { answer: string; exchange: OracleExchange; sessions: string[] }
@@ -783,6 +787,7 @@ export const api = {
   controlTower: () => get<TowerInsights>("/control-tower"),
   fleetPulse: () => get<{ events: PulseEvent[] }>("/fleet/pulse"),
   homePulse: () => get<{ events: PulseEvent[] }>("/home/pulse"),
+  prHistory: (days: number) => get<PrHistory>(`/prs/history?days=${days}`),
   fleetMail: () => get<{ messages: PeerMail[] }>("/fleet/mail"),
   relay: (signal?: AbortSignal) => get<RelayState>("/relay", undefined, { signal }),
   relayCount: (signal?: AbortSignal) => get<{ open: number }>("/relay/count", undefined, { signal }),

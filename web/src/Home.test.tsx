@@ -6,7 +6,7 @@ import { homeDefaults } from "./homeGrid";
 import { TowerAgent } from "./tower";
 import { edition, CODE, FULL } from "./test/editions";
 import { WidgetInstance } from "./Widgets";
-vi.mock("./api", () => ({ authHeaders: () => ({}), api: { controlTower: vi.fn(), folderPrs: vi.fn(), oracleChat: vi.fn(), fleetAsk: vi.fn(), messageSession: vi.fn(), clearOracleChat: vi.fn(), relay: vi.fn(), relayAnswer: vi.fn(), reviewDiff: vi.fn(), approvalState: vi.fn(), approvalKey: vi.fn(), homePulse: vi.fn() } }));
+vi.mock("./api", () => ({ authHeaders: () => ({}), api: { controlTower: vi.fn(), folderPrs: vi.fn(), oracleChat: vi.fn(), fleetAsk: vi.fn(), messageSession: vi.fn(), clearOracleChat: vi.fn(), relay: vi.fn(), relayAnswer: vi.fn(), reviewDiff: vi.fn(), approvalState: vi.fn(), approvalKey: vi.fn(), homePulse: vi.fn(), prHistory: vi.fn() } }));
 
 const NOW = 10_000_000_000;
 const insights: TowerInsights = { tokens: { days: 7, by_agent: {} }, mail: { sent: 0, answered: 0, nudges: 0 }, backup: { destination: null, status: null, finished_at: null }, remote: { available: false, count: 0 } };
@@ -94,6 +94,17 @@ it("lists pull requests once across top-level folders, grouped as Needs attentio
   const open = within(widget.getByRole("region", { name: "Open" })).getByRole("listitem");
   expect(within(open).getAllByRole("button").map(b => b.textContent)).toEqual(["Review"]);
   expect(within(widget.getByRole("region", { name: "Merged" })).queryAllByRole("button")).toEqual([]);
+});
+
+it("opens every pull request and release from the Pull requests widget, and comes back", async () => {
+  vi.mocked(api.prHistory).mockResolvedValue({ open: [], merged: [], repos: [], releases: {}, problem: null });
+  await show();
+  await act(async () => { fireEvent.click(within(screen.getByRole("article", { name: "Pull requests" })).getByRole("button", { name: "All pull requests and releases →" })); });
+  expect(api.prHistory).toHaveBeenCalledWith(7);
+  expect(screen.getByRole("region", { name: "Pull request history" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "← Home" }));
+  expect(screen.queryByRole("region", { name: "Pull request history" })).toBeNull();
+  expect(screen.getByRole("article", { name: "Pull requests" })).toBeVisible();
 });
 
 it("leaves out pull request groups with nothing in them", async () => {

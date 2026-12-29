@@ -15,6 +15,7 @@ it("searches folders, opens unpinned sessions, preserves the grid and drafts, an
       folders={[]} themeFor={() => "dark"} onClose={close} onSwitchFolder={() => undefined} />;
   }
   render(<View />);
+  expect(screen.queryByRole("button", { name: "Show all agents" })).not.toBeInTheDocument();
   const terminal = screen.getByRole("textbox", { name: "Terminal main" });
   fireEvent.change(terminal, { target: { value: "unsent draft" } });
   expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
@@ -30,9 +31,10 @@ it("searches folders, opens unpinned sessions, preserves the grid and drafts, an
   expect(screen.getByRole("textbox", { name: "Terminal job" })).toBeVisible();
   expect(terminal).not.toBeVisible();
   expect(pin).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "▦ Grid" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show all agents" }));
   expect(screen.getByRole("textbox", { name: "Terminal main" })).toBe(terminal);
   expect(terminal).toHaveValue("unsent draft");
+  expect(screen.queryByRole("button", { name: "Show all agents" })).not.toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: "Terminal job" })).not.toBeInTheDocument();
 });
 
@@ -63,4 +65,17 @@ it("keeps the Focus arrangement after leaving Focus and coming back", () => {
   expect(screen.getAllByRole("textbox").map(t => t.getAttribute("aria-label"))).toEqual(arranged);
   expect(screen.getByRole("button", { name: "first" })).toBeInTheDocument();
   localStorage.removeItem("rd.grid.test-focus");
+});
+
+it("locks Desk layout changes while retaining terminals and unavailable slots", () => {
+  const rows = [{ key: "first", label: "first", state: "idle", ptyOwned: true } as SessionView];
+  const change = vi.fn();
+  const saved = { tree: { type: "split" as const, dir: "row" as const, children: [{ type: "leaf" as const, key: "first" }, { type: "leaf" as const, key: "offline" }], weights: [1, 2] }, docked: [] };
+  render(<GridView title="Release desk" focus deskLayout={saved} onDeskLayout={change} locked agents={rows} folders={[]} themeFor={() => "dark"} onClose={() => undefined} onSwitchFolder={() => undefined} />);
+  expect(screen.getByRole("textbox", { name: "Terminal first" })).toBeVisible();
+  expect(screen.getByText("Agent unavailable")).toBeVisible();
+  expect(screen.getByTitle("Collapse to the dock")).toBeDisabled();
+  expect(screen.getByTitle("Reset the arrangement to an even layout")).toBeDisabled();
+  fireEvent.click(screen.getByTitle("Collapse to the dock"));
+  expect(change).not.toHaveBeenCalled();
 });
