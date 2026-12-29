@@ -125,8 +125,10 @@ export function HomeChat({ active = true, sessions, onOpenTerminal }: { active?:
       {!pending && progress.value?.state === "failed" && <ChatProgress value={progress.value} />}
       {error && <p className="rd-oracle-error" role="alert">{error}</p>}
     </div>
-    <div className="rd-home-suggest">{SUGGESTIONS.map(s => <button key={s} disabled={pending !== null} onClick={() => void ask(s)}>{s}</button>)}
-      <button disabled title="Coming soon: the app builds views you describe">Make me a view of failed runs <span className="rd-home-soon">Soon</span></button></div>
+    {/* Suggestions are for starting out; once there is a conversation they
+        only take room from it. Clear brings them back. */}
+    {log.length === 0 && pending === null && <div className="rd-home-suggest">{SUGGESTIONS.map(s => <button key={s} onClick={() => void ask(s)}>{s}</button>)}
+      <button disabled title="Coming soon: the app builds views you describe">Make me a view of failed runs <span className="rd-home-soon">Soon</span></button></div>}
     <div className="rd-home-compose-wrap">
       {matches.length > 0 && <div className="rd-home-mention" role="listbox" aria-label="Ask a session">
         <small>Oracle sends your question to</small>
