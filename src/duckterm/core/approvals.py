@@ -71,6 +71,10 @@ class Approval:
     # True when a blocking hook is waiting on this decision (the dashboard is the
     # authority). False for observe-only rows (answer in the terminal).
     blocking: bool = field(default=False)
+    # The folder the tool call runs in, as the agent's hook reported it.
+    cwd: str = field(default="")
+    # Shown to the agent with a denial: why, or what was done in its place.
+    message: str = field(default="")
 
 
 class ApprovalRegistry:
@@ -88,6 +92,7 @@ class ApprovalRegistry:
         created_at: int,
         *,
         blocking: bool,
+        cwd: str = "",
     ) -> Approval:
         """Create a pending approval (from the blocking hook's POST, or from a
         PermissionRequest event). Returns it with its server-assigned id."""
@@ -98,6 +103,7 @@ class ApprovalRegistry:
             detail=request_detail(tool_input, tool_name),
             created_at=created_at,
             blocking=blocking,
+            cwd=cwd,
         )
         self._pending[approval.id] = approval
         return approval
@@ -135,14 +141,15 @@ class ApprovalRegistry:
         """Approvals awaiting a decision."""
         return [a for a in self._pending.values() if a.decided is None]
 
-    def set_decision(self, approval_id: str, decision: Decision) -> bool:
+    def set_decision(self, approval_id: str, decision: Decision, message: str = "") -> bool:
         """Record the user's decision. For a blocking request that's all that's
         needed — the polling hook returns it. For an observe-only request, try
         the keystroke fallback so it still lands in the agent. Returns whether
-        the decision was recorded."""
+        the decision was recorded. `message` goes to the agent with a denial."""
         approval = self._pending.get(approval_id)
         if approval is None or approval.decided is not None:
             return False
+        approval.message = message
         if not approval.blocking:
             # Best-effort keystroke into a PTY we own; ignore failure (the
             # dashboard caller may still answer via tty elsewhere).

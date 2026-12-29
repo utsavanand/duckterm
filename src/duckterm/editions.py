@@ -93,7 +93,7 @@ PRESETS: dict[str, EditionConfig] = {edition.name: edition for edition in (LITE,
 # listing it in <home>/flags.json as {"enabled": ["<flag>"]}. Each flag has a
 # row in docs/feature-flags.md (a test keeps the two in step). Empty since
 # 0.4.247, when the owner turned every feature on.
-DEVELOPMENT: frozenset[str] = frozenset()
+DEVELOPMENT: frozenset[str] = frozenset({"delegation"})
 
 # These operations also serve local repository clones. The handler validates
 # parameters and journal provenance before any restricted read or mutation.
@@ -250,6 +250,7 @@ def _path_feature(method: str, path: str, body: bytes) -> str | None:
         ("/support", "support"),
         ("/account/plan", "paid_plans"),
         ("/relay", "oracle"),
+        ("/delegations", "delegation"),
         ("/snapshots", "checkpoints"),
         ("/broadcasts", "inbox"),
     ):

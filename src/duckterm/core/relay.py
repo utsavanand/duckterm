@@ -22,6 +22,7 @@ import contextlib
 import json
 import re
 import secrets
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -206,6 +207,8 @@ class Relay:
         data = json.loads(raw) if raw else {}
         self.notes: list[dict[str, Any]] = data.get("notes", []) if isinstance(data, dict) else []
         self.rules: list[dict[str, Any]] = data.get("rules", []) if isinstance(data, dict) else []
+        # Set by the server: an agent just asked the owner something.
+        self.on_note: Callable[[dict[str, Any]], None] = lambda note: None
 
     def _save(self) -> None:
         # Only closed notes are evicted. Trimming the oldest regardless of
@@ -232,6 +235,7 @@ class Relay:
         note = {"id": "n-" + secrets.token_hex(6), "status": "open", **note}
         self.notes.append(note)
         self._save()
+        self.on_note(note)
         return note
 
     def update(self, note: dict[str, Any], **fields: Any) -> None:

@@ -46,6 +46,7 @@ wants direct control of the response stream. Zero runtime dependencies.
 import asyncio
 import contextlib
 import fcntl
+import functools
 import hashlib
 import itertools
 import json
@@ -63,7 +64,7 @@ import urllib.parse
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
-from typing import Any, TextIO, TypedDict
+from typing import Any, Literal, TextIO, TypedDict
 
 from duckterm import (
     __version__,
@@ -84,6 +85,8 @@ from duckterm.autopilot import workspace as ap_workspace
 from duckterm.core import (
     ask_intents,
     chat_progress,
+    delegation,
+    delegation_commands,
     events,
     fleet_pulse,
     fleet_questions,
@@ -444,6 +447,10 @@ _ROUTES: list[Route] = [
     Route("GET", "/fleet/mail", lambda s, r, w, h, b, seg: s._fleet_mail(w)),
     Route("GET", "/relay", lambda s, r, w, h, b, seg: s._relay_list(w)),
     Route("GET", "/relay/count", lambda s, r, w, h, b, seg: s._relay_count(w)),
+    Route("GET", "/delegations", lambda s, r, w, h, b, seg: s._delegations_list(w)),
+    Route("POST", "/delegations", lambda s, r, w, h, b, seg: s._delegation_give(w, b)),
+    Route("DELETE", "", lambda s, r, w, h, b, seg: s._delegation_take_away(w, seg),
+          prefix="/delegations/"),
     Route("POST", "/relay/rules/propose", lambda s, r, w, h, b, seg: s._relay_propose(w, b)),
     Route("POST", "/relay/rules", lambda s, r, w, h, b, seg: s._relay_create_rule(w, b)),
     Route("DELETE", "", lambda s, r, w, h, b, seg: s._relay_delete_rule(w, seg),
@@ -669,6 +676,11 @@ class Server:
         # The ledger isn't thread-safe; one scan at a time.
         self._tokens_lock = asyncio.Lock()
         self.relay = Relay(paths.home() / "relay.json")
+        self.delegations = delegation.Delegations(paths.home() / "delegations.json")
+        self.relay.on_note = self._delegation_consider
+        self._delegation_reviews: dict[str, asyncio.Task[None]] = {}
+        # Open note id -> the delegation judging it and the task doing so.
+        self._delegation_deciding: dict[str, tuple[str, asyncio.Task[None]]] = {}
         # Mail arriving is an event: an idle recipient hears of it now.
         self.history.session_api.on_mail = self._oracle_look_soon
         self._relay_confirmed: set[str] = set()  # approvals seen asking on screen
@@ -5639,6 +5651,7 @@ class Server:
                     "tool": a.tool_name,
                     "detail": a.detail,
                     "blocking": a.blocking,
+                    "cwd": a.cwd,
                 }
             )
             rule = (
@@ -5998,6 +6011,48 @@ class Server:
         self._relay_retire_ended()
         await _write_json(writer, 200, {"open": len(self.relay.needs_you())})
 
+    async def _relay_settle_approval(
+        self,
+        note: dict[str, Any],
+        decision: Literal["approve", "deny"],
+        answered_by: str,
+        done_instead: str = "",
+    ) -> str | None:
+        """Approve or deny an open approval note. Returns why it couldn't, having
+        closed the note, when the request is no longer there to answer.
+        `done_instead` is for a request DuckTerm carried out itself (a push
+        under a delegation): the agent's command is refused with that text."""
+        now = int(time.time() * 1000)
+        harness = self._relay_harness(note["session_key"])
+        keys = None if note.get("blocking") else harness.approval_keys(decision)
+        if keys is not None:
+            sup = self.orchestrator.get(note["session_key"])
+            screen = (
+                await asyncio.to_thread(sup.visible_screen)
+                if sup is not None and await asyncio.to_thread(getattr, sup, "running")
+                else ""
+            )
+            if not harness.approval_prompt_visible(screen):
+                self.relay.close(note, "handled", closed_at=now)
+                return "Its approval prompt isn't on screen anymore."
+            assert sup is not None
+            await asyncio.to_thread(sup.write_bytes, keys)
+            self.approvals.forget(str(note.get("approval_id")))
+        elif not self.approvals.set_decision(
+            str(note.get("approval_id")), "deny" if done_instead else decision, done_instead
+        ):
+            self.relay.close(note, "handled", closed_at=now)
+            return "The request is gone; the agent moved on."
+        self.relay.close(
+            note,
+            "answered",
+            answer=decision,
+            answered_by=answered_by,
+            closed_at=now,
+            route="approval" if note.get("blocking") else "keystroke",
+        )
+        return None
+
     async def _relay_answer(self, writer: asyncio.StreamWriter, note_id: str, body: bytes) -> None:
         try:
             req = json.loads(body or b"{}")
@@ -6011,56 +6066,15 @@ class Server:
         if note["status"] != "open":
             await _write_json(writer, 409, {"error": "This was already handled.", "note": note})
             return
-        now = int(time.time() * 1000)
         if note["kind"] == "approval":
             decision = req.get("answer")
             if decision not in ("approve", "deny"):
                 await _write_json(writer, 400, {"error": "answer must be approve or deny"})
                 return
-            harness = self._relay_harness(note["session_key"])
-            keys = None if note.get("blocking") else harness.approval_keys(decision)
-            if keys is not None:
-                sup = self.orchestrator.get(note["session_key"])
-                screen = (
-                    await asyncio.to_thread(sup.visible_screen)
-                    if sup is not None and await asyncio.to_thread(getattr, sup, "running")
-                    else ""
-                )
-                if not harness.approval_prompt_visible(screen):
-                    self.relay.close(note, "handled", closed_at=now)
-                    await _write_json(
-                        writer,
-                        409,
-                        {"error": "Its approval prompt isn't on screen anymore.", "note": note},
-                    )
-                    return
-                assert sup is not None
-                await asyncio.to_thread(sup.write_bytes, keys)
-                self.approvals.forget(str(note.get("approval_id")))
-                self.relay.close(
-                    note,
-                    "answered",
-                    answer=decision,
-                    answered_by="owner",
-                    closed_at=now,
-                    route="keystroke",
-                )
-                await _write_json(writer, 200, {"note": note})
+            gone = await self._relay_settle_approval(note, decision, "owner")
+            if gone:
+                await _write_json(writer, 409, {"error": gone, "note": note})
                 return
-            if not self.approvals.set_decision(str(note.get("approval_id")), decision):
-                self.relay.close(note, "handled", closed_at=now)
-                await _write_json(
-                    writer, 409, {"error": "The request is gone; the agent moved on.", "note": note}
-                )
-                return
-            self.relay.close(
-                note,
-                "answered",
-                answer=decision,
-                answered_by="owner",
-                closed_at=now,
-                route="approval" if note.get("blocking") else "keystroke",
-            )
         elif note["kind"] == "choice":
             # Pressing digits into a menu broke on multi-question forms, so
             # menus are answered in the agent's terminal; the note links there.
@@ -6133,6 +6147,323 @@ class Server:
             await _write_json(writer, 422, {"error": "Standing orders aren't turned on."})
             return
         await _write_json(writer, 200, {"rule": self.relay.add_rule(rule, int(time.time() * 1000))})
+
+    # ── Delegation: Oracle project-manages a workspace (core/delegation.py) ──
+
+    async def _delegations_list(self, writer: asyncio.StreamWriter) -> None:
+        await _write_json(
+            writer,
+            200,
+            {
+                "delegations": self.delegations.items[::-1][:20],
+                # Questions Oracle read and left for the owner, with its reason.
+                "left": [
+                    {
+                        "delegation": n["delegation_left"]["id"],
+                        "agent": n["name"],
+                        "session_key": n["session_key"],
+                        "asked": delegation.asked(n),
+                        "why": n["delegation_left"]["why"],
+                    }
+                    for n in self.relay.open_notes()
+                    if n.get("delegation_left")
+                ],
+                "reviewing": sorted(self._delegation_reviews),
+                "folders": self.history.folders(include_test=False),
+                "review_minutes": delegation.REVIEW_EVERY_MS // 60_000,
+            },
+        )
+
+    async def _delegation_give(self, writer: asyncio.StreamWriter, body: bytes) -> None:
+        try:
+            req = json.loads(body or b"{}")
+            folder = req.get("folder")
+            goal = delegation.valid_goal(req.get("goal"))
+            hours = delegation.valid_hours(req.get("hours"))
+            allow = delegation.valid_allow(req.get("allow"))
+            # One workspace, always: a delegation with no scope messaged every
+            # agent the owner has.
+            if not valid_folder(folder) or folder not in self.history.folders():
+                raise ValueError("Pick the workspace Oracle should manage.")
+            repos = await self._delegation_origins(folder) if "pushes" in allow else {}
+            now = int(time.time() * 1000)
+            given = self.delegations.give(folder, goal, hours, now, allow, repos)
+        except (json.JSONDecodeError, AttributeError):
+            await _write_json(writer, 400, {"error": "invalid JSON"})
+            return
+        except ValueError as exc:
+            await _write_json(writer, 422, {"error": str(exc)})
+            return
+        self._delegation_tick(now)
+        await _write_json(writer, 200, {"delegation": given})
+
+    async def _delegation_take_away(self, writer: asyncio.StreamWriter, item_id: str) -> None:
+        if not self.delegations.take_away(item_id, int(time.time() * 1000)):
+            await _write_json(writer, 404, {"error": f"No active delegation {item_id}."})
+            return
+        review = self._delegation_reviews.pop(item_id, None)
+        if review is not None:
+            review.cancel()  # a review in flight must not message after this
+        for owner_id, deciding in list(self._delegation_deciding.values()):
+            if owner_id == item_id:
+                deciding.cancel()
+        await _write_json(writer, 200, {"taken": item_id})
+
+    def _delegation_tick(self, now: int) -> None:
+        for item in self.delegations.active(now):
+            if item["id"] in self._delegation_reviews or not delegation.due(item, now):
+                continue
+            task = asyncio.get_running_loop().create_task(self._delegation_review(item))
+            self._delegation_reviews[item["id"]] = task
+            task.add_done_callback(functools.partial(self._delegation_reviewed, item["id"]))
+        self._relay_sync_approvals()
+        # Questions are judged as they are asked (_delegation_consider); this
+        # catches ones asked before the delegation was given or while three
+        # were already being judged.
+        for note in self.relay.open_notes():
+            self._delegation_consider(note)
+
+    def _delegation_consider(self, note: dict[str, Any]) -> None:
+        """An agent asked the owner something: if a delegation covers its
+        workspace, Oracle starts judging it now."""
+        # A menu can only be answered in its terminal, so it stays the owner's.
+        if (
+            not self.edition.includes("delegation")
+            or note["status"] != "open"
+            or note["kind"] == "choice"
+            or note.get("delegation_seen")
+            or len(self._delegation_deciding) >= 3
+        ):
+            return
+        now = int(time.time() * 1000)
+        covering = [
+            d
+            for d in self.delegations.active(now)
+            if d.get("allow") and within(str(note.get("folder") or ""), d["folder"])
+        ]
+        if not covering:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # asked from a worker thread: the next tick judges it
+            return
+        item = covering[0]
+        self.relay.update(note, delegation_seen=item["id"])  # judged once, whatever happens
+        deciding = loop.create_task(self._delegation_decide(item, note))
+        self._delegation_deciding[note["id"]] = (item["id"], deciding)
+        deciding.add_done_callback(functools.partial(self._delegation_decided, note["id"]))
+
+    def _delegation_decided(self, note_id: str, _task: asyncio.Task[None]) -> None:
+        self._delegation_deciding.pop(note_id, None)
+        for note in self.relay.open_notes():  # ones that waited for a free slot
+            self._delegation_consider(note)
+
+    def _delegation_reviewed(self, item_id: str, _task: asyncio.Task[None]) -> None:
+        self._delegation_reviews.pop(item_id, None)
+
+    async def _delegation_review(self, item: dict[str, Any]) -> None:
+        """One review: read the workspace, ask the model what is held up, and
+        type a message to each agent that is the holdup."""
+        rows = [
+            r
+            for r in self.history.sessions()
+            if str(r.get("state") or "") not in self._FLEET_STATES_DONE
+            and within(str(r.get("grp") or ""), item["folder"])
+        ][:40]
+        labels = [str(r.get("name") or "") for r in rows]
+        # A name two agents share can't address either of them.
+        by_name = {
+            str(r["name"]): str(r["session_key"])
+            for r in rows
+            if r.get("name") and labels.count(str(r["name"])) == 1
+        }
+        review: dict[str, Any] = {"agents": len(rows), "summary": "", "holdups": []}
+        plan = None
+        if rows:
+            texts = await fleet_questions.collect_digests(rows, self._delegation_digest)
+            prompt = delegation.review_prompt(item, "\n\n".join(t[:6000] for t in texts))
+            result = await asyncio.to_thread(summarize, prompt, tier="deep", effort="high")
+            plan = delegation.parse_review(result.text, set(by_name))
+            if plan is None:
+                review["error"] = "Oracle couldn't read the workspace this time. It will retry."
+        else:
+            review["summary"] = "No agents are running in this workspace."
+        now = int(time.time() * 1000)
+        if plan is not None:
+            busy = {str(r.get("name")) for r in rows if r.get("state") == "busy"}
+            review["summary"] = plan["summary"]
+            for row in delegation.decide(plan, item, busy, now):
+                if row["did"] == "send":
+                    row.update(await self._delegation_send(item, by_name[row["agent"]], row))
+                    if row["did"] == "messaged" and row["action"] == "decide":
+                        row["did"] = "decided"
+                review["holdups"].append(row)
+        if item["status"] == "active":
+            self.delegations.record(item, {"at": now, **review})
+
+    async def _delegation_digest(self, row: dict[str, Any]) -> str:
+        key = str(row["session_key"])
+        text = await fleet_questions.digest(self, row, "")
+        asked = [
+            str(n.get("question") or (n.get("questions") or [{}])[0].get("question") or "")
+            for n in self.relay.open_notes()
+            if n["session_key"] == key and n["kind"] != "approval"
+        ]
+        if asked:
+            text += "\nopen question to the owner: " + " | ".join(a[:300] for a in asked)
+        return text
+
+    async def _delegation_send(
+        self, item: dict[str, Any], key: str, row: dict[str, Any]
+    ) -> dict[str, Any]:
+        # The same gates as an owner prompt: a busy agent, a half-typed prompt
+        # or a pending restart all refuse, and the next review tries again.
+        refusal = await self._typing_refusal(key)
+        if refusal is None:
+            word = delegation.decision_message if row["action"] == "decide" else delegation.message
+            text = word(item, row["text"])
+            if await self._submit_prompt(key, text, source="oracle") == "submitted":
+                self.bus.publish(
+                    {
+                        "event_type": "OracleDelegationMessage",
+                        "session_key": key,
+                        "delegation": item["id"],
+                        "text": text,
+                    }
+                )
+                return {"did": "messaged"}
+            refusal = "The message couldn't be typed."
+        refusal = refusal.removesuffix(" Send it to the inbox instead.")
+        return {"did": "left", "why": f"Couldn't message {row['agent']}: {refusal}"}
+
+    async def _delegation_judge(
+        self, item: dict[str, Any], note: dict[str, Any]
+    ) -> tuple[str | None, str] | None:
+        if note["kind"] != "approval" or note.get("tool") != "Bash" or not note.get("blocking"):
+            return None
+        # A kind the owner didn't give needs no look at the repository.
+        kind = delegation_commands.classify(str(note.get("detail") or ""), None)
+        if kind not in item.get("allow", []):
+            return kind, delegation_commands.NOT_LISTED
+        return await asyncio.to_thread(
+            delegation_commands.judge,
+            str(note.get("detail") or ""),
+            str(note.get("cwd") or ""),
+            item.get("repos", {}),
+        )
+
+    async def _delegation_origins(self, folder: str) -> dict[str, str]:
+        """Where each of the workspace's repositories pushes to right now, as
+        the owner gives a delegation, by its common git folder: a push Oracle
+        decides for later goes from that repository to that address only."""
+
+        folders = {
+            str(row.get("worktree_path") or row.get("cwd") or "")
+            for row in self.history.sessions()
+            if within(str(row.get("grp") or ""), folder)
+        } - {""}
+
+        def read() -> dict[str, str]:
+            found = {}
+            for where in folders:
+                try:
+                    common = git_review.scope(where)["GIT_COMMON_DIR"]
+                    url = git_review.run(where, "config", "--get", "remote.origin.url").strip()
+                except GitErrorReview:
+                    continue
+                if delegation_commands.remote(url):
+                    found[common] = url
+            return found
+
+        return await asyncio.to_thread(read)
+
+    async def _delegation_decide(self, item: dict[str, Any], note: dict[str, Any]) -> None:
+        """Answer one thing an agent asked the owner, when the delegation covers
+        it; otherwise leave it open with the reason."""
+        await asyncio.sleep(0)  # let whoever opened the note finish with it first
+        if note["status"] != "open":
+            return  # one of the owner's own rules answered it
+        asked = delegation.asked(note)
+        verdict = None
+        row = self.history.session(note["session_key"]) or {}
+        # A command Oracle may not approve never reaches the model.
+        if delegation.not_delegated(item, note, await self._delegation_judge(item, note)) is None:
+            digest = await fleet_questions.digest(self, row, "") if row else ""
+            prompt = delegation.decision_prompt(item, note["name"], asked, digest[:6000])
+            result = await asyncio.to_thread(summarize, prompt, tier="deep", effort="high")
+            verdict = delegation.parse_decision(result.text)
+        # Read again: the model took a while, and the agent can change its
+        # repository's settings and branches at any time.
+        judged = await self._delegation_judge(item, note)
+        now = int(time.time() * 1000)
+        if note["status"] != "open" or item["status"] != "active" or item["expires_at"] <= now:
+            return
+        why = delegation.stays_with_owner(item, note, verdict, now, judged)
+        if why is None:
+            assert verdict is not None
+            by = f"delegation {item['id']}"
+            answer = "Approved." if note["kind"] == "approval" else verdict["answer"]
+            # Recorded before the answer goes out, so decisions being delivered
+            # at the same moment count toward the hourly limits.
+            decision = {
+                "at": now,
+                "did": "decided",
+                "agent": note["name"],
+                "session_key": note["session_key"],
+                "asked": asked,
+                "answer": answer,
+                "why": verdict["why"],
+            }
+            self.delegations.record_decision(item, decision)
+            if judged is not None and judged[0] == "pushes":
+                why = await self._delegation_push(item, note, decision, by)
+                answer = decision["answer"]
+            elif note["kind"] == "approval":
+                why = await self._relay_settle_approval(note, "approve", by)
+            else:
+                text = delegation.decision_message(
+                    item, f"{verdict['answer']} Why: {verdict['why']}"
+                )
+                try:
+                    await self._relay_deliver_question(note, text, answered_by=by)
+                except APIError as exc:
+                    why = str(exc)
+            if why is None:
+                self.relay.update(note, decided=answer, why=verdict["why"])
+                self._attend(note["session_key"])
+                return
+            self.delegations.drop_decision(item, decision)
+        if note["status"] == "open":
+            self.relay.update(note, delegation_left={"id": item["id"], "why": why})
+
+    async def _delegation_push(
+        self, item: dict[str, Any], note: dict[str, Any], decision: dict[str, Any], by: str
+    ) -> str | None:
+        """A push Oracle decided for: DuckTerm does it, and the agent's own
+        command is refused with what was done. Returns why nothing was pushed."""
+        held = self.approvals.get(str(note.get("approval_id")))
+        if held is None or held.decided is not None:
+            return "The request is gone; the agent moved on."
+        done, said = await asyncio.to_thread(
+            delegation_commands.push,
+            str(note.get("detail") or ""),
+            str(note.get("cwd") or ""),
+            item.get("repos", {}),
+        )
+        if not done:
+            return said
+        # Saved again, now saying what was pushed.
+        self.delegations.drop_decision(item, decision)
+        decision["answer"] = said
+        self.delegations.record_decision(item, decision)
+        told = (
+            f"{said} It was done for you under the owner's delegation {item['id']}, so this "
+            "command was not run. Don't run it again."
+        )
+        # If the agent has stopped waiting, the push still happened and stays
+        # on the record; its own prompt for the command is then the owner's.
+        await self._relay_settle_approval(note, "approve", by, done_instead=told)
+        return None
 
     async def _relay_delete_rule(self, writer: asyncio.StreamWriter, rule_id: str) -> None:
         if not self.relay.delete_rule(rule_id):
@@ -7494,6 +7825,7 @@ class Server:
             req.get("tool_input") or {},
             int(time.time() * 1000),
             blocking=True,
+            cwd=str(req.get("cwd") or ""),
         )
         self._relay_sync_approvals()
         await _write_json(writer, 200, {"id": approval.id})
@@ -7512,7 +7844,7 @@ class Server:
         # Decided: report it, then forget so the registry doesn't accumulate.
         decision = a.decided
         self.approvals.forget(approval_id)
-        await _write_json(writer, 200, {"status": decision})
+        await _write_json(writer, 200, {"status": decision, "message": a.message})
 
     async def _list_approvals(self, writer: asyncio.StreamWriter) -> None:
         # Zombie sweep by wall clock — event-driven cleanup starves during
@@ -8874,6 +9206,8 @@ class Server:
         await self._clear_stale_busy(now)
         if not self.edition.includes("oracle"):
             return
+        if self.edition.includes("delegation"):
+            self._delegation_tick(now)
         for row in self.history.sessions():
             await self._oracle_check(row, now, by="timer")
 
@@ -8925,7 +9259,12 @@ class Server:
         except APIError:
             return
         if not mail:
-            if self.edition.includes("standing_orders"):
+            # A workspace Oracle manages under a delegation hears from its
+            # review, not from a standing order's nudge as well.
+            managed = self.edition.includes("delegation") and any(
+                within(str(row.get("grp") or ""), d["folder"]) for d in self.delegations.active(now)
+            )
+            if self.edition.includes("standing_orders") and not managed:
                 await self._order_nudge(row, sup, now)
             return
         harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))

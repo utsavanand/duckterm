@@ -9,7 +9,7 @@ export const LITE = [...CODE];
 export const FULL = [...CODE, "oracle", "remote_workspaces", "fleet_monitor", "support", "standing_orders"];
 // Development flags (editions.DEVELOPMENT): off in every edition until an
 // instance's flags.json turns them on. None since 0.4.247.
-export const DEVELOPMENT: string[] = [];
+export const DEVELOPMENT: string[] = ["delegation"];
 // Release switches (release_features.FLAGS): on unless feature-flags.json sets
 // one false.
 export const RELEASE_SWITCHES = ["cross_computer_collaboration", "skill_kits", "harness_management", "byok", "byoc", "backup", "send_report"];

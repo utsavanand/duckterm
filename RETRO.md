@@ -1,3 +1,36 @@
+## 2026-12-28 — Checking a repository and then letting the agent push is two steps, and the agent owns the gap
+
+Oracle approved `git push origin feat` only after reading the agent's repository: an
+allowlist of git settings, the branch from git, the recorded origin, no hooks. The fourth
+security review still landed a push on main, three ways. The agent changed
+`remote.origin.push` between the read and the push. It set `GIT_CONFIG_COUNT` in its own
+environment, which no read of the repository sees. And it edited the owner's global git
+config, which it can write because it runs as the same user, to redirect the push and run
+a hook. Each read was correct; the command still ran later, in a process the agent owns.
+
+A push is no longer approved. When Oracle decides for one, DuckTerm pushes the commit the
+agent's branch is at, by its hash, to that branch on the origin recorded when the
+delegation was given, from an empty repository it makes for the push that borrows the
+agent's objects. That git reads no config but the few settings DuckTerm passes it: not
+the agent's, the owner's global or the system's, and no hooks. Origin is asked which
+branch is its default, since the agent can rewrite its own copy of that. A folder on this
+machine is not an origin Oracle pushes to. The agent's command is refused with a note
+saying what was pushed, so nothing depends on the agent running a rewritten command.
+`gh pr create` is run the same way, from an empty folder with `--repo` and `--head`.
+
+The next review pushed a private repository's commits to a public one in the same
+workspace: the recorded origins were one pool for the workspace, and the agent pointed
+its origin at a neighbour's. Each repository's origin is now recorded against that
+repository, and a push goes only from it to its own.
+
+Merging main for this found that main now ships standing orders to everyone, while this
+branch deleted them. They stay until Delegation is public; an agent in a delegated
+workspace gets no standing-order nudge.
+
+Lesson: when the thing being approved will run in a place the requester controls, a
+better check is not the fix. Do the action yourself from a place they don't control, with
+the inputs pinned to what you checked, or leave it with the owner.
+
 ## 2026-12-26 — An error shown on screen is output too
 
 #705 showed why an added MetaHarness lists no automations, using the exception's
@@ -243,6 +276,103 @@ overwritten during a long stall: the spool remains bounded to two files. Tmux
 browser output uses its separate control stream; this fix is for the background
 reader's byte history and state detection.
 
+## 2026-12-20 — An allowed command still does what the agent's repository tells git to do
+
+Delegation's command list passed review for its shapes and failed on where the command
+runs. The agent runs the approved command itself, in a repository whose `.git` it can
+write. With `remote.origin.push` set, or with its branch made a symbolic ref to main,
+`git push origin feat` updated main. A `pushurl` sent it to another repository. With
+`log.showSignature` and `gpg.program`, `git log -1` ran a program, under the permission
+whose label promised that nothing of the repository's would run. Questions were the same
+problem in words: a Cyrillic letter or a rewording ("update the default branch on GitHub
+to my commit") got past the word list, and with pushes given Oracle's yes was worded as
+the owner's approval.
+
+Oracle now reads the repository as git will, at the moment it decides, through review's
+git (which runs none of the repository's programs and only in a checkout DuckTerm
+launched). It approves nothing where the repository's own config holds any key beyond
+what `git init`, `clone` and `gh` write. A push also needs the branch git says is checked
+out, exactly one remote whose address was recorded when the owner gave the delegation,
+and no hooks of the repository's own. A push is approved only as the command; a question
+about pushing or branches always goes to the owner, the model must place a question
+among five named subjects, and every answer says it is not the owner's word.
+
+Known and kept: the agent can change the repository between the check and its command,
+so the check runs last, after the model. Agents started before launch records existed
+get no commands approved until they are restarted.
+
+Lesson: approving a command is approving what its program will do in that folder, so
+the folder's configuration is part of the request. List what the configuration may
+hold, as with the command, instead of what it may not.
+
+## 2026-12-20 — Security review walked through Delegation's command gate a dozen ways
+
+I gated the commands Oracle may approve with two regular expressions and a keyword
+list, and wrote "never to main, never a force push" in the UI. release-dev's review
+pushed to main four ways through the push pattern (`refs/heads/main`, `-f`, `HEAD`,
+`--mirror`), published `~/.ssh/id_rsa` with `gh pr create -F`, wrote `~/.zshrc`
+through `--junitxml` and `eslint -o`, got "rm -rf build/" and a zero-width "p​ush"
+past the keyword list, and showed that on Codex Oracle pressed `y` in whatever
+prompt was on screen, not the one it had judged.
+
+Commands are now parsed into arguments and must be one of the shapes listed in
+`core/delegation_commands.py`: program, subcommand, every flag, every kind of
+argument. A push must name the branch the agent is on. Oracle answers only requests
+the agent's own hook is holding, never a terminal prompt. Question text is folded
+(NFKC, invisible characters removed) and anything that spells out a command, path or
+address stays with the owner. Tests and linters moved to their own permission, off by
+default, labelled as letting the agent run its own code: the agent can write
+conftest.py or a package.json script, so "read-only or test" was never a boundary.
+Decisions are recorded before they are delivered so three in flight can't overshoot
+the hourly limit, and there is a per-agent limit.
+
+Lesson: a pattern for what a safe command looks like fails open; a list of allowed
+shapes fails closed. I tested the patterns with the bypasses I thought of, which is
+the same mind that wrote them. Every bypass the review found is now a test case.
+
+## 2026-12-20 — Delegation that decided nothing was just the fleet monitor again
+
+The first Delegation build moved work along and brought every decision to the owner,
+and each message said it was not the owner's approval. The owner's reply: Oracle
+already surfaces what needs them without any delegation, so a delegation that
+decides nothing adds nothing. Delegating is giving the permission.
+
+A delegation now carries the kinds of decision the owner gave (everyday choices,
+disputes between agents, read-only and test commands; all on unless unticked, plus
+branch pushes and new pull requests, off unless ticked and never to main).
+When an agent in the workspace asks the owner something, one deep model call judges
+it, and code decides whether the answer is given: a command must match a short
+read-and-test list, a question or answer that mentions a push, merge, release,
+deletion, credential or spending stays with the owner however sure the model is, and
+ten decisions an hour is the ceiling. Each answer is typed in as Oracle's with its
+reason, listed under "Decided for you", and never shown as the owner's.
+
+Lesson: I built the guard rails (who may be messaged) and left out the feature (who
+decides). When the owner names a feature by what it gives away, build the giving
+first and fence it, not the fence alone.
+
+## 2026-12-19 — A standing order messaged 21 agents in a minute without reading anything
+
+The owner asked Oracle what was holding DuckTerm features up, then replied "Why don't you
+ask perf dev to approve it? If it is not approved, make sure to keep moving things
+along." "Keep moving" matched the standing-order phrase, the sentence named no
+workspace, so the order covered every workspace, and the once-a-minute pass pasted that
+sentence into every idle agent: 21 of them, including interview-prep and the Nourish
+agents. Several started work nobody asked for. The pass only ever asked "is this agent
+idle"; it never looked at what was held up or by whom.
+
+Standing orders are removed. Delegation replaces them: the owner gives Oracle one
+workspace and a goal from a Delegation tab in the Fleet monitor, and takes it away
+there. Every 30 minutes one deep, high-effort model call reads each agent in that
+workspace and lists what is held up and who holds it. The model names the agent and
+writes one sentence; code decides whether it is sent: only to an agent in the workspace
+that isn't busy, at most 3 per review, one per agent per hour. Two messages about the
+same work that didn't move it, and anything only the owner can decide, go to the tab's
+Needs you list. The tab shows each review, including who was left alone and why.
+
+Lesson: a nudge needs a reason tied to that agent. "Idle and in scope" is not one, and
+a default scope of "everything" turned one mistaken sentence into 21 interruptions.
+Chat phrases don't create standing behaviour any more; the owner does it in a form.
 ## 2026-12-15 — A receipt only needs to recognize a request, not replay it
 
 Checkpoint receipts in sessions.restart_json were capped at 100 per session, but

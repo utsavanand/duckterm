@@ -31,7 +31,7 @@ def test_flags_are_off_in_every_edition():
 
 
 def test_every_feature_is_on_in_its_edition():
-    assert not editions.DEVELOPMENT
+    assert set(editions.DEVELOPMENT) == {"delegation"}  # in security review (#681)
     shipped = {
         "skill_kits",
         "background_rule_suggestions",

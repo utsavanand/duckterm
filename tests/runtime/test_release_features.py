@@ -137,6 +137,8 @@ def test_inventory_and_local_override_survive_restart(isolated):
             code, inventory = request(server, "GET", "/feature-flags")
             assert code == 200
             rows = {f["id"]: f for f in inventory["flags"]}
+            for flag in editions.DEVELOPMENT:  # listed, and off until flags.json names it
+                assert rows.pop(flag)["enabled"] is False
             assert rows.keys() == release_features.FLAGS.keys()
             assert all(f["default"] for f in rows.values())
             assert {k for k, f in rows.items() if not f["enabled"]} == {"backup"}
