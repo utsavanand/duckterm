@@ -3,6 +3,8 @@ the GitHub issues trigger decides which issues start a run."""
 
 import base64
 import json
+import os
+import threading
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -10,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from duckterm.autopilot import catalog, github_ci, github_watch, store
+from duckterm.autopilot import catalog, github_ci, github_watch, runs, store
 
 FLOW = "autopilot/issue-to-merge"
 
@@ -39,8 +41,11 @@ def _kit(tmp_path: Path, flow: dict[str, Any], kind: str = "automation") -> Path
 @pytest.mark.parametrize(
     ("flow", "error"),
     [
-        ({"triggers": [{"type": "email"}]}, "unknown trigger"),
-        ({"inputs": {}, "triggers": [{"type": "github-issue", "input": "issue"}]}, "undeclared"),
+        ({"triggers": [{"type": "email"}]}, "trigger type DuckTerm doesn't know"),
+        (
+            {"inputs": {}, "triggers": [{"type": "github-issue", "input": "issue"}]},
+            "doesn't declare",
+        ),
     ],
 )
 def test_bad_trigger_declarations_are_refused(
@@ -68,7 +73,7 @@ def _added_kit(home: Path, name: str = "mine") -> Path:
 
     root = home / "added" / name
     (root / "automations").mkdir(parents=True)
-    (root / "metaharness.toml").write_text(
+    (root / "flock.toml").write_text(
         f'manifest_version = 1\nname = "{name}"\ndescription = "d"\nversion = "1.0.0"\n'
         '[[components]]\nkind = "automation"\npath = "automations/triage.json"\n'
     )
@@ -83,7 +88,7 @@ def test_automations_come_from_every_added_metaharness_as_reviewed(home: Path) -
     root = _added_kit(home)
     broken = home / "added" / "broken"
     broken.mkdir()
-    (broken / "metaharness.toml").write_text("not toml [")
+    (broken / "flock.toml").write_text("not toml [")
     catalog.set_added(
         [
             {"name": "mine", "path": str(root)},
@@ -125,16 +130,25 @@ def test_automations_come_from_every_added_metaharness_as_reviewed(home: Path) -
         json.dumps({"triggers": [{"type": {"a": 1}}]}),
         "[" * 200_000 + "]" * 200_000,  # RecursionError in json.loads
         json.dumps({"description": "x" * 300 * 1024}),
+        json.dumps({"triggers": [{"type": "sk-SECRET-TOKEN"}]}),
+        "{not json sk-SECRET-TOKEN",
     ],
-    ids=["list", "steps-int", "step-int", "inputs-int", "type-list", "type-dict", "deep", "big"],
-)
+    ids=[
+        "list", "steps-int", "step-int", "inputs-int", "type-list", "type-dict", "deep", "big",
+        "secret-type", "secret-json",
+    ],
+)  # fmt: skip
 def test_a_malformed_added_automation_hides_only_its_own_kit(home: Path, text: str) -> None:
     root = _added_kit(home)
     (root / "automations" / "triage.json").write_text(text)
     catalog.set_added([{"name": "mine", "path": str(root)}])
     try:
         assert catalog.find("autopilot/issue-to-merge").reviewed
-        assert "mine/triage" not in {f.id for f in catalog.flows()}
+        flows, errors = catalog.load()
+        assert "mine/triage" not in {f.id for f in flows}
+        assert list(errors) == ["mine"] and errors["mine"].startswith("triage ")
+        # shown on screen: no path on this machine, nothing read from the file
+        assert str(home) not in errors["mine"] and "sk-" not in errors["mine"]
     finally:
         catalog.set_added([])
 
@@ -143,7 +157,74 @@ def test_a_kit_whose_manifest_names_another_kit_is_skipped(home: Path) -> None:
     root = _added_kit(home)
     catalog.set_added([{"name": "other", "path": str(root)}])
     try:
-        assert "mine/triage" not in {f.id for f in catalog.flows()}
+        flows, errors = catalog.load()
+        assert "mine/triage" not in {f.id for f in flows}
+        assert errors == {"other": "its manifest names a different MetaHarness"}
+    finally:
+        catalog.set_added([])
+
+
+def test_a_run_installs_a_checked_copy_of_an_added_kit(home: Path) -> None:
+    root = _added_kit(home)
+    for skipped in (".git", "__PYCACHE__"):
+        (root / skipped).mkdir()
+        (root / skipped / "x").write_text("x")
+    (root / "outside").symlink_to(home / "secret")
+    (home / "secret").write_text("not the kit's")
+    os.mkfifo(root / "pipe")
+    catalog.set_added([{"name": "mine", "path": str(root)}])
+    try:
+        flow = catalog.find("mine/triage")
+        run = home / "run"
+        run.mkdir()
+        copy = runs._reviewed_copy(flow, run)
+        assert copy == run / "kit"
+        assert sorted(p.name for p in copy.iterdir()) == ["automations", "flock.toml"]
+        # an edit after the check reaches neither the copy nor this run
+        (root / "automations" / "triage.json").write_text("{}")
+        assert catalog.reviewed_at("mine", copy)
+        # an edit before the check stops the run, and leaves no copy behind
+        with pytest.raises(RuntimeError, match="changed since you reviewed it"):
+            runs._reviewed_copy(flow, run)
+        assert not copy.exists()
+        bundled = catalog.find("autopilot/issue-to-merge")
+        assert runs._reviewed_copy(bundled, run) == bundled.kit_path
+    finally:
+        catalog.set_added([])
+
+
+def test_a_kit_too_large_to_copy_stops_the_run(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _added_kit(home)
+    catalog.set_added([{"name": "mine", "path": str(root)}])
+    monkeypatch.setattr(runs, "MAX_KIT_BYTES", 100)
+    try:
+        flow = catalog.find("mine/triage")
+        with pytest.raises(RuntimeError, match="larger than"):
+            runs._reviewed_copy(flow, home)
+        assert not (home / "kit").exists()
+    finally:
+        catalog.set_added([])
+
+
+@pytest.mark.parametrize("kind", ["fifo", "dev-zero"])
+def test_an_automation_that_never_ends_hides_its_kit_at_once(home: Path, kind: str) -> None:
+    root = _added_kit(home)
+    path = root / "automations" / "triage.json"
+    path.unlink()
+    if kind == "fifo":
+        os.mkfifo(path)
+    else:
+        path.symlink_to("/dev/zero")
+    catalog.set_added([{"name": "mine", "path": str(root)}])
+    found: list[Any] = []
+    # a read that blocks or never ends must fail this test, not hang it
+    reader = threading.Thread(target=lambda: found.append(catalog.load()), daemon=True)
+    try:
+        reader.start()
+        reader.join(5)
+        assert found, "the catalog blocked on the file"
+        flows, errors = found[0]
+        assert "mine/triage" not in {f.id for f in flows} and list(errors) == ["mine"]
     finally:
         catalog.set_added([])
 
@@ -169,7 +250,7 @@ def test_an_automation_the_digest_cannot_see_is_never_listed(home: Path, rel: st
         target.symlink_to("a.json")
     else:
         target.write_text(triage)  # the reviewed automation, where the digest cannot see it
-    (root / "metaharness.toml").write_text(
+    (root / "flock.toml").write_text(
         'manifest_version = 1\nname = "mine"\ndescription = "d"\nversion = "1.0.0"\n'
         f'[[components]]\nkind = "automation"\npath = "{rel}"\n'
     )
