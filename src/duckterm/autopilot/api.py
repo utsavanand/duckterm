@@ -37,8 +37,10 @@ def overview(workspace: str | None = None) -> dict[str, Any]:
     for entry in entries:
         entry["active"] = runs.active(entry["id"])
         entry["watch"] = _watch.get(entry["id"], {})
+    flows, kit_errors = catalog.load()
     return {
-        "flows": [f.public() for f in catalog.flows()],
+        "flows": [f.public() for f in flows],
+        "kit_errors": kit_errors,
         "triggers": {
             kind: {"needs": needs, "available": kind in catalog.BUILT}
             for kind, needs in catalog.TRIGGERS.items()

@@ -252,6 +252,22 @@ def test_a_push_is_refused_when_the_base_branch_gained_a_leaky_workflow_since(
     runs.check_workflows(repo, {"repo": "o/r"}, base, "tok")
 
 
+def test_a_workflow_that_is_not_utf8_is_refused_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / ".github" / "workflows").mkdir(parents=True)
+    (repo / ".github" / "workflows" / "latin.yml").write_bytes(b"on: push\n# caf\xe9\n")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "-c", "commit.gpgsign=false", "commit", "-qm", "base"], check=True)
+    base = runs._git_out(repo, "rev-parse", "HEAD")
+    monkeypatch.setattr(runs.github_watch, "api", lambda token: _github({}))
+    with pytest.raises(github_push.PushRefused, match="latin.yml in o/r would run"):
+        runs.check_workflows(repo, {"repo": "o/r"}, base, "tok")
+
+
 def test_an_ordinary_push_failure_is_recorded_and_fails_the_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

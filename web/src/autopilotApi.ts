@@ -270,6 +270,8 @@ export type HandRun = {
 export type WorkspaceFlowsData = {
   repos: string[];
   automations: AutopilotFlow[];
+  // Why each enabled MetaHarness that lists no automations failed to load.
+  kit_errors: Record<string, string>;
   commands: string[];
   hand_runs: HandRun[];
 };
