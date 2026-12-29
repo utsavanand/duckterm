@@ -42,7 +42,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 
 from duckterm.review import git as review_git
@@ -66,6 +66,9 @@ _DEFAULT_BRANCHES = {
     "prod",
     "release",
     "gh-pages",
+    "staging",
+    "stable",
+    "next",
     "HEAD",
 }
 # What a repository's own config may hold where Oracle approves a command:
@@ -260,7 +263,9 @@ def _push(argv: list[str], branch: str | None) -> bool:
     the one checked out where the command runs; "" (unknown) pushes nothing,
     and None asks only whether the command has a push's shape."""
     own = branch is None or (
-        _ref(branch) and branch not in _DEFAULT_BRANCHES and not branch.startswith("release")
+        _ref(branch)
+        and branch not in _DEFAULT_BRANCHES
+        and not branch.startswith(("release", "hotfix"))
     )
     match argv:
         case ["git", "push", "origin", pushed] | [
@@ -366,13 +371,17 @@ def _within(path: Path, folders: Collection[Path]) -> bool:
     return any(resolved.is_relative_to(f) for f in folders)
 
 
-def judge(command: str, cwd: str, origins: Collection[str] = ()) -> tuple[str | None, str]:
+def judge(
+    command: str, cwd: str, origins: Mapping[str, str] | None = None
+) -> tuple[str | None, str]:
     """(kind, "") for a command Oracle may approve in the folder it will run in,
     or (None, why). Reads the repository with review's git, which runs none of
     its programs and only in a checkout DuckTerm launched, so a nested or
-    planted repository is refused. `origins` are the origin addresses recorded
-    when the owner gave the delegation. Runs git: call it off the event loop,
-    and as late as possible, since the agent can change the repository after."""
+    planted repository is refused. `origins` is each repository's origin
+    address as recorded when the owner gave the delegation, by its common git
+    folder: one repository's origin is not another's to push to. Runs git:
+    call it off the event loop, and as late as possible, since the agent can
+    change the repository after."""
     argv = _argv(command)
     if argv is None:
         return None, NOT_LISTED
@@ -422,8 +431,8 @@ def judge(command: str, cwd: str, origins: Collection[str] = ()) -> tuple[str | 
         return None, "The agent's branch is origin's default branch."
     # Two addresses for origin means a push goes to both, and with a second
     # remote gh chooses which repository a pull request is opened against.
-    if len(urls) != 1 or urls[0] not in origins:
-        return None, "This repository's origin isn't one the delegation was given for."
+    if len(urls) != 1 or urls[0] != (origins or {}).get(str(common)):
+        return None, "This repository's origin isn't the one the delegation was given for."
     if not remote(urls[0]):
         return None, "Oracle pushes only to an https or ssh origin."
     try:
@@ -499,7 +508,7 @@ def _said(result: subprocess.CompletedProcess[str]) -> str:
     return "".join(c for c in (lines[-1] if lines else "no output")[:200] if c.isprintable())
 
 
-def push(command: str, cwd: str, origins: Collection[str] = ()) -> tuple[bool, str]:
+def push(command: str, cwd: str, origins: Mapping[str, str] | None = None) -> tuple[bool, str]:
     """Do the push or open the pull request a command asks for, as DuckTerm,
     and say what was done; or (False, why) with nothing done. The agent's
     command is never run: what goes is the commit its branch is at, to that
@@ -513,11 +522,15 @@ def push(command: str, cwd: str, origins: Collection[str] = ()) -> tuple[bool, s
     head = _ask(cwd, "symbolic-ref", "-q", "HEAD") or ""
     branch = head.removeprefix("refs/heads/")
     url = _ask(cwd, "config", "--get", "remote.origin.url") or ""
+    try:
+        common = review_git.scope(cwd)["GIT_COMMON_DIR"]
+    except review_git.ReviewGitError:
+        return False, NOT_LAUNCHED
     sha = _ask(cwd, "rev-parse", "--verify", "--end-of-options", f"{head}^{{commit}}") or ""
     # Read again after judge: each is checked here on its own.
     if not (
         _push(argv, branch)
-        and url in origins
+        and url == (origins or {}).get(common)
         and remote(url)
         and re.fullmatch(r"[0-9a-f]{40,64}", sha)
     ):
@@ -536,8 +549,9 @@ def push(command: str, cwd: str, origins: Collection[str] = ()) -> tuple[bool, s
                 return False, "The agent's branch is origin's default branch."
             if argv[0] == "gh":
                 return _open_pull_request(argv[3:], url, branch, scratch)
-            objects = Path(review_git.scope(cwd)["GIT_COMMON_DIR"]) / "objects"
-            sent = _own_git(scratch, objects, "push", "--", url, f"{sha}:refs/heads/{branch}")
+            sent = _own_git(
+                scratch, Path(common) / "objects", "push", "--", url, f"{sha}:refs/heads/{branch}"
+            )
     except (OSError, subprocess.TimeoutExpired, review_git.ReviewGitError) as exc:
         return False, f"The push didn't go through: {exc}"
     if sent.returncode:

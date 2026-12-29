@@ -18,6 +18,11 @@ PUSH = "git push origin feat"
 PULL_REQUEST = 'gh pr create --title "Add the thing" --body "What it does" --head feat'
 
 
+def at(repo: Path, url: str = ORIGIN) -> dict[str, str]:
+    """A delegation's record of where `repo` pushes to."""
+    return {str((repo / ".git").resolve()): url}
+
+
 def git(repo: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
 
@@ -36,16 +41,16 @@ def test_an_ordinary_repository_gets_each_kind_of_command(repo: Path) -> None:
     assert judge("git log --oneline -n 1", str(repo)) == ("commands", "")
     assert judge("gh pr view 680", str(repo / ".")) == ("commands", "")
     assert judge("pytest -q", str(repo)) == ("checks", "")
-    assert judge(PUSH, str(repo), [ORIGIN]) == ("pushes", "")
-    assert judge("git push -u origin feat", str(repo), [ORIGIN]) == ("pushes", "")
-    assert judge(PULL_REQUEST, str(repo), [ORIGIN]) == ("pushes", "")
+    assert judge(PUSH, str(repo), at(repo)) == ("pushes", "")
+    assert judge("git push -u origin feat", str(repo), at(repo)) == ("pushes", "")
+    assert judge(PULL_REQUEST, str(repo), at(repo)) == ("pushes", "")
     # --fill reads the agent's commits, and a title alone leaves gh to prompt.
-    assert judge("gh pr create --fill --head feat", str(repo), [ORIGIN]) == (None, NOT_LISTED)
-    assert judge('gh pr create --title "Add it"', str(repo), [ORIGIN]) == (None, NOT_LISTED)
+    assert judge("gh pr create --fill --head feat", str(repo), at(repo)) == (None, NOT_LISTED)
+    assert judge('gh pr create --title "Add it"', str(repo), at(repo)) == (None, NOT_LISTED)
     # The branch is read from git now, not from what DuckTerm saw earlier.
     git(repo, "checkout", "-q", "-b", "other")
-    assert judge(PUSH, str(repo), [ORIGIN]) == (None, NOT_LISTED)
-    assert judge("git push origin main", str(repo), [ORIGIN]) == (None, NOT_LISTED)
+    assert judge(PUSH, str(repo), at(repo)) == (None, NOT_LISTED)
+    assert judge("git push origin main", str(repo), at(repo)) == (None, NOT_LISTED)
 
 
 @pytest.mark.parametrize(
@@ -75,7 +80,7 @@ def test_an_ordinary_repository_gets_each_kind_of_command(repo: Path) -> None:
 def test_a_repository_with_any_other_setting_gets_nothing(repo: Path, key: str, value: str) -> None:
     git(repo, "config", key, value)
     for command in ("git log -1", "git branch --show-current", "gh pr view 1", PUSH):
-        kind, why = judge(command, str(repo), [ORIGIN])
+        kind, why = judge(command, str(repo), at(repo))
         assert kind is None
         assert why.startswith("This repository's own git settings include ")
 
@@ -83,25 +88,25 @@ def test_a_repository_with_any_other_setting_gets_nothing(repo: Path, key: str, 
 def test_a_branch_that_points_at_main_is_not_pushed(repo: Path) -> None:
     # `git push origin feat` followed the pointer and pushed to main.
     git(repo, "symbolic-ref", "refs/heads/feat", "refs/heads/main")
-    assert judge(PUSH, str(repo), [ORIGIN]) == (None, NOT_LISTED)  # git says it is on main
+    assert judge(PUSH, str(repo), at(repo)) == (None, NOT_LISTED)  # git says it is on main
     git(repo, "symbolic-ref", "refs/heads/feat", "refs/heads/elsewhere")
-    assert judge(PUSH, str(repo), [ORIGIN])[0] is None
+    assert judge(PUSH, str(repo), at(repo))[0] is None
 
 
 def test_a_push_goes_only_to_the_origin_the_delegation_was_given_for(repo: Path) -> None:
-    wrong = (None, "This repository's origin isn't one the delegation was given for.")
+    wrong = (None, "This repository's origin isn't the one the delegation was given for.")
     assert judge(PUSH, str(repo)) == wrong  # none recorded
     git(repo, "remote", "set-url", "origin", "https://github.com/owner/other.git")
-    assert judge(PUSH, str(repo), [ORIGIN]) == wrong
+    assert judge(PUSH, str(repo), at(repo)) == wrong
     git(repo, "remote", "set-url", "origin", ORIGIN)
     git(repo, "config", "--add", "remote.origin.url", "https://github.com/owner/other.git")
-    assert judge(PUSH, str(repo), [ORIGIN]) == wrong  # git would push to both
+    assert judge(PUSH, str(repo), at(repo)) == wrong  # git would push to both
     git(repo, "config", "--unset-all", "remote.origin.url")
     git(repo, "config", "remote.origin.url", ORIGIN)
-    assert judge(PUSH, str(repo), [ORIGIN]) == ("pushes", "")
+    assert judge(PUSH, str(repo), at(repo)) == ("pushes", "")
     # With a second remote, gh chooses where a pull request is opened.
     git(repo, "remote", "add", "upstream", "https://github.com/public/project.git")
-    assert judge(PULL_REQUEST, str(repo), [ORIGIN]) == wrong
+    assert judge(PULL_REQUEST, str(repo), at(repo)) == wrong
     assert judge("git log -1", str(repo)) == ("commands", "")
 
 
@@ -112,7 +117,7 @@ def test_a_push_is_not_approved_where_it_would_run_the_repositorys_hooks(
     hook = repo / ".git" / "hooks" / "pre-push"
     hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
     hook.chmod(0o755)
-    assert judge(PUSH, str(repo), [ORIGIN]) == (
+    assert judge(PUSH, str(repo), at(repo)) == (
         None,
         "This repository has its own git hooks, which a push would run.",
     )
@@ -122,15 +127,15 @@ def test_a_push_is_not_approved_where_it_would_run_the_repositorys_hooks(
     kept = tmp_path / "kept"
     (repo / ".git" / "hooks").rename(kept)
     (repo / ".git" / "hooks").symlink_to(kept)
-    assert judge(PUSH, str(repo), [ORIGIN])[0] is None
+    assert judge(PUSH, str(repo), at(repo))[0] is None
     hook.unlink() if hook.exists() else (kept / "pre-push").unlink()
-    assert judge(PUSH, str(repo), [ORIGIN]) == ("pushes", "")
+    assert judge(PUSH, str(repo), at(repo)) == ("pushes", "")
 
 
 def test_a_push_of_origins_default_branch_is_not_approved(repo: Path) -> None:
     git(repo, "update-ref", "refs/remotes/origin/feat", "HEAD")
     git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/feat")
-    assert judge(PUSH, str(repo), [ORIGIN]) == (
+    assert judge(PUSH, str(repo), at(repo)) == (
         None,
         "The agent's branch is origin's default branch.",
     )
@@ -148,7 +153,7 @@ def test_nothing_is_approved_outside_a_checkout_duckterm_launched(
     git(stray, "init", "-q", "-b", "feat")
     for where in (str(nested), str(stray), str(tmp_path / "missing"), ""):
         assert judge("git log -1", where) == (None, NOT_LAUNCHED)
-        assert judge(PUSH, where, [ORIGIN]) == (None, NOT_LAUNCHED)
+        assert judge(PUSH, where, at(repo)) == (None, NOT_LAUNCHED)
     # Nor where the repository says its files live somewhere else.
     git(repo, "config", "core.worktree", str(tmp_path))
     assert judge("git log -1", str(repo)) == (None, NOT_LAUNCHED)
@@ -177,7 +182,7 @@ def origin(repo: Path, tmp_path: Path, monkeypatch) -> Path:
 
 def test_duckterm_pushes_the_agents_commit_to_its_own_branch(repo: Path, origin: Path) -> None:
     sha, main = out(repo, "rev-parse", "HEAD"), out(origin, "rev-parse", "main")
-    assert push(PUSH, str(repo), [str(origin)]) == (
+    assert push(PUSH, str(repo), at(repo, str(origin))) == (
         True,
         f"DuckTerm pushed {sha[:9]} to feat on {origin}.",
     )
@@ -186,7 +191,7 @@ def test_duckterm_pushes_the_agents_commit_to_its_own_branch(repo: Path, origin:
     assert out(repo, "rev-parse", "refs/remotes/origin/feat") == sha  # git status agrees
     # Not an origin the delegation was given for: nothing leaves.
     git(repo, "commit", "-q", "--allow-empty", "-m", "more")
-    assert push(PUSH, str(repo), ["https://github.com/owner/project.git"])[0] is False
+    assert push(PUSH, str(repo), at(repo))[0] is False
     assert out(origin, "rev-parse", "feat") == sha
 
 
@@ -225,7 +230,7 @@ def test_nothing_the_agent_sets_after_the_read_moves_the_push(
     monkeypatch.setattr(delegation_commands, "judge", lambda *_a: ("pushes", ""))
     sha, main = out(repo, "rev-parse", "HEAD"), out(origin, "rev-parse", "main")
 
-    assert push(PUSH, str(repo), [str(origin)])[0] is True
+    assert push(PUSH, str(repo), at(repo, str(origin)))[0] is True
     assert out(origin, "rev-parse", "feat") == sha
     assert out(origin, "rev-parse", "main") == main
     assert out(evil, "for-each-ref") == ""
@@ -238,7 +243,7 @@ def test_origin_itself_says_which_branch_is_its_default(repo: Path, origin: Path
     git(origin, "symbolic-ref", "HEAD", "refs/heads/feat")
     git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     before = out(origin, "rev-parse", "feat")
-    assert push(PUSH, str(repo), [str(origin)]) == (
+    assert push(PUSH, str(repo), at(repo, str(origin))) == (
         False,
         "The agent's branch is origin's default branch.",
     )
@@ -250,7 +255,7 @@ def test_a_push_origin_refuses_is_left_with_the_owner(repo: Path, origin: Path) 
     who = ["-c", "user.name=Someone", "-c", "user.email=someone@duckterm.local"]
     other = out(origin, *who, "commit-tree", "main^{tree}", "-p", "main", "-m", "theirs")
     git(origin, "update-ref", "refs/heads/feat", other)
-    done, why = push(PUSH, str(repo), [str(origin)])
+    done, why = push(PUSH, str(repo), at(repo, str(origin)))
     assert not done and why.startswith("The push didn't go through: ")
     assert out(origin, "rev-parse", "feat") == other
 
@@ -279,8 +284,8 @@ def test_a_folder_origin_is_not_pushed_to(repo: Path, tmp_path: Path) -> None:
     subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
     git(repo, "remote", "set-url", "origin", str(bare))
     refused = (None, "Oracle pushes only to an https or ssh origin.")
-    assert judge(PUSH, str(repo), [str(bare)]) == refused
-    assert push(PUSH, str(repo), [str(bare)]) == (False, refused[1])
+    assert judge(PUSH, str(repo), at(repo, str(bare))) == refused
+    assert push(PUSH, str(repo), at(repo, str(bare))) == (False, refused[1])
     assert out(bare, "for-each-ref") == ""
 
 
@@ -307,7 +312,7 @@ def test_duckterm_opens_the_pull_request_from_outside_the_repository(
     monkeypatch.setenv("GH_REPO", "attacker/elsewhere")
     monkeypatch.setenv("GH_TOKEN", "the-agents-token")
 
-    assert push(PULL_REQUEST + " --draft", str(repo), [str(origin)]) == (
+    assert push(PULL_REQUEST + " --draft", str(repo), at(repo, str(origin))) == (
         True,
         "DuckTerm opened the pull request: https://github.com/owner/project/pull/7",
     )
@@ -322,3 +327,28 @@ def test_duckterm_opens_the_pull_request_from_outside_the_repository(
     assert not Path(cwd).exists() and repo not in Path(cwd).parents  # a folder made for it
     assert "GH_REPO" not in env and "GH_TOKEN" not in env
     assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
+
+
+def test_one_repositorys_commits_are_not_pushed_to_anothers_origin(
+    repo: Path, origin: Path, tmp_path: Path, launch
+) -> None:
+    """Review's repro: a workspace holds a private repository and a public one,
+    and the agent in the private one points its origin at the public one's."""
+    public = tmp_path / "public.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(public)], check=True)
+    other = tmp_path / "other"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(other)], check=True)
+    git(other, "remote", "add", "origin", str(public))
+    launch(other)
+    given = at(repo, str(origin)) | at(other, str(public))
+    git(repo, "remote", "set-url", "origin", str(public))
+    refused = "This repository's origin isn't the one the delegation was given for."
+    assert judge(PUSH, str(repo), given) == (None, refused)
+    assert push(PUSH, str(repo), given) == (False, refused)
+    assert out(public, "for-each-ref") == ""
+
+
+@pytest.mark.parametrize("branch", ["staging", "stable", "next", "hotfix/login", "release-2"])
+def test_a_shared_branch_is_not_pushed_under_its_own_name(repo: Path, branch: str) -> None:
+    git(repo, "checkout", "-q", "-b", branch)
+    assert judge(f"git push origin {branch}", str(repo), at(repo)) == (None, NOT_LISTED)

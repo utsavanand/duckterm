@@ -18,6 +18,11 @@ machine is not an origin Oracle pushes to. The agent's command is refused with a
 saying what was pushed, so nothing depends on the agent running a rewritten command.
 `gh pr create` is run the same way, from an empty folder with `--repo` and `--head`.
 
+The next review pushed a private repository's commits to a public one in the same
+workspace: the recorded origins were one pool for the workspace, and the agent pointed
+its origin at a neighbour's. Each repository's origin is now recorded against that
+repository, and a push goes only from it to its own.
+
 Merging main for this found that main now ships standing orders to everyone, while this
 branch deleted them. They stay until Delegation is public; an agent in a delegated
 workspace gets no standing-order nudge.

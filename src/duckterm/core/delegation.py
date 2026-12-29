@@ -232,10 +232,11 @@ class Delegations:
         hours: int,
         now: int,
         allow: list[str] | None = None,
-        origins: list[str] | None = None,
+        repos: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        """`origins`: where the workspace's repositories push to as the owner
-        gives this, the only addresses a delegated push may go to."""
+        """`repos`: each of the workspace's repositories (its common git
+        folder) and where it pushes to as the owner gives this, the only
+        address a delegated push from that repository may go to."""
         # A workspace inside a delegated one shares its agents; two delegations
         # would each message them.
         for d in self.active(now):
@@ -247,7 +248,8 @@ class Delegations:
             "folder": folder,
             "goal": goal,
             "allow": list(DEFAULT_ALLOW) if allow is None else allow,
-            "origins": origins or [],
+            "repos": repos or {},
+            "origins": sorted(set((repos or {}).values())),  # what the tab lists
             "status": "active",
             "created_at": now,
             "expires_at": now + hours * 3_600_000,

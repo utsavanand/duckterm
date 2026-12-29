@@ -948,6 +948,7 @@ def test_a_delegated_push_is_done_by_duckterm_to_the_origin_recorded_when_given(
 
     given, (clean, rewritten) = asyncio.run(gives_then_pushes())
     assert given["origins"] == [origin]
+    assert given["repos"] == {str((git_repo / ".git").resolve()): origin}
     # DuckTerm pushed the commit; the agent's own command is refused and told so.
     assert tip(origin, "feat") == sha and tip(origin, "main") == main
     pushed = f"DuckTerm pushed {sha[:9]} to feat on {origin}."

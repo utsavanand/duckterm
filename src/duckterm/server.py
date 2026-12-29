@@ -6185,9 +6185,9 @@ class Server:
             # agent the owner has.
             if not valid_folder(folder) or folder not in self.history.folders():
                 raise ValueError("Pick the workspace Oracle should manage.")
-            origins = await self._delegation_origins(folder) if "pushes" in allow else []
+            repos = await self._delegation_origins(folder) if "pushes" in allow else {}
             now = int(time.time() * 1000)
-            given = self.delegations.give(folder, goal, hours, now, allow, origins)
+            given = self.delegations.give(folder, goal, hours, now, allow, repos)
         except (json.JSONDecodeError, AttributeError):
             await _write_json(writer, 400, {"error": "invalid JSON"})
             return
@@ -6349,12 +6349,13 @@ class Server:
             delegation_commands.judge,
             str(note.get("detail") or ""),
             str(note.get("cwd") or ""),
-            item.get("origins", []),
+            item.get("repos", {}),
         )
 
-    async def _delegation_origins(self, folder: str) -> list[str]:
-        """Where the workspace's repositories push to right now, as the owner
-        gives a delegation: a push Oracle approves later goes nowhere else."""
+    async def _delegation_origins(self, folder: str) -> dict[str, str]:
+        """Where each of the workspace's repositories pushes to right now, as
+        the owner gives a delegation, by its common git folder: a push Oracle
+        decides for later goes from that repository to that address only."""
 
         folders = {
             str(row.get("worktree_path") or row.get("cwd") or "")
@@ -6362,15 +6363,17 @@ class Server:
             if within(str(row.get("grp") or ""), folder)
         } - {""}
 
-        def read() -> list[str]:
-            found = set()
+        def read() -> dict[str, str]:
+            found = {}
             for where in folders:
                 try:
-                    url = git_review.run(where, "config", "--get", "remote.origin.url")
+                    common = git_review.scope(where)["GIT_COMMON_DIR"]
+                    url = git_review.run(where, "config", "--get", "remote.origin.url").strip()
                 except GitErrorReview:
                     continue
-                found.add(url.strip())
-            return sorted(url for url in found if delegation_commands.remote(url))
+                if delegation_commands.remote(url):
+                    found[common] = url
+            return found
 
         return await asyncio.to_thread(read)
 
@@ -6445,7 +6448,7 @@ class Server:
             delegation_commands.push,
             str(note.get("detail") or ""),
             str(note.get("cwd") or ""),
-            item.get("origins", []),
+            item.get("repos", {}),
         )
         if not done:
             return said
