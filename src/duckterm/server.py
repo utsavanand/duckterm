@@ -49,6 +49,7 @@ import fcntl
 import hashlib
 import itertools
 import json
+import math
 import os
 import re
 import shlex
@@ -678,6 +679,8 @@ class Server:
         # be stale, or an auto-reviewed request that may yet show its prompt.
         self._screen_watch: set[str] = set()
         self._screen_timers: dict[str, asyncio.TimerHandle] = {}
+        # Loop time by which a watched screen is checked even if it never settles.
+        self._screen_due: dict[str, float] = {}
         self._screen_checks: set[asyncio.Task[None]] = set()
         self.orchestrator.on_screen = self._screen_drew
         # What the timed loop costs and how often it, not an event, found
@@ -8788,7 +8791,8 @@ class Server:
             # Claude Code and Codex keep an empty input box on screen while they
             # work (compacting mid-turn sends a SessionStart too), so the empty
             # box counts only when nothing says the turn can be interrupted.
-            working = "esc to interrupt" in plain_screen(screen).lower()
+            # A narrow pane wraps the line, so the words can span a line break.
+            working = re.search(r"esc\s+to\s+interrupt", plain_screen(screen), re.IGNORECASE)
             if harness.prompt_is_empty(screen) and not working:
                 self.bus.publish(
                     {
@@ -8844,7 +8848,7 @@ class Server:
         """Start reading this session's screen as it changes, and once when a
         dialog has had time to draw even if nothing more is drawn."""
         self._screen_watch.add(key)
-        self._screen_check_in(key, self._DIALOG_DRAWS_MS / 1000 + 1)
+        self._screen_check_by(key, self._DIALOG_DRAWS_MS / 1000 + 1)
 
     def _screen_drew(self, key: str) -> None:
         # Called for every terminal several times a second: nothing but this
@@ -8852,16 +8856,26 @@ class Server:
         if key in self._screen_watch:
             self._screen_check_in(key, self._SCREEN_SETTLES_S)
 
+    def _screen_check_by(self, key: str, seconds: float) -> None:
+        """A check within `seconds` whatever the screen does. Output that never
+        pauses resets the settle wait each time, so without this the screen
+        was left to the timed loop."""
+        with contextlib.suppress(RuntimeError):
+            self._screen_due[key] = asyncio.get_running_loop().time() + seconds
+        self._screen_check_in(key, seconds)
+
     def _screen_check_in(self, key: str, seconds: float) -> None:
         with contextlib.suppress(RuntimeError):  # no running loop (tests, worker threads)
             loop = asyncio.get_running_loop()
             waiting = self._screen_timers.pop(key, None)
             if waiting is not None:
                 waiting.cancel()
-            self._screen_timers[key] = loop.call_later(seconds, self._screen_settled, key)
+            when = min(loop.time() + seconds, self._screen_due.get(key, math.inf))
+            self._screen_timers[key] = loop.call_at(when, self._screen_settled, key)
 
     def _screen_settled(self, key: str) -> None:
         self._screen_timers.pop(key, None)
+        self._screen_due.pop(key, None)
         check = asyncio.get_running_loop().create_task(self._screen_check(key))
         self._screen_checks.add(check)
         check.add_done_callback(self._screen_checks.discard)
@@ -8895,7 +8909,7 @@ class Server:
         drawing = self._DIALOG_DRAWS_MS - (now - int((row or {}).get("updated_at") or now))
         if drawing > 0:
             # Too soon to trust an empty prompt, and the screen may not change again.
-            self._screen_check_in(key, drawing / 1000 + 1)
+            self._screen_check_by(key, drawing / 1000 + 1)
 
     def _found(self, what: str, by: str) -> None:
         found = self._loop_stats.setdefault("found", {}).setdefault(what, {"event": 0, "timer": 0})
@@ -8995,6 +9009,11 @@ class Server:
         screen = await asyncio.to_thread(sup.visible_screen)
         previous = self._oracle_nudges.get(key) or self._last_nudge(key)
         turn_ended = self.history.last_event_ts(key, events.STOP)
+        if not turn_ended:
+            # Launched and never given a prompt: idle since it started.
+            started = self.history.latest_turn_event(key) or {}
+            if started.get("event_type") == events.SESSION_START:
+                turn_ended = int(started.get("_ts") or 0)
         picked = oracle.should_nudge(
             state="idle",
             turn_ended_ms=turn_ended,

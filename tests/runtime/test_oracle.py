@@ -225,6 +225,14 @@ def test_tick_pastes_fixed_reminder_once_without_peer_text(idle_recipient) -> No
     assert "What contract should I use?" not in text
 
 
+def test_an_agent_never_given_a_prompt_is_reminded_of_its_mail(idle_recipient) -> None:
+    server, sup = idle_recipient
+    server.history._conn.execute("DELETE FROM events WHERE event_type = 'Stop'")
+    server.history._conn.commit()
+    asyncio.run(server._oracle_tick())
+    assert sup.pasted[0].decode().startswith("\x1b[200~Duckterm Oracle: you have 1 inbox item")
+
+
 def test_restarted_server_does_not_repeat_the_last_nudge(idle_recipient, monkeypatch) -> None:
     server, sup = idle_recipient
     asyncio.run(server._oracle_tick())
@@ -482,6 +490,34 @@ def test_an_agent_compacting_mid_turn_is_not_marked_idle(waiting_session) -> Non
     assert history.session("w")["state"] == "busy"
     sup.screen = CLAUDE_EMPTY
     asyncio.run(server._clear_stale_busy(now))
+    assert history.session("w")["state"] == "idle"
+
+
+def test_a_spinner_wrapped_by_a_narrow_pane_still_counts_as_working(waiting_session) -> None:
+    server, sup, history = waiting_session
+    now = int(time.time() * 1000)
+    history.record(
+        {"_id": "w2", "_ts": now - HOUR, "event_type": "SessionStart", "session_key": "w"}
+    )
+    sup.screen = "✻ Compacting conversation… (2m 10s · esc to\n  interrupt)\n" + CLAUDE_EMPTY
+    asyncio.run(server._clear_stale_busy(now))
+    assert history.session("w")["state"] == "busy"
+
+
+def test_a_screen_that_never_stops_drawing_is_still_checked(waiting_session, monkeypatch) -> None:
+    server, sup, history = waiting_session
+    monkeypatch.setattr(server, "_DIALOG_DRAWS_MS", 40)
+    sup.screen = CLAUDE_EMPTY
+
+    async def keeps_drawing() -> int:
+        server._screen_watch_for("w")
+        for _ in range(30):  # 1.5 s of output, each draw inside the 1 s settle wait
+            server._screen_drew("w")
+            await asyncio.sleep(0.05)
+        await asyncio.gather(*server._screen_checks)
+        return server._loop_stats["found"]["stale waiting badge"]["event"]
+
+    assert asyncio.run(keeps_drawing()) == 1
     assert history.session("w")["state"] == "idle"
 
 
