@@ -15,10 +15,21 @@ from duckterm.memory_contract import CATEGORIES
 
 __all__ = ["memory_rig"]
 
-REAL_RECONCILE = memory_refresh.reconcile_reply
+REAL_RUNNING = memory_refresh.running_reply
 
 
-def test_real_checkpoint_without_reconcile_stub(memory_rig, monkeypatch):
+def remember_owner(prompt):
+    """A running-memory reply that keeps each owner message as a constraint."""
+    payload = json.loads(prompt.split("RUNNING MEMORY UPDATE:\n", 1)[1])
+    add = [
+        {"kind": "constraint", "text": r["text"], "refs": [r["ref"]]}
+        for r in payload["records"]
+        if r["role"] == "user"
+    ]
+    return json.dumps({"add": add, "update": [], "retire": []})
+
+
+def test_real_checkpoint_without_running_memory_stub(memory_rig, monkeypatch):
     from duckterm import server as sm
 
     server, headers, _, tmp = memory_rig
@@ -29,18 +40,20 @@ def test_real_checkpoint_without_reconcile_stub(memory_rig, monkeypatch):
 
     def shaped(prompt, *, tier, claude_model=None, effort=None, schema=None):
         calls.append((prompt, tier, claude_model))
+        if "RUNNING MEMORY UPDATE:\n" in prompt:
+            return SimpleNamespace(text=remember_owner(prompt), failure_reason=None)
         if "MEMORY UPDATE:\n" in prompt:
             return writer(prompt)
-        return SimpleNamespace(text='{"ops": []}', failure_reason=None)
+        raise AssertionError("unexpected model call")
 
-    monkeypatch.setattr(memory_refresh, "reconcile_reply", REAL_RECONCILE)
+    monkeypatch.setattr(memory_refresh, "running_reply", REAL_RUNNING)
     monkeypatch.setattr(sm, "summarize", shaped)
     asyncio.run(server._create_checkpoint("agent", server.history.session("agent"), "manual"))
     rows = server.history._conn.execute(
         "SELECT text FROM digest_items WHERE session_key='agent' AND bucket='memory_items_v1'"
     ).fetchall()
     assert rows and json.loads(rows[-1]["text"])["items"]
-    assert any("MEMORY UPDATE:\n" not in p and tier == "fast" for p, tier, _ in calls)
+    assert any("RUNNING MEMORY UPDATE:\n" in p and tier == "fast" for p, tier, _ in calls)
     # A handoff that leaves older facts out points the agent at `memory items`.
     saved = json.loads(rows[-1]["text"])["items"]
     status, body = dispatch(server, "GET", "/api/v1/session/memory/items", headers)
@@ -172,11 +185,13 @@ def test_checkpoints_do_not_retain_tool_events(memory_rig, monkeypatch):
     writer = sm.summarize
 
     def shaped(prompt, *, tier, claude_model=None, effort=None, schema=None):
+        if "RUNNING MEMORY UPDATE:\n" in prompt:
+            return SimpleNamespace(text=remember_owner(prompt), failure_reason=None)
         if "MEMORY UPDATE:\n" in prompt:
             return writer(prompt)
-        return SimpleNamespace(text='{"ops": []}', failure_reason=None)
+        raise AssertionError("unexpected model call")
 
-    monkeypatch.setattr(memory_refresh, "reconcile_reply", REAL_RECONCILE)
+    monkeypatch.setattr(memory_refresh, "running_reply", REAL_RUNNING)
     monkeypatch.setattr(sm, "summarize", shaped)
     root = tmp / "duckterm" / "checkpoints" / "agent" / "memory"
     sizes = []
@@ -233,11 +248,13 @@ def test_a_checkpoint_from_another_sharing_scope_stays_hidden(memory_rig, monkey
     writer = sm.summarize
 
     def shaped(prompt, *, tier, claude_model=None, effort=None, schema=None):
+        if "RUNNING MEMORY UPDATE:\n" in prompt:
+            return SimpleNamespace(text=remember_owner(prompt), failure_reason=None)
         if "MEMORY UPDATE:\n" in prompt:
             return writer(prompt)
-        return SimpleNamespace(text='{"ops": []}', failure_reason=None)
+        raise AssertionError("unexpected model call")
 
-    monkeypatch.setattr(memory_refresh, "reconcile_reply", REAL_RECONCILE)
+    monkeypatch.setattr(memory_refresh, "running_reply", REAL_RUNNING)
     monkeypatch.setattr(sm, "summarize", shaped)
     for i in range(20):
         server.history.record(
