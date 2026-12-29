@@ -134,6 +134,21 @@ def _keep_memory_items(monkeypatch: pytest.MonkeyPatch) -> None:
     from duckterm.core import memory_refresh
 
     monkeypatch.setattr(memory_refresh, "reconcile_reply", lambda prompt, model: '{"ops": []}')
+    monkeypatch.setattr(memory_refresh, "running_reply", _remember_owner_messages)
+
+
+def _remember_owner_messages(prompt: str, model: str | None) -> str:
+    """Running memory's stand-in: each owner message becomes a constraint, the
+    way the reconcile stub kept every span item. Tests of the call replace it."""
+    import json
+
+    payload = json.loads(prompt.split("RUNNING MEMORY UPDATE:\n", 1)[1])
+    add = [
+        {"kind": "constraint", "text": record["text"][:240], "refs": [record["ref"]]}
+        for record in payload["records"]
+        if record["role"] == "user"
+    ]
+    return json.dumps({"add": add, "update": [], "retire": []})
 
 
 @pytest.fixture(autouse=True, scope="session")

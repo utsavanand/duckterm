@@ -11,7 +11,6 @@ from test_memory import memory_rig, transcript
 from test_memory_spans import provider
 
 from duckterm import (
-    editions,
     memory_commands,
     memory_continuity,
     memory_reconcile,
@@ -19,7 +18,9 @@ from duckterm import (
     memory_spans,
     memory_summary_input,
 )
+from duckterm.core import memory_refresh
 
+REAL_RUNNING_REPLY = memory_refresh.running_reply
 __all__ = ["memory_rig"]
 
 
@@ -110,6 +111,22 @@ def test_new_rules_need_a_user_record(kind, ref, kept_it):
     kept, _, rejected = memory_running.apply(reply, [], {}, refs, "l")
     assert [k["text"] for k in kept] == (["Only the owner deploys"] if kept_it else [])
     assert rejected == (0 if kept_it else 1)
+
+
+def test_an_add_past_the_prompt_window_is_rejected_so_every_item_stays_visible(monkeypatch):
+    # Review of #596: items beyond the window could never be updated or retired.
+    monkeypatch.setattr(memory_running, "MEMORY_BYTES", 200)
+    refs = {"#0": ("s:v:5", "user")}
+    items = [{"id": "a", "kind": "learning", "text": "x" * 100, "refs": ["s:v:1"], "since": "l"}]
+    reply = {"add": [{"kind": "learning", "text": "y" * 100, "refs": ["#0"]}]}
+    kept, _, rejected = memory_running.apply(reply, items, {"i1": "a"}, refs, "l")
+    assert [k["id"] for k in kept] == ["a"] and rejected == 1
+    # Retiring an item in the same reply makes room for the new one.
+    reply["retire"] = [{"id": "i1", "refs": ["#0"], "reason": "done"}]
+    kept, closed, rejected = memory_running.apply(reply, items, {"i1": "a"}, refs, "l")
+    assert [k["text"] for k in kept] == ["y" * 100] and closed and rejected == 0
+    _, shown, _ = memory_running.build_prompt(kept, [], [], set())
+    assert len(shown) == len(kept)
 
 
 def test_text_duckterm_typed_is_not_the_owners_word():
@@ -270,6 +287,14 @@ def test_reads_edits_loops_and_duckterm_state_are_not_procedures(command, kept):
         ("cat /run/secrets/Hunter2XyZ", "cat <value>"),
         ("curl T000hunter2://host", "curl <value>://host"),
         ("docker login -p hunter2 registry.example.com", None),
+        # Fourth review: more secret flag names.
+        ("run --api-key correct-horse-battery", "run --api-key <value>"),
+        ("run --access-key correct-horse-battery", None),
+        ("run --client-key correct-horse-battery", None),
+        ("run --pw correct-horse-battery", None),
+        ("run --pwd correct-horse-battery", None),
+        ("run --bearer correct-horse-battery", None),
+        ("zip -P correct-horse-battery a.zip f", "zip -P <value> a.zip f"),
     ],
 )
 def test_commands_keep_their_shape_and_lose_every_argument_value(command, expected):
@@ -297,6 +322,11 @@ def test_commands_keep_their_shape_and_lose_every_argument_value(command, expect
         "curl -X POST https://api.example.com",
         "python3 manage.py migrate",
         "gcloud run deploy --region us-central1",
+        "npm install react@18.3.1",
+        "docker pull nginx:1.25",
+        "aws s3 cp a.txt s3://bucket",
+        "xcodebuild -scheme Ducky",
+        "rsync -av dist/ build/",
     ],
 )
 def test_procedure_commands_keep_their_plain_arguments(command):
@@ -307,26 +337,8 @@ def test_procedure_commands_keep_their_plain_arguments(command):
 def test_a_url_password_with_a_slash_is_redacted_in_message_text():
     redacted = memory_summary_input.redact("ran psql postgres://admin:hun/ter2@db/prod")
     assert redacted == "ran psql postgres://<redacted>@db/prod"
-
-
-def test_running_memory_is_never_called_with_the_flag_off(memory_rig, monkeypatch):
-    from duckterm.core import memory_refresh
-
-    server, _, _, tmp = memory_rig
-    transcript(tmp, "agent-claude", "Keep the owner constraint.")
-    provider(monkeypatch)
-
-    def refuse(*args, **kwargs):
-        raise AssertionError("running memory called with the flag off")
-
-    monkeypatch.setattr(memory_refresh, "running_reply", refuse)
-    monkeypatch.setattr(memory_refresh, "reconcile_reply", lambda prompt, model: '{"ops": []}')
-    assert "running_memory" not in server.edition.features
-
-    async def run():
-        return await server.progress_coordinator.refresh_result("agent")
-
-    assert asyncio.run(run()).state == "updated"
+    redacted = memory_summary_input.redact("open https://user:hunter2@ss@host/x")
+    assert redacted == "open https://<redacted>@host/x"
 
 
 def test_checkpoint_with_running_memory_writes_episodic_spans_then_updates_memory(
@@ -348,9 +360,7 @@ def test_checkpoint_with_running_memory_writes_episodic_spans_then_updates_memor
         return span_reply(prompt, **kwargs)
 
     monkeypatch.setattr("duckterm.server.summarize", generate)
-    server.edition = editions.EditionConfig(
-        server.edition.name, server.edition.features | {"running_memory"}
-    )
+    monkeypatch.setattr(memory_refresh, "running_reply", REAL_RUNNING_REPLY)
 
     async def run():
         result = await server.progress_coordinator.refresh_result("agent")

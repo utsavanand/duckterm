@@ -4,7 +4,7 @@ Owner, 2026-11-29: span summaries are episodic memory; running memory holds
 procedures, facts and goals. One call per chunk sees the whole running memory
 and the chunk's messages with the agent's commands in place, and returns
 changes (add, update, retire), so a procedure is refined rather than derived
-again from one chunk. It replaces reconcile while the running_memory flag is on.
+again from one chunk. It replaces reconcile while checkpoints run (owner, 2026-12-21: on for everyone).
 On the Nourish main-dev exam it named the deploy procedure correctly in three
 of three runs, where the span writer had guessed "deploy = git push".
 """
@@ -113,7 +113,7 @@ def build_prompt(
     shown: list[dict[str, Any]] = []
     size = 0
     for item in reversed(items):
-        size += len(json.dumps(item["text"], ensure_ascii=False).encode()) + 40
+        size += _shown_bytes(item["text"])
         if size > MEMORY_BYTES:
             break
         shown.append(item)
@@ -140,6 +140,10 @@ def _text(value: Any) -> str | None:
     return text if len(text) <= memory_reconcile.MAX_ITEM_CHARS else None
 
 
+def _shown_bytes(text: str) -> int:
+    return len(json.dumps(text, ensure_ascii=False).encode()) + 40
+
+
 def apply(
     reply: dict[str, Any],
     items: list[dict[str, Any]],
@@ -150,6 +154,8 @@ def apply(
     """Kept items (updated ones moved to the newest end), closed items, rejected changes.
 
     An invalid change is skipped, which leaves memory as it was: the safe default.
+    An add that would push memory past the prompt's window is rejected too, so
+    every item stays visible and can still be updated or retired (review).
     """
     by_id = {item["id"]: item for item in items}
     used: set[str] = set()
@@ -230,6 +236,15 @@ def apply(
                     memory_contract.KIND_FIELD[kind], text, cited_refs
                 )
                 if identity in by_id or any(a["id"] == identity for a in added):
+                    continue
+                gone = {c["id"] for c in closed}
+                size = sum(
+                    _shown_bytes(updated.get(i, item)["text"])
+                    for i, item in by_id.items()
+                    if i not in gone
+                ) + sum(_shown_bytes(a["text"]) for a in added)
+                if size + _shown_bytes(text) > MEMORY_BYTES:
+                    rejected += 1
                     continue
                 added.append(
                     {"id": identity, "kind": kind, "text": text, "refs": cited_refs, "since": leaf}

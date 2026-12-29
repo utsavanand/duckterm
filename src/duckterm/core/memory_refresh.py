@@ -300,8 +300,8 @@ async def _run(
 
     if captured.get("memory_gaps"):
         return SummaryUpdate.failed("source_unavailable")
-    # Read once per run, so every span and the memory update agree on the writer.
-    captured["running_memory"] = coordinator.server.edition.includes("running_memory")
+    # Owner, 2026-12-21: running memory ships on wherever checkpoints run.
+    captured["running_memory"] = True
     saved = memory_folding.rows(coordinator.server.digests, key, captured["source"]["scope_hash"])
     leaves = [
         row

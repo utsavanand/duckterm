@@ -11,7 +11,7 @@ from test_memory import memory_rig, transcript
 
 from duckterm import checkpoint_settings, connectors, memory_provider, memory_summary
 from duckterm.core import memory_refresh
-from duckterm.core.memory_refresh import reconcile_reply
+from duckterm.core.memory_refresh import running_reply
 from duckterm.editions import CODE, FULL, LITE
 from duckterm.helpers.session_credentials import credential_path
 from duckterm.llm import ai_settings, api, backend
@@ -62,9 +62,9 @@ def test_internal_api_checkpoint_preserves_agent_and_rejects_unfounded_draft(
     monkeypatch.setattr(connectors, "load_secret", secrets.get)
     monkeypatch.setattr(connectors, "save_secret", secrets.__setitem__)
     monkeypatch.setattr(connectors, "delete_secret", lambda key: secrets.pop(key, None))
-    # Undo only the global no-op reconcile fixture: this test follows the real
+    # Undo only the global running-memory fixture: this test follows the real
     # maintained-memory path all the way to the mocked provider's wire response.
-    monkeypatch.setattr(memory_refresh, "reconcile_reply", reconcile_reply)
+    monkeypatch.setattr(memory_refresh, "running_reply", running_reply)
     monkeypatch.setattr(
         backend.shutil, "which", lambda name: "/fixture/claude" if name == "claude" else None
     )
@@ -104,7 +104,7 @@ def test_internal_api_checkpoint_preserves_agent_and_rejects_unfounded_draft(
     def respond(request, timeout):
         body = json.loads(request.data)
         prompt = body["messages"][0]["content"]
-        writer = "MEMORY UPDATE:\n" in prompt
+        writer = prompt.startswith("MEMORY UPDATE:\n") or "\nMEMORY UPDATE:\n" in prompt
         wire.append(
             {
                 "url": request.full_url,
@@ -123,8 +123,8 @@ def test_internal_api_checkpoint_preserves_agent_and_rejects_unfounded_draft(
             ]
             value = {"summary": context["overview"], "context": context}
         else:
-            assert "ops" in body["output_config"]["format"]["schema"]["properties"]
-            value = {"ops": []}
+            assert "add" in body["output_config"]["format"]["schema"]["properties"]
+            value = {"add": [], "update": [], "retire": []}
         return Response(
             json.dumps({"content": [{"type": "text", "text": json.dumps(value)}]}).encode()
         )
@@ -143,7 +143,7 @@ def test_internal_api_checkpoint_preserves_agent_and_rejects_unfounded_draft(
         assert revision["continuity"]["summarized_records"] == 1
         assert revision["continuity"]["remaining_records"] == 0
         assert revision["continuity"]["context"]["constraints"][0]["text"] == "Keep originals."
-        assert any(not request["writer"] for request in wire), "Real reconcile adapter was skipped"
+        assert any(not request["writer"] for request in wire), "Running memory was skipped"
         cache = server.history.session("agent")["progress"]
         count = len(wire)
         reused = await server.progress_coordinator.refresh_result("agent")

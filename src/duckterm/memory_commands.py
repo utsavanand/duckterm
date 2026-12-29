@@ -191,6 +191,7 @@ _WORD = re.compile(r"[a-z][a-z-]{0,23}")
 # pattern kept tokens and webhook paths verbatim (security review of #596).
 _PATH = re.compile(
     r"\.{1,2}|(?:\.{1,2}/|~/|/)[\w.@/+-]*|[a-z0-9_.-]+(?:/[a-z0-9_.@-]+)+(?:::[A-Za-z_]\w*)*"
+    r"|[a-z0-9_.-]+/"
     r"|@[a-z0-9_.-]+/[a-z0-9_.-]+(?:@[\w.-]+)?"
 )
 _HOST = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}")
@@ -206,11 +207,12 @@ _OPERATOR = re.compile(r"\|\|?|&&?|;|[0-9]?>>?|<|2>&1|--")
 # ending in "=" (base64, a key followed by =x) is a value (security review).
 _ASSIGNMENT = re.compile(r"(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)=.*", re.S)
 _SECRET_WORD = re.compile(
-    r"secret|passw|passphrase|token|api_?key|apikey|credential|auth|private", re.I
+    r"secret|passw|passphrase|token|(?:api|access|client)[-_]?key|credential|auth|private|bearer",
+    re.I,
 )
 # Single-letter flags that carry a secret in mysql, curl, redis-cli, sshpass...
-_SECRET_SHORT = re.compile(r"-[pkuaHd]")
-_SECRET_LONG = re.compile(r"--(?:key|user|header|data|cookie|body|pass)")
+_SECRET_SHORT = re.compile(r"-[pkuaHdP]")  # -P: zip's password
+_SECRET_LONG = re.compile(r"--(?:key|user|header|data|cookie|body|pass|pw|pwd)")
 # In these programs a short flag is a port, upstream, app or tag, never a
 # password, and a short lowercase value after it is kept (docker login aside).
 _PLAIN_SHORT_FLAGS = frozenset(
@@ -218,12 +220,20 @@ _PLAIN_SHORT_FLAGS = frozenset(
     "xcodebuild kubectl pytest python python3 uv cargo go gh tar grep rg".split()
 )
 # A value after a flag that isn't secret: a region, port mapping, app or tag.
+# Mixed case is kept only as a CamelCase name (-scheme Ducky).
 _PLAIN_VALUE = re.compile(
-    r"[a-z][a-z-]*[0-9]{0,2}|[0-9]{1,5}(?::[0-9]{1,5}){0,2}"
+    r"[a-z][a-z-]*[0-9]{0,2}|[0-9]{1,5}(?::[0-9]{1,5}){0,2}|(?:[A-Z][a-z]+){1,4}"
     r"|[a-z][a-z0-9_.-]*:(?:[a-z][a-z-]*|v?[0-9]+(?:\.[0-9]+)*(?:-[a-z]+)?)"
 )
-# Positional values kept anywhere: file names and script names (test:unit).
-_PLAIN_ARG = re.compile(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.[a-z]{1,5}|[a-z][a-z-]*:[a-z][a-z-]*")
+# Positional values kept anywhere: file names, script names (test:unit), image
+# tags (nginx:1.25) and package versions (react@18.3.1).
+_PLAIN_ARG = re.compile(
+    r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.[a-z]{1,5}|[a-z][a-z-]*:[a-z][a-z-]*"
+    r"|[a-z][a-z0-9_.-]*:v?[0-9]+(?:\.[0-9]+)*(?:-[a-z]+)?"
+    r"|[a-z0-9_.-]+@[~^]?[0-9]+(?:\.[0-9x*]+)*(?:-[a-z0-9.]+)?"
+)
+# A short subcommand right after the program: aws s3, aws ec2.
+_SUBCOMMAND = re.compile(r"[a-z][a-z0-9]{1,3}")
 _METHOD = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 
 
@@ -268,6 +278,7 @@ def scrub(command: str) -> str:
     program: str | None = None
     plain_flags = False
     after_flag = False
+    previous_was_program = False
     for token in tokens:
         if hide_next:
             out.append("<value>")
@@ -279,7 +290,9 @@ def scrub(command: str) -> str:
             secret_context = plain_flags = False
             program = None
             continue
+        is_subcommand = previous_was_program
         is_program = program is None and not _ASSIGNMENT.fullmatch(token)
+        previous_was_program = is_program
         if is_program:
             program = token.rsplit("/", 1)[-1]
             plain_flags = program in _PLAIN_SHORT_FLAGS
@@ -307,6 +320,7 @@ def scrub(command: str) -> str:
             token in _METHOD
             or _WORD.fullmatch(token)
             or (is_program and re.fullmatch(r"[a-z][a-z0-9_.+-]{0,23}", token))
+            or (is_subcommand and _SUBCOMMAND.fullmatch(token))
         ):
             out.append(token)
         elif _PATH.fullmatch(token):
