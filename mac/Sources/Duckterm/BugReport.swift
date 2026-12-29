@@ -64,7 +64,7 @@ final class BugReportController: NSObject, WKScriptMessageHandler, WKNavigationD
         #else
         let architecture = "x86_64"
         #endif
-        diagnostics = "\(AppIdentity.name) \(version)\n\(ProcessInfo.processInfo.operatingSystemVersionString)\nArchitecture: \(architecture)\n\nRecent app events (up to 100):\n\(AppDiagnostics.shared.text())\n"
+        diagnostics = "\(AppIdentity.reportName) \(version)\nEdition: \(AppIdentity.edition ?? "unknown")\n\(ProcessInfo.processInfo.operatingSystemVersionString)\nArchitecture: \(architecture)\n\nRecent app events (up to 100):\n\(AppDiagnostics.shared.text())\n"
         super.init()
     }
 
@@ -313,9 +313,9 @@ final class BugReportController: NSObject, WKScriptMessageHandler, WKNavigationD
                     return
                 }
                 service.recipients = [recipient]
-                service.subject = "[\(AppIdentity.name) bug] " + summary.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+                service.subject = "[\(AppIdentity.reportName) bug] " + summary.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
                 share = service
-                service.perform(withItems: ["\(AppIdentity.name) bug report\n\n\(summary)\n\n\(details)"] + files.map { $0 as Any })
+                service.perform(withItems: ["\(AppIdentity.reportName) bug report\n\n\(summary)\n\n\(details)"] + files.map { $0 as Any })
                 update(status: "Email draft requested. Review the attachments and click Send in your email app.")
             } else { save(directory) }
         } catch { update(status: error.localizedDescription) }

@@ -124,9 +124,9 @@ final class AppUpdater: NSObject, SPUUserDriver, SPUUpdaterDelegate {
         else { fail("No compatible update is available for this Mac.") }
         acknowledgement()
     }
-    static func recoveryMessage(for error: NSError) -> String {
+    static func recoveryMessage(for error: NSError, bundleURL: URL = Bundle.main.bundleURL) -> String {
         if error.domain == SUSparkleErrorDomain && [1003, 1005].contains(error.code) {
-            return "Move \(AppIdentity.name) to Applications to update. Quit \(AppIdentity.name), use Finder to move it into Applications, then open it from there and try again."
+            return "Move \(AppIdentity.installationName(bundleURL: bundleURL)) to Applications to update. Quit \(AppIdentity.name), use Finder to move it into Applications, then open it from there and try again."
         }
         return "Update failed (\(error.code)). Your installed app has not been confirmed updated. Try again."
     }

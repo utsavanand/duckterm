@@ -1,3 +1,7 @@
+# 2026-12-28 — Keep operational identity after simplifying the brand
+
+A shared display name removed edition information from support reports and no longer matched Finder during update recovery. Record the edition separately in diagnostics, retain it in support subjects, and use the actual bundle filename for file-moving instructions. Plain console text avoids an unnecessary encoding dependency.
+
 ## 2026-12-26 — An error shown on screen is output too
 
 #705 showed why an added MetaHarness lists no automations, using the exception's
