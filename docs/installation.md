@@ -1,4 +1,6 @@
-# Install Fjord Teams or Fjord Works
+# Install Fjord
+
+**Teams · Works**
 
 Fjord runs locally. The Apple Silicon Mac app includes its own Python,
 backend, dashboard, tmux and hook tools. You only install and sign in to the
@@ -14,7 +16,7 @@ Follow the [README quick start](../README.md#install) for the current release
 Mac app download. For the app, move **Fjord Teams.app** or **Fjord Works.app**
 to Applications and open it; there is no separate backend installation.
 For browser-only use, follow the [CLI setup below](#browser-and-cli-installation). Both `fjord` and `duckterm` run the same CLI;
-the two desktop apps are Fjord Teams and Fjord Works.
+the two desktop apps display Fjord with a Teams or Works label. Their filenames remain separate so both can be installed.
 
 Open the installed app to start its server and dashboard automatically.
 The app finds tools installed in the standard Homebrew and `~/.local/bin`
@@ -86,7 +88,7 @@ install Python 3.11+, pipx, and tmux using your distribution's package manager.
 Then install the published wheel:
 
 ```sh
-pipx install https://github.com/utsavanand/duckterm/releases/download/v0.4.249/duckterm-0.4.249-py3-none-any.whl
+pipx install https://github.com/utsavanand/duckterm/releases/download/v0.4.250/duckterm-0.4.250-py3-none-any.whl
 duckterm serve --edition lite
 ```
 

@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pollers: [String: SessionPoller] = [:]
     private var window: DashboardWindow?
     private var bugReport: BugReportController?
+    private lazy var aboutWindow = AboutWindowController()
     private var duckyPairing: DuckyPairingPresenting?
     private var duckyClaim: DuckyPairingController?
     private lazy var duckyAccount = DuckyAccountWatcher(makeTransport: {
@@ -60,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.makePairing = makePairing
         super.init()
     }
+
+    @objc func showAbout(_ sender: Any?) { aboutWindow.show() }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         guard launchAdmission.decide(
@@ -789,6 +792,8 @@ private func buildMainMenu(remoteSettings: RemoteSettingsControls) -> NSMenu {
     let appItem = NSMenuItem()
     main.addItem(appItem)
     let appMenu = NSMenu()
+    appMenu.addItem(withTitle: "About \(AppIdentity.name)", action: #selector(AppDelegate.showAbout(_:)), keyEquivalent: "")
+    appMenu.addItem(.separator())
     appMenu.addItem(remoteSettings.menuItem)
     appMenu.addItem(withTitle: "Pair iPhone…", action: #selector(AppDelegate.pairIPhone(_:)), keyEquivalent: "")
     appMenu.addItem(.separator())

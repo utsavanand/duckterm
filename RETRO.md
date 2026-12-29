@@ -21,6 +21,9 @@ Nothing else writes the run's folder, so what was checked is what goes in.
 The same review found two quieter gaps. A broken added kit used to vanish from
 Autopilot with no reason given, and the overview now says why. A workflow that
 isn't UTF-8 used to fail the run with a codec error, and it is now refused by name.
+# 2026-12-26 — Separate the wordmark from installation filenames
+
+Both editions can display Fjord, but naming both files Fjord.app would make fresh installations collide. Keep edition-specific bundle filenames and existing identities; stamp the visible name independently and render edition labels as secondary text.
 
 ## 2026-12-25 — Exercise both sides of responsive layout changes
 
