@@ -27,6 +27,10 @@ for (const theme of ["dark", "light"]) test(`Desks save independently, lock layo
     await expect(page.locator(".rd-grid-tile")).toHaveCount(3);
     const tile = page.locator(".rd-grid-tile").filter({ hasText: "Desk UI" });
     await expect(tile.locator(".xterm-rows")).toContainText("DESK_READY");
+    await expect(page.getByLabel("Desk browser", { exact: true })).toHaveCount(0);
+    await expect(page.locator("html")).not.toHaveAttribute("data-browser-embedded", "true");
+    await page.screenshot({ path: testInfo.outputPath(`desks-browser-minimized-${theme}.png`) });
+    await page.getByRole("button", { name: "Restore browser" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-browser-embedded", "true");
     await tile.locator(".xterm-helper-textarea").focus(); await page.keyboard.type("DESK_UNSENT");
     await page.getByRole("button", { name: "Save as desk", exact: true }).click();
@@ -36,10 +40,13 @@ for (const theme of ["dark", "light"]) test(`Desks save independently, lock layo
     await dialog.getByLabel("Lock layout").check();
     await dialog.getByRole("button", { name: "Save desk", exact: true }).click();
     await expect(page.getByRole("tab", { name: "Release desk", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("button", { name: "Restore browser" })).toBeVisible();
+    await expect(page.getByLabel("Desk browser", { exact: true })).toHaveCount(0);
     await expect(page.locator(".rd-grid-cols")).toBeDisabled();
     await expect(tile.getByTitle("Collapse to the dock", { exact: true })).toBeDisabled();
     await expect(tile.locator(".xterm-rows")).toContainText("DESK_UNSENT");
     await page.getByRole("tab", { name: "My desk", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Restore browser" })).toBeVisible();
     await tile.getByTitle("Collapse to the dock", { exact: true }).click();
     await expect(page.locator(".rd-grid-tile")).toHaveCount(2);
     await page.getByRole("tab", { name: "Release desk", exact: true }).click();
@@ -49,6 +56,8 @@ for (const theme of ["dark", "light"]) test(`Desks save independently, lock layo
     await expect(page.getByRole("tab", { name: "Release desk", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(page.locator(".rd-grid-cols")).toBeDisabled();
     await expect(tile.locator(".xterm-rows")).toContainText("DESK_READY");
+    await expect(page.getByLabel("Desk browser", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Restore browser" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-browser-embedded", "true");
     const browserSource = await page.locator("html").getAttribute("data-browser-source");
     await page.getByRole("button", { name: "Search Focus sessions" }).click();

@@ -1,3 +1,7 @@
+# 2026-12-29 — A saved browser is available, not automatically open
+
+Opening, switching or docking a Desk must start with its browser minimized. Keep saved browser membership and tabs separate from temporary expansion, including on locked Desks. Restore only after an explicit user action; verify initial entry, switching back and reloading instead of testing minimization only after the browser has already opened.
+
 # 2026-12-28 — Enforce Desk invariants where state is owned
 
 A floating child can submit stale state: validate locked layouts in the main writer, not only in disabled controls. Persist keep-on-top against the owning window, including when invoked through a Desk member. Native browser views sit above HTML regardless of z-index; suspend embedding for menus and dialogs, then restore the same tabs. Write browser-test screenshots to the test output directory so concurrent runs cannot overwrite evidence.

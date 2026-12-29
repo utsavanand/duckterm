@@ -9,6 +9,30 @@ vi.mock("./edition", () => ({ useEdition: () => ({ has: () => true }), useFeatur
 vi.mock("./browserPane", () => ({ canBrowseInApp: () => true, BrowserPaneButton: () => null }));
 vi.mock("./deskWindows", () => ({ canFloatDesks: () => false, deskWindow: vi.fn(), useFloatingDesks: () => [] }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); delete window.__rubbertermDesktop; delete window.webkit; });
+it("requires explicit expansion on each Desk visit and after reopening", () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const postMessage = vi.fn().mockResolvedValue({ ok: true });
+  window.webkit = { messageHandlers: { browserPane: { postMessage } } };
+  window.__rubbertermDesktop = { currentTarget: "local", targets: [], canEmbedBrowser: true };
+  const state = initialDesks(["one"], { tree: { type: "leaf", key: "one" }, docked: [] });
+  state.desks.push({ ...structuredClone(state.desks[0]), id: "second", name: "Second" });
+  const sessions = [{ key: "one", label: "One", state: "idle", ptyOwned: true } as SessionView];
+  const view = (active: string) => <DesksView controller={{ state: { ...state, active }, error: "", unreadable: false, apply: vi.fn(), save: vi.fn() }} sessions={sessions} themeFor={() => "dark"} onClose={() => undefined} />;
+  const initial = render(view(state.active));
+  expect(screen.queryByLabelText("Desk browser")).not.toBeInTheDocument();
+  expect(postMessage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Restore browser" }));
+  expect(screen.getByLabelText("Desk browser")).toBeInTheDocument();
+  initial.rerender(view("second"));
+  expect(screen.queryByLabelText("Desk browser")).not.toBeInTheDocument();
+  initial.rerender(view(state.active));
+  expect(screen.queryByLabelText("Desk browser")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Restore browser" }));
+  initial.unmount();
+  render(view(state.active));
+  expect(screen.queryByLabelText("Desk browser")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Restore browser" })).toBeEnabled();
+});
 it("minimizes a locked Desk browser without changing its saved layout, terminal draft or browser tabs", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   const postMessage = vi.fn().mockResolvedValue({ ok: true });
@@ -21,6 +45,9 @@ it("minimizes a locked Desk browser without changing its saved layout, terminal 
     sessions={[{ key: "one", label: "One", state: "idle", ptyOwned: true } as SessionView]} themeFor={() => "dark"} onClose={() => undefined} />);
   const terminal = screen.getByRole("textbox", { name: "Terminal one" });
   fireEvent.change(terminal, { target: { value: "unfinished command" } });
+  expect(screen.queryByLabelText("Desk browser")).not.toBeInTheDocument();
+  expect(postMessage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Restore browser" }));
   await waitFor(() => expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ operation: "embed", key: "one" })));
   fireEvent.click(screen.getByRole("button", { name: "Minimize browser" }));
   expect(screen.queryByLabelText("Desk browser")).not.toBeInTheDocument();
@@ -50,6 +77,7 @@ it("suspends the native browser for nested menus and dialogs and restores the sa
   const { rerender } = render(view(false, false));
   const terminal = screen.getByRole("textbox", { name: "Terminal one" });
   fireEvent.change(terminal, { target: { value: "keep this draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Restore browser" }));
   await waitFor(() => expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ operation: "embed", key: "one" })));
   rerender(view(true, false));
   await waitFor(() => expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ operation: "unembed" })));
