@@ -4,7 +4,8 @@ Owner, 2026-11-29: span summaries are episodic memory; running memory holds
 procedures, facts and goals. One call per chunk sees the whole running memory
 and the chunk's messages with the agent's commands in place, and returns
 changes (add, update, retire), so a procedure is refined rather than derived
-again from one chunk. It replaces reconcile while checkpoints run (owner, 2026-12-21: on for everyone).
+again from one chunk. It replaces reconcile wherever checkpoints run (owner,
+2026-12-21: on for everyone).
 On the Nourish main-dev exam it named the deploy procedure correctly in three
 of three runs, where the span writer had guessed "deploy = git push".
 """

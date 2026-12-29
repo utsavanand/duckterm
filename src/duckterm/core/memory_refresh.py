@@ -192,6 +192,11 @@ async def update_running_memory(
     async def generate(prompt: str) -> str:
         return await asyncio.to_thread(running_reply, prompt, model)
 
+    # Clean-up replies with ops, so it needs reconcile's schema, not running
+    # memory's: under the running schema every category failed and nothing shrank.
+    async def clean_up_reply(prompt: str) -> str:
+        return await asyncio.to_thread(reconcile_reply, prompt, model)
+
     scope = captured["source"]["scope_hash"]
     async with coordinator.persist_locks.setdefault(key, asyncio.Lock()):
         rows = await asyncio.to_thread(memory_spans.original_rows, captured)
@@ -204,7 +209,7 @@ async def update_running_memory(
             captured["memory_sources"],
             generate,
         )
-        await clean_up(coordinator, key, scope, result, generate)
+        await clean_up(coordinator, key, scope, result, clean_up_reply)
         return result
 
 

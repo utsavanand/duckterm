@@ -341,6 +341,31 @@ def test_a_url_password_with_a_slash_is_redacted_in_message_text():
     assert redacted == "open https://<redacted>@host/x"
 
 
+def test_running_memory_clean_up_asks_for_ops(memory_rig, monkeypatch):
+    # Clean-up went through running memory's schema, so no category ever parsed.
+    server, _, _, tmp = memory_rig
+    path = transcript(tmp, "agent-claude", "Deploy with the script.")
+    append(path, "Never push on Fridays.")
+    append(path, "Run the gate before pushing.")
+    provider(monkeypatch)
+    monkeypatch.setattr(memory_reconcile, "CLEANUP_AT", 2)
+    asked = []
+
+    def ops(prompt, model):
+        asked.append(prompt)
+        return '{"ops": []}'
+
+    monkeypatch.setattr(memory_refresh, "reconcile_reply", ops)
+    result = asyncio.run(server.progress_coordinator.refresh_result("agent"))
+    assert result.state == "updated"
+    assert asked and all("open_items" in prompt for prompt in asked)
+    row = server.history._conn.execute(
+        "SELECT text FROM digest_items WHERE session_key='agent' AND bucket=? ORDER BY rowid DESC",
+        (memory_reconcile.BUCKET,),
+    ).fetchone()
+    assert json.loads(row["text"])["cleaned"]
+
+
 def test_checkpoint_with_running_memory_writes_episodic_spans_then_updates_memory(
     memory_rig, monkeypatch
 ):
