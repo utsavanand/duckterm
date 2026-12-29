@@ -221,3 +221,31 @@ button.rd-home-nav:hover { background:var(--panel) }
   .rd-home-grid .rd-home-widget:has(.rd-home-chat) { min-height:460px }
   .rd-home-need-acts { flex-basis:100%; padding-left:16px }
 }
+
+/* Pull request history: every PR from the synced table, merges grouped by the
+   release that shipped them. A page of its own over Home, like a review. */
+.rd-home-pr-history { display:block; margin:2px 0 4px; font-family:var(--m-mono); font-size:12px }
+.rd-prh { min-height:100%; box-sizing:border-box; background:var(--m-bg); color:var(--m-fg); font-family:var(--m-ui); padding:16px 24px 48px; display:flex; flex-direction:column; gap:20px; max-width:1100px; margin:0 auto }
+.rd-prh-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 16px }
+.rd-prh-head h2 { margin:0; font-size:20px; font-weight:500; letter-spacing:-.01em }
+.rd-prh-summary { margin:0; font-family:var(--m-mono); font-size:12px; color:var(--m-muted); font-variant-numeric:tabular-nums }
+.rd-prh-summary b { color:var(--m-fg); font-weight:500 }
+.rd-prh-stale { margin:0; font-family:var(--m-mono); font-size:12px; color:var(--m-warn) }
+.rd-prh-open { border:1px solid var(--m-line); background:var(--m-panel); padding:10px 14px }
+.rd-prh h3 { margin:0; padding-bottom:6px; border-bottom:1px solid var(--m-line); font-family:var(--m-mono); font-size:12px; font-weight:500; letter-spacing:.02em }
+.rd-prh-open h3 { border:0 }
+.rd-prh h3.pending { color:var(--m-warn) }
+.rd-prh h3 span { color:var(--m-muted); font-weight:400; margin-left:8px; font-variant-numeric:tabular-nums }
+.rd-prh ol { list-style:none; margin:0; padding:0 }
+.rd-prh li { display:grid; grid-template-columns:60px minmax(0,1fr) auto; gap:2px 12px; align-items:baseline; padding:8px 0; border-bottom:1px solid var(--m-line-soft) }
+.rd-prh-open li:last-child { border-bottom:0 }
+.rd-prh-num { font-family:var(--m-mono); font-size:12px; color:var(--m-muted); text-decoration:none; font-variant-numeric:tabular-nums }
+.rd-prh-num:hover { color:var(--m-fg); text-decoration:underline }
+.rd-prh-title { min-width:0; overflow-wrap:anywhere }
+.rd-prh-when { font-family:var(--m-mono); font-size:12px; color:var(--m-muted); white-space:nowrap; font-variant-numeric:tabular-nums }
+.rd-prh-meta { grid-column:2; font-family:var(--m-mono); font-size:11.5px; color:var(--m-faint); overflow-wrap:anywhere }
+.rd-prh-filters { display:flex; flex-wrap:wrap; gap:10px 24px; border-block:1px solid var(--m-line); padding:10px 0 }
+.rd-prh-seg { display:flex; flex-wrap:wrap }
+.rd-prh-seg button { font:inherit; font-family:var(--m-mono); font-size:12px; color:var(--m-muted); background:none; border:1px solid var(--m-line); margin-left:-1px; padding:4px 10px; cursor:pointer }
+.rd-prh-seg button[aria-pressed="true"] { color:var(--m-fg); background:var(--m-panel); border-color:var(--m-faint); position:relative }
+@media (max-width:560px) { .rd-prh { padding:12px 16px 40px } .rd-prh li { grid-template-columns:48px minmax(0,1fr) } .rd-prh-when { grid-column:2 } }
