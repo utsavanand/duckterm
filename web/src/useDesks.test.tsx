@@ -33,3 +33,21 @@ it("keeps an unreadable snapshot untouched", () => {
   expect(result.current.unreadable).toBe(true);
   expect(localStorage.getItem(DESKS_STORAGE_KEY)).toBe("incomplete");
 });
+it("enforces the saved lock against stale child edits while allowing source, metrics and an explicit unlock", () => {
+  const initial = initialDesks(["one", "two"], { tree: { type: "leaf", key: "one" }, docked: ["two"] });
+  initial.desks[0].locked = true;
+  localStorage.setItem(DESKS_STORAGE_KEY, JSON.stringify(initial));
+  const { result } = renderHook(() => useDesks([], true));
+  const original = initial.desks[0];
+  const moved = { ...original, grid: { tree: { type: "leaf" as const, key: "two" }, docked: ["one"] } };
+  for (const edit of [moved, { ...moved, locked: false }, { ...original, locked: false, browser: { ...original.browser, visible: false } }]) {
+    expect(() => window.__ducktermUpdateDesk!(edit)).toThrow("Unlock the Desk");
+    expect(JSON.parse(localStorage.getItem(DESKS_STORAGE_KEY)!)).toEqual(initial);
+  }
+  const viewing = { ...original, metrics: ["one"], browser: { visible: true, session: "two" } };
+  act(() => window.__ducktermUpdateDesk!(viewing));
+  expect(result.current.state?.desks[0]).toEqual(viewing);
+  act(() => window.__ducktermUpdateDesk!({ ...viewing, locked: false }));
+  act(() => window.__ducktermUpdateDesk!({ ...moved, locked: false }));
+  expect(result.current.state?.desks[0].grid).toEqual(moved.grid);
+});

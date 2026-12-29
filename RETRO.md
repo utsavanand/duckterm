@@ -1,3 +1,7 @@
+# 2026-12-28 — Enforce Desk invariants where state is owned
+
+A floating child can submit stale state: validate locked layouts in the main writer, not only in disabled controls. Persist keep-on-top against the owning window, including when invoked through a Desk member. Native browser views sit above HTML regardless of z-index; suspend embedding for menus and dialogs, then restore the same tabs. Write browser-test screenshots to the test output directory so concurrent runs cannot overwrite evidence.
+
 # 2026-12-26 — Saved Desks must not compete for terminal ownership
 
 - Desk browser minimization is temporary viewing state, not a saved layout edit: allow it while locked, keep native browser tabs alive, and retain terminal components/drafts. Show the return-to-all-panes action only when a pane is expanded.

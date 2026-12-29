@@ -1,6 +1,6 @@
 import { test, expect } from "./test";
 import { api, apiDelete, apiPost, base } from "./helpers";
-for (const theme of ["dark", "light"]) test(`Desks save independently, lock layout and retain terminal input in ${theme}`, async ({ page }) => {
+for (const theme of ["dark", "light"]) test(`Desks save independently, lock layout and retain terminal input in ${theme}`, async ({ page }, testInfo) => {
   const keys: string[] = [];
   try {
     for (const name of ["Desk UI", "Desk QA", "Desk API"]) {
@@ -10,14 +10,28 @@ for (const theme of ["dark", "light"]) test(`Desks save independently, lock layo
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.addInitScript(value => localStorage.setItem("rd-theme", value), theme);
+    // Exercise real HTML overlays against the native embed/unembed contract.
+    await page.addInitScript(() => {
+      window.__rubbertermDesktop = { currentTarget: "local", targets: [], canBrowseInApp: true, canEmbedBrowser: true };
+      window.webkit = { messageHandlers: { browserPane: { postMessage: async value => {
+        const request = value as { operation: string; key: string };
+        if (request.operation === "embed" || request.operation === "unembed") {
+          document.documentElement.dataset.browserEmbedded = String(request.operation === "embed");
+          if (request.operation === "embed") document.documentElement.dataset.browserSource = request.key;
+        }
+        return { ok: true };
+      } } } };
+    });
     await page.goto(base());
     await page.getByTitle("Open saved Desks", { exact: true }).click();
     await expect(page.locator(".rd-grid-tile")).toHaveCount(3);
     const tile = page.locator(".rd-grid-tile").filter({ hasText: "Desk UI" });
     await expect(tile.locator(".xterm-rows")).toContainText("DESK_READY");
+    await expect(page.locator("html")).toHaveAttribute("data-browser-embedded", "true");
     await tile.locator(".xterm-helper-textarea").focus(); await page.keyboard.type("DESK_UNSENT");
     await page.getByRole("button", { name: "Save as desk", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Save as desk" });
+    await expect(page.locator("html")).toHaveAttribute("data-browser-embedded", "false");
     await dialog.getByLabel("Name", { exact: true }).fill("Release desk");
     await dialog.getByLabel("Lock layout").check();
     await dialog.getByRole("button", { name: "Save desk", exact: true }).click();
@@ -35,7 +49,17 @@ for (const theme of ["dark", "light"]) test(`Desks save independently, lock layo
     await expect(page.getByRole("tab", { name: "Release desk", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(page.locator(".rd-grid-cols")).toBeDisabled();
     await expect(tile.locator(".xterm-rows")).toContainText("DESK_READY");
-    await page.screenshot({ path: `/tmp/desks-implemented-${theme}.png` });
+    await expect(page.locator("html")).toHaveAttribute("data-browser-embedded", "true");
+    const browserSource = await page.locator("html").getAttribute("data-browser-source");
+    await page.getByRole("button", { name: "Search Focus sessions" }).click();
+    await expect(page.locator(".rd-focus-search-results")).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-browser-embedded", "false");
+    await page.screenshot({ path: testInfo.outputPath(`desks-search-${theme}.png`) });
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".rd-focus-search-results")).not.toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-browser-embedded", "true");
+    await expect(page.locator("html")).toHaveAttribute("data-browser-source", browserSource!);
+    await page.screenshot({ path: testInfo.outputPath(`desks-implemented-${theme}.png`) });
     await page.getByRole("button", { name: "Unlock layout", exact: true }).click();
     await expect(page.locator(".rd-grid-cols")).toBeEnabled();
     // The dialog's Escape must dismiss only the draft, not the Desk.

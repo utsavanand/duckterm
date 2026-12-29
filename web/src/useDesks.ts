@@ -41,6 +41,11 @@ export function useDesks(pins: string[], ready: boolean, initialize = true) {
       if (!validDesk(value) || current.current.kind !== "ready") throw new Error("Invalid Desk edit");
       const state = current.current.state, old = state.desks.find(d => d.id === value.id);
       if (!old || JSON.stringify(old.members) !== JSON.stringify(value.members)) throw new Error("Dock the Desk before changing its agents");
+      // Validate against persisted state, not the child's potentially stale lock.
+      // Unlocking is a separate edit; a replacement cannot unlock and resize at once.
+      if (old.locked && (JSON.stringify(old.grid) !== JSON.stringify(value.grid) || old.browser.visible !== value.browser.visible)) {
+        throw new Error("Unlock the Desk before changing its layout");
+      }
       store({ ...state, desks: state.desks.map(d => d.id === value.id ? value : d) });
     };
     window.__ducktermUpdateDesk = receive;

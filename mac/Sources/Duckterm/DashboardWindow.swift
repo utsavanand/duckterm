@@ -271,9 +271,10 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                     case "dock", "forget":
                         await owner.dockFloating(owner.windowKey(for: request.key), deleted: request.operation == "forget")
                     case "pin":
-                        guard let child = owner.floatingWindows[owner.windowKey(for: request.key)] else { throw LaunchDestination.Failure.message("Window unavailable") }
+                        let key = owner.windowKey(for: request.key)
+                        guard let child = owner.floatingWindows[key] else { throw LaunchDestination.Failure.message("Window unavailable") }
                         child.window?.level = request.pinned ? .floating : .normal
-                        UserDefaults.standard.set(request.pinned, forKey: "floatingPinned." + request.key)
+                        UserDefaults.standard.set(request.pinned, forKey: "floatingPinned." + key)
                     default: break
                     }
                     replyHandler(["keys": owner.floatingKeys], nil)

@@ -17,6 +17,7 @@ export function Modal({
 }) {
   return (
     <div
+      data-native-browser-overlay
       onClick={onClose}
       style={{
         position: "fixed",

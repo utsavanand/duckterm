@@ -11,6 +11,7 @@ import { useToast } from "./ui";
 import type { useDesks } from "./useDesks";
 import type { SessionView } from "./types";
 import "./desks.css";
+import { observeBrowserOverlays } from "./nativeBrowserOverlays";
 
 export function DeskBrowser({ session, visible }: { session?: SessionView; visible: boolean }) {
   const box = useRef<HTMLDivElement>(null), toast = useToast();
@@ -18,12 +19,16 @@ export function DeskBrowser({ session, visible }: { session?: SessionView; visib
     const bridge = window.webkit?.messageHandlers?.browserPane;
     if (!visible || !box.current || !bridge) return;
     const element = box.current;
+    let covered = false;
+    const hide = () => { void bridge.postMessage({ operation: "unembed", key: "", label: "" }).catch(() => undefined); };
     const send = () => {
+      if (covered) return;
       const r = element.getBoundingClientRect();
       void bridge.postMessage({ operation: "embed", key: session?.key ?? "", label: session?.label ?? "Desk", rect: { x: r.x, y: r.y, width: r.width, height: r.height } }).catch(err => toast(String(err.message), "err"));
     };
-    const observer = new ResizeObserver(send); observer.observe(element); window.addEventListener("resize", send); send();
-    return () => { observer.disconnect(); window.removeEventListener("resize", send); void bridge.postMessage({ operation: "unembed", key: "", label: "" }).catch(() => undefined); };
+    const stopOverlays = observeBrowserOverlays(value => { covered = value; if (covered) hide(); else send(); });
+    const observer = new ResizeObserver(send); observer.observe(element); window.addEventListener("resize", send);
+    return () => { stopOverlays(); observer.disconnect(); window.removeEventListener("resize", send); hide(); };
   }, [visible, session?.key, session?.label, toast]);
   return <div ref={box} className="rd-desk-browser-web" aria-label="Desk browser" />;
 }
