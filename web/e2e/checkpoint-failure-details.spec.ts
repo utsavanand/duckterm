@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, seedSession } from "./helpers";
 
 test("failed checkpoint shows attempt-only evidence and opens exact revisions without checkpoint writes", async ({ page }) => {

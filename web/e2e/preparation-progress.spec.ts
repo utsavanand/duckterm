@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, base, seedSession } from "./helpers";
 
 test("harness preparation shows measured progress and recovers status without restarting work", async ({ page }) => {

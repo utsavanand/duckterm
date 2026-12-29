@@ -233,7 +233,7 @@ it("browses to a kit folder: plain folders cannot be picked, a multi-kit folder 
   fireEvent.click(screen.getByRole("button", { name: "Browse…" }));
   expect(await screen.findByText("uv-suite")).toBeVisible();
   expect(screen.getByText("MetaHarness")).toBeVisible();
-  expect(screen.getByText(/Not a MetaHarness: no metaharness.toml here/)).toBeVisible();
+  expect(screen.getByText(/Not a MetaHarness: no flock.toml here/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Use this folder" })).toBeDisabled();
   fireEvent.click(screen.getByText("uv-suite"));
   expect(await screen.findByText(/This folder holds 2 kits/)).toBeVisible();

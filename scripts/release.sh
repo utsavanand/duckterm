@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cut a RubberTerm release from the current commit and publish it to GitHub
+# Cut a Fjord release from the current commit and publish it to GitHub
 # Releases so you (and testers) can `pipx install` the wheel by URL.
 #
 #   scripts/release.sh beta     # pre-release (a PEP 440 pre-release version)
@@ -75,6 +75,10 @@ if [ "$CHANNEL" = prod ]; then
        "$FEED_DIR/DuckWorks-macos-arm64.$extension"
     MAC_ASSETS+=("$FEED_DIR/DuckTeams-macos-arm64.$extension"
                 "$FEED_DIR/DuckWorks-macos-arm64.$extension")
+    cp "$FEED_DIR/DuckTeams-macos-arm64.$extension" "$FEED_DIR/Fjord-Teams-macos-arm64.$extension"
+    cp "$FEED_DIR/DuckWorks-macos-arm64.$extension" "$FEED_DIR/Fjord-Works-macos-arm64.$extension"
+    MAC_ASSETS+=("$FEED_DIR/Fjord-Teams-macos-arm64.$extension"
+                "$FEED_DIR/Fjord-Works-macos-arm64.$extension")
   done
 fi
 
@@ -85,12 +89,12 @@ WHEEL="$(ls -1 dist/duckterm-*.whl | head -1)"
 # The build may take minutes; don't tag if another process changed this checkout.
 "$PY" scripts/release_preflight.py --expected-commit "$RELEASE_COMMIT" >/dev/null
 echo "==> tagging $TAG"
-git tag -a "$TAG" "$RELEASE_COMMIT" -m "RubberTerm $VERSION ($CHANNEL)"
+git tag -a "$TAG" "$RELEASE_COMMIT" -m "Fjord $VERSION ($CHANNEL)"
 git push origin "$TAG"
 
 PRERELEASE_FLAG=""
 [ "$CHANNEL" = beta ] && PRERELEASE_FLAG="--prerelease"
-TITLE="RubberTerm $VERSION"
+TITLE="Fjord $VERSION"
 [ "$CHANNEL" = beta ] && TITLE="$TITLE (beta)"
 
 echo "==> creating GitHub release $TAG"
@@ -103,7 +107,7 @@ pipx install $(basename "$WHEEL")   # from the attached wheel
 \`\`\`
 Or straight from the release URL (see the wheel asset below).
 
-Run isolated so it never collides with another RubberTerm instance:
+Run isolated so it never collides with another Fjord instance:
 \`\`\`
 DUCKTERM_INSTANCE=$CHANNEL duckterm serve
 DUCKTERM_INSTANCE=$CHANNEL duckterm install-hooks

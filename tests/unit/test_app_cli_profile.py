@@ -51,3 +51,12 @@ def test_explicit_target_and_enrollment_reach_python_unchanged(app_cli, target):
     seen = run(app_cli, **{target: "chosen"})
     assert seen[target] == "chosen"
     assert seen["DUCKTERM_APP_PROFILE"] == "test-lite"
+
+
+def test_fjord_alias_keeps_app_profile_and_explicit_target(app_cli):
+    alias = app_cli.with_name("fjord")
+    alias.symlink_to("duckterm")
+    seen = run(alias, DUCKTERM_HOME="/tmp/explicit-fjord-test")
+    assert seen["DUCKTERM_APP_PROFILE"] == "test-lite"
+    assert seen["DUCKTERM_HOME"] == "/tmp/explicit-fjord-test"
+    assert seen["DUCKTERM_BUNDLED_CLI"] == str(app_cli)

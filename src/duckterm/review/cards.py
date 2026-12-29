@@ -1,4 +1,4 @@
-"""The review cards (docs/pr-review-platform-spec.md §5).
+"""The review cards.
 
 Inputs are assembled here from git and the diff payload; model-written parts
 go through llm.backend.complete with a JSON schema per card and are

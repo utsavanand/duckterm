@@ -21,7 +21,7 @@ const TAB_LABELS: Record<Tab, string> = { overview: "Overview", chat: "Chat", ar
 const TAB_FEATURES: Record<Tab, Feature> = { overview: "overview", chat: "folder_chat", artifacts: "artifacts", prs: "pr_review", flows: "autopilot" };
 
 // Folder panels are ordinary internal components; sessions remain in the tree.
-export function FolderView({ folder, ...actions }: { folder: string } & FolderActions) {
+export function FolderView({ folder, initialTab, ...actions }: { folder: string; initialTab?: Tab } & FolderActions) {
   const [details, setDetails] = useState(() => window.innerWidth >= 1250);
   const [team, setTeam] = useState<KitTeam | null>(null);
   const { has, id: editionId } = useEdition();
@@ -41,7 +41,7 @@ export function FolderView({ folder, ...actions }: { folder: string } & FolderAc
     const collapse = () => { if (media.matches) setDetails(false); };
     media.addEventListener("change", collapse); return () => media.removeEventListener("change", collapse);
   }, []);
-  const [chosenTab, setTab] = useState<Tab>("chat");
+  const [chosenTab, setTab] = useState<Tab>(initialTab ?? "chat");
   const [review, setReview] = useState<{ repo: string; ref: string; from?: string } | null>(null);
   const openReview = (row: PrRow) => setReview({ repo: row.repo, ref: row.pr ? String(row.pr.number) : row.branch, from: row.session?.name });
   const tabs = useRef<HTMLDivElement>(null);

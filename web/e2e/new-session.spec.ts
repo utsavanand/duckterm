@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, sessions } from "./helpers";
 
 // Open New session, confirm the agent picker, choose a folder, launch — and

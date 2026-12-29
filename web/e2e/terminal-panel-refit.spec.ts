@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiPost, apiDelete, base } from "./helpers";
 
 test("terminal refits after right panel changes and keeps the input draft", async ({ page }) => {

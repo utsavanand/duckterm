@@ -6,11 +6,14 @@ export function Modal({
   onClose,
   children,
   width = 480,
+  side = false,
 }: {
   title: string;
   onClose: () => void;
   children: React.ReactNode;
   width?: number;
+  // a full-height panel at the right edge, the page still in view beside it
+  side?: boolean;
 }) {
   return (
     <div
@@ -20,8 +23,8 @@ export function Modal({
         inset: 0,
         background: "rgba(0,0,0,0.5)",
         display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
+        alignItems: side ? "stretch" : "center",
+        justifyContent: side ? "flex-end" : "center",
         zIndex: 100,
       }}
     >
@@ -30,11 +33,12 @@ export function Modal({
         style={{
           background: "var(--card)",
           color: "var(--text)",
-          borderRadius: 16,
+          borderRadius: side ? 0 : 16,
           padding: 28,
           width,
-          maxWidth: "90vw",
-          maxHeight: "85vh",
+          maxWidth: side ? "100vw" : "90vw",
+          maxHeight: side ? "100vh" : "85vh",
+          boxSizing: "border-box",
           overflowY: "auto",
           boxShadow: "0 24px 60px -12px rgba(0,0,0,0.45)",
           border: "1px solid var(--border)",

@@ -1,5 +1,5 @@
 import { sessionMenu } from "./helpers";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiPost, seedSession } from "./helpers";
 
 // A watched session is one Duckterm doesn't own (you ran the agent yourself).

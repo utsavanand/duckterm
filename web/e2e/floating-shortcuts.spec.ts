@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPost, base } from "./helpers";
 
 test("floating shortcuts preserve geometry, drafts and connections while sharing persisted pins", async ({ page }) => {

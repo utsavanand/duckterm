@@ -6,7 +6,7 @@ import time
 from tests.runtime.test_relay import world  # noqa: F401  (fixture)
 from tests.runtime.test_session_api import dispatch
 
-from duckterm.editions import EditionConfig
+from duckterm import editions
 
 
 def mail(history, qid, sender, recipient, age_ms):
@@ -18,7 +18,7 @@ def mail(history, qid, sender, recipient, age_ms):
     )
 
 
-def test_route_needs_the_flag_and_returns_only_recent_agent_mail(world) -> None:  # noqa: F811
+def test_route_is_full_only_and_returns_only_recent_agent_mail(world) -> None:  # noqa: F811
     server, owner, _, history = world
     for i, key in enumerate(("dev", "qa")):
         history.record({"_id": f"m{i}", "_ts": 5, "event_type": "SessionStart", "session_key": key})
@@ -27,8 +27,10 @@ def test_route_needs_the_flag_and_returns_only_recent_agent_mail(world) -> None:
     mail(history, "q-owner", "owner", "qa", 5_000)
     mail(history, "q-test", "pm", "qa", 5_000)  # pm is a test session
     mail(history, "q-old", "dev", "qa", 11 * 60_000)
+    full = server.edition
+    server.edition = editions.CODE
     assert dispatch(server, "GET", "/fleet/mail", owner)[0] == 403
-    server.edition = EditionConfig(server.edition.name, server.edition.features | {"fleet_monitor"})
+    server.edition = full
     status, body = dispatch(server, "GET", "/fleet/mail", owner)
     assert status == 200
     assert [(m["id"], m["sender"], m["recipient"]) for m in body["messages"]] == [

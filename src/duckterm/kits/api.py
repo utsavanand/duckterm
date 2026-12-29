@@ -24,7 +24,7 @@ from duckterm.kits import manifest as m
 from duckterm.kits import plan as planning
 
 # the MetaHarnesses this build ships; a registered folder is a copy of one
-BUNDLED_KITS = Path(__file__).resolve().parent.parent / "autopilot" / "kits"
+BUNDLED_KITS = m.BUNDLED_KITS
 _POLICY_LOCK = threading.Lock()
 
 
@@ -74,7 +74,7 @@ def team_folder(value: Any) -> Path:
 def _kit(value: Any) -> m.Kit:
     text = str(value or "").strip()
     if not text:
-        raise KitApiError(400, "kit is required (a folder holding metaharness.toml)")
+        raise KitApiError(400, "kit is required (a folder holding flock.toml)")
     path = Path(text).expanduser()
     if not path.is_dir() and not (path.is_file() and path.suffix == ".toml"):
         raise KitApiError(400, f"no such kit folder or manifest: {path}")
@@ -401,7 +401,7 @@ def overview(project_value: Any) -> dict[str, Any]:
 
 
 def register(body: dict[str, Any]) -> dict[str, Any]:
-    """Add a kit to DuckTerm: read its manifest (folder or skill-kit.toml),
+    """Add a kit to DuckTerm: read its manifest (folder or flock.toml),
     nothing else. The server stores name and path; installing into a
     workspace is a later, separate step."""
     kit = _kit(body.get("kit"))

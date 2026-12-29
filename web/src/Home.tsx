@@ -21,7 +21,8 @@ import "./oracleWidgets.css";
 import "./home.css";
 
 type Relay = ReturnType<typeof useRelay>;
-// Autopilot is null where the edition or the `autopilot` flag has no view to open.
+// Autopilot is null where the edition has no Autopilot page to open, and then
+// Home leaves its tile out.
 type Autopilot = { summary: AutopilotSummary | null; open: () => void } | null;
 type Actions = { active: boolean; agents: TowerAgent[]; relay: Relay | null; now: number; autopilot: Autopilot; onTeams: () => void; onOpenTerminal: (key: string) => void; onAnalytics: (tab: AnalyticsTab) => void; onReview: (row: PrRow) => void };
 const HomeActions = createContext<Actions>({ active: true, agents: [], relay: null, now: 0, autopilot: null, onTeams: () => undefined, onOpenTerminal: () => undefined, onAnalytics: () => undefined, onReview: () => undefined });
@@ -63,7 +64,8 @@ export function Home({ active = true, agents, now, autopilot = null, onTeams, on
   const relay = useRelay(oracle);
   const [source] = useState(() => new WidgetStreams());
   const analytics = useRef(onAnalytics); analytics.current = onAnalytics;
-  const registry = useMemo(() => homeWidgets({ oracle, remote, prs, onAnalytics: tab => analytics.current(tab) }), [oracle, remote, prs]);
+  const factory = autopilot !== null;
+  const registry = useMemo(() => homeWidgets({ oracle, remote, prs, autopilot: factory, onAnalytics: tab => analytics.current(tab) }), [oracle, remote, prs, factory]);
   useEffect(() => { source.emit("sessions", { status: "ready", value: agents }); }, [source, agents]);
   useEffect(() => {
     source.emit("needs-you", relay.loaded ? { status: "ready", value: { notes: relay.notes.filter(n => n.status === "open" && n.urgency !== "offer").sort((a, b) => a.created_at - b.created_at), now } } : { status: "loading" });
@@ -78,14 +80,14 @@ export function Home({ active = true, agents, now, autopilot = null, onTeams, on
   </HomeActions.Provider>;
 }
 
-function homeWidgets({ oracle, remote, prs, onAnalytics }: { oracle: boolean; remote: boolean; prs: boolean; onAnalytics: (tab: AnalyticsTab) => void }): WidgetType[] {
+function homeWidgets({ oracle, remote, prs, autopilot, onAnalytics }: { oracle: boolean; remote: boolean; prs: boolean; autopilot: boolean; onAnalytics: (tab: AnalyticsTab) => void }): WidgetType[] {
   // Home's own Needs you and Usage replace the tower's tiles of the same name.
   const fleet = oracleWidgets(onAnalytics, { oracle, remote })
     .filter(widget => !["tokens", "folder-tasks", ...(oracle ? ["needs-you"] : [])].includes(widget.type))
     .map(widget => ({ ...widget, slots: ["home" as const] }));
   return [
     { type: "teams", title: "Teams", slots: ["home"], streams: ["sessions"], render: ({ streams }) => <TeamsTile agents={streams.sessions.status === "ready" ? streams.sessions.value as TowerAgent[] : []} /> },
-    { type: "autopilot", title: "Autopilot", slots: ["home"], streams: [], render: AutopilotTile },
+    ...(autopilot ? [{ type: "autopilot", title: "Autopilot", slots: ["home" as const], streams: [], render: AutopilotTile }] : []),
     ...(oracle ? [
       { type: "chat", title: "Ask about your work", slots: ["home" as const], streams: [], render: ChatWidget },
       { type: "needs-you", title: "Needs you", slots: ["home" as const], streams: [], render: NeedsYouList },
@@ -126,12 +128,7 @@ function Summary() {
 }
 
 function AutopilotTile() {
-  const { autopilot } = useContext(HomeActions);
-  if (!autopilot) return <div className="rd-home-nav" aria-disabled="true">
-    <span className="rd-home-nav-title">Autopilot</span>
-    <span className="rd-home-nav-sub">The software factory: MetaHarness flows run unattended on remote workers.</span>
-    <span className="rd-home-chips"><span className="rd-home-chip">Not available yet</span></span>
-  </div>;
+  const autopilot = useContext(HomeActions).autopilot!;
   // Waiting at a gate is the only count that asks the owner to act, so it leads.
   // A failed summary shows no counts rather than zeros.
   const s = autopilot.summary;
@@ -504,7 +501,7 @@ function PulseWidget() {
 }
 
 // origin is the layout when the drag began, so passing over a widget and back leaves it in place.
-type Drag = { id: string; mode: "move" | "resize"; x: number; y: number; start: Box; origin: WidgetInstance[]; cell: { w: number; h: number } };
+type Drag = { id: string; mode: "move" | "resize"; x: number; y: number; start: Box; origin: WidgetInstance[]; cell: { w: number; h: number }; rowEdges: number[] };
 
 function HomeGrid({ registry, source }: { registry: WidgetType[]; source: WidgetStreams }) {
   const defaults = useMemo(() => homeDefaults().filter(item => registry.some(type => type.type === item.type)), [registry]);
@@ -524,15 +521,40 @@ function HomeGrid({ registry, source }: { registry: WidgetType[]; source: Widget
     const el = grid.current, page = el?.closest(".rd-home-layer");
     if (!el || !page) return;
     const fit = () => {
+      // Single-column cards use intrinsic heights, not desktop grid tracks.
+      if (window.matchMedia("(max-width: 760px)").matches) {
+        el.style.removeProperty("grid-template-rows");
+        el.style.removeProperty("--home-row");
+        return;
+      }
       const gap = parseFloat(getComputedStyle(el).rowGap) || 0;
       const room = page.clientHeight - (el.getBoundingClientRect().top - page.getBoundingClientRect().top) - 16;
-      el.style.setProperty("--home-row", `${Math.max(MIN_ROW, (room - gap * (ROWS - 1)) / ROWS)}px`);
+      // Only tracks occupied by navigation cards need their content minimum.
+      const minimums = Array<number>(ROWS).fill(MIN_ROW);
+      el.querySelectorAll<HTMLElement>(".rd-home-nav").forEach(nav => {
+        const card = nav.closest<HTMLElement>(".rd-home-widget")!;
+        const start = parseInt(card.style.gridRowStart) - 1;
+        const span = parseInt(card.style.gridRowEnd.replace("span", "")) || 1;
+        const minimum = (nav.scrollHeight - gap * (span - 1)) / span;
+        while (minimums.length < start + span) minimums.push(MIN_ROW);
+        for (let row = start; row < start + span; row++) minimums[row] = Math.max(minimums[row], minimum);
+      });
+      const available = room - gap * (ROWS - 1);
+      let low = MIN_ROW, high = Math.max(MIN_ROW, available / ROWS);
+      for (let i = 0; i < 20; i++) {
+        const candidate = (low + high) / 2;
+        if (minimums.slice(0, ROWS).reduce((sum, minimum) => sum + Math.max(minimum, candidate), 0) > available) high = candidate;
+        else low = candidate;
+      }
+      el.style.setProperty("--home-row", `${low}px`);
+      el.style.gridTemplateRows = minimums.map(minimum => `${Math.max(minimum, low)}px`).join(" ");
     };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(page);
+    el.querySelectorAll(".rd-home-nav").forEach(nav => observer.observe(nav));
     return () => observer.disconnect();
-  }, []);
+  }, [layout.instances]);
 
   // Layout changes apply at once; saves run one at a time, and the newest
   // pending layout is the one sent next.
@@ -556,14 +578,24 @@ function HomeGrid({ registry, source }: { registry: WidgetType[]; source: Widget
     event.preventDefault();
     const style = getComputedStyle(grid.current), gap = parseFloat(style.columnGap) || 0;
     const width = (grid.current.getBoundingClientRect().width - gap * (COLUMNS - 1)) / COLUMNS;
-    drag.current = { id, mode, x: event.clientX, y: event.clientY, start: boxOf(item), origin: layout.instances, cell: { w: width + gap, h: (parseFloat(style.gridAutoRows) || MIN_ROW) + gap } };
+    const rowEdges = [0];
+    style.gridTemplateRows.split(" ").forEach(value => rowEdges.push(rowEdges.at(-1)! + parseFloat(value) + gap));
+    drag.current = { rowEdges, id, mode, x: event.clientX, y: event.clientY, start: boxOf(item), origin: layout.instances, cell: { w: width + gap, h: (parseFloat(style.gridAutoRows) || MIN_ROW) + gap } };
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     setDragging(id);
   };
   const move = (event: ReactPointerEvent) => {
     const d = drag.current;
     if (!d) return;
-    const dx = Math.round((event.clientX - d.x) / d.cell.w), dy = Math.round((event.clientY - d.y) / d.cell.h);
+    const dx = Math.round((event.clientX - d.x) / d.cell.w);
+    const anchor = d.mode === "resize" ? d.start.y + d.start.h : d.start.y;
+    const edge = (row: number) => d.rowEdges[row] ?? d.rowEdges.at(-1)! + (row - d.rowEdges.length + 1) * d.cell.h;
+    const target = edge(anchor) + event.clientY - d.y;
+    let nearest = 0;
+    for (let row = 1; row <= Math.max(ROWS, anchor + Math.ceil(Math.abs(event.clientY - d.y) / d.cell.h)); row++) {
+      if (Math.abs(edge(row) - target) < Math.abs(edge(nearest) - target)) nearest = row;
+    }
+    const dy = nearest - anchor;
     setLayout(previous => ({ ...previous, instances: adjust(d.origin, d.id, d.start, d.mode, dx, dy) }));
   };
   const end = () => {

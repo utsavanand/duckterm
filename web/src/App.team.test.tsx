@@ -45,7 +45,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (input: string) => {
     const path = String(input);
     let body: unknown;
-    if (path === "/edition") body = { id: "full", features: [...FULL, "skill_kits"] };
+    if (path === "/edition") body = { id: "full", features: FULL };
     else if (path === "/kits/catalog") body = catalog;
     else if (path === "/harness-preferences") body = { default_harness: null, present: ["claude-code"], effective: "claude-code" };
     else if (path === "/kits/team") {

@@ -1,4 +1,4 @@
-"""Risk buckets for changed files (docs/pr-review-platform-spec.md §4).
+"""Risk buckets for changed files.
 
 Deterministic and model-free. A file lands in the highest bucket any rule puts
 it in; the rules that fired travel with the file so the reviewer can disagree.

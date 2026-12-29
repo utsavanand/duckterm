@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, KitRun, KitRunSummary } from "./api";
+import { autopilotApi } from "./autopilotApi";
 import { Button, useToast } from "./ui";
 import "./skillKits.css";
 
-// The Flows tab of a session: every flow run in the session's repository,
-// the ones this session started first, each with its steps and, when it
-// waits at a gate, the gate's question with Approve and Reject under the
-// step. Read from the run files through /kits/runs and /kits/run-detail,
+// The Flows tab of a session: the flows this agent started by hand, each
+// with its steps and, when it waits at a gate, the gate's question with
+// Approve and Reject under the step; then the /commands it can start. An
+// agent can't start a flow on an event, so no automation shows here (owner,
+// 2026-12-21, mock Bjfh9FeD board 7): those are on its workspace's Flows tab.
+// Read from the run files through /kits/runs and /kits/run-detail,
 // refreshed every few seconds while anything runs.
 
 const POLL_MS = 4000;
@@ -31,9 +34,19 @@ function ago(ts: number | null | undefined): string {
   return `${Math.floor(s / 86400)} d ago`;
 }
 
-export function FlowsView({ project, sessionKey, context = "" }: { project: string | null; sessionKey: string; context?: string }) {
+export function FlowsView({ project, sessionKey, context = "", workspace }: {
+  project: string | null; sessionKey: string; context?: string; workspace?: string;
+}) {
   const [runs, setRuns] = useState<KitRunSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [commands, setCommands] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!workspace) return;
+    let cancelled = false;
+    autopilotApi.workspace(workspace).then((w) => { if (!cancelled) setCommands(w.commands); }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [workspace]);
 
   const refresh = useCallback(async () => {
     if (!project) return;
@@ -55,18 +68,24 @@ export function FlowsView({ project, sessionKey, context = "" }: { project: stri
   if (!project) return <p className="rd-panel-empty">Select a session to see its flows.</p>;
   if (error) return <div className="rd-kits-error">{error}</div>;
   if (runs === null) return <p className="rd-panel-empty">Reading runs…</p>;
-  const mine = runs.filter((r) => r.session === sessionKey);
-  const others = runs.filter((r) => r.session !== sessionKey);
-  const ordered = [...mine, ...others].sort((a, b) => (b.started_at ?? 0) - (a.started_at ?? 0));
-  if (ordered.length === 0) return <p className="rd-panel-empty">No flow has run in this repository yet. A flow runs on its own when it has a trigger, otherwise through its shortcut in a session.</p>;
+  // the session a run file names counts only if DuckTerm wrote that file; an agent can write any run.json
+  const mine = runs.filter((r) => r.session === sessionKey && r.recorded !== false).sort((a, b) => (b.started_at ?? 0) - (a.started_at ?? 0));
   return (
     <div className="rd-run">
-      {ordered.map((r, i) => <RunBox key={r.run_id} summary={r} project={project} context={context} mine={r.session === sessionKey} open={i === 0 || r.state === "waiting_gate" || r.state === "running"} onChange={refresh} />)}
+      <div className="rd-flows-head"><strong>Started by this agent</strong>{mine.length > 0 && <span className="rd-kits-sub">{mine.length}</span>}</div>
+      {mine.length === 0
+        ? <p className="rd-panel-empty">This agent hasn't started a flow yet.</p>
+        : mine.map((r, i) => <RunBox key={r.run_id} summary={r} project={project} context={context} open={i === 0 || r.state === "waiting_gate" || r.state === "running"} onChange={refresh} />)}
+      {commands.length > 0 && <div className="rd-flows-can">
+        <strong>Flows it can start</strong>
+        <div className="rd-flows-cmds">{commands.map((c) => <span key={c} className="rd-kits-mono rd-flows-cmd">{c}</span>)}</div>
+        <div className="rd-kits-sub">From MetaHarnesses enabled in this workspace. Automations run on events, so they're on the workspace's Flows tab.</div>
+      </div>}
     </div>
   );
 }
 
-function RunBox({ summary, project, context, mine, open, onChange }: { summary: KitRunSummary; project: string; context: string; mine: boolean; open: boolean; onChange: () => void }) {
+function RunBox({ summary, project, context, open, onChange }: { summary: KitRunSummary; project: string; context: string; open: boolean; onChange: () => void }) {
   const toast = useToast();
   const [detail, setDetail] = useState<{ run: KitRun; steps: { id: string; kind: string; skill?: string | null; question?: string | null; routes?: Record<string, string> | null }[] } | null>(null);
   const [isOpen, setOpen] = useState(open);
@@ -94,10 +113,7 @@ function RunBox({ summary, project, context, mine, open, onChange }: { summary: 
 
   const [kit, flow] = summary.flow.split("/");
   const inputs = Object.entries(summary.inputs ?? {}).map(([k, v]) => `${k}="${v}"`).join(" ");
-  // a run file this machine did not write (a clone's, a commit's) is shown but
-  // offers no gate: the server refuses to resume it, so there is nothing to answer
-  const foreign = summary.recorded === false;
-  const gate = foreign ? null : (detail?.run.gates.find((g) => g.response === null) ?? null);
+  const gate = detail?.run.gates.find((g) => g.response === null) ?? null;
   const attemptsOf = (id: string) => (detail?.run.attempts ?? []).filter((a) => a.step === id);
   const stepState = (id: string): { text: string; tone: string } => {
     const atts = attemptsOf(id);
@@ -115,8 +131,7 @@ function RunBox({ summary, project, context, mine, open, onChange }: { summary: 
       <summary>
         <div>
           <strong>{flow}</strong> <span className="rd-kits-mono" style={{ color: "var(--text-soft)" }}>{kit} · {summary.run_id}</span>
-          {foreign && <span className="rd-kits-sub"> · not started on this machine</span>}
-          <div className="rd-kits-sub">{ago(summary.started_at)} · <span className="rd-kits-mono">/{flow}{inputs ? ` ${inputs}` : ""}</span>{summary.current ? ` · step ${summary.current.step}` : ""}{!mine && summary.session ? " · another session" : ""}</div>
+          <div className="rd-kits-sub">{ago(summary.started_at)} · <span className="rd-kits-mono">/{flow}{inputs ? ` ${inputs}` : ""}</span>{summary.current ? ` · step ${summary.current.step}` : ""}</div>
         </div>
         <span className={`rd-kit-pill ${tone(summary.state)}`}>{label(summary.state)}</span>
       </summary>

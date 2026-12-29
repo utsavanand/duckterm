@@ -73,7 +73,7 @@ function deriveState(e: DucktermEvent, prev?: SessionState): SessionState {
 }
 
 /** The state to display/filter on, applying the post-Stop settling grace. */
-export function effectiveState(s: SessionView, now: number, settleMs = IDLE_SETTLE_MS): SessionState {
+export function effectiveState(s: SessionView, now: number): SessionState {
   if (
     s.state === "terminated" ||
     s.state === "stopped" ||
@@ -84,7 +84,7 @@ export function effectiveState(s: SessionView, now: number, settleMs = IDLE_SETT
     s.state === "unknown"
   )
     return s.state;
-  if (s.idleSince !== undefined && now - s.idleSince >= settleMs)
+  if (s.idleSince !== undefined && now - s.idleSince >= IDLE_SETTLE_MS)
     return "idle";
   return s.state;
 }
@@ -127,9 +127,6 @@ export function applyEvent(
       e.source_app ||
       key.slice(0, 8),
     state,
-    // A wait keeps its start time until the session stops waiting, so voice
-    // mode can tell one long wait from a new one.
-    waitingSince: state !== "waiting" ? undefined : stillWaiting ? prev?.waitingSince ?? e._ts : e._ts,
     // Raised when it starts waiting; only the owner attending lowers it.
     attentionSince: prev?.attentionSince ?? (state === "waiting" && prev?.state !== "waiting" ? e._ts : undefined),
     waitingCause:

@@ -1,7 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiPost, base } from "./helpers";
 
-// Ask Oracle, in the control tower: one question about the running fleet -> one answer from the
+// Ask Oracle, in the Fleet monitor: one question about the running fleet -> one answer from the
 // summarizer backend (the fake LLM here, which always prints its canned
 // rules — asserting them proves the round trip through /fleet/ask). The
 // conversation must survive a page reload.
@@ -16,9 +16,11 @@ test("Ask Oracle answers a question about running sessions", async ({ page }) =>
   expect(r.status).toBe(200);
 
   await page.goto(base());
-  await page.getByRole("button", { name: "Oracle", exact: true }).click();
-  await expect(page.getByRole("heading", { name: /Control tower/ })).toBeVisible();
+  await page.getByRole("button", { name: /^Fleet monitor/ }).click();
+  await expect(page.getByRole("heading", { name: /Fleet monitor/ })).toBeVisible();
+  await page.getByRole("tab", { name: "Agent fleet", exact: true }).click();
   await expect(page.getByRole("button", { name: /^fleetbot, / })).toBeVisible();
+  await page.getByRole("tab", { name: "Ask Oracle", exact: true }).click();
   const panel = page.getByRole("complementary", { name: "Oracle chat" });
   const box = panel.getByLabel("Message Oracle");
   await box.fill("what is fleetbot doing?");
@@ -36,8 +38,8 @@ test("Ask Oracle answers a question about running sessions", async ({ page }) =>
 
   // The conversation lives on the server, so it survives a reload.
   await page.reload();
-  await page.getByRole("button", { name: "Oracle", exact: true }).click();
+  await page.getByRole("button", { name: /^Fleet monitor/ }).click();
   await expect(panel.locator(".rd-oracle-a").last()).toContainText("Use rg, not grep");
   await page.getByRole("button", { name: "← Sessions" }).click();
-  await expect(page.getByRole("heading", { name: /Control tower/ })).toBeHidden();
+  await expect(page.getByRole("heading", { name: /Fleet monitor/ })).toBeHidden();
 });

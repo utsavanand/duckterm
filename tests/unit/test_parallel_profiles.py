@@ -331,7 +331,7 @@ def test_native_uninstall_keeps_shared_cli_and_other_editions(monkeypatch):
     monkeypatch.setattr(uninstall_plan, "installable_agents", lambda: [])
     result = uninstall_plan.inventory(instance.home(), [])
     steps = result["remaining_manual_steps_after_cleanup"]
-    assert "DuckTeams" in steps[0]
+    assert "Fjord Teams" in steps[0]
     assert "original filename" in steps[0]
     assert not any("pipx uninstall" in step for step in steps)
     assert result["data"]["action"] == "keep"

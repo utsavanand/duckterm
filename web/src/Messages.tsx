@@ -14,10 +14,9 @@ import { useSessionResource } from "./useSessionResource";
 import { MobilePending } from "./MobilePending";
 import "./messages.css";
 
-// Structured view of an agent's latest reply (HTML-annotation mode,
-// docs/structured-render-design.md). Renders the response as HTML; select any
-// span to attach a note, which is stored AND sent back to the agent as a
-// follow-up prompt.
+// Structured view of an agent's latest reply (HTML-annotation mode).
+// Renders the response as HTML; select any span to attach a note, which is
+// stored AND sent back to the agent as a follow-up prompt.
 
 let mermaidSeq = 0; // unique ids for mermaid.render across re-renders
 
@@ -332,7 +331,6 @@ export function Messages({ sessionKey, sessionName = "Messages", active = true, 
         >
           <div className="rd-annotate-quote">“{sel.quote.slice(0, 80)}”</div>
           <textarea
-            autoFocus
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="note to send back to the agent…"

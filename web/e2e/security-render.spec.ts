@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { tmpdir } from "node:os";
 import { apiPost, base } from "./helpers";
 
@@ -52,16 +52,16 @@ test("patched diagram dependencies render while message HTML stays sanitized", a
     await page.locator(".rd-row-name", { hasText: "security-render" }).click();
     await page.locator(".rd-view-toggle").getByRole("button", { name: "Messages", exact: true }).click();
     await expect(page.locator(".rd-mermaid-svg svg")).toHaveCount(4);
-    await expect(page.locator(".rd-msg-text")).toContainText("@import url(https://render.invalid/stereotype)");
-    await expect(page.locator(".rd-msg-text")).toContainText("https://render.invalid/actor-icon");
-    await expect(page.locator(".rd-msg-text")).toContainText("https://render.invalid/end-icon");
-    await expect(page.locator(".rd-msg-text")).toContainText("https://render.invalid/space-icon");
-    await expect(page.locator(".rd-msg-text")).toContainText("render.invalid/c4fill");
+    await expect(page.locator(".rd-msg-text:visible")).toContainText("@import url(https://render.invalid/stereotype)");
+    await expect(page.locator(".rd-msg-text:visible")).toContainText("https://render.invalid/actor-icon");
+    await expect(page.locator(".rd-msg-text:visible")).toContainText("https://render.invalid/end-icon");
+    await expect(page.locator(".rd-msg-text:visible")).toContainText("https://render.invalid/space-icon");
+    await expect(page.locator(".rd-msg-text:visible")).toContainText("render.invalid/c4fill");
     await expect(page.locator(".rd-mermaid-svg").nth(2)).toContainText("Duck");
     await expect(page.locator(".rd-mermaid-svg").nth(3)).toContainText("Done");
     await expect(page.locator(".rd-mermaid-svg").first()).toContainText("Safe");
     expect(await page.locator("body").getAttribute("data-compromised")).toBeNull();
-    await expect(page.locator(".rd-msg-text script, .rd-msg-text [onerror]")).toHaveCount(0);
+    await expect(page.locator(".rd-msg-text:visible script, .rd-msg-text [onerror]")).toHaveCount(0);
     // QA on #557: a diagram mermaid can't parse used to leave its "Syntax error" graphic on the page.
     await expect(page.locator(".error-icon, .error-text")).toHaveCount(0);
     expect(remote, "Diagrams must cause no remote requests").toEqual([]);

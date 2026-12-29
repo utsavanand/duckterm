@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -163,7 +163,7 @@ test(`${id} offers coding and folder chat without Oracle`, async ({ page }) => {
     const views = page.locator(".rd-view-toggle");
     for (const name of ["Timeline", "Code explorer", "Artifacts", "PRs"]) await expect(views.getByRole("button", { name, exact: true })).toBeVisible();
     await expect(views.getByRole("button", { name: /^Inbox/ })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Oracle", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Fleet monitor/ })).toHaveCount(0);
     await views.getByRole("button", { name: "Code explorer" }).click();
     const files = page.getByRole("region", { name: "Code explorer" });
     await files.getByRole("button", { name: /notes.txt/ }).click();
@@ -196,7 +196,7 @@ test("Full keeps every view, including pull request review", async ({ page }) =>
     await open(page, folder, "full-agent");
     const views = page.locator(".rd-view-toggle");
     for (const name of ["Timeline", "Code explorer", "Artifacts", "PRs"]) await expect(views.getByRole("button", { name, exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Oracle", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Fleet monitor/ })).toBeVisible();
     await page.locator(".rd-group-name", { hasText: folder }).click();
     // e2e turns every development flag on (global-setup), so autopilot's Flows tab shows too.
     await expect(page.getByRole("region", { name: `Workspace ${folder}` }).getByRole("tab")).toHaveText(["Overview", "Chat", "Artifacts", "Pull requests", "Flows"]);
@@ -218,7 +218,7 @@ test("an unavailable edition keeps only the core instead of assuming Full", asyn
   expect(requests.filter(path => ADVANCED.some(pattern => pattern.test(path)))).toEqual([]);
 });
 
-for (const [id, features, name] of [["lite", LITE, "DuckTeams"], ["code", CODE, "DuckTeams"], ["full", FULL, "DuckWorks"]] as const) {
+for (const [id, features, name] of [["lite", LITE, "Fjord Teams"], ["code", CODE, "Fjord Teams"], ["full", FULL, "Fjord Works"]] as const) {
   test(`${id} shows the reviewed public name and keeps the profile`, async ({ page }, info) => {
     await forEdition(page, id, features);
     await withSession("release-review", async folder => {
@@ -227,7 +227,21 @@ for (const [id, features, name] of [["lite", LITE, "DuckTeams"], ["code", CODE, 
       await expect(page).toHaveTitle(new RegExp(name));
       await page.getByRole("button", { name: "Settings" }).click();
       await expect(page.getByRole("heading", { name: `Update ${name}` })).toBeVisible();
-      await page.screenshot({ path: info.outputPath(`${id}-branding.png`), fullPage: true });
+      for (const theme of ["dark", "light"]) {
+        await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
+        for (const width of [1440, 390]) {
+          await page.setViewportSize({ width, height: 1000 });
+          const wordmark = page.locator(".rd-brand-name .rd-wordmark");
+          await expect(wordmark.locator(".rd-wordmark-primary")).toHaveText("Fjord");
+          await expect(wordmark.locator(".rd-wordmark-edition")).toHaveText(id === "full" ? "Works" : "Teams");
+          await expect(wordmark.locator(".rd-wordmark-primary")).toHaveCSS("font-size", "19px");
+          await expect(wordmark.locator(".rd-wordmark-edition")).toHaveCSS("font-size", "10px");
+          const box = await wordmark.boundingBox();
+          expect(box).not.toBeNull();
+          expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+          await page.screenshot({ path: info.outputPath(`${id}-${theme}-${width}-branding.png`), fullPage: true });
+        }
+      }
     });
   });
 }

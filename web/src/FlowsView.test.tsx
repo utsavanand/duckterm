@@ -1,9 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, KitRun, KitRunSummary } from "./api";
+import { autopilotApi } from "./autopilotApi";
 import { FlowsView } from "./FlowsView";
 
 vi.mock("./api", () => ({ api: { kitsRuns: vi.fn(), kitsRunDetail: vi.fn(), kitsGate: vi.fn() } }));
+vi.mock("./autopilotApi", () => ({ autopilotApi: { workspace: vi.fn() } }));
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
 const now = Math.floor(Date.now() / 1000);
@@ -33,18 +35,29 @@ it("lists this session's runs with their steps and answers a gate under its step
   await waitFor(() => expect(api.kitsGate).toHaveBeenCalledWith("/ws/duckterm", "r-1", "signoff", "approve", "s1"));
 });
 
-it("shows a run file this machine did not write without a gate to answer", async () => {
+it("a run file this machine did not write isn't counted as this agent's, whatever session it names", async () => {
   vi.mocked(api.kitsRuns).mockResolvedValue({ runs: [{ ...waiting, recorded: false }] });
-  vi.mocked(api.kitsRunDetail).mockResolvedValue({ run, steps });
   render(<FlowsView project="/ws/duckterm" sessionKey="s1" context="s1" />);
-  expect(await screen.findByText("feature")).toBeVisible();
-  expect(screen.getByText(/not started on this machine/)).toBeVisible();
-  await waitFor(() => expect(api.kitsRunDetail).toHaveBeenCalled());
-  expect(screen.queryByRole("button", { name: "approve" })).toBeNull();
+  expect(await screen.findByText("This agent hasn't started a flow yet.")).toBeVisible();
+  expect(screen.queryByText("feature")).toBeNull();
 });
 
-it("says so when no flow has run", async () => {
-  vi.mocked(api.kitsRuns).mockResolvedValue({ runs: [] });
+it("shows only the flows this agent started, then the /commands it can start", async () => {
+  vi.mocked(api.kitsRuns).mockResolvedValue({ runs: [{ ...running, session: "s2" }, { ...waiting, state: "succeeded" }] });
+  vi.mocked(api.kitsRunDetail).mockResolvedValue({ run: { ...run, gates: [] }, steps });
+  vi.mocked(autopilotApi.workspace).mockResolvedValue({ repos: [], automations: [], kit_errors: {}, commands: ["/build", "/ship"], hand_runs: [] });
+  render(<FlowsView project="/ws/duckterm" sessionKey="s1" context="s1" workspace="Team" />);
+  expect(await screen.findByText("feature")).toBeVisible();
+  // another agent's run in the same repository isn't this agent's
+  expect(screen.queryByText("review")).toBeNull();
+  expect(await screen.findByText("/ship")).toBeVisible();
+  expect(autopilotApi.workspace).toHaveBeenCalledWith("Team");
+  expect(screen.getByText(/Automations run on events/)).toBeVisible();
+});
+
+it("says so when this agent hasn't started a flow", async () => {
+  vi.mocked(api.kitsRuns).mockResolvedValue({ runs: [{ ...running, session: "s2" }] });
   render(<FlowsView project="/ws/duckterm" sessionKey="s1" />);
-  expect(await screen.findByText(/No flow has run in this repository yet/)).toBeVisible();
+  expect(await screen.findByText("This agent hasn't started a flow yet.")).toBeVisible();
+  expect(autopilotApi.workspace).not.toHaveBeenCalled();
 });

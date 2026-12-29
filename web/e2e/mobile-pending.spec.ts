@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { mkdirSync } from "node:fs";
 import { apiDelete, base, seedSession } from "./helpers";
 
@@ -66,11 +66,11 @@ test("failed pending reads show last-confirmed status without disturbing the tra
     await expect(page.getByText(/Status unavailable · Last confirmed at/)).toBeVisible({ timeout: 5000 });
     await expect(page.getByText("Waiting for this turn to finish", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Last confirmed: waiting for this turn to finish")).toBeVisible();
-    await expect(page.locator(".rd-msg-text")).toContainText("The horizontal map is tested");
+    await expect(page.locator(".rd-msg-text:visible")).toContainText("The horizontal map is tested");
     if (process.env.DUCKY_STATUS_SCREENSHOTS) await page.screenshot({ path: `${process.env.DUCKY_STATUS_SCREENSHOTS}/pending-stale.png` });
     status = 200; rows = [];
     await expect(page.getByRole("region", { name: "Pending iPhone messages" })).toHaveCount(0, { timeout: 5000 });
-    await expect(page.locator(".rd-msg-text")).toContainText("The horizontal map is tested");
+    await expect(page.locator(".rd-msg-text:visible")).toContainText("The horizontal map is tested");
     expect(methods.every(method => method === "GET")).toBe(true);
   } finally { await apiDelete(`/sessions/${key}`); }
 });

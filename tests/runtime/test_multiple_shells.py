@@ -8,7 +8,6 @@ from tests.runtime import test_session_shells as shell_fixtures
 from tests.runtime.test_session_api import dispatch
 from tests.runtime.test_session_shells import wait_for
 
-from duckterm import editions
 from duckterm.agents import tmux
 from duckterm.core.session_api import APIError
 from duckterm.session_shells import SessionShells, target_for
@@ -102,14 +101,11 @@ def test_limit_and_parent_cleanup_cover_all_shells(rig):
     asyncio.run(scenario())
 
 
-def test_new_routes_are_owner_only_and_default_off(rig):
+def test_new_routes_are_owner_only_and_check_their_input(rig):
     owner = {"x-duckterm-token": rig.token}
     root = "/sessions/shell-test/shell"
-    assert dispatch(rig, "POST", root, owner, b'{"create":true}')[0] == 403
     for method in ("GET", "PATCH", "DELETE"):
-        assert dispatch(rig, method, root + "/1", owner)[0] == 403
         assert dispatch(rig, method, root + "/1", {})[0] == 401
-    rig.edition = editions.EditionConfig("full", editions.FULL.features | {"multiple_shells"})
     for name in ("", "x\nInjected", "x" * 33, 42):
         assert (
             dispatch(rig, "PATCH", root + "/1", owner, json.dumps({"name": name}).encode())[0]

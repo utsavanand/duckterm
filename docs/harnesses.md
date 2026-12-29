@@ -60,11 +60,10 @@ The one place a MetaHarness script runs is a flow's `exec` step, at run time, an
 a script the install on this machine recorded (see Flows and the runner); a
 MetaHarness's hooks are installed only at the MetaHarness digest reviewed at Enable. Both
 pins are the owner's decision of 2026-11-22.
-The format is the MetaHarness Specification (`docs/specs/skill-kit-protocol-spec.md`
-on the spec branch); `examples/metaharnesses/sample-kit` holds one of every
+The format is the MetaHarness Specification; `examples/metaharnesses/sample-kit` holds one of every
 component kind and is the MetaHarness the installer is tried on.
 
-The manifest is `metaharness.toml` at the root (`skill-kit.toml`, the name until 2026-11-25, is still read and validate asks for the rename; a direct path to any `*.toml` also works, as `metaharness.fast.toml` beside the main one):
+The manifest is `flock.toml` at the root (`metaharness.toml` and `skill-kit.toml`, the names until 2026-12-15 and 2026-11-25, are still read and validate asks for the rename; a direct path to any `*.toml` also works, as `flock.fast.toml` beside the main one):
 
 ```toml
 manifest_version = 1
@@ -318,9 +317,7 @@ folder as it is now, so when the folder no longer hashes to the digest Enable pi
 (a `git pull`, an edit under ~/Downloads) Create team refuses with 409 and names the
 way back: enable it again on the MetaHarnesses page, then create the team. Enable and
 Create team also refuse a MetaHarness whose validate shows errors (400, naming up to
-three): a symlinked file, the manifest included, is one such error, and the digest cannot see a symlink's target. New ▾ › New team and the MetaHarness card's
-
-When a session start cannot install an enabled MetaHarness (a conflicting file, a manifest that a newer DuckTerm refuses), the reason is kept per repository in the policy and the MetaHarnesses page shows it on the card; it clears when an install there succeeds. A registered folder that is a copy of a bundled MetaHarness and no longer matches the copy this build ships (an upgrade moved the bundle on, or the folder was edited) gets an Update button: the old folder is kept under `kits/replaced` in the DuckTerm home, the bundled tree is copied in, and the card then says "changed since enabled" until you review it and enable it again. New ▾ › New team and the MetaHarness card's
+three): any symlink in the folder is one such error, as is a source under `.git`, a `.git` inside a component folder, or a second manifest file, because the digest covers none of them. New ▾ › New team and the MetaHarness card's
 Create team open the same dialog: the team templates of every added
 MetaHarness (name, description, roles), the workspace name, and the folder the
 team works in (the MetaHarness's installed repository when there is one); with
@@ -349,6 +346,8 @@ record names the MetaHarness as done, so the way back is uninstall it from that
 folder on the MetaHarnesses page, then enable again. `kit-policy.json` is written atomically
 and never through a symlink. A MetaHarness's name is unique in the registry;
 registering a second MetaHarness or suite of that name is refused.
+
+When a session start cannot install an enabled MetaHarness (a conflicting file, a manifest that a newer DuckTerm refuses), the reason is kept per repository in the policy and the MetaHarnesses page shows it on the card; it clears when an install there succeeds. A registered folder that is a copy of a bundled MetaHarness and no longer matches the copy this build ships (an upgrade moved the bundle on, or the folder was edited) gets an Update button: the old folder is kept under `kits/replaced` in the DuckTerm home, the bundled tree is copied in, and the card then says "changed since enabled" until you review it and enable it again.
 
 The server routes are `POST /kits/catalog | register | unregister | enable |
 disable | overview | review | fix

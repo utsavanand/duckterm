@@ -1,3 +1,143 @@
+## 2026-12-28 — The re-review passed and sat unread for six days
+
+Release-dev passed #596 on 12-22 and passed on the owner's word to ship it on for
+everyone; I didn't see it until 12-28, after the background watcher I'd left on the PR
+had been cleaned out of /tmp along with the worktree. A watcher on the PR only says
+when it merges, never that someone is waiting on me. When work sits with a reviewer,
+check the unread inbox on every turn, not just the PR.
+
+## 2026-12-26 — An error shown on screen is output too
+
+#705 showed why an added MetaHarness lists no automations, using the exception's
+own text. That text held absolute paths on the owner's machine, and values read
+from the kit's files: a trigger type of "sk-SECRET…" came back word for word.
+The kit's files are input, so an error built from them is untrusted text going
+to the screen. Errors meant for display are now their own type, written with
+the automation's name and no file values. Anything else shows a generic reason.
+The same review found automation files read with stat() then read_text(), which
+blocks on a FIFO. They now go through the bounded, no-follow read the workspace
+code already used for git files.
+
+## 2026-12-22 — Check the copy you use, not the folder you copied from
+
+An autopilot run checked that an added MetaHarness still hashed as reviewed,
+installed it from its folder, then hashed the folder again. Anyone who can
+write that folder could swap a file in between and swap it back before the
+second hash, and the run would install what the owner never reviewed. A run
+now copies the kit into its own folder, hashes the copy, and installs the copy.
+Nothing else writes the run's folder, so what was checked is what goes in.
+The same review found two quieter gaps. A broken added kit used to vanish from
+Autopilot with no reason given, and the overview now says why. A workflow that
+isn't UTF-8 used to fail the run with a codec error, and it is now refused by name.
+# 2026-12-26 — Separate the wordmark from installation filenames
+
+Both editions can display Fjord, but naming both files Fjord.app would make fresh installations collide. Keep edition-specific bundle filenames and existing identities; stamp the visible name independently and render edition labels as secondary text.
+
+## 2026-12-25 — Exercise both sides of responsive layout changes
+
+Inline desktop grid tracks overrode the narrow single-column layout and overlapped cards. Clear desktop sizing below the CSS breakpoint and test wide-to-narrow-to-wide transitions, card separation, and blank-area navigation clicks. Content-fit checks alone cannot establish that the page remains usable.
+
+## 2026-12-25 — Verify the viewport, not only the card
+
+The first Home text fix let one navigation card determine every grid row's height. Text-fit assertions passed while the dashboard became much taller than its window. Reserve content space only for the affected tracks, fit remaining tracks to the viewport, and check both text visibility and total page height at real window sizes. Variable track sizing also requires pointer dragging to use actual track boundaries. Save browser evidence in per-test output paths so independent reviewers cannot overwrite each other's screenshots. Content minima must also cover moved and appended cards beyond the default twelve rows, including spans crossing that boundary; only the default rows share the viewport budget, while custom extra rows remain scrollable.
+
+## 2026-12-25 — App access must not depend on agent MCP installation
+
+GitHub PR access was blocked by a custom MCP definition because connecting the app also installed agent entries. Provide an explicit app-only action, validate the chosen credential source before saving, and preserve custom configurations. Refuse the action while agent sharing is enabled and serialize dashboard mutations so simultaneous requests cannot silently change that grant. Regression coverage must include custom configs, absent MCP executables, failed identity checks, source/profile isolation, concurrent enable, and the actual browser action.
+
+## 2026-12-25 — Home cards must fit content before the viewport
+
+One-row Teams and Autopilot cards compressed an 18px subtitle to 8px while fitting twelve rows to the window. Pulse deliberately ellipsized titles. Let navigation content set only its occupied track minimum, prevent flex text compression, and wrap Pulse titles; narrow cards put metadata above the title. Browser regression checks must measure content overflow at multiple widths, not merely assert that text exists in the DOM.
+
+## 2026-12-25 — Hash event history without retaining every payload
+
+Checkpoint source checks fetched all event payloads, copied their rows, and
+encoded one history-sized JSON array solely to calculate its fingerprint.
+Iterate the same SQLite cursor and hash each encoded row with the original
+array separators. Keep filtered boundaries, owner-thread transaction behavior
+and every fingerprint byte unchanged. Generated legacy-oracle comparisons and
+a 20 MB payload regression cover compatibility and peak Python allocation.
+This bounds Python copies by the largest row, not the complete history; it does
+not eliminate the scan, SQLite sorting, or event-loop blocking. Those require
+separate query and snapshot/invalidation designs.
+## 2026-12-25 — Retained log identity must survive inode reuse
+
+The stale-output guard remembered device and inode alone. Filesystems can reuse
+an unlinked file's inode, so a later retained generation could be mistaken for
+old output and skipped after two rotations. Include nanosecond change time in
+the retained identity. Two simulated-reuse regressions fail before and pass
+after, covering both the initial retained file and one observed during rotation.
+Keep current-open-file identity separate: an open inode cannot be recycled.
+
+## 2026-12-23 — A retained terminal log is not always the next generation
+
+Following `.previous` on every inode change can replay old output when a same-key
+relaunch replaces only the current log. Snapshot the retained generation before
+opening the current file, then remember each retained generation observed during
+handoff, including one already being drained. Only a new retained identity can be
+an intermediate generation. Regression tests must cover relaunch both before and
+after rotation, as well as rapid rotations that genuinely need the intermediate.
+
+# 2026-12-25 — Check secondary branding surfaces
+
+A display-name audit missed CLI usage, Windows status output and plan documentation. Check the help and status commands as well as the app screens. Both CLI aliases use the canonical Fjord usage label; command behavior and installation paths remain unchanged.
+
+# 2026-12-24 — Rebrand display names without migrating identities
+
+The Fjord rename changes display names and adds command/download aliases. Preserve legacy aliases, bundle IDs, profile paths, approval-key locations and update feeds. Verify all six desktop profiles and release alias payloads; a textual rename must not become a data migration.
+
+## 2026-12-22 — Preserve browser selection while offering comments
+
+Messages immediately focused the comment textarea after selecting response text,
+clearing the native selection. Saved comment highlighting also unwrapped and
+replaced live text nodes when equivalent comment props were refreshed, moving
+selection endpoints. Generate highlights in a detached element and let React
+leave unchanged markup alone; focus the comment input only when the owner chooses
+it. Regression tests select a word and drag across inline markup, with and without
+saved comments. Lesson: assert the browser's actual selection as well as the
+quoted comment text; a correct quote can hide a broken selection.
+
+## 2026-12-22 — Turning a flag on can wake a poll nobody measured
+
+Turning every flag on for 0.4.247 put autopilot in Full. Its sidebar summary is
+polled from App, and each poll stored a new object even when nothing changed,
+so every poll re-rendered the whole dashboard, terminal included. With the flag
+off, the poll never ran, so no test had measured it. The clock test that counts
+terminal renders caught it once the edition list included autopilot. An
+unchanged summary now keeps its object. When a flag graduates, its pollers'
+render cost needs checking too, not just its routes.
+
+## 2026-12-21 — A check on "the repo changed" misses the workspace changing
+
+#696 limited an automation to its workspace's repositories and checked on
+create or when the repo changed. Moving the automation to another workspace
+kept the repo, so the check never ran, and it was saved in a workspace that
+doesn't have that repo. A rule about a pair (workspace, repo) has to run when
+either half changes. The same review found the repo lookup read git metadata
+in folders an agent controls with plain read_text(), and a FIFO there would
+block a worker for good. Release-dev's review caught both.
+
+## 2026-12-21 — A workspace's repositories come from where its sessions ran
+
+The workspace Flows tab (owner, 2026-12-21, mock boards 4–7) limits an
+automation to the workspace's repositories. Those were first worked out by
+running `git remote get-url` in each session's folder through review/git, which
+runs git only where DuckTerm launched a session. Kaho's sessions run in a
+worktree the agent made itself, so Kaho came out with no repositories, though
+one of its automations already runs on utsavanand/kaho. The origin is now read
+from the checkout's git config as text, with no program run. Checking live data
+for every workspace, not just a fixture, is what showed the gap.
+
+## 2026-12-21 — Content from an added MetaHarness is input, not code
+
+#672 lists automations from every MetaHarness the owner adds, next to the
+bundled ones, in one list. It read each automation file as if it had passed the
+validator, and caught only OSError and ValueError per kit. An automation file
+that was [] or had "steps": 5 raised TypeError out of the whole listing, which
+took down the bundled automations with it. Release-dev's review caught it.
+Anything read from an added kit now has its shape checked, and a bad shape
+raises the one error the per-kit catch hides.
+
 ## 2026-12-21 — A third redaction hole, and a third unread review
 
 Release-dev's 12-12 re-review of #596 found two more leaks in command scrubbing: any
@@ -291,6 +431,27 @@ there could name a driver, and every conflict check ran it (security after
 the #591 merge). Each check now makes a fresh bare repository in a private
 temp folder and deletes it. When moving work somewhere "we own", make sure
 "we" are the only ones who can write it, or make it new each time.
+
+## 2026-12-16 — Only the bundled MetaHarness could offer an automation
+
+Autopilot read automations only from the MetaHarness that ships inside DuckTerm. One the
+owner added on the MetaHarnesses page could declare triggers, and the Autopilot page
+never listed it. The owner wants automations from every installed MetaHarness, whichever
+workspaces it is enabled for (2026-12-15).
+
+The catalog now reads each MetaHarness the owner added as well. The server hands it the
+registry, since only the server's thread may read the history store. An added
+MetaHarness runs unattended and can push, so its automations count only as the tree the
+owner reviewed at Enable. If the folder no longer hashes the same, they still show, but
+setting one up and running one are both refused, with a pointer to review it again. The
+run checks again after installing, in case the folder changed mid-install. A broken
+manifest hides only its own automations, and a bundled MetaHarness keeps its name. In
+passing: one unreadable autopilot.json no longer stops the merge watch on every tick
+(release-dev's note on #663).
+
+Lesson: when code that ran only trusted, bundled input starts reading what the owner
+added, decide which version of that input it trusts, and check it where it is used, not
+only where it is listed.
 
 ## 2026-12-16 — Triggered flows get their own kind: automation
 
