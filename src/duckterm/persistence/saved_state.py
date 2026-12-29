@@ -9,14 +9,19 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Any
+from contextvars import ContextVar
+from typing import Any, TypeVar, cast
 
 SCHEMA_VERSION = 12
 REVISION_BUCKET = "summary_revision_v1"
 MARKER_FORMAT = "checkpoint_marker_v2"
 WORK_EVENTS_FILTER = "work-v1"
+
+T = TypeVar("T")
+
+_remembered: ContextVar[dict[tuple[str, ...], Any] | None] = ContextVar("remembered", default=None)
 
 
 def is_status_observation(event_type: str, payload_json: str) -> bool:
@@ -81,6 +86,34 @@ def fingerprint(value: Any) -> str:
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
+
+
+@contextmanager
+def derived_once() -> Iterator[None]:
+    """One checkpoint re-derives every record in each stage (catalog, handoff rows,
+    span boundaries, summary input): about 15 hashes and 6 JSON parses per event,
+    seconds on the loop at 16k events. Inside this scope each is computed once;
+    the formulas, and so every saved hash, stay the same."""
+    token = _remembered.set({})
+    try:
+        yield
+    finally:
+        _remembered.reset(token)
+
+
+def remembered(key: tuple[str, ...], compute: Callable[..., T], *args: Any) -> T:
+    """compute(*args), once per derived_once() scope. key must determine the
+    result: it holds the input strings themselves, so a hit is never stale."""
+    memo = _remembered.get()
+    if memo is None:
+        return compute(*args)
+    if key not in memo:
+        memo[key] = compute(*args)
+    return cast(T, memo[key])
+
+
+def remembered_fingerprint(value: Any, *key: str) -> str:
+    return remembered(key, fingerprint, value)
 
 
 def memory_scope(key: str) -> str:

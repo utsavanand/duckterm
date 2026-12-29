@@ -70,7 +70,7 @@ async def capture(server: Any, key: str, captured: dict[str, Any]) -> dict[str, 
         raise APIError(409, "Conversation changed between captures")
     now = server.memory.catalog(key)
     original = [s for s in now["sources"] if s["kind"] in memory_handoff.ORIGINAL_KINDS]
-    if fingerprint(original) != fingerprint(catalog["sources"]):
+    if original != catalog["sources"]:
         raise APIError(409, "Memory records changed during capture")
     stamp = fingerprint([[s["id"], s["version"], s.get("normalization")] for s in sources] + gaps)
     return {

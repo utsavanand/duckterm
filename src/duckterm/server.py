@@ -141,6 +141,7 @@ from duckterm.persistence.saved_state import (
     checkpoint_marker,
     conversation,
     current_revision,
+    derived_once,
     event_source,
     resolve_checkpoint,
     transaction,
@@ -7707,6 +7708,12 @@ class Server:
             await _write_json(writer, 409, {"error": str(exc)})
 
     async def _create_checkpoint(
+        self, session_key: str, row: dict[str, Any], label: str, **options: Any
+    ) -> dict[str, Any]:
+        with derived_once():
+            return await self._derive_checkpoint(session_key, row, label, **options)
+
+    async def _derive_checkpoint(
         self,
         session_key: str,
         row: dict[str, Any],

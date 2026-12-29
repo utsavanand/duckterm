@@ -1,3 +1,16 @@
+# 2026-12-29 — A checkpoint re-derived every event in each stage
+
+Profiling a 16k-event checkpoint found the loop spent its time in memory
+bookkeeping, not the event scans: the catalog, handoff rows, span boundaries
+and summary input each re-hashed or re-parsed every event, about 15 hashes and
+6 JSON parses per event. The capture's "did the catalog change" check hashed the
+whole catalog twice. Each checkpoint now computes a record's hash and event
+projection once, keyed by the input text itself so a hit cannot be stale, and
+compares the two catalogs directly. The formulas did not change, so saved
+coverage stays valid. Loop stall at 64 MiB 3.73 → 2.28 s, at 256 MiB
+16.7 → 10.6 s (medians of 3), peak RSS lower. Profile before moving work off
+the loop: the scans we moved were the smaller part.
+
 # 2026-12-28 — Enforce Desk invariants where state is owned
 
 A floating child can submit stale state: validate locked layouts in the main writer, not only in disabled controls. Persist keep-on-top against the owning window, including when invoked through a Desk member. Native browser views sit above HTML regardless of z-index; suspend embedding for menus and dialogs, then restore the same tabs. Write browser-test screenshots to the test output directory so concurrent runs cannot overwrite evidence.

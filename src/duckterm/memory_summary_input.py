@@ -7,6 +7,7 @@ import re
 from typing import Any
 
 from duckterm import memory_handoff
+from duckterm.persistence.saved_state import remembered
 
 POLICY = "conversation-session-and-failures-v5"
 CONVERSATION_EVENTS = {"UserPromptSubmit", "Stop", "SubagentStop", "PostToolUseFailure"}
@@ -150,6 +151,18 @@ def event_text(value: dict[str, Any]) -> str:
     return ""
 
 
+def _event(text: str, role: str) -> tuple[str | None, str, str]:
+    value = json.loads(text)
+    if not isinstance(value, dict):
+        raise ValueError("Event summary source must be an object")
+    event_id = value.get("_id", value.get("id"))
+    if value.get("event_type") == "UserPromptSubmit":
+        role = "user"
+    elif value.get("event_type") in {"Stop", "SubagentStop"}:
+        role = "assistant"
+    return event_id if isinstance(event_id, str) else None, event_text(value), role
+
+
 def records(sources: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     originals = memory_handoff.records(sources)
     native = {
@@ -169,15 +182,7 @@ def records(sources: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[s
             record = native[(row["source"], row["version"], row["record"])]
             text = record.get("summary_text", "" if row["role"] == "tool" else text)
         elif row["kind"] == "event":
-            value = json.loads(text)
-            if not isinstance(value, dict):
-                raise ValueError("Event summary source must be an object")
-            event_id = value.get("_id", value.get("id"))
-            text = event_text(value)
-            if value.get("event_type") == "UserPromptSubmit":
-                role = "user"
-            elif value.get("event_type") in {"Stop", "SubagentStop"}:
-                role = "assistant"
+            event_id, text, role = remembered(("event", role, text), _event, text, role)
         elif row["kind"] != "session":
             text = ""
         if is_routine_notice(role, text):

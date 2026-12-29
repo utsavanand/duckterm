@@ -11,7 +11,7 @@ from copy import deepcopy
 from typing import Any
 
 from duckterm import memory_summary_input, prompts
-from duckterm.persistence.saved_state import fingerprint
+from duckterm.persistence.saved_state import fingerprint, remembered_fingerprint
 
 POLICY = "independent-conversation-spans-v2"
 # Writer latency follows reply length, not input: a short reply over 50 KB of
@@ -68,7 +68,11 @@ def _boundary(
             source: {
                 "count": count,
                 "version": versions[source],
-                "prefix_hash": fingerprint(prefixes.get(source, [])),
+                "prefix_hash": remembered_fingerprint(
+                    prefixes.get(source, []),
+                    "prefix",
+                    *(part for pair in prefixes.get(source, []) for part in pair),
+                ),
             }
             for source, count in counts.items()
             if count

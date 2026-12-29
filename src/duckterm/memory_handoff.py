@@ -6,7 +6,7 @@ from typing import Any
 
 from duckterm import prompts
 from duckterm.memory_budget import MAX_BRIEF_BYTES as MAX_BRIEF_BYTES
-from duckterm.persistence.saved_state import fingerprint, memory_scope
+from duckterm.persistence.saved_state import memory_scope, remembered_fingerprint
 
 MAX_REQUIRED_BYTES = 16000
 ORIGINAL_KINDS = {"conversation", "session", "task", "inbox", "event", "artifact"}
@@ -33,7 +33,13 @@ def records(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "role": row["role"],
                     "text": row["text"],
                     "at": row.get("at"),
-                    "hash": fingerprint([row["id"], row["role"], row["text"]]),
+                    "hash": remembered_fingerprint(
+                        [row["id"], row["role"], row["text"]],
+                        "row",
+                        row["id"],
+                        row["role"],
+                        row["text"],
+                    ),
                 }
             )
     return result

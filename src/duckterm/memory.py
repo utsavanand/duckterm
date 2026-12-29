@@ -29,6 +29,7 @@ from duckterm.persistence.saved_state import (
     current_revision,
     fingerprint,
     is_status_observation,
+    remembered_fingerprint,
     transaction,
 )
 
@@ -125,7 +126,7 @@ class Memory:
                     "id": source_id,
                     "kind": kind,
                     "title": title,
-                    "version": fingerprint(records),
+                    "version": remembered_fingerprint(records, "text", role, text),
                     "records": records,
                 }
 
