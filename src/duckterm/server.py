@@ -6799,13 +6799,19 @@ class Server:
             await _write_json(writer, 400, {"error": "harnesses must be a list of names"})
             return
         token = str(req.get("token") or "").strip() or None
+        app_only = req.get("app_only", False)
+        if not isinstance(app_only, bool) or (app_only and harnesses is not None):
+            await _write_json(
+                writer, 400, {"error": "app_only must be a boolean without harnesses"}
+            )
+            return
         try:
             result = await asyncio.to_thread(
-                connectors.enable,
+                connectors.connect_app if app_only else connectors.enable,
                 name,
                 token,
                 source=req.get("source"),
-                harnesses=harnesses,
+                **({} if app_only else {"harnesses": harnesses}),
             )
         except ValueError as e:
             await _write_json(writer, 404, {"error": str(e)})

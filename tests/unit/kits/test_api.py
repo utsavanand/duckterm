@@ -1025,7 +1025,10 @@ def test_a_symlinked_template_or_manifest_is_refused_by_enable_and_create_team(
             api.enable({"kit": "sample-kit", "scope": "all"}, registry, [])
         else:
             api.create_team({"kit": "sample-kit", "team": "feature-squad", "kit_path": str(kit)})
-    assert e.value.status == 400 and "is a symlink" in str(e.value)
+    # the loader refuses a template that resolves outside the kit before validate sees it
+    assert e.value.status == 400 and (
+        "is a symlink" in str(e.value) or "outside the kit" in str(e.value)
+    )
     if step == "enable":
         assert "sample-kit" not in api.policies()
     else:

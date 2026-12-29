@@ -1,8 +1,10 @@
 <div align="center">
 
-<img src="web/src/assets/duckmark.svg" width="72" alt="Fjord Works logo" />
+<img src="web/src/assets/duckmark.svg" width="72" alt="Fjord logo" />
 
-# Fjord Teams and Fjord Works
+# Fjord
+
+**Teams · Works**
 
 DuckTeams is now Fjord Teams; DuckWorks is now Fjord Works. Existing installations
 update in place. The `fjord` command and the existing `duckterm` command run the same CLI.

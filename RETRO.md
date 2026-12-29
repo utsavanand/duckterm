@@ -9,6 +9,58 @@ slots and the previous Focus snapshot, route floating-window edits through the
 main writer, and release every member before another window attaches. Reject
 floating layouts whose members are already owned by another window. Check real
 terminal input across save/switch/dock; a mock window cannot validate that handoff.
+# 2026-12-26 — Separate the wordmark from installation filenames
+
+Both editions can display Fjord, but naming both files Fjord.app would make fresh installations collide. Keep edition-specific bundle filenames and existing identities; stamp the visible name independently and render edition labels as secondary text.
+
+## 2026-12-25 — Exercise both sides of responsive layout changes
+
+Inline desktop grid tracks overrode the narrow single-column layout and overlapped cards. Clear desktop sizing below the CSS breakpoint and test wide-to-narrow-to-wide transitions, card separation, and blank-area navigation clicks. Content-fit checks alone cannot establish that the page remains usable.
+
+## 2026-12-25 — Verify the viewport, not only the card
+
+The first Home text fix let one navigation card determine every grid row's height. Text-fit assertions passed while the dashboard became much taller than its window. Reserve content space only for the affected tracks, fit remaining tracks to the viewport, and check both text visibility and total page height at real window sizes. Variable track sizing also requires pointer dragging to use actual track boundaries. Save browser evidence in per-test output paths so independent reviewers cannot overwrite each other's screenshots. Content minima must also cover moved and appended cards beyond the default twelve rows, including spans crossing that boundary; only the default rows share the viewport budget, while custom extra rows remain scrollable.
+
+## 2026-12-25 — App access must not depend on agent MCP installation
+
+GitHub PR access was blocked by a custom MCP definition because connecting the app also installed agent entries. Provide an explicit app-only action, validate the chosen credential source before saving, and preserve custom configurations. Refuse the action while agent sharing is enabled and serialize dashboard mutations so simultaneous requests cannot silently change that grant. Regression coverage must include custom configs, absent MCP executables, failed identity checks, source/profile isolation, concurrent enable, and the actual browser action.
+
+## 2026-12-25 — Home cards must fit content before the viewport
+
+One-row Teams and Autopilot cards compressed an 18px subtitle to 8px while fitting twelve rows to the window. Pulse deliberately ellipsized titles. Let navigation content set only its occupied track minimum, prevent flex text compression, and wrap Pulse titles; narrow cards put metadata above the title. Browser regression checks must measure content overflow at multiple widths, not merely assert that text exists in the DOM.
+
+## 2026-12-25 — Hash event history without retaining every payload
+
+Checkpoint source checks fetched all event payloads, copied their rows, and
+encoded one history-sized JSON array solely to calculate its fingerprint.
+Iterate the same SQLite cursor and hash each encoded row with the original
+array separators. Keep filtered boundaries, owner-thread transaction behavior
+and every fingerprint byte unchanged. Generated legacy-oracle comparisons and
+a 20 MB payload regression cover compatibility and peak Python allocation.
+This bounds Python copies by the largest row, not the complete history; it does
+not eliminate the scan, SQLite sorting, or event-loop blocking. Those require
+separate query and snapshot/invalidation designs.
+## 2026-12-25 — Retained log identity must survive inode reuse
+
+The stale-output guard remembered device and inode alone. Filesystems can reuse
+an unlinked file's inode, so a later retained generation could be mistaken for
+old output and skipped after two rotations. Include nanosecond change time in
+the retained identity. Two simulated-reuse regressions fail before and pass
+after, covering both the initial retained file and one observed during rotation.
+Keep current-open-file identity separate: an open inode cannot be recycled.
+
+## 2026-12-23 — A retained terminal log is not always the next generation
+
+Following `.previous` on every inode change can replay old output when a same-key
+relaunch replaces only the current log. Snapshot the retained generation before
+opening the current file, then remember each retained generation observed during
+handoff, including one already being drained. Only a new retained identity can be
+an intermediate generation. Regression tests must cover relaunch both before and
+after rotation, as well as rapid rotations that genuinely need the intermediate.
+
+# 2026-12-25 — Check secondary branding surfaces
+
+A display-name audit missed CLI usage, Windows status output and plan documentation. Check the help and status commands as well as the app screens. Both CLI aliases use the canonical Fjord usage label; command behavior and installation paths remain unchanged.
 
 # 2026-12-24 — Rebrand display names without migrating identities
 
