@@ -26,6 +26,29 @@ Lesson: when the thing being approved will run in a place the requester controls
 better check is not the fix. Do the action yourself from a place they don't control, with
 the inputs pinned to what you checked, or leave it with the owner.
 
+## 2026-12-26 — An error shown on screen is output too
+
+#705 showed why an added MetaHarness lists no automations, using the exception's
+own text. That text held absolute paths on the owner's machine, and values read
+from the kit's files: a trigger type of "sk-SECRET…" came back word for word.
+The kit's files are input, so an error built from them is untrusted text going
+to the screen. Errors meant for display are now their own type, written with
+the automation's name and no file values. Anything else shows a generic reason.
+The same review found automation files read with stat() then read_text(), which
+blocks on a FIFO. They now go through the bounded, no-follow read the workspace
+code already used for git files.
+
+## 2026-12-22 — Check the copy you use, not the folder you copied from
+
+An autopilot run checked that an added MetaHarness still hashed as reviewed,
+installed it from its folder, then hashed the folder again. Anyone who can
+write that folder could swap a file in between and swap it back before the
+second hash, and the run would install what the owner never reviewed. A run
+now copies the kit into its own folder, hashes the copy, and installs the copy.
+Nothing else writes the run's folder, so what was checked is what goes in.
+The same review found two quieter gaps. A broken added kit used to vanish from
+Autopilot with no reason given, and the overview now says why. A workflow that
+isn't UTF-8 used to fail the run with a codec error, and it is now refused by name.
 # 2026-12-26 — Separate the wordmark from installation filenames
 
 Both editions can display Fjord, but naming both files Fjord.app would make fresh installations collide. Keep edition-specific bundle filenames and existing identities; stamp the visible name independently and render edition labels as secondary text.
