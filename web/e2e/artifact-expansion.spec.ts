@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { writeFileSync } from "node:fs";
 import { apiDelete, apiPatch, apiPost, base, expandFolder } from "./helpers";
 

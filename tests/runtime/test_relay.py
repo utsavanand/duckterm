@@ -458,6 +458,27 @@ def test_codex_request_becomes_a_note_once_its_prompt_shows_and_approve_presses_
     assert server.approvals.pending() == []
 
 
+def test_codex_prompt_is_noticed_when_its_screen_settles_not_by_the_watch(codex_world) -> None:
+    server, _, sup = codex_world
+    server._RELAY_WATCH_EVERY_S = 60  # the two-second watch never gets a turn
+    server._SCREEN_SETTLES_S = 0.01
+
+    async def scenario():
+        request(server)
+        await asyncio.sleep(0.03)
+        assert server.relay.notes == []
+        sup.screen = CODEX_APPROVAL
+        server._screen_drew("cx")
+        await asyncio.sleep(0.05)
+        await asyncio.gather(*server._screen_checks)
+
+    asyncio.run(scenario())
+    assert [(n["kind"], n["detail"]) for n in notes(server)] == [
+        ("approval", "touch probe-file.txt")
+    ]
+    assert server._loop_stats["found"]["approval prompt"] == {"event": 1, "timer": 0}
+
+
 def test_codex_approval_answered_after_its_prompt_left_presses_nothing(
     codex_world, monkeypatch
 ) -> None:
@@ -617,6 +638,69 @@ def test_session_end_marks_open_questions_ended_not_answered(world) -> None:
     waiting = question(server)
     server.bus.publish({"event_type": "SessionEnd", "session_key": "pm"})
     assert server.relay.get(waiting["id"])["status"] == "ended"
+
+
+def test_a_standing_order_nudges_idle_agents_and_asks_the_owner_when_they_stall(
+    world, monkeypatch
+) -> None:
+    from duckterm.editions import EditionConfig
+
+    server, owner, sup, history = world
+    words = "Keep Duckterm development moving until 0.4.241 ships"
+    reply = json.dumps(
+        {"kind": "order", "summary": "Keep it moving", "folder": "Duckterm", "text": "do anything"}
+    )
+    monkeypatch.setattr(
+        "duckterm.server.summarize", lambda prompt, **_kw: Summary(text=reply, backend="cli")
+    )
+    # Without the feature (outside Full) the same words are not an order.
+    full = server.edition
+    server.edition = EditionConfig(full.name, full.features - {"standing_orders"})
+    assert post(server, owner, "/relay/rules/propose", {"text": words})[0] == 422
+    server.edition = full
+    status, body = post(server, owner, "/relay/rules/propose", {"text": words})
+    # Agents are shown the owner's words, never the model's.
+    assert status == 200 and body["rule"]["text"] == words
+    order = post(server, owner, "/relay/rules", {"rule": body["rule"]})[1]["rule"]
+
+    asyncio.run(server._oracle_tick())
+    assert (
+        sup.pasted[0]
+        .decode()
+        .startswith(
+            "\x1b[200~Duckterm Oracle: the owner left a standing order for the Duckterm workspace: "
+            f"“{words}” Carry on with your next step"
+        )
+    )
+    asyncio.run(server._oracle_tick())
+    assert len(sup.pasted) == 2  # the paste and Enter; nothing more within the hour
+
+    # The agent answers each nudge without a tool call and stops again.
+    server.relay.rules[0]["created_at"] = 0
+    for round_ in range(2):
+        history._conn.execute(
+            "UPDATE events SET ts = ts - 7200000 WHERE event_type = 'OracleOrderNudge'"
+        )
+        history._conn.commit()
+        nudged = history.last_event_ts("pm", "OracleOrderNudge")
+        stop = {"_id": f"stop{round_}", "_ts": nudged + 60_000, "event_type": "Stop"}
+        history.record({**stop, "session_key": "pm"})
+        asyncio.run(server._oracle_tick())
+        assert len(sup.pasted) == 4 + 2 * round_
+    history._conn.execute(
+        "UPDATE events SET ts = ts - 7200000 WHERE event_type = 'OracleOrderNudge'"
+    )
+    history._conn.commit()
+    nudged = history.last_event_ts("pm", "OracleOrderNudge")
+    history.record(
+        {"_id": "stop9", "_ts": nudged + 60_000, "event_type": "Stop", "session_key": "pm"}
+    )
+    asyncio.run(server._oracle_tick())
+    assert len(sup.pasted) == 6  # asked the owner instead
+    [note] = [n for n in notes(server) if n.get("order") == order["id"]]
+    assert note["urgency"] == "blocked" and "stopped 3 times" in note["question"]
+    activity = dispatch(server, "GET", "/relay", owner)[1]["rules"][0]["activity"]
+    assert [a["escalated"] for a in activity] == [True, False, False, False]
 
 
 def review_reply(*holdups):
@@ -798,10 +882,13 @@ def test_a_delegation_answers_what_it_was_given_and_leaves_the_rest_open(
     ]
 
 
-def test_a_delegated_push_goes_to_the_origin_recorded_when_the_owner_gave_it(
-    world, monkeypatch, git_repo
+def test_a_delegated_push_is_done_by_duckterm_to_the_origin_recorded_when_given(
+    world, monkeypatch, git_repo, tmp_path
 ) -> None:
+    from duckterm.core import delegation_commands
     from duckterm.editions import EditionConfig
+
+    monkeypatch.setattr(delegation_commands, "_PUSH_PROTOCOLS", ("https", "ssh", "file"))
 
     server, owner, sup, history = world
     server.edition = EditionConfig(server.edition.name, server.edition.features | {"delegation"})
@@ -813,9 +900,23 @@ def test_a_delegated_push_goes_to_the_origin_recorded_when_the_owner_gave_it(
         ),
     )
     monkeypatch.setattr(sup, "screen_text", lambda lines: "Tests pass.", raising=False)
-    origin = "https://github.com/owner/project.git"
-    for args in (["remote", "add", "origin", origin], ["checkout", "-q", "-b", "feat"]):
+    origin = str(tmp_path / "origin.git")
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", origin], check=True)
+    for args in (
+        ["remote", "add", "origin", origin],
+        ["push", "-q", "origin", "main"],
+        ["checkout", "-q", "-b", "feat"],
+        ["commit", "-q", "--allow-empty", "-m", "work"],
+    ):
         subprocess.run(["git", "-C", str(git_repo), *args], check=True, capture_output=True)
+
+    def tip(repo: object, ref: str) -> str:
+        found = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", ref], capture_output=True, text=True
+        )
+        return found.stdout.strip()
+
+    sha, main = tip(git_repo, "feat"), tip(origin, "main")
     history.record(
         {"_id": "s2", "_ts": 3, "event_type": "Stop", "session_key": "pm", "cwd": str(git_repo)}
     )
@@ -847,10 +948,23 @@ def test_a_delegated_push_goes_to_the_origin_recorded_when_the_owner_gave_it(
 
     given, (clean, rewritten) = asyncio.run(gives_then_pushes())
     assert given["origins"] == [origin]
-    assert server.approvals.decision_of(clean) == "approve"
+    # DuckTerm pushed the commit; the agent's own command is refused and told so.
+    assert tip(origin, "feat") == sha and tip(origin, "main") == main
+    pushed = f"DuckTerm pushed {sha[:9]} to feat on {origin}."
+    status, answer = dispatch(server, "GET", f"/approvals/{clean}/decision", owner)
+    assert status == 200 and answer["status"] == "deny"
+    assert answer["message"] == (
+        f"{pushed} It was done for you under the owner's delegation {given['id']}, so this "
+        "command was not run. Don't run it again."
+    )
     assert server.approvals.decision_of(rewritten) is None
-    [left] = dispatch(server, "GET", "/delegations", owner)[1]["left"]
+    status, shown = dispatch(server, "GET", "/delegations", owner)
+    [left] = shown["left"]
     assert left["why"] == "This repository's own git settings include remote.origin.push."
+    [decided] = shown["delegations"][0]["decisions"]
+    assert decided["answer"] == pushed
+    [note] = [n for n in notes(server) if n.get("decided")]
+    assert note["answer"] == "approve" and note["answered_by"] == f"delegation {given['id']}"
 
 
 def test_a_delegated_question_is_judged_when_it_is_asked_not_on_a_timed_pass(

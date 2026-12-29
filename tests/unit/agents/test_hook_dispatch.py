@@ -28,7 +28,7 @@ APP_SCRIPT = (
 # that installed the first one refused the second: "Shared hook revision changed
 # without a revision increment". Pin the script to its revision.
 REVISION_SCRIPT_SHA256 = {
-    3: "1e3997f0faa924a8bfc07df819bb3d9c571cd24d10d4b1a0e2b10b2a3a15b8b5",
+    4: "2a1462c41309b311d85a1b8062d64c8dde02d50086eebb1b43dcf758a1d5e0c4",
 }
 
 
@@ -443,6 +443,37 @@ def test_removed_apps_leave_stop_and_approval_hooks_working(delivery, home):
     assert "fixture-full-token" in calls.read_text()
     decision = json.loads(run_hook(script, env, "PermissionRequest").stdout)
     assert decision["hookSpecificOutput"]["decision"]["behavior"] == "allow"
+
+
+@pytest.mark.parametrize(
+    ("answer", "decision"),
+    [
+        ({"status": "deny", "message": ""}, {"behavior": "deny"}),
+        ({"status": "deny"}, {"behavior": "deny"}),  # a server from before the message
+        (
+            # What DuckTerm did in the command's place, quotes and all.
+            {"status": "deny", "message": 'DuckTerm pushed 1a2b3c4d5 to "feat".\nDon\'t run it.'},
+            {"behavior": "deny", "message": 'DuckTerm pushed 1a2b3c4d5 to "feat".\nDon\'t run it.'},
+        ),
+    ],
+)
+def test_a_denial_carries_the_servers_message_to_the_agent(delivery, home, answer, decision):
+    script, env, _calls = delivery
+    (home / ".duckterm").mkdir()
+    (home / ".duckterm/token").write_text("fixture-full-token")
+    said = home / "answer.json"
+    said.write_text(json.dumps(answer))
+    fake = home / "fake/curl"
+    fake.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        f'  *"/decision"*) cat {shlex.quote(str(said))} ;;\n'
+        '  *"/approvals"*) printf \'{"id":"r1"}\' ;;\n'
+        "esac\n"
+    )
+    assert json.loads(run_hook(script, env, "PermissionRequest").stdout) == {
+        "hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}
+    }
 
 
 def test_shared_jq_is_used_with_a_symlinked_home(delivery, home):

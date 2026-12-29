@@ -36,14 +36,6 @@ async function sharedFolder(action: "create" | "move" | "delete", old: string, n
   return { pending: result.pending, created: next, moved: old, to: next, deleted: old };
 }
 
-// Oracle's optional local neural voice (Kokoro), from GET /voice/status.
-export type LocalVoiceStatus =
-  | { state: "unsupported"; reason: string }
-  | { state: "absent"; size: string }
-  | { state: "installing"; step: string; done: number; size: string }
-  | { state: "ready"; voices: { id: string; label: string; accent: string }[] }
-  | { state: "failed"; reason: string; size: string };
-
 // One Ask Oracle exchange, as stored server-side (at = epoch ms).
 // GET /checkpoint-health: agents active in the last 7 days, problems first.
 export interface AgentMemoryHealth {
@@ -264,7 +256,7 @@ export interface RelayNote {
 
 export interface RelayRule {
   id?: string;
-  kind: "approval" | "answer";
+  kind: "approval" | "answer" | "order";
   summary?: string;
   tool?: string | null;
   command_pattern?: string | null;
@@ -274,6 +266,11 @@ export interface RelayRule {
   reply?: string;
   mode?: "draft" | "live";
   streak?: number;
+  // Standing orders: the owner's words, and what Oracle did under them.
+  text?: string;
+  hours?: number;
+  expires_at?: number;
+  activity?: { session_key: string; name: string; at: number; escalated: boolean }[];
 }
 
 export interface RelayState {
@@ -490,9 +487,8 @@ export interface Artifact {
 export interface FolderArtifact extends Artifact { session_name: string; session_state: string; folder: string }
 export interface ArtifactContent extends Artifact { content_base64: string }
 
-// Pull request rows for the session PRs tab and the folder Pull requests tab
-// (docs/pr-review-platform-spec.md §3). Rows come from GET /sessions/:key/prs
-// and GET /folders/:path/prs; status is derived server-side.
+// Pull request rows for the session PRs tab and the folder Pull requests tab.
+// Rows come from GET /sessions/:key/prs and GET /folders/:path/prs; status is derived server-side.
 export type PrStatus = "unpushed" | "pushed" | "draft" | "open" | "changes_requested" | "ci_failing" | "conflict" | "ready" | "merged" | "closed";
 export interface PrSummary { number: number; title: string; body: string; url: string; state: "open" | "merged" | "closed"; draft: boolean; author: string; head: string; head_sha: string; base: string; merge_commit_sha: string | null; merged_at: string | null; updated_at: string | null; created_at: string | null }
 export interface PrRow {
@@ -505,7 +501,7 @@ export interface PrRow {
   updated_at: number | null; compare_url: string | null;
   approval?: ApprovalRecord | null;
 }
-// Touch ID approval = merge and release (docs/specs/pr-widget-approve-delta-spec.md).
+// Touch ID approval = merge and release.
 export interface ApprovalRecord {
   pr: number; head_sha: string; task_id: string; message_id: string; approved_at: number; fingerprint: string | null;
   release: { key: string; name: string; folder: string };
@@ -612,6 +608,7 @@ export interface KitReview { inventory: KitInventory; plan: KitPlan; repositorie
 export interface KitEnableResult { kit: string; policy: KitPolicy; installed: { workspace: string; project: string }[]; already: { workspace: string; project: string }[]; failed: { workspace: string; project: string; error: string }[]; pending: string[] }
 export interface KitEntry {
   name: string; path: string; installed_in: KitInstall[]; error?: string; policy?: KitPolicy | null; pending?: string[]; changed?: boolean;
+  failed?: Record<string, { error: string; at: number }>; bundled?: { version: string; newer: boolean } | null;
   version?: string; description?: string; inventory?: KitInventory; details?: Record<string, KitDetail[]>; procedures?: KitProcedure[]; flows?: string[]; automations?: string[]; runs?: KitRunSummary[];
 }
 export interface KitWorkspace { name: string; repositories: string[] }
@@ -760,6 +757,8 @@ export const api = {
       ...(harnesses ? { harnesses } : {}),
     }, context),
   forgetConnector: (name: string, context?: string) => post<Connector>(`/connectors/${name}/forget`, {}, context),
+  connectAppConnector: (name: string, token?: string, source?: string, context?: string) =>
+    post<Connector>(`/connectors/${name}/enable`, { app_only: true, source, ...(token ? { token } : {}) }, context),
   disableConnector: (name: string, context?: string) =>
     post<Connector>(`/connectors/${name}/disable`, {}, context),
   verifyConnector: (name: string, context?: string) =>
@@ -781,11 +780,12 @@ export const api = {
       // The Mac app's web view drops a request that has had no reply for 60 s
       // ("Load failed"), but a deep answer can take up to the server's 180 s
       // model limit, and the server still saves it to the Oracle chat. So a
-      // plain fleet question dropped that late waits for its exchange there;
-      // an earlier network failure is the server being down. A routed
-      // question (request key) can come back as a plan, which is not saved.
+      // fleet question dropped that late waits for its exchange there; an
+      // earlier network failure is the server being down. Every Ask Oracle
+      // question is routed (request key): an answer is saved like any other,
+      // but a plan is not, so a dropped plan fails after the wait.
       const dropped = e instanceof TypeError && Date.now() - sent >= ASK_DROPPED_MS;
-      if (!dropped || folder !== undefined || requestKey !== undefined) throw e;
+      if (!dropped || folder !== undefined) throw e;
       while (Date.now() - sent < ASK_WAIT_MS) {
         await new Promise<void>((resolve, reject) => {
           signal?.throwIfAborted();
@@ -816,28 +816,6 @@ export const api = {
   homePulse: () => get<{ events: PulseEvent[] }>("/home/pulse"),
   fleetMail: () => get<{ messages: PeerMail[] }>("/fleet/mail"),
   relay: (signal?: AbortSignal) => get<RelayState>("/relay", undefined, { signal }),
-  voiceStatus: () => get<LocalVoiceStatus>("/voice/status"),
-  voiceInstall: async (): Promise<LocalVoiceStatus> => {
-    const res = await fetch("/voice/install", { method: "POST", headers: authHeaders() });
-    return (await res.json()) as LocalVoiceStatus;
-  },
-  // A WAV of the line, or an error the caller answers with a macOS voice.
-  voiceSay: async (text: string, voice: string): Promise<Blob> => {
-    const res = await fetch("/voice/say", {
-      method: "POST",
-      cache: "no-store",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ text, voice }),
-    });
-    if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
-    return res.blob();
-  },
-  voiceWarm: () => fetch("/voice/warm", { method: "POST", headers: authHeaders() }).then(() => undefined),
-  voiceStop: () => fetch("/voice/stop", { method: "POST", headers: authHeaders() }).then(() => undefined),
-  voiceRemove: async (): Promise<LocalVoiceStatus> => {
-    const res = await fetch("/voice", { method: "DELETE", headers: authHeaders() });
-    return (await res.json()) as LocalVoiceStatus;
-  },
   relayCount: (signal?: AbortSignal) => get<{ open: number }>("/relay/count", undefined, { signal }),
   relayAnswer: (id: string, answer: string | number) =>
     post<{ note: RelayNote }>(`/relay/${encodeURIComponent(id)}/answer`, { answer }),
@@ -929,6 +907,7 @@ export const api = {
   kitsReview: (body: { kit: string; scope: "all" | "workspaces"; workspaces?: string[]; options?: Record<string, string>; fallbacks?: string[] }, context?: string) => post<KitReview>("/kits/review", body, context),
   kitsFix: (body: { kind: "codex-trust"; projects: string[] }, context?: string) => post<{ kind: string; trusted: string[] }>("/kits/fix", body, context),
   kitsDisable: (kit: string, context?: string) => post<{ kit: string; policy: null }>("/kits/disable", { kit }, context),
+  kitsUpdate: (kit: string, context?: string) => post<{ kit: string; version: string; from_version?: string; kept: string | null }>("/kits/update", { kit }, context),
   kitsOverview: (project: string, context?: string) =>
     post<KitsOverview>("/kits/overview", { project }, context),
   kitsPlan: (body: KitPlanRequest, context?: string) =>

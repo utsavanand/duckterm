@@ -187,8 +187,9 @@ RID=$(printf '%s' "$PAYLOAD" | "${CURL[@]}" -s -m 5 -X POST "$URL/approvals" \
 # if you never answer (then fall through to its own prompt). ~3 minutes.
 DEADLINE=$(( $(date +%s) + 180 ))
 while [ "$(date +%s)" -lt "$DEADLINE" ]; do
-  STATUS=$("${CURL[@]}" -s -m 5 "$URL/approvals/$RID/decision" \
-    -H "X-Duckterm-Token: $TOKEN" 2>/dev/null | "$JQ" -r '.status // "gone"')
+  ANSWER=$("${CURL[@]}" -s -m 5 "$URL/approvals/$RID/decision" \
+    -H "X-Duckterm-Token: $TOKEN" 2>/dev/null)
+  STATUS=$(printf '%s' "$ANSWER" | "$JQ" -r '.status // "gone"')
   case "$STATUS" in
     approve)
       # Per-harness allow shape.
@@ -203,7 +204,10 @@ while [ "$(date +%s)" -lt "$DEADLINE" ]; do
       if [ "$RUNTIME" = "copilot" ]; then
         printf '{"permissionDecision":"deny"}'
       else
-        printf '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny"}}}'
+        # A denial can say why, or what DuckTerm did in the command's place
+        # (a push under a delegation). jq writes it, so the text can't break
+        # out of the JSON.
+        printf '%s' "$ANSWER" | "$JQ" -c '{hookSpecificOutput:{hookEventName:"PermissionRequest",decision:({behavior:"deny"} + (if (.message // "") != "" then {message:.message} else {} end))}}'
       fi
       exit 0
       ;;

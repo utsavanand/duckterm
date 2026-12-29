@@ -153,8 +153,10 @@ values = collect(root, sys.argv[2])
     '\n'.join(f'{key} = {value!r}' for key, value in values.items()) + '\n')
 with (contents / 'Info.plist').open('rb') as f:
     info = plistlib.load(f)
+# Visible branding is separate from the edition-specific installation filename.
 info['DucktermBundledRuntime'] = True
 names = runpy.run_path(str(root / 'src/duckterm/helpers/instance.py'))
+info['CFBundleName'] = info['CFBundleDisplayName'] = names['APP_NAME'] + (' Test' if sys.argv[3] == '1' else '')
 info['DucktermEditionNames'] = names['EDITION_NAMES']
 profile = json.loads(sys.argv[4])
 info['DucktermProfile'] = profile['profile_id']
@@ -173,6 +175,8 @@ stamped = cli.read_text().replace('@DESKTOP_PROFILE@', profile['profile_id'])
 if '@DESKTOP_PROFILE@' in stamped or profile['profile_id'] not in stamped:
     sys.exit('could not stamp the app CLI profile')
 cli.write_text(stamped)
+# Add the new command without replacing the existing profile-aware entry point.
+(contents / 'Resources/bin/fjord').symlink_to('duckterm')
 with (contents / 'Info.plist').open('wb') as f:
     plistlib.dump(info, f)
 PYBUILD

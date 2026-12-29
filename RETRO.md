@@ -1,3 +1,253 @@
+## 2026-12-28 — Checking a repository and then letting the agent push is two steps, and the agent owns the gap
+
+Oracle approved `git push origin feat` only after reading the agent's repository: an
+allowlist of git settings, the branch from git, the recorded origin, no hooks. The fourth
+security review still landed a push on main, three ways. The agent changed
+`remote.origin.push` between the read and the push. It set `GIT_CONFIG_COUNT` in its own
+environment, which no read of the repository sees. And it edited the owner's global git
+config, which it can write because it runs as the same user, to redirect the push and run
+a hook. Each read was correct; the command still ran later, in a process the agent owns.
+
+A push is no longer approved. When Oracle decides for one, DuckTerm pushes the commit the
+agent's branch is at, by its hash, to that branch on the origin recorded when the
+delegation was given, from an empty repository it makes for the push that borrows the
+agent's objects. That git reads no config but the few settings DuckTerm passes it: not
+the agent's, the owner's global or the system's, and no hooks. Origin is asked which
+branch is its default, since the agent can rewrite its own copy of that. A folder on this
+machine is not an origin Oracle pushes to. The agent's command is refused with a note
+saying what was pushed, so nothing depends on the agent running a rewritten command.
+`gh pr create` is run the same way, from an empty folder with `--repo` and `--head`.
+
+Merging main for this found that main now ships standing orders to everyone, while this
+branch deleted them. They stay until Delegation is public; an agent in a delegated
+workspace gets no standing-order nudge.
+
+Lesson: when the thing being approved will run in a place the requester controls, a
+better check is not the fix. Do the action yourself from a place they don't control, with
+the inputs pinned to what you checked, or leave it with the owner.
+
+# 2026-12-26 — Separate the wordmark from installation filenames
+
+Both editions can display Fjord, but naming both files Fjord.app would make fresh installations collide. Keep edition-specific bundle filenames and existing identities; stamp the visible name independently and render edition labels as secondary text.
+
+## 2026-12-25 — Exercise both sides of responsive layout changes
+
+Inline desktop grid tracks overrode the narrow single-column layout and overlapped cards. Clear desktop sizing below the CSS breakpoint and test wide-to-narrow-to-wide transitions, card separation, and blank-area navigation clicks. Content-fit checks alone cannot establish that the page remains usable.
+
+## 2026-12-25 — Verify the viewport, not only the card
+
+The first Home text fix let one navigation card determine every grid row's height. Text-fit assertions passed while the dashboard became much taller than its window. Reserve content space only for the affected tracks, fit remaining tracks to the viewport, and check both text visibility and total page height at real window sizes. Variable track sizing also requires pointer dragging to use actual track boundaries. Save browser evidence in per-test output paths so independent reviewers cannot overwrite each other's screenshots. Content minima must also cover moved and appended cards beyond the default twelve rows, including spans crossing that boundary; only the default rows share the viewport budget, while custom extra rows remain scrollable.
+
+## 2026-12-25 — App access must not depend on agent MCP installation
+
+GitHub PR access was blocked by a custom MCP definition because connecting the app also installed agent entries. Provide an explicit app-only action, validate the chosen credential source before saving, and preserve custom configurations. Refuse the action while agent sharing is enabled and serialize dashboard mutations so simultaneous requests cannot silently change that grant. Regression coverage must include custom configs, absent MCP executables, failed identity checks, source/profile isolation, concurrent enable, and the actual browser action.
+
+## 2026-12-25 — Home cards must fit content before the viewport
+
+One-row Teams and Autopilot cards compressed an 18px subtitle to 8px while fitting twelve rows to the window. Pulse deliberately ellipsized titles. Let navigation content set only its occupied track minimum, prevent flex text compression, and wrap Pulse titles; narrow cards put metadata above the title. Browser regression checks must measure content overflow at multiple widths, not merely assert that text exists in the DOM.
+
+## 2026-12-25 — Hash event history without retaining every payload
+
+Checkpoint source checks fetched all event payloads, copied their rows, and
+encoded one history-sized JSON array solely to calculate its fingerprint.
+Iterate the same SQLite cursor and hash each encoded row with the original
+array separators. Keep filtered boundaries, owner-thread transaction behavior
+and every fingerprint byte unchanged. Generated legacy-oracle comparisons and
+a 20 MB payload regression cover compatibility and peak Python allocation.
+This bounds Python copies by the largest row, not the complete history; it does
+not eliminate the scan, SQLite sorting, or event-loop blocking. Those require
+separate query and snapshot/invalidation designs.
+## 2026-12-25 — Retained log identity must survive inode reuse
+
+The stale-output guard remembered device and inode alone. Filesystems can reuse
+an unlinked file's inode, so a later retained generation could be mistaken for
+old output and skipped after two rotations. Include nanosecond change time in
+the retained identity. Two simulated-reuse regressions fail before and pass
+after, covering both the initial retained file and one observed during rotation.
+Keep current-open-file identity separate: an open inode cannot be recycled.
+
+## 2026-12-23 — A retained terminal log is not always the next generation
+
+Following `.previous` on every inode change can replay old output when a same-key
+relaunch replaces only the current log. Snapshot the retained generation before
+opening the current file, then remember each retained generation observed during
+handoff, including one already being drained. Only a new retained identity can be
+an intermediate generation. Regression tests must cover relaunch both before and
+after rotation, as well as rapid rotations that genuinely need the intermediate.
+
+# 2026-12-25 — Check secondary branding surfaces
+
+A display-name audit missed CLI usage, Windows status output and plan documentation. Check the help and status commands as well as the app screens. Both CLI aliases use the canonical Fjord usage label; command behavior and installation paths remain unchanged.
+
+# 2026-12-24 — Rebrand display names without migrating identities
+
+The Fjord rename changes display names and adds command/download aliases. Preserve legacy aliases, bundle IDs, profile paths, approval-key locations and update feeds. Verify all six desktop profiles and release alias payloads; a textual rename must not become a data migration.
+
+## 2026-12-22 — Preserve browser selection while offering comments
+
+Messages immediately focused the comment textarea after selecting response text,
+clearing the native selection. Saved comment highlighting also unwrapped and
+replaced live text nodes when equivalent comment props were refreshed, moving
+selection endpoints. Generate highlights in a detached element and let React
+leave unchanged markup alone; focus the comment input only when the owner chooses
+it. Regression tests select a word and drag across inline markup, with and without
+saved comments. Lesson: assert the browser's actual selection as well as the
+quoted comment text; a correct quote can hide a broken selection.
+
+## 2026-12-22 — Turning a flag on can wake a poll nobody measured
+
+Turning every flag on for 0.4.247 put autopilot in Full. Its sidebar summary is
+polled from App, and each poll stored a new object even when nothing changed,
+so every poll re-rendered the whole dashboard, terminal included. With the flag
+off, the poll never ran, so no test had measured it. The clock test that counts
+terminal renders caught it once the edition list included autopilot. An
+unchanged summary now keeps its object. When a flag graduates, its pollers'
+render cost needs checking too, not just its routes.
+
+## 2026-12-21 — A check on "the repo changed" misses the workspace changing
+
+#696 limited an automation to its workspace's repositories and checked on
+create or when the repo changed. Moving the automation to another workspace
+kept the repo, so the check never ran, and it was saved in a workspace that
+doesn't have that repo. A rule about a pair (workspace, repo) has to run when
+either half changes. The same review found the repo lookup read git metadata
+in folders an agent controls with plain read_text(), and a FIFO there would
+block a worker for good. Release-dev's review caught both.
+
+## 2026-12-21 — A workspace's repositories come from where its sessions ran
+
+The workspace Flows tab (owner, 2026-12-21, mock boards 4–7) limits an
+automation to the workspace's repositories. Those were first worked out by
+running `git remote get-url` in each session's folder through review/git, which
+runs git only where DuckTerm launched a session. Kaho's sessions run in a
+worktree the agent made itself, so Kaho came out with no repositories, though
+one of its automations already runs on utsavanand/kaho. The origin is now read
+from the checkout's git config as text, with no program run. Checking live data
+for every workspace, not just a fixture, is what showed the gap.
+
+## 2026-12-21 — Content from an added MetaHarness is input, not code
+
+#672 lists automations from every MetaHarness the owner adds, next to the
+bundled ones, in one list. It read each automation file as if it had passed the
+validator, and caught only OSError and ValueError per kit. An automation file
+that was [] or had "steps": 5 raised TypeError out of the whole listing, which
+took down the bundled automations with it. Release-dev's review caught it.
+Anything read from an added kit now has its shape checked, and a bad shape
+raises the one error the per-kit catch hides.
+
+## 2026-12-21 — A duckterm/ folder in a session's repository ran as the owner
+
+Companion shells and pane logs start `python -m duckterm.helpers...` with the
+session's repository as the working folder. `-m` puts that folder first on
+sys.path, so a repository holding duckterm/__init__.py had its code run when the
+owner opened a companion shell. The Mac app always passed -I, but module_command
+copied the parent's isolation, and a pipx or .venv install is not isolated.
+Helpers now always get -P (or -I when the parent has it). Lesson: a flag that
+protects one install path has to be set where the command is built, not
+inherited from whichever interpreter happens to run it.
+
+## 2026-12-20 — Reading the screen when it changes, and measuring the timed loop before retiring it
+
+Two jobs read agents' screens on timers: a watch that looked for a Codex approval
+prompt every two seconds for ten minutes per request, and a once-a-minute pass that
+cleared "waiting" badges on agents sitting at an empty prompt. The owner asked for
+events instead of polling.
+
+The terminal supervisor now reports that a screen drew something (at most four times
+a second, from both the PTY reader and the tmux pipe tail). For a session someone is
+waiting on, the server reads the screen one second after it stops changing and
+settles both questions then. The timed jobs still run: every job of the 20-second
+loop is timed, and each finding is counted as made by an event or by the timer, in
+~/.duckterm/timer-loop-stats.json. The timers come out when that file shows they
+find nothing the events missed.
+
+Lesson: my first screen-event test failed because launched agents run under tmux
+and are read by a different loop than the one I had changed. A test that starts a
+real agent found in a minute what reading the code had not. Also noted for whoever
+owns terminal performance: the tmux tail itself polls each session's output file 5
+to 40 times a second.
+
+## 2026-12-20 — Idle agents sat "busy" for weeks, so Oracle never told them of their mail
+
+The owner noticed idle agents not reading their inboxes. On their Mac 13 live agents
+had unanswered mail and only one was "idle"; ten of the 18 "busy" agents had done
+nothing since a SessionStart event. Claude Code sends SessionStart again inside a
+live session when it compacts an idle conversation, about 55 minutes after the last
+turn. DuckTerm counted that as busy, no turn followed so no Stop did either, and the
+agent stayed "busy" (one for 540 hours). Oracle only reminds idle agents.
+
+SessionStart no longer turns an idle session busy. A session that is busy only
+because it started, with nothing since and an empty prompt, is marked idle after two
+minutes, which also repairs the ones already stuck.
+
+Review then showed that repair marking a working agent idle: a turn that compacts
+sends SessionStart mid-turn, and Claude Code and Codex both keep an empty input box
+on screen while they work. The repair now also needs the screen not to say "esc to
+interrupt". Lesson: an empty input box is not evidence that an agent is idle.
+
+The reminder is now driven by events, per the owner's rule: an agent stops, or mail
+arrives, and Oracle looks at that one agent and tells it when it is idle, has mail and
+the owner isn't typing there. The five-minute wait after every turn is gone (20
+seconds, for the prompt to draw). What I first called "needs polling" was time
+passing for one agent (the owner going quiet, a failed reminder's retry), so each look
+sets one timer for that agent when a wait held it back. The walk over every agent ran
+every minute; it now runs once after start and every 15 minutes, as a safety net for
+a hook that never fires.
+
+Lesson: I answered "why don't they read mail" from the reminder rules for a while
+before counting agents by state. One query (who has mail, what state, when did they
+last stop) found it. Still open: an item is only ever reminded once, and an idle
+notice that reports background tasks also leaves an agent busy.
+
+## 2026-12-21 — A text check has to know what the bytes decoded to
+
+#664's secrets check reads each workflow with .decode(), which accepts UTF-16 or
+UTF-32 without a byte order mark: the result is the workflow with a NUL between
+every letter, so `secrets` never matched and a workflow holding a deploy key
+passed as safe. YAML forbids NUL, so any workflow text containing one now counts
+as one that could leak. Release-dev's re-review of #664 found it.
+
+## 2026-12-20 — An alert could show a token an agent quoted in its question
+
+The new Mac alert shows an agent's question, and so does Ducky's notification. Approval
+text was redacted before it reached a banner, but question text wasn't: a question such
+as "Use token ghp_… for the push?" put the token on the lock screen. Separately, an agent
+with a queued question that was also stuck on an approval alerted as "Question", because
+the alert described the newest open note rather than the one stopping the agent.
+
+Question text now goes through the same redaction as commands, in the one helper both
+the Mac and phone paths use. The alert describes an open approval first. One-tap
+answers that quote a token are no longer offered as buttons.
+
+Lesson: when one surface gets redaction, check every other text that reaches the same
+surface. Security review found this; the tests only covered the text I had thought of.
+
+## 2026-12-21 — A hand edit to AGENTS.md needs a check, not a reminder
+
+Release 0.4.240 added the release-dev merge rule to AGENTS.md by hand and left
+.duckterm-rules.json without it. Every autopilot run on DuckTerm then failed at
+setup with "AGENTS.md differs from the stored rules": four fix-failing-ci runs
+on 2026-12-15 and 12-16. afdbd924 fixed the same drift on 2026-11-30 and nothing
+stopped it coming back. The rule is now in the catalogue, and a unit test
+compares AGENTS.md with the rendered rules, so the next hand edit fails CI
+instead of autopilot.
+
+## 2026-12-20 — Fair output draining must not sleep past retained generations
+
+A 25 ms sleep after every 64 KiB capped the background pane reader at about
+2.6 MB/s. It also jumped straight from its open inode to the current log, skipping
+the still-retained intermediate file after two rotations. Yield with sleep(0)
+at the same byte budget, drain the retained previous inode before the current
+one, and tolerate a replacement disappearing between stat and open. Brief missing
+paths still retry quickly; persistent absence backs off to 200 ms after a second.
+The portable fallback also starts with a short polling grace instead of waiting
+200 ms for its first output. Five regression checks fail before and pass after. Three isolated 3 MiB/400 KB
+rotation runs delivered only 1,556,480 bytes before and all 3,145,728 bytes after;
+heartbeat delay stayed below 5 ms. This does not recover generations already
+overwritten during a long stall: the spool remains bounded to two files. Tmux
+browser output uses its separate control stream; this fix is for the background
+reader's byte history and state detection.
+
 ## 2026-12-20 — An allowed command still does what the agent's repository tells git to do
 
 Delegation's command list passed review for its shapes and failed on where the command
@@ -264,6 +514,27 @@ there could name a driver, and every conflict check ran it (security after
 the #591 merge). Each check now makes a fresh bare repository in a private
 temp folder and deletes it. When moving work somewhere "we own", make sure
 "we" are the only ones who can write it, or make it new each time.
+
+## 2026-12-16 — Only the bundled MetaHarness could offer an automation
+
+Autopilot read automations only from the MetaHarness that ships inside DuckTerm. One the
+owner added on the MetaHarnesses page could declare triggers, and the Autopilot page
+never listed it. The owner wants automations from every installed MetaHarness, whichever
+workspaces it is enabled for (2026-12-15).
+
+The catalog now reads each MetaHarness the owner added as well. The server hands it the
+registry, since only the server's thread may read the history store. An added
+MetaHarness runs unattended and can push, so its automations count only as the tree the
+owner reviewed at Enable. If the folder no longer hashes the same, they still show, but
+setting one up and running one are both refused, with a pointer to review it again. The
+run checks again after installing, in case the folder changed mid-install. A broken
+manifest hides only its own automations, and a bundled MetaHarness keeps its name. In
+passing: one unreadable autopilot.json no longer stops the merge watch on every tick
+(release-dev's note on #663).
+
+Lesson: when code that ran only trusted, bundled input starts reading what the owner
+added, decide which version of that input it trusts, and check it where it is used, not
+only where it is listed.
 
 ## 2026-12-16 — Triggered flows get their own kind: automation
 

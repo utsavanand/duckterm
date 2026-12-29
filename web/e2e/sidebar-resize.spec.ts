@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, base, expandFolder, seedSession } from "./helpers";
 
 test.use({ viewport: { width: 1440, height: 900 } });

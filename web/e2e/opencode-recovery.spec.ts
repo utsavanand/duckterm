@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, base } from "./helpers";
 import { readOwnedState } from "./run-state";
 

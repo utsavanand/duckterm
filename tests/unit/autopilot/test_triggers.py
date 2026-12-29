@@ -61,6 +61,127 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+def _added_kit(home: Path, name: str = "mine") -> Path:
+    """A MetaHarness the owner added, with one automation, reviewed and enabled."""
+    from duckterm.kits import api as kits_api
+    from duckterm.kits import plan as kit_plan
+
+    root = home / "added" / name
+    (root / "automations").mkdir(parents=True)
+    (root / "metaharness.toml").write_text(
+        f'manifest_version = 1\nname = "{name}"\ndescription = "d"\nversion = "1.0.0"\n'
+        '[[components]]\nkind = "automation"\npath = "automations/triage.json"\n'
+    )
+    triage = {"name": "triage", "inputs": {"issue": {}}, "steps": [{"id": "w", "wait": 1}]}
+    triage["triggers"] = [{"type": "github-issue", "input": "issue"}]
+    (root / "automations" / "triage.json").write_text(json.dumps(triage))
+    kits_api._save_policies({name: {"scope": "all", "digest": kit_plan.kit_digest(root)}})
+    return root
+
+
+def test_automations_come_from_every_added_metaharness_as_reviewed(home: Path) -> None:
+    root = _added_kit(home)
+    broken = home / "added" / "broken"
+    broken.mkdir()
+    (broken / "metaharness.toml").write_text("not toml [")
+    catalog.set_added(
+        [
+            {"name": "mine", "path": str(root)},
+            {"name": "broken", "path": str(broken)},  # hides only itself
+            {"name": "suite", "path": str(home)},  # a suite: no manifest
+            {"name": "autopilot", "path": str(root)},  # the bundled name stays bundled
+        ]
+    )
+    try:
+        found = {f.id: f for f in catalog.flows()}
+        assert found["mine/triage"].public()["source"] == "added"
+        assert found["mine/triage"].reviewed and found["autopilot/issue-to-merge"].reviewed
+        assert sorted(found) == [
+            "autopilot/fix-failing-ci",
+            "autopilot/issue-to-merge",
+            "mine/triage",
+        ]
+        entry = store.create(_body(flow="mine/triage"))
+        assert entry["flow"] == "mine/triage"
+        # an edit after review: shown, but it can't be set up or run until reviewed again
+        (root / "automations" / "triage.json").write_text(
+            (root / "automations" / "triage.json").read_text().replace('"w"', '"x"')
+        )
+        assert not catalog.find("mine/triage").reviewed
+        with pytest.raises(ValueError, match="changed since you reviewed it"):
+            store.create(_body(flow="mine/triage"))
+    finally:
+        catalog.set_added([])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[]",
+        json.dumps({"triggers": [{"type": "github-issue"}], "steps": 5}),
+        json.dumps({"triggers": [{"type": "github-issue"}], "steps": [5]}),
+        json.dumps({"triggers": [{"type": "github-issue"}], "steps": [], "inputs": 3}),
+        json.dumps({"triggers": [{"type": ["github-issue"]}]}),  # unhashable
+        json.dumps({"triggers": [{"type": {"a": 1}}]}),
+        "[" * 200_000 + "]" * 200_000,  # RecursionError in json.loads
+        json.dumps({"description": "x" * 300 * 1024}),
+    ],
+    ids=["list", "steps-int", "step-int", "inputs-int", "type-list", "type-dict", "deep", "big"],
+)
+def test_a_malformed_added_automation_hides_only_its_own_kit(home: Path, text: str) -> None:
+    root = _added_kit(home)
+    (root / "automations" / "triage.json").write_text(text)
+    catalog.set_added([{"name": "mine", "path": str(root)}])
+    try:
+        assert catalog.find("autopilot/issue-to-merge").reviewed
+        assert "mine/triage" not in {f.id for f in catalog.flows()}
+    finally:
+        catalog.set_added([])
+
+
+def test_a_kit_whose_manifest_names_another_kit_is_skipped(home: Path) -> None:
+    root = _added_kit(home)
+    catalog.set_added([{"name": "other", "path": str(root)}])
+    try:
+        assert "mine/triage" not in {f.id for f in catalog.flows()}
+    finally:
+        catalog.set_added([])
+
+
+@pytest.mark.parametrize("rel", ["../outside/flow.json", "__PYCACHE__/flow.json", "link.json"])
+def test_an_automation_the_digest_cannot_see_is_never_listed(home: Path, rel: str) -> None:
+    """Release-dev MEDIUM (2026-12-23): a component at ../outside/flow.json
+    loaded, listed as reviewed, and stayed reviewed after edits, because
+    kit_digest covers the kit tree and nothing outside it. The loader refuses
+    the path now, which hides that kit here like any other load error. The
+    same for a path under __PYCACHE__ (any case; the digest leaves it out) and
+    for a symlink inside the kit, which the digest skips and a repoint changes
+    (second round, 2026-12-25)."""
+    from duckterm.kits import api as kits_api
+    from duckterm.kits import plan as kit_plan
+
+    root = _added_kit(home)
+    triage = (root / "automations" / "triage.json").read_text()
+    target = root / rel  # root is home/added/mine, so ../outside sits beside it
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if rel == "link.json":
+        (root / "a.json").write_text(triage)
+        target.symlink_to("a.json")
+    else:
+        target.write_text(triage)  # the reviewed automation, where the digest cannot see it
+    (root / "metaharness.toml").write_text(
+        'manifest_version = 1\nname = "mine"\ndescription = "d"\nversion = "1.0.0"\n'
+        f'[[components]]\nkind = "automation"\npath = "{rel}"\n'
+    )
+    kits_api._save_policies({"mine": {"scope": "all", "digest": kit_plan.kit_digest(root)}})
+    catalog.set_added([{"name": "mine", "path": str(root)}])
+    try:
+        assert not [f.id for f in catalog.flows() if f.kit == "mine"]
+        assert catalog.find("autopilot/issue-to-merge").reviewed
+    finally:
+        catalog.set_added([])
+
+
 def _body(**over: Any) -> dict[str, Any]:
     return {
         "flow": FLOW,
@@ -90,7 +211,7 @@ def test_issues_come_from_the_code_repository_unless_another_is_given(home: Path
 @pytest.mark.parametrize(
     ("over", "error"),
     [
-        ({"flow": "autopilot/nope"}, "Choose a flow"),
+        ({"flow": "autopilot/nope"}, "Choose an automation"),
         ({"repo": "not a repo"}, "owner/name"),
         ({"triggers": {}}, "at least one trigger"),
         ({"triggers": {"github-pr": {}}}, "cannot be started by github-pr"),
@@ -509,7 +630,7 @@ def test_autopilot_routes_belong_to_the_autopilot_flag() -> None:
         "/api/autopilot/runs/x",
     ):
         assert editions.request_features("GET", url) == ("autopilot",), url
-    assert "autopilot" in editions.DEVELOPMENT
+    assert editions.CODE.includes("autopilot")
 
 
 def test_a_workspace_sees_its_own_and_its_subfolders_flows_and_runs(home: Path) -> None:
@@ -785,6 +906,18 @@ def test_a_workflows_folder_github_lists_as_something_else_counts_and_case_is_ig
     assert github_ci.secret_workflows(get, "o/r", "") == []
     listing = [{"name": "ci.YML"}]
     assert github_ci.secret_workflows(get, "o/r", "") == ["ci.YML"]
+
+
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"])
+def test_a_workflow_saved_as_utf16_or_utf32_counts(encoding: str) -> None:
+    def get(path: str) -> Any:
+        if path.endswith("/contents/.github/workflows"):
+            return [{"name": "deploy.yml"}]
+        if path.endswith("/deploy.yml"):
+            return {"content": base64.b64encode(DEPLOY.encode(encoding)).decode()}
+        return {"default_workflow_permissions": "read"}
+
+    assert github_ci.secret_workflows(get, "o/r", "") == ["deploy.yml"]
 
 
 def test_privileged_workflows_are_read_at_the_given_commit_and_named(tmp_path: Path) -> None:

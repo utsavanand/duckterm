@@ -89,8 +89,12 @@ class SessionSupervisor:
         env: dict[str, str] | None = None,
         history: HistoryStore | None = None,
         tail_liveness: TailLiveness | None = None,
+        on_screen: Callable[[str], None] | None = None,
     ) -> None:
         self.bus = bus
+        # Told (at most a few times a second) that this terminal drew something.
+        self._on_screen = on_screen
+        self._next_screen_notice = 0.0
         self.runtime = runtime
         self.session_key = session_key
         self.cwd = cwd
@@ -349,9 +353,25 @@ class SessionSupervisor:
             # File notifications wake quiet panes on output. Platforms without
             # vnode events retain the adaptive polling fallback. Liveness and
             # pending screen scans keep their own deadlines in either mode.
-            last_output = 0.0
-            next_liveness = 0.0
             loop = asyncio.get_running_loop()
+            # Give the portable reader a short polling grace at startup too;
+            # an immediate burst must not wait for the idle 200 ms interval.
+            last_output = loop.time()
+            next_liveness = 0.0
+            missing_since = None
+            previous = path.with_suffix(".previous")
+            # A retained file already here predates this reader. Remember it,
+            # and each later retained generation, so replacing only the current
+            # path (e.g. a relaunch) cannot send us backwards through old output.
+            try:
+                previous_stat = previous.stat()
+                seen_previous = (
+                    previous_stat.st_dev,
+                    previous_stat.st_ino,
+                    previous_stat.st_ctime_ns,
+                )
+            except FileNotFoundError:
+                seen_previous = None
             fh = path.open("rb")
             wakeup = FileWakeup(fh.fileno())
             try:
@@ -369,12 +389,15 @@ class SessionSupervisor:
                         self._record_bytes(chunk)
                         for raw_line in chunk.decode(errors="replace").splitlines():
                             self._observe_output(raw_line + "\n")
+                        self._screen_drew(last_output)
                     self._scan_pending_output(loop.time())
                     if not remaining:
-                        await asyncio.sleep(_TAIL_ACTIVE_SLEEP)
+                        # Yield fairly without capping throughput at 64 KiB / 25 ms.
+                        # Fixed sleeps let the writer rotate past unread output.
+                        await asyncio.sleep(0)
                         continue
-                    # The bounded writer rotates by rename. Drain the old inode,
-                    # then follow the replacement without replaying the old file.
+                    # Drain the open inode, then any retained intermediate
+                    # generation before following the current file.
                     missing = False
                     try:
                         rotated = path.stat().st_ino != os.fstat(fh.fileno()).st_ino
@@ -382,12 +405,41 @@ class SessionSupervisor:
                         rotated = False
                         missing = True
                     if rotated:
-                        wakeup.close()
-                        fh.close()
-                        fh = path.open("rb")
-                        wakeup = FileWakeup(fh.fileno())
-                        await asyncio.sleep(_TAIL_ACTIVE_SLEEP)
-                        continue
+                        replacement = None
+                        inode = os.fstat(fh.fileno()).st_ino
+                        for candidate in (previous, path):
+                            try:
+                                opened = candidate.open("rb")
+                            except FileNotFoundError:
+                                continue  # another rotation can race stat/open
+                            opened_stat = os.fstat(opened.fileno())
+                            if candidate == previous:
+                                # An unlinked retained file's inode may be reused
+                                # for new output. Include its change time so the
+                                # new generation does not look already drained.
+                                identity = (
+                                    opened_stat.st_dev,
+                                    opened_stat.st_ino,
+                                    opened_stat.st_ctime_ns,
+                                )
+                                if identity == seen_previous:
+                                    opened.close()
+                                    continue
+                                seen_previous = identity
+                            if opened_stat.st_ino == inode:
+                                opened.close()
+                                continue
+                            replacement = opened
+                            break
+                        if replacement is not None:
+                            wakeup.close()
+                            fh.close()
+                            fh = replacement
+                            wakeup = FileWakeup(fh.fileno())
+                            missing_since = None
+                            await asyncio.sleep(0)
+                            continue
+                        missing = True
                     if ending:
                         if writer_finished:
                             self._scan_pending_output(loop.time(), force=True)
@@ -421,16 +473,19 @@ class SessionSupervisor:
                         next_liveness = loop.time() + _TAIL_LIVENESS_INTERVAL
                     active = max(last_output, self._last_input)
                     deadline = next_liveness
+                    poll_delay = _TAIL_ACTIVE_SLEEP if loop.time() - active < 5 else 0.2
                     if missing:
-                        # The replacement can be created after the rename event;
-                        # creation will not notify the old inode's watcher.
-                        deadline = min(deadline, loop.time() + _TAIL_ACTIVE_SLEEP)
+                        # The old inode cannot announce creation of its replacement.
+                        # Retry a brief rename gap quickly, then back off if absent.
+                        if missing_since is None:
+                            missing_since = loop.time()
+                        poll_delay = _TAIL_ACTIVE_SLEEP if loop.time() - missing_since < 1 else 0.2
+                        deadline = min(deadline, loop.time() + poll_delay)
+                    else:
+                        missing_since = None
                     if self._screen_pending:
                         deadline = min(deadline, self._next_screen_scan)
-                    await wakeup.wait(
-                        max(0.001, deadline - loop.time()),
-                        _TAIL_ACTIVE_SLEEP if loop.time() - active < 5 else 0.2,
-                    )
+                    await wakeup.wait(max(0.001, deadline - loop.time()), poll_delay)
             finally:
                 wakeup.close()
                 fh.close()
@@ -500,6 +555,7 @@ class SessionSupervisor:
                 for line in lines:
                     self._observe_output(line + "\n")
                 self._scan_pending_output(loop.time())
+                self._screen_drew(loop.time())
                 remaining -= len(raw)
                 if remaining <= 0:
                     await asyncio.sleep(0)
@@ -521,6 +577,11 @@ class SessionSupervisor:
                 with contextlib.suppress(asyncio.CancelledError):
                     await exited
             await self._finish()
+
+    def _screen_drew(self, now: float) -> None:
+        if self._on_screen is not None and now >= self._next_screen_notice:
+            self._next_screen_notice = now + _SCREEN_SCAN_INTERVAL
+            self._on_screen(self.session_key)
 
     def _observe_output(self, line: str) -> None:
         self._record_output(line)
@@ -925,8 +986,13 @@ class Orchestrator:
         self.worktrees = worktrees if worktrees is not None else WorktreeManager()
         self.history = history
         self.on_completed: Callable[[str], None] | None = None
+        # Set by the server: a session's terminal drew something.
+        self.on_screen: Callable[[str], None] = lambda key: None
         self._supervisors: dict[str, SessionSupervisor] = {}
         self._tail_liveness = TailLiveness()
+
+    def _screen_drew(self, key: str) -> None:
+        self.on_screen(key)
 
     async def reconcile(self) -> list[str]:
         """On startup, re-adopt tmux sessions that outlived a previous server
@@ -971,6 +1037,7 @@ class Orchestrator:
                 cwd=cwd,
                 history=self.history,
                 tail_liveness=self._tail_liveness,
+                on_screen=self._screen_drew,
             )
             self._supervisors[key] = supervisor
             try:
@@ -1067,6 +1134,7 @@ class Orchestrator:
             env=agent_env,
             history=self.history,
             tail_liveness=self._tail_liveness,
+            on_screen=self._screen_drew,
         )
         self._supervisors[key] = supervisor
         try:

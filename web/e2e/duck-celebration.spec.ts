@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, postEvent, seedSession } from "./helpers";
 
 test("duck celebrates live completion, respects reduced motion, and never celebrates replay", async ({ page }) => {

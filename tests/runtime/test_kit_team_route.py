@@ -11,9 +11,8 @@ from typing import Any
 
 import pytest
 from tests.runtime.test_agents_md import _request
-from tests.runtime.test_harness_suites import KITS_ON
 
-from duckterm import harness_preferences, release_features
+from duckterm import editions, harness_preferences, release_features
 from duckterm.core.orchestrator import Orchestrator
 from duckterm.helpers import instance
 from duckterm.kits import api, install
@@ -55,7 +54,7 @@ def test_create_team_registers_the_workspace_and_recovers_from_a_failed_registra
         real_create_folder(self, folder, now=now)
 
     async def scenario() -> list[tuple[int, dict]]:
-        server = Server(history=store, edition=KITS_ON)
+        server = Server(history=store, edition=editions.FULL)
         srv = await asyncio.start_server(server.handle, "127.0.0.1", 0)
         port = srv.sockets[0].getsockname()[1]
         out = []
@@ -120,7 +119,7 @@ def test_create_team_installs_the_kit_and_starts_one_session_per_role_on_the_def
     }
 
     async def scenario() -> list[tuple[int, dict]]:
-        server = Server(history=store, edition=KITS_ON)
+        server = Server(history=store, edition=editions.FULL)
         srv = await asyncio.start_server(server.handle, "127.0.0.1", 0)
         port = srv.sockets[0].getsockname()[1]
         out = []
@@ -227,7 +226,7 @@ def test_no_session_starts_when_the_kit_did_not_land_in_the_folder(
     }
 
     async def scenario() -> tuple[int, dict]:
-        server = Server(history=store, edition=KITS_ON)
+        server = Server(history=store, edition=editions.FULL)
         srv = await asyncio.start_server(server.handle, "127.0.0.1", 0)
         async with srv:
             return await _owner_post(
@@ -285,7 +284,7 @@ def test_a_role_that_fails_to_start_leaves_no_archived_session_row(
     }
 
     async def scenario() -> tuple[int, dict]:
-        server = Server(history=store, edition=KITS_ON)
+        server = Server(history=store, edition=editions.FULL)
         srv = await asyncio.start_server(server.handle, "127.0.0.1", 0)
         async with srv:
             return await _owner_post(
@@ -342,7 +341,7 @@ def test_an_old_or_planted_install_record_does_not_count_as_the_kit(
     }
 
     async def scenario() -> tuple[int, dict]:
-        server = Server(history=store, edition=KITS_ON)
+        server = Server(history=store, edition=editions.FULL)
         srv = await asyncio.start_server(server.handle, "127.0.0.1", 0)
         async with srv:
             return await _owner_post(

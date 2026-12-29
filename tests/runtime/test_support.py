@@ -5,13 +5,13 @@ import json
 from tests.runtime.test_session_api import dispatch
 
 from duckterm.doctor import Result
-from duckterm.editions import FULL, EditionConfig
+from duckterm.editions import CODE, FULL, EditionConfig
 from duckterm.llm.summarizer import Summary
 from duckterm.persistence.history import HistoryStore
 from duckterm.server import Server
 
 
-def _server(tmp_path, monkeypatch, features=FULL.features | {"support"}):
+def _server(tmp_path, monkeypatch, features=FULL.features):
     monkeypatch.setenv("DUCKTERM_HOME", str(tmp_path))
     guide = tmp_path / "guide.md"
     guide.write_text("Restart with `duckterm restart`.")
@@ -71,8 +71,8 @@ def test_support_rejects_empty_questions_and_reports_a_missing_backend(
     history.close()
 
 
-def test_support_routes_are_off_without_the_flag(tmp_path, monkeypatch) -> None:
-    history, server = _server(tmp_path, monkeypatch, features=FULL.features)
+def test_support_routes_are_off_outside_full(tmp_path, monkeypatch) -> None:
+    history, server = _server(tmp_path, monkeypatch, features=CODE.features)
     owner = {"x-duckterm-token": server.token}
     assert dispatch(server, "GET", "/support/chat", owner)[0] == 403
     assert dispatch(server, "POST", "/support/ask", owner, b'{"question": "hi"}')[0] == 403

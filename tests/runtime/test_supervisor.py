@@ -186,3 +186,19 @@ def test_launch_extra_env_reaches_the_agent(tmp_path: Path) -> None:
 
     for force_pty in (False, True):
         assert "MARK=wrapper-here" in asyncio.run(env_line(force_pty))
+
+
+def test_the_supervisor_reports_that_its_terminal_drew_something(tmp_path: Path) -> None:
+    bus, _ = collecting_bus()
+    drew: list[str] = []
+
+    async def scenario() -> None:
+        orch = Orchestrator(bus)
+        orch.on_screen = drew.append
+        cmd = launch_command(["[busy]", "[tool] build", "[idle]"], tmp_path)
+        key = await orch.launch(runtime=GenericRuntime(cmd), cwd=str(tmp_path), session_key="s1")
+        await asyncio.wait_for(orch.get(key)._task, 5)  # type: ignore[union-attr,arg-type]
+
+    asyncio.run(scenario())
+    # At least once, and throttled: three lines 20 ms apart are not three reports.
+    assert drew and set(drew) == {"s1"} and len(drew) <= 2

@@ -73,6 +73,8 @@ class Approval:
     blocking: bool = field(default=False)
     # The folder the tool call runs in, as the agent's hook reported it.
     cwd: str = field(default="")
+    # Shown to the agent with a denial: why, or what was done in its place.
+    message: str = field(default="")
 
 
 class ApprovalRegistry:
@@ -139,14 +141,15 @@ class ApprovalRegistry:
         """Approvals awaiting a decision."""
         return [a for a in self._pending.values() if a.decided is None]
 
-    def set_decision(self, approval_id: str, decision: Decision) -> bool:
+    def set_decision(self, approval_id: str, decision: Decision, message: str = "") -> bool:
         """Record the user's decision. For a blocking request that's all that's
         needed — the polling hook returns it. For an observe-only request, try
         the keystroke fallback so it still lands in the agent. Returns whether
-        the decision was recorded."""
+        the decision was recorded. `message` goes to the agent with a denial."""
         approval = self._pending.get(approval_id)
         if approval is None or approval.decided is not None:
             return False
+        approval.message = message
         if not approval.blocking:
             # Best-effort keystroke into a PTY we own; ignore failure (the
             # dashboard caller may still answer via tty elsewhere).

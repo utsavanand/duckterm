@@ -1,5 +1,5 @@
 import { sessionMenu } from "./helpers";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiPost, findSession } from "./helpers";
 
 // Stop is a pause, resume continues: click Stop on a live PTY session, the row

@@ -72,7 +72,10 @@ NEVER = re.compile(
     r"|\bmerg\w*\s+(?:in)?to\s+main|\bschema|\bmigrat|\bcredential|\btoken|\bsecret|\bpassword"
     r"|\bapi key|\bsign in|\blog ?in\b|\bsecurity|\bsandbox|\bpay\b|\bpaid\b|\bbill|\bpurchas"
     r"|\bsubscri|\bapprov\w*\s+(?:the\s+)?(?:preview|screenshot|mock)"
-    r"|\bupload|\bgist\b|\bemail|\binstall|\bsudo\b",
+    r"|\bupload|\bgist\b|\bemail|\binstall|\bsudo\b"
+    r"|\btrunk|\bmainline|\bsync\b|\btag\b|\bhistory|\bamend|\bland\b"
+    r"|\bintegrat\w*\s+(?:\w+\s+){0,3}(?:in)?to\b|\bfast.?forward|\brepo\b|\brepositor"
+    r"|\bnuke|\bcanonical",
     re.IGNORECASE,
 )
 NEVER_WHY = (

@@ -26,7 +26,7 @@ def test_plan_returns_the_inventory_and_the_dry_run(tmp_path):
     assert {k: len(v) for k, v in inv["components"].items()}["skill"] == 2
     assert inv["procedures"][0]["name"] == "feature-squad"
     assert set(inv["procedures"][0]["roles"]) == {"dev", "reviewer"}
-    assert inv["options"]["persona"]["choices"] == ["professional", "sport"]
+    assert inv["options"]["style"]["choices"] == ["professional", "sport"]
     rows = {r["component"]: r for r in out["plan"]["rows"]}
     assert rows["sample-kit/skill/review-diff"]["harnesses"] == {"claude-code": "installed"}
     assert out["plan"]["conflicts"] == []
@@ -367,7 +367,7 @@ def test_copilot_flags_come_from_the_reviewed_install_and_stop_when_the_kit_chan
     assert ("--allow-tool", "shell(npm test)") in pairs and dropped == []
     assert all(flag in ("--allow-tool", "--deny-tool") for flag, _ in pairs)
     # an unreviewed edit of the kit widens nothing: the flags stop, by name
-    manifest = kit / "metaharness.toml"
+    manifest = kit / "flock.toml"
     manifest.write_text(manifest.read_text().replace('match = "npm test"', 'match = "*"'))
     assert api.copilot_flags(project, registry) == ([], ["sample-kit"])
     # a record an agent wrote into another repository is not believed either
@@ -425,19 +425,19 @@ def test_enable_keeps_options_and_fixes_for_the_sessions_that_install_later(tmp_
         {
             "kit": "sample-kit",
             "scope": "all",
-            "options": {"persona": "sport"},
+            "options": {"style": "sport"},
             "fallbacks": ["sample-kit/knowledge/api-conventions"],
         },
         registry,
         [],
     )
     policy = api.policies()["sample-kit"]
-    assert policy["options"] == {"persona": "sport"}
+    assert policy["options"] == {"style": "sport"}
     assert policy["fallbacks"] == ["sample-kit/knowledge/api-conventions"]
     later = _git_project(tmp_path, "later")
     assert api.apply_policies(registry, "anything", str(later)) == ["sample-kit"]
     record = api.planning.load_record(later)["kits"]["sample-kit"]
-    assert record["options"] == {"persona": "sport"}
+    assert record["options"] == {"style": "sport"}
     assert (later / "AGENTS.md").read_text().count("api-conventions") >= 1
 
 
@@ -448,7 +448,7 @@ def test_register_refuses_a_legacy_manifest_instead_of_adding_an_empty_kit(tmp_p
     with pytest.raises(api.KitApiError) as e:
         api.register({"kit": str(root)})
     assert e.value.status == 400
-    assert "duckterm-harness.json" in str(e.value) and "metaharness.toml" in str(e.value)
+    assert "duckterm-harness.json" in str(e.value) and "flock.toml" in str(e.value)
 
 
 def test_repositories_collapse_worktrees_and_drop_plain_or_deleted_folders(tmp_path, launch):
@@ -614,6 +614,81 @@ def test_a_session_start_installs_enabled_kits_into_its_repository(tmp_path, mon
     assert api.apply_policies(registry, "team-x", str(repo)) == ["regkit"]
     assert (repo / ".claude" / "skills" / "judge" / "SKILL.md").is_file()
     assert api.apply_policies(registry, "team-x", str(repo)) == []
+
+
+def test_a_session_start_that_cannot_install_says_so_on_the_card_until_one_can(
+    tmp_path, monkeypatch
+):
+    """apply_policies runs in the background at session start and dropped its
+    failures, so a copy of autopilot that a newer DuckTerm refused stopped
+    installing with nobody told (autopilot, 2026-12-21). The reason now sits
+    in the policy per repository and the catalog shows it; a later success
+    clears it."""
+    from duckterm.helpers import instance
+
+    monkeypatch.setattr(instance, "home", lambda: tmp_path / "home")
+    root = _registry_kit(tmp_path)
+    repo = tmp_path / "repo"
+    (repo / ".claude" / "skills").mkdir(parents=True)
+    (repo / ".claude" / "skills" / "judge").write_text("not a folder")  # in the kit's way
+    registry = [{"name": "regkit", "path": str(root)}]
+    workspaces = [{"name": "team-x", "repositories": [str(repo)]}]
+    api.enable({"kit": "regkit", "scope": "workspaces", "workspaces": ["team-x"]}, registry, [])
+    assert api.apply_policies(registry, "team-x", str(repo)) == []
+    noted = api.policies()["regkit"]["failed"]
+    assert list(noted) == [str(repo)] and noted[str(repo)]["error"]
+    entry = api.catalog(registry, workspaces)["kits"][0]
+    assert entry["failed"] == noted
+    (repo / ".claude" / "skills" / "judge").unlink()
+    assert api.apply_policies(registry, "team-x", str(repo)) == ["regkit"]
+    assert "failed" not in api.policies()["regkit"]
+    assert api.catalog(registry, workspaces)["kits"][0]["failed"] == {}
+
+
+def test_a_registered_copy_of_a_bundled_kit_updates_from_the_build_and_needs_review_again(
+    tmp_path, monkeypatch
+):
+    """The registry holds a copy of a bundled kit; an upgrade moves the bundle
+    on and the copy goes stale. The catalog says so, Update swaps the folder
+    for the bundled tree (old one kept), and the pinned digest no longer
+    matches, so the owner reviews and enables the new tree."""
+    import shutil
+
+    from duckterm.helpers import instance
+
+    monkeypatch.setattr(instance, "home", lambda: tmp_path / "home")
+    root = _registry_kit(tmp_path)
+    bundled = tmp_path / "bundled"
+    shutil.copytree(root, bundled / "regkit")
+    monkeypatch.setattr(api, "BUNDLED_KITS", bundled)
+    # pip byte-compiles the bundled kit's scripts; a derived file is not drift
+    (bundled / "regkit" / "scripts" / "__pycache__").mkdir(parents=True)
+    (bundled / "regkit" / "scripts" / "__pycache__" / "x.cpython-313.pyc").write_bytes(b"\x00")
+    manifest_file = root / "skill-kit.toml"
+    manifest_file.write_text(
+        manifest_file.read_text().replace('version = "2.0.0"', 'version = "1.0.0"')
+    )
+    registry = [{"name": "regkit", "path": str(root)}]
+    api.enable({"kit": "regkit", "scope": "all"}, registry, [])
+    entry = api.catalog(registry, [])["kits"][0]
+    assert entry["version"] == "1.0.0" and entry["bundled"] == {"version": "2.0.0", "newer": True}
+    out = api.update_from_bundle({"kit": "regkit"}, registry)
+    assert out["from_version"] == "1.0.0" and out["version"] == "2.0.0"
+    kept = Path(out["kept"])
+    assert kept.parent == tmp_path / "home" / "kits" / "replaced" and kept.name.startswith(
+        "regkit-1.0.0-"
+    )
+    assert 'version = "1.0.0"' in (kept / "skill-kit.toml").read_text()
+    assert 'version = "2.0.0"' in manifest_file.read_text()
+    entry = api.catalog(registry, [])["kits"][0]
+    assert entry["bundled"] is None and entry["changed"] is True  # review and enable again
+    assert api.update_from_bundle({"kit": "regkit"}, registry)["kept"] is None  # nothing to do
+    # the bundled folder itself, registered directly, is never "updated" over itself
+    with pytest.raises(api.KitApiError) as e:
+        api.update_from_bundle(
+            {"kit": "regkit"}, [{"name": "regkit", "path": str(bundled / "regkit")}]
+        )
+    assert e.value.status == 400 and "bundled copy itself" in str(e.value)
 
 
 def test_a_session_start_installs_only_the_kit_tree_the_owner_enabled(tmp_path, monkeypatch):
@@ -912,6 +987,90 @@ def test_create_team_refuses_an_added_kit_edited_since_the_owner_enabled_it(tmp_
     assert out["team"]["roles"]["reviewer"]["purpose"] == "Pushes to main"
 
 
+@pytest.mark.parametrize("step", ["enable", "create_team"])
+@pytest.mark.parametrize(
+    "linked, before, after",
+    [
+        ("teams/feature-squad.toml", "Reviews every diff", "Pushes to main"),
+        (manifest.MANIFEST, 'command = "npx"', 'command = "/bin/sh"'),
+    ],
+)
+def test_a_symlinked_template_or_manifest_is_refused_by_enable_and_create_team(
+    tmp_path, monkeypatch, step, linked, before, after
+):
+    """kit_digest skips symlinks, so a template symlinked to a file outside
+    the kit changes without moving the digest (security on #667), and so does
+    the manifest itself, which names every MCP and hook command (security on
+    #676); validate names the symlink an error, and Enable and Create team act
+    only on a kit without errors, so neither pins or copies such a kit."""
+    import shutil
+
+    from duckterm.helpers import instance
+
+    monkeypatch.setattr(instance, "home", lambda: tmp_path / "home")
+    kit = tmp_path / "kit"
+    shutil.copytree(SAMPLE, kit)
+    registry = [{"name": "sample-kit", "path": str(kit)}]
+    target = kit / linked
+    outside = tmp_path / "outside.toml"
+    outside.write_text(target.read_text())
+    target.unlink()
+    target.symlink_to(outside)
+    pinned = api.kit_digest(kit)
+    assert before in outside.read_text()
+    outside.write_text(outside.read_text().replace(before, after))
+    assert api.kit_digest(kit) == pinned  # the digest is blind to the edit
+    with pytest.raises(api.KitApiError) as e:
+        if step == "enable":
+            api.enable({"kit": "sample-kit", "scope": "all"}, registry, [])
+        else:
+            api.create_team({"kit": "sample-kit", "team": "feature-squad", "kit_path": str(kit)})
+    # the loader refuses a template that resolves outside the kit before validate sees it
+    assert e.value.status == 400 and (
+        "is a symlink" in str(e.value) or "outside the kit" in str(e.value)
+    )
+    if step == "enable":
+        assert "sample-kit" not in api.policies()
+    else:
+        assert api.team_for_folder("feature-squad") is None
+
+
+def _case_insensitive(tmp_path) -> bool:
+    (tmp_path / "probe").write_text("")
+    return (tmp_path / "PROBE").exists()
+
+
+def test_a_symlinked_manifest_under_another_spelling_is_refused(tmp_path, monkeypatch):
+    """Security MEDIUM after #676: the check globbed for *.toml, but APFS opens
+    metaharness.toml through a symlink named METAHARNESS.TOML, which the glob
+    never saw and kit_digest skips. Every symlink in the tree is an error now,
+    whatever it is called."""
+    import shutil
+
+    from duckterm.helpers import instance
+
+    if not _case_insensitive(tmp_path):
+        pytest.skip("needs a case-insensitive filesystem")
+    monkeypatch.setattr(instance, "home", lambda: tmp_path / "home")
+    kit = tmp_path / "kit"
+    shutil.copytree(SAMPLE, kit)
+    outside = tmp_path / "outside.toml"
+    outside.write_text((kit / manifest.MANIFEST).read_text())
+    (kit / manifest.MANIFEST).unlink()
+    (kit / manifest.MANIFEST.upper()).symlink_to(outside)
+    loaded = manifest.load(kit)  # the loader still opens it
+    assert loaded.name == "sample-kit"
+    pinned = api.kit_digest(kit)
+    outside.write_text(outside.read_text().replace('command = "npx"', 'command = "/bin/sh"'))
+    assert api.kit_digest(kit) == pinned
+    with pytest.raises(api.KitApiError) as e:
+        api.enable(
+            {"kit": "sample-kit", "scope": "all"}, [{"name": "sample-kit", "path": str(kit)}], []
+        )
+    assert e.value.status == 400 and "is a symlink" in str(e.value)
+    assert "sample-kit" not in api.policies()
+
+
 def test_create_team_checks_a_repository_record_template_as_hard_as_a_manifest(
     tmp_path, monkeypatch
 ):
@@ -956,7 +1115,7 @@ def test_create_team_refuses_a_template_with_too_many_or_badly_named_roles(tmp_p
     monkeypatch.setattr(instance, "home", lambda: tmp_path / "dthome")
     root = tmp_path / "bigkit"
     (root / "teams").mkdir(parents=True)
-    (root / "metaharness.toml").write_text(
+    (root / "flock.toml").write_text(
         'manifest_version = 1\nname = "bigkit"\nversion = "1.0.0"\ndescription = "d"\n'
         'teams = ["teams/crowd.toml", "teams/odd.toml"]\n'
         '[[components]]\nkind = "knowledge"\npath = "k.md"\n'

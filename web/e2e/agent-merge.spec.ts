@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPatch, apiPost, base, expandFolder, postEvent, seedSession } from "./helpers";
 
 test("configure a root-to-agent merge, recover a lost response and preserve source memory", async ({ page }) => {

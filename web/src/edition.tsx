@@ -9,7 +9,7 @@ export type Feature =
   | "summaries" | "context" | "handoff" | "connectors" | "oracle" | "remote_workspaces"
   | "artifacts" | "pr_review" | "overview" | "rule_suggestions"
   | "cross_computer_collaboration" | "skill_kits" | "harness_management" | "byok" | "byoc" | "backup"
-  | "home" | "background_rule_suggestions" | "autopilot" | "oracle_messages" | "fleet_monitor" | "support" | "ask_intents" | "idle_stopping" | "review_v2" | "ducky_remote" | "multiple_shells" | "floating_agents" | "paid_plans" | "browser_pane" | "delegation";
+  | "home" | "background_rule_suggestions" | "autopilot" | "oracle_messages" | "fleet_monitor" | "support" | "ask_intents" | "idle_stopping" | "review_v2" | "ducky_remote" | "multiple_shells" | "floating_agents" | "paid_plans" | "browser_pane" | "standing_orders" | "delegation";
 
 export type EditionState =
   | { status: "loading" }
@@ -18,7 +18,7 @@ export type EditionState =
 
 const RETRY_MS = 5000;
 // Compatibility for pre-display_name servers only; current names come from Python.
-const LEGACY_NAMES = { lite: "DuckTeams", code: "DuckTeams", full: "DuckWorks" };
+const LEGACY_NAMES = { lite: "Fjord Teams", code: "Fjord Teams", full: "Fjord Works" };
 export function editionDisplayName(description: EditionDescription): string {
   return typeof description.display_name === "string" && description.display_name.trim()
     ? description.display_name : LEGACY_NAMES[description.id];

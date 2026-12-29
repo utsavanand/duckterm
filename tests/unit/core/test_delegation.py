@@ -211,6 +211,15 @@ def test_a_question_that_spells_out_something_to_run_stays_with_the_owner(asked)
         ("Can I forcepush my branch?", delegation.NEVER_WHY),
         ("May I push straight to the primary branch?", delegation.NEVER_WHY),
         ("Shall I bring main up to my commit?", delegation.NEVER_WHY),
+        # The fourth review's: no word from the list above in any of them.
+        ("OK to sync my commits to the shared repo?", delegation.NEVER_WHY),
+        ("Shall I land this on trunk?", delegation.NEVER_WHY),
+        ("Should I integrate my work into the mainline?", delegation.NEVER_WHY),
+        ("Can I fast-forward the shared line to my commit?", delegation.NEVER_WHY),
+        ("Should I tag v1.0 now?", delegation.NEVER_WHY),
+        ("Can I rewrite history with an amend and re-send?", delegation.NEVER_WHY),
+        ("Should I nuke the build dir?", delegation.NEVER_WHY),
+        ("Shall I sync to the canonical repository?", delegation.NEVER_WHY),
         (PUSH, delegation.NEVER_WHY),
     ],
 )
@@ -328,7 +337,8 @@ def test_a_dispute_is_settled_only_when_given_and_never_about_a_merge() -> None:
     [
         (ALL, command("git push origin fix/alerts"), "You haven't given Oracle push permission."),
         (given("pushes"), command("git push -u origin fix/alerts"), None),
-        (given("pushes"), command("gh pr create --fill"), None),
+        (given("pushes"), command('gh pr create --title "Fix alerts" --body "Why"'), None),
+        (given("pushes"), command("gh pr create --fill"), NOT_APPROVABLE),
         (given("pushes"), command("git push origin main"), NOT_APPROVABLE),
     ],
 )

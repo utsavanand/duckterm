@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { workspaceAction, apiDelete, apiPatch, apiPost } from "./helpers";
 
 test("appearance persists, scales the interface independently, and refits the live terminal without reconnecting", async ({ page }) => {

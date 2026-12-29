@@ -21,7 +21,7 @@ export function DirBrowser({
   createFolder?: (parent: string, name: string) => Promise<BrowseResult>;
   suggestedName?: string;
   emptyOnly?: boolean;
-  // Picking a MetaHarness: folders holding a metaharness.toml (or the old skill-kit.toml) are badged, the
+  // Picking a MetaHarness: folders holding a flock.toml (or an old metaharness.toml / skill-kit.toml) are badged, the
   // pick button waits for one, and a folder with several manifests offers
   // each kit by name (the pick then carries that manifest's path).
   kitsOnly?: boolean;
@@ -127,7 +127,7 @@ export function DirBrowser({
           ))}
         </div>
       )}
-      {kitsOnly && (data.kits ?? []).length === 0 && <p style={{ padding: "8px 12px 0", fontSize: "0.8125rem", color: "var(--muted)" }}>Not a MetaHarness: no metaharness.toml here. Open the folder that holds one; MetaHarness folders are marked.</p>}
+      {kitsOnly && (data.kits ?? []).length === 0 && <p style={{ padding: "8px 12px 0", fontSize: "0.8125rem", color: "var(--muted)" }}>Not a MetaHarness: no flock.toml here. Open the folder that holds one; MetaHarness folders are marked.</p>}
       {emptyOnly && data.empty !== true && <p style={{ padding: "0 12px", fontSize: "0.8125rem" }}>Choose an empty folder, or create a new one here. Existing files will not be overwritten.</p>}
       {createFolder && <div style={{ padding: "0 12px 12px" }}>
         {newFolder ? <>

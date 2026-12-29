@@ -1,3 +1,4 @@
+import { BrandWordmark } from "./BrandWordmark";
 import { useEdition } from "./edition";
 import { useEffect, useState } from "react";
 import { authHeaders } from "./api";
@@ -44,7 +45,7 @@ function ManualAppUpdate() {
   const verified = operation?.outcome === "succeeded" && operation.verified && status?.installed_version === operation.target_version;
   const link = status?.release_url.startsWith("https://github.com/utsavanand/duckterm/releases/") ? status.release_url : "https://github.com/utsavanand/duckterm/releases";
   return <section className="rd-update-control" aria-label={`Update ${displayName}`}>
-    <h3>Update {displayName}</h3>
+    <h3>Update <BrandWordmark name={displayName} /></h3>
     {checking ? <p role="status">Checking GitHub…</p> : status && <p className="rd-update-version">Installed {status.installed_version}{status.check_status === "checked" && <span>{status.update_available === true ? `${status.latest_version} available` : status.update_available === false ? "Up to date" : `Latest ${status.latest_version}`}</span>}</p>}
     {!checking && (error || status?.check_status === "failed") && <p role="alert">Couldn’t check for updates. {error || status?.check_error}</p>}
     <p>Open {displayName} on this Mac to update the complete app, or download it here.</p>

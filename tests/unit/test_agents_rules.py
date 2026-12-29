@@ -114,3 +114,11 @@ def test_rule_id_is_deterministic_slug() -> None:
     assert rule_id("Never pipe the gate through grep!") == rule_id(
         "never PIPE the gate, through grep"
     )
+
+
+def test_repo_agents_md_matches_its_rules() -> None:
+    # Autopilot installs a MetaHarness rule into this repo through save_rules,
+    # which refuses a hand-edited AGENTS.md. Edits must go into
+    # .duckterm-rules.json too, or every autopilot run on DuckTerm fails at setup.
+    root = Path(__file__).resolve().parents[2]
+    assert render_agents_md(load_rules(root)) == (root / "AGENTS.md").read_text()

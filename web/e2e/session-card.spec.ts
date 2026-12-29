@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPost, base, expandFolder, postEvent, seedSession, sessionMenu } from "./helpers";
 
 test("right-click actions work in every density without filling session rows or the information panel", async ({ page }) => {

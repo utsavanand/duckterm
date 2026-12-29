@@ -1,3 +1,4 @@
+import { BrandWordmark } from "./BrandWordmark";
 import { BrowserPaneButton, useBrowserPane } from "./browserPane";
 import { FloatButton, useFloatingRestore } from "./floatingAgents";
 import { FloatingAgentApp } from "./FloatingAgentApp";
@@ -38,7 +39,7 @@ import { RuntimeSetupWizard } from "./RuntimeSetupWizard";
 import { CheckpointDialogHost } from "./CheckpointDialog";
 import { BackupModal } from "./BackupModal";
 import { BugReport } from "./BugReport";
-import { DashboardMenus } from "./DashboardMenus";
+import { HeaderMenus } from "./HeaderMenus";
 import { LiveAgentTree, LiveControlTower, LiveHome, LiveContextPanel, LiveInboxView, LiveSessionCard } from "./liveSessionViews";
 import { HarnessesModal } from "./HarnessesModal";
 import { SkillKitsPage } from "./SkillKitsPage";
@@ -156,7 +157,7 @@ function Dashboard() {
   const sidebarOracle = editionId === "full" && has("oracle") && has("overview");
   // Autopilot shares the Oracle layer: a sidebar row above Oracle opens it.
   const sidebarAutopilot = sidebarOracle && has("autopilot");
-  const sidebarSupport = sidebarOracle && has("support");
+  const sidebarSupport = sidebarOracle;
   const [towerMode, setTowerMode] = useState<"oracle" | "autopilot" | "support">("oracle");
   const autopilotSummary = useAutopilotSummary(sidebarAutopilot);
   const [analyticsTab, setAnalyticsTab] = useState<AnalyticsTab | null>(null);
@@ -168,6 +169,9 @@ function Dashboard() {
   const [terminalFocus, setTerminalFocus] = useState({ key: "", revision: 0 });
   const [appearanceFolder, setAppearanceFolder] = useState<string | null>(null);
   const [chosenFolder, setSelectedFolder] = useState<string | null>(null);
+  // Opening a workspace from the Autopilot page lands on its Flows tab; the
+  // count remounts the view when that workspace is already the selected one.
+  const [folderOpen, setFolderOpen] = useState<{ tab?: "flows"; n: number }>({ n: 0 });
   const selectedFolder = has("overview") ? chosenFolder : null;
   const setSelectedKey = useCallback((key: string | null) => {
     setTowerOpen(false);
@@ -409,7 +413,8 @@ function Dashboard() {
     ? { summary: autopilotSummary, open: () => { setHomeOpen(false); setTowerMode("autopilot"); setTowerOpen(true); setAnalyticsTab(null); } }
     : null, [sidebarAutopilot, autopilotSummary]);
   const towerLayer = towerVisible && <div className="rd-tower-layer">
-    {towerMode === "autopilot" && sidebarAutopilot ? <AutopilotPage onOpenTerminal={key => { setTowerOpen(false); setSelectedKey(key); setView("terminal"); }} /> : towerMode === "support" && sidebarSupport ? <SupportChat /> : analyticsTab ? <Analytics initialTab={analyticsTab} sessions={agents} onBack={() => setAnalyticsTab(null)} /> : <LiveControlTower
+    {towerMode === "autopilot" && sidebarAutopilot ? <AutopilotPage onOpenTerminal={key => { setTowerOpen(false); setSelectedKey(key); setView("terminal"); }}
+      onOpenWorkspace={folder => { setTowerOpen(false); setFolderOpen(o => ({ tab: "flows", n: o.n + 1 })); setSelectedFolder(folder); }} /> : towerMode === "support" && sidebarSupport ? <SupportChat /> : analyticsTab ? <Analytics initialTab={analyticsTab} sessions={agents} onBack={() => setAnalyticsTab(null)} /> : <LiveControlTower
       onAnalytics={setAnalyticsTab}
       agents={agents}
       onBack={() => setTowerOpen(false)}
@@ -429,7 +434,7 @@ function Dashboard() {
             width={22}
             height={22}
           />
-          <span className="rd-brand-name">{editionId ? displayName : ""}</span>
+          <span className="rd-brand-name">{editionId ? <BrandWordmark name={displayName} /> : ""}</span>
         </span>
         <span className="rd-live">
           <span className={`dot ${connected ? "on" : "off"}`} />
@@ -450,9 +455,9 @@ function Dashboard() {
           className={`rd-btn rd-btn-ghost rd-btn-sm${towerOpen ? " rd-btn-active" : ""}`}
           aria-pressed={towerOpen}
           onClick={() => { setTowerMode("oracle"); setTowerOpen((o) => !o); setFocusOpen(false); setGridFolder(null); setHomeOpen(false); }}
-          title={has("oracle") && has("fleet_monitor") ? "Fleet monitor: Ask Oracle, your agent fleet and analytics" : has("oracle") ? "Control tower: fleet insights, every agent at a glance, and Oracle chat" : "Control tower: fleet insights and every agent at a glance"}
+          title={has("oracle") ? "Fleet monitor: Ask Oracle, your agent fleet and analytics" : "Control tower: fleet insights and every agent at a glance"}
         >
-          {has("oracle") ? (has("fleet_monitor") ? "Fleet monitor" : "Oracle") : "Overview"}
+          {has("oracle") ? "Fleet monitor" : "Overview"}
           {has("oracle") && relayOpen > 0 && <span className="rd-rules-badge" aria-label={`${relayOpen} need you`}>{relayOpen}</span>}
         </button>}
         <button
@@ -472,7 +477,7 @@ function Dashboard() {
             <span className="rd-rules-badge">{ruleCandidates}</span>
           )}
         </button>
-        <DashboardMenus glassControls={glassControls} theme={theme} onTheme={setTheme} sessions={sessions} density={density} onDensity={setDensity} notifyOn={notifications.on} onNotify={() => void notifications.toggle()} notificationHelp={notifications.help}
+        <HeaderMenus glassControls={glassControls} theme={theme} onTheme={setTheme} density={density} onDensity={setDensity} notifyOn={notifications.on} onNotify={() => void notifications.toggle()} notificationHelp={notifications.help}
           harness={harnessPrefs ? { present: harnessPrefs.present, value: harnessPrefs.default_harness, effective: harnessPrefs.effective, onChange: (value) => api.setHarnessPreferences(value).then(setHarnessPrefs, (e) => toast(`Could not save the default harness: ${(e as Error).message}`, "err")) } : undefined}
           onAction={(action) => {
           if (action === "bugreport") {
@@ -560,7 +565,7 @@ function Dashboard() {
                 selectedKey={!towerOpen && selectedFolder === null ? selectedKey : null}
                 contextKey={actionSession?.key}
                 selectedFolder={towerOpen ? null : selectedFolder}
-                onOpenFolder={has("overview") ? folder => { setTowerOpen(false); setSelectedFolder(folder); } : undefined}
+                onOpenFolder={has("overview") ? folder => { setTowerOpen(false); setFolderOpen(o => ({ n: o.n })); setSelectedFolder(folder); } : undefined}
                 onFolderRenamed={(from, to) => setSelectedFolder(current => current === from ? to : current?.startsWith(from + "/") ? to + current.slice(from.length) : current)}
                 onFolderDeleted={path => setSelectedFolder(current => current === path || current?.startsWith(path + "/") ? null : current)}
                 onOpen={key => { setSelectedKey(key); setTerminalFocus(previous => ({ key, revision: previous.revision + 1 })); }}
@@ -584,7 +589,7 @@ function Dashboard() {
           </section>
 
           <div className="rd-workspace-content" {...(towerVisible && sidebarOracle ? { inert: "" } : {})}>
-          {selectedFolder !== null && <FolderView key={selectedFolder} folder={selectedFolder} onOpenSession={setSelectedKey} onGrid={() => setGridFolder(selectedFolder)} onMessage={has("inbox") ? () => setInboxFolder(selectedFolder) : undefined} onNewSession={() => { setLaunchGroup(selectedFolder); setModal("launch"); }} />}
+          {selectedFolder !== null && <FolderView key={`${selectedFolder}:${folderOpen.n}`} folder={selectedFolder} initialTab={folderOpen.tab} onOpenSession={setSelectedKey} onGrid={() => setGridFolder(selectedFolder)} onMessage={has("inbox") ? () => setInboxFolder(selectedFolder) : undefined} onNewSession={() => { setLaunchGroup(selectedFolder); setModal("launch"); }} />}
           <section className="rd-terminal-pane" data-browser-session={selected?.key} style={selectedFolder !== null ? { display: "none" } : undefined}>
             <div className="rd-view-toggle">
               <BrowserPaneButton sessionKey={selected?.key} />
@@ -644,7 +649,7 @@ function Dashboard() {
             )}
             {view === "flows" && (
               <div className="rd-messages-wrap">
-                {selected ? <FlowsView key={selected.key} project={agentsMdDir} sessionKey={selected.key} context={selected.key} /> : <p className="rd-panel-empty">Select a session to see its flows.</p>}
+                {selected ? <FlowsView key={selected.key} project={agentsMdDir} sessionKey={selected.key} context={selected.key} workspace={selected.group} /> : <p className="rd-panel-empty">Select a session to see its flows.</p>}
               </div>
             )}
             {view === "prs" && (

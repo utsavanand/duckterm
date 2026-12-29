@@ -1,5 +1,5 @@
 import { seedCheckpointSession, confirmCheckpoint } from "./checkpoint-fixture";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPost, checkpoints, sessionMenu } from "./helpers";
 
 for (const transport of ["lost", "pending"] as const) test(`recovers the exact saved checkpoint when its POST response is ${transport}`, async ({ page }) => {

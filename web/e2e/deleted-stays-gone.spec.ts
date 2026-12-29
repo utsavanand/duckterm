@@ -1,5 +1,5 @@
 import { sessionMenu } from "./helpers";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { postEvent, seedSession, sessions } from "./helpers";
 
 // Regression: a watched session keeps streaming events from its own hooks. After

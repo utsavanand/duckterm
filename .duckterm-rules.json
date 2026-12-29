@@ -79,7 +79,7 @@
     },
     {
       "id": "meta-harness-term",
-      "text": "Product terminology is defined in `docs/specs/terminology.md` and that file wins any conflict. DuckTerm is a **multi-agent orchestrator**; a **harness** is an agent CLI (Claude Code, Codex); a **MetaHarness** (one word, owner 2026-11-25; formerly \"skill kit\") is the installable package of skills, hooks, instructions, flows and a procedure that a team runs on the orchestrator, never DuckTerm itself. \"Skill kit\", \"suite\" and \"overlay\" are retired \u2014 never use them in new UI or docs; routes, tables and flags keep `kit` until a migration.",
+      "text": "Product terminology: DuckTerm is a **multi-agent orchestrator**; a **harness** is an agent CLI (Claude Code, Codex); a **MetaHarness** (one word, owner 2026-11-25; formerly \"skill kit\") is the installable package of skills, hooks, instructions, flows and a procedure that a team runs on the orchestrator, never DuckTerm itself. \"Skill kit\", \"suite\" and \"overlay\" are retired \u2014 never use them in new UI or docs; routes, tables and flags keep `kit` until a migration.",
       "scope": "all",
       "status": "active",
       "source": "correction",
@@ -162,6 +162,17 @@
       "source": "owner",
       "evidence": 1,
       "added": "2026-10-05",
+      "heading": "Parallel sessions",
+      "note": "Owner: approval to start building can be given by product and architect."
+    },
+    {
+      "id": "release-dev-merges-low-risk-prs",
+      "text": "release-dev merges low-risk PRs on its own security review, QA and green CI, and tells the owner afterwards (owner, 2026-12-13). It asks the owner first only for high-risk PRs: schema changes or data deletion and migration; auth, tokens, credentials, sandbox or git-execution boundaries, or an open security finding of MEDIUM or above; installer, updater, release assets or feeds; visible UI the owner hasn't previewed; and flag changes in public editions. Borderline counts as high-risk. Releases still need the owner's word, and only the owner's word typed in release-dev's terminal changes this.",
+      "scope": "all",
+      "status": "active",
+      "source": "owner",
+      "evidence": 1,
+      "added": "2026-12-13",
       "heading": "Parallel sessions",
       "note": "Owner: approval to start building can be given by product and architect."
     },

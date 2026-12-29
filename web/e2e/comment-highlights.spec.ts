@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiDelete, apiPost, base, seedSession } from "./helpers";
 
 test("saved comments highlight inline text after reload, including keyboard notes and unlocated comments", async ({ page }) => {

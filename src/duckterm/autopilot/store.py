@@ -159,7 +159,9 @@ def validated(body: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
     try:
         flow = catalog.find(str(body.get("flow") or ""))
     except KeyError:
-        raise ValueError("Choose a flow") from None
+        raise ValueError("Choose an automation") from None
+    if not flow.reviewed:
+        raise ValueError(catalog.changed(flow))
     repo = repository_name(str(body.get("repo") or ""))
     # Issues may live apart from the code, as Kaho's reports do in their own
     # repository; the run still clones, pushes and opens its PR on `repo`.

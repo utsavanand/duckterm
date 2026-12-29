@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiPost, apiDelete, base } from "./helpers";
 
 test("optional glass persists, follows both themes and restores the original appearance", async ({ page }) => {

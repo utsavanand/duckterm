@@ -11,9 +11,8 @@ from pathlib import Path
 
 import pytest
 from tests.runtime.test_agents_md import _request
-from tests.runtime.test_harness_suites import KITS_ON
 
-from duckterm import release_features
+from duckterm import editions, release_features
 from duckterm.helpers import instance
 from duckterm.kits import api, runner
 from duckterm.persistence.history import HistoryStore
@@ -91,7 +90,7 @@ def test_a_session_runs_in_its_own_folder_sees_its_own_runs_and_answers_no_gate(
     }
 
     async def scenario() -> dict:
-        server = Server(history=store, edition=KITS_ON)
+        server = Server(history=store, edition=editions.FULL)
         srv = await asyncio.start_server(server.handle, "127.0.0.1", 0)
         port = srv.sockets[0].getsockname()[1]
         out: dict = {}

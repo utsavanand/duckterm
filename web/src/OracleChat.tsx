@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, OracleAction, OracleAgent, OracleExchange, RelayNote, RelayRule, RelayState } from "./api";
 import { useEdition } from "./edition";
 import { modelHtml } from "./render";
-import { NoteCard, ProposalCard, RuleFields } from "./RelayNotes";
+import { NoteCard, OrderStrip, ProposalCard, RuleFields } from "./RelayNotes";
 import { ApproveDialog } from "./review/ApproveDialog";
 
 // Chat-only entries: rule proposals and short replies to rule commands.
@@ -25,6 +25,9 @@ type Entry =
 
 // "always …", "never …", "when an agent asks …": a rule, not a question.
 const RULE_WORDS = /^(always|never|when|whenever|if an agent|if agents)\b/i;
+// "Keep DuckTerm moving until it ships", "make sure the agents keep going":
+// a standing order (with standing_orders).
+const ORDER_WORDS = /\b(keep\b.{0,60}\b(moving|going)|standing order|keep (pushing|working))\b/i;
 
 // Only questions the digest can answer: it carries each session's state,
 // goal, context size, last checkpoint, and recent screen, but no inbox data.
@@ -52,7 +55,8 @@ export function OracleChat({
   onOpenTerminal?: (key: string) => void;
   agents?: OracleAgent[];
 }) {
-  const messaging = useEdition().has("oracle_messages");
+  const { has } = useEdition();
+  const orders = has("standing_orders");
   const [recipient, setRecipient] = useState<OracleAgent | null>(null);
   const [picking, setPicking] = useState(false);
   const [filter, setFilter] = useState("");
@@ -133,6 +137,16 @@ export function OracleChat({
     }
   }
 
+  async function stopRule(id: string) {
+    try {
+      await api.deleteRule(id);
+      addLocal({ at: Date.now(), kind: "info", text: `Stopped ${id}.` });
+    } catch (e) {
+      addLocal({ at: Date.now(), kind: "info", text: (e as Error).message });
+    }
+    onRelayChange();
+  }
+
   async function send(text: string = q) {
     const t = text.trim();
     if (!t || pending !== null) return;
@@ -143,21 +157,12 @@ export function OracleChat({
       return deliver(addLocal({ at: Date.now(), kind: "send", agent: recipient, text: t, question, key, state: "open" }), recipient, t, key, question);
     }
     const stop = t.match(/^stop\s+(r\d+)$/i);
-    if (stop) {
-      try {
-        await api.deleteRule(stop[1].toUpperCase());
-        addLocal({ at: Date.now(), kind: "info", text: `Stopped ${stop[1].toUpperCase()}.` });
-      } catch (e) {
-        addLocal({ at: Date.now(), kind: "info", text: (e as Error).message });
-      }
-      onRelayChange();
-      return;
-    }
+    if (stop) return stopRule(stop[1].toUpperCase());
     if (/^rules$/i.test(t)) {
       addLocal({ at: Date.now(), kind: "info", text: relay.rules.length ? "Your rules:" : "No rules yet. Start one with \"always …\" or \"when an agent asks …\".", rules: relay.rules });
       return;
     }
-    if (RULE_WORDS.test(t)) return propose(t);
+    if (RULE_WORDS.test(t) || (orders && ORDER_WORDS.test(t))) return propose(t);
     return ask(t);
   }
 
@@ -227,12 +232,6 @@ export function OracleChat({
     setQ("");
     setError("");
     try {
-      if (!messaging) {
-        const r = await progress.run(id => api.fleetAsk(question, undefined, undefined, leaving.current?.signal, id));
-        // A late answer may already be in the log from another refresh.
-        setLog((l) => (l.some((x) => x.at === r.exchange.at && x.q === r.exchange.q) ? l : [...l, r.exchange]));
-        return;
-      }
       const r = await progress.run(id => api.fleetAsk(question, undefined, requestKey(), leaving.current?.signal, id));
       if ("plan" in r) {
         const { text, records, ...agent } = r.plan;
@@ -281,6 +280,7 @@ export function OracleChat({
           </button>
         )}
       </header>
+      {orders && <OrderStrip rules={relay.rules} now={Date.now()} onStop={(id) => void stopRule(id)} />}
       <div className="rd-oracle-log" ref={logRef}>
         {loaded && entries.length === 0 && pending === null && (
           <div className="rd-oracle-empty">
@@ -392,15 +392,13 @@ export function OracleChat({
         </div>
       )}
       <div className="rd-oracle-compose">
-        {messaging && (
-          <button className="rd-btn rd-btn-ghost rd-btn-sm rd-oracle-at" aria-label="Message one agent" aria-expanded={picking} onClick={() => setPicking((p) => !p)}>@</button>
-        )}
+        <button className="rd-btn rd-btn-ghost rd-btn-sm rd-oracle-at" aria-label="Message one agent" aria-expanded={picking} onClick={() => setPicking((p) => !p)}>@</button>
         <textarea
           ref={input}
           aria-label="Message Oracle"
           value={q}
           rows={1}
-          placeholder={recipient ? `Message ${recipient.name}` : messaging ? "Ask about your sessions, tell an agent something, or make a rule" : "Answer a note, ask about your sessions, or make a rule"}
+          placeholder={recipient ? `Message ${recipient.name}` : "Ask about your sessions, tell an agent something, or make a rule"}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {

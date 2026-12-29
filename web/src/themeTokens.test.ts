@@ -38,12 +38,13 @@ describe("shared visual vocabulary", () => {
       .flatMap(path => violations(readFileSync(path, "utf8")).map(issue => `${relative(root, path)}: ${issue}`));
     expect(errors).toEqual([]);
   });
-  it("ships both font files with their license and declares them only once", () => {
+  it("ships all font files with their licenses and declares them only once", () => {
     const theme = readFileSync(join(root, "theme.css"), "utf8");
-    expect(theme.match(/@font-face/g)).toHaveLength(2);
-    for (const name of ["Geist-Variable.woff2", "GeistMono-Variable.woff2"]) {
+    expect(theme.match(/@font-face/g)).toHaveLength(3);
+    for (const name of ["Geist-Variable.woff2", "GeistMono-Variable.woff2", "InterTight-Variable.woff2"]) {
       expect(readFileSync(join(root, "fonts", name)).subarray(0, 4).toString()).toBe("wOF2");
     }
     expect(readFileSync(join(root, "fonts/Geist-OFL.txt"), "utf8")).toContain("SIL OPEN FONT LICENSE");
+    expect(readFileSync(join(root, "../public/licenses/InterTight-OFL.txt"), "utf8")).toContain("SIL OPEN FONT LICENSE");
   });
 });

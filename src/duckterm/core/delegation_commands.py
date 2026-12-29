@@ -12,7 +12,8 @@ Three kinds, each given separately by the owner:
 - "checks": tests, linters and git commands that run the repository's own code
   or configuration (conftest.py, package.json scripts, diff drivers, fsmonitor).
   Approving one is letting the agent run code it may have just written.
-- "pushes": the session's own branch to origin, or a new pull request.
+- "pushes": the session's own branch to origin, or a new pull request. Oracle
+  never approves these as commands: DuckTerm does them itself (see `push`).
 
 The shape is half of it. The agent runs the approved command itself, in a
 repository whose .git it can write, so git does what that repository's config,
@@ -21,12 +22,25 @@ ways (remote.origin.push, a branch that is a symbolic ref to main, a pushurl)
 and ran a program from `git log` (log.showSignature with gpg.program). `judge`
 therefore also reads the repository as git will see it and approves nothing
 where anything but ordinary settings are found.
+
+Reading first still left a push to the agent: it could change a setting between
+the read and the push, set GIT_CONFIG_* in its own environment, or edit the
+owner's global config, which it can write as the same user. So a push is not
+approved at all. `push` sends the commit from a repository DuckTerm makes for
+it, with no config but its own, and the agent's command is refused with a note
+saying what was pushed.
 """
 
 from __future__ import annotations
 
+import contextlib
+import os
+import pwd
 import re
 import shlex
+import subprocess
+import sys
+import tempfile
 import unicodedata
 from collections.abc import Callable, Collection
 from pathlib import Path
@@ -66,6 +80,12 @@ _REPO_SETTINGS = re.compile(
     r"|branch\..+\.(remote|merge|gh-merge-base|vscode-merge-base)"
     r"|user\.(name|email)"
 )
+# Where a push may go. A folder on this machine is one the agent can write:
+# review moved main there through a symbolic ref in the bare repository.
+# Tests add file.
+_PUSH_PROTOCOLS = ("https", "ssh")
+_SCP_URL = re.compile(r"(?:[^@/:\s]+@)?[A-Za-z0-9][A-Za-z0-9.-]*:(?!:)")
+_PROGRAM_FOLDERS = ("/usr/bin", "/opt/homebrew/bin", "/usr/local/bin")
 NOT_LISTED = "Not a command Oracle can approve."
 NOT_LAUNCHED = "Oracle approves commands only in a repository DuckTerm launched the agent in."
 
@@ -252,8 +272,9 @@ def _push(argv: list[str], branch: str | None) -> bool:
         ]:
             return own and (branch is None or pushed == branch)
         case ["gh", "pr", "create", *rest]:
+            # No --fill: DuckTerm opens the pull request from outside the
+            # repository (see push), where there are no commits to fill from.
             flags: dict[str, Check | None] = {
-                "--fill": None,
                 "--draft": None,
                 "-d": None,
                 "--title": _words,
@@ -265,8 +286,36 @@ def _push(argv: list[str], branch: str | None) -> bool:
                 "--head": lambda a: branch is None or a == branch,
                 "-H": lambda a: branch is None or a == branch,
             }
-            return own and _args(rest, flags, None)
+            said = _pull_request(rest)
+            return own and _args(rest, flags, None) and bool(said["title"] and said["body"])
     return False
+
+
+def _pull_request(rest: list[str]) -> dict[str, str]:
+    """What a `gh pr create` whose arguments passed _args asks for."""
+    names = {"-t": "title", "-b": "body", "-B": "base", "-H": "head", "-d": "draft"}
+    said = {"title": "", "body": "", "base": "", "head": "", "draft": ""}
+    words = iter(rest)
+    for word in words:
+        flag, _, attached = word.partition("=") if word.startswith("--") else (word, "", "")
+        name = names.get(flag, flag.removeprefix("--"))
+        if name == "draft":
+            said["draft"] = "yes"
+        elif name in said:
+            said[name] = attached or next(words, "")
+    return said
+
+
+def remote(url: str) -> bool:
+    """Whether an origin address is one a push may go to: https or ssh, never
+    a folder on this machine and never one that reads as an option."""
+    if url.startswith("-"):
+        return False
+    if "://" in url:
+        return url.split("://", 1)[0] in _PUSH_PROTOCOLS
+    if _SCP_URL.match(url):
+        return "ssh" in _PUSH_PROTOCOLS
+    return url.startswith("/") and "file" in _PUSH_PROTOCOLS
 
 
 def _argv(command: str) -> list[str] | None:
@@ -375,6 +424,8 @@ def judge(command: str, cwd: str, origins: Collection[str] = ()) -> tuple[str | 
     # remote gh chooses which repository a pull request is opened against.
     if len(urls) != 1 or urls[0] not in origins:
         return None, "This repository's origin isn't one the delegation was given for."
+    if not remote(urls[0]):
+        return None, "Oracle pushes only to an https or ssh origin."
     try:
         hooked = not owners_hooks and any(not f.name.endswith(".sample") for f in hooks.iterdir())
     except OSError:
@@ -382,3 +433,140 @@ def judge(command: str, cwd: str, origins: Collection[str] = ()) -> tuple[str | 
     if hooked:
         return None, "This repository has its own git hooks, which a push would run."
     return "pushes", ""
+
+
+def _program(name: str) -> str | None:
+    """git or gh from a fixed folder, never from a PATH an agent may have set
+    (the server can have been restarted from an agent's shell)."""
+    return next(
+        (
+            f"{folder}/{name}"
+            for folder in _PROGRAM_FOLDERS
+            if os.access(f"{folder}/{name}", os.X_OK)
+        ),
+        None,
+    )
+
+
+def _own_env() -> dict[str, str]:
+    """An environment with nothing of the agent's, the owner's git config or
+    the system's in it. HOME stays the owner's: gh and ssh keep their sign-ins
+    there."""
+    env = {
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": pwd.getpwuid(os.getuid()).pw_dir,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GH_PROMPT_DISABLED": "1",
+    }
+    if os.environ.get("SSH_AUTH_SOCK"):
+        env["SSH_AUTH_SOCK"] = os.environ["SSH_AUTH_SOCK"]
+    return env
+
+
+def _own_git(scratch: str, objects: Path | None, *args: str) -> subprocess.CompletedProcess[str]:
+    """git in a repository DuckTerm made, reading the agent's commits through
+    an alternate. The only config is what is set here."""
+    git, gh = _program("git"), _program("gh")
+    if git is None:
+        raise OSError("git isn't installed where DuckTerm looks for it")
+    # With no global config there is no credential helper, so the two that
+    # hold a GitHub sign-in on a Mac are named here.
+    helpers = ([f"!{gh} auth git-credential"] if gh else []) + (
+        ["osxkeychain"] if sys.platform == "darwin" else []
+    )
+    pairs = [
+        ("core.hooksPath", os.devnull),
+        ("push.default", "nothing"),
+        ("gc.auto", "0"),
+        *(("credential.helper", helper) for helper in helpers),
+    ]
+    env = _own_env() | {"GIT_DIR": scratch, "GIT_ALLOW_PROTOCOL": ":".join(_PUSH_PROTOCOLS)}
+    if objects is not None:
+        env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(objects)
+    env["GIT_CONFIG_COUNT"] = str(len(pairs))
+    for i, (key, value) in enumerate(pairs):
+        env[f"GIT_CONFIG_KEY_{i}"] = key
+        env[f"GIT_CONFIG_VALUE_{i}"] = value
+    return subprocess.run(
+        [git, *args], cwd=scratch, env=env, capture_output=True, text=True, timeout=120
+    )
+
+
+def _said(result: subprocess.CompletedProcess[str]) -> str:
+    lines = (result.stderr or result.stdout).strip().splitlines()
+    return "".join(c for c in (lines[-1] if lines else "no output")[:200] if c.isprintable())
+
+
+def push(command: str, cwd: str, origins: Collection[str] = ()) -> tuple[bool, str]:
+    """Do the push or open the pull request a command asks for, as DuckTerm,
+    and say what was done; or (False, why) with nothing done. The agent's
+    command is never run: what goes is the commit its branch is at, to that
+    branch on the origin recorded when the delegation was given, through a
+    repository made here that has none of the agent's settings or hooks.
+    Reaches the network: call it off the event loop."""
+    kind, why = judge(command, cwd, origins)
+    argv = _argv(command)
+    if kind != "pushes" or argv is None:
+        return False, why or NOT_LISTED
+    head = _ask(cwd, "symbolic-ref", "-q", "HEAD") or ""
+    branch = head.removeprefix("refs/heads/")
+    url = _ask(cwd, "config", "--get", "remote.origin.url") or ""
+    sha = _ask(cwd, "rev-parse", "--verify", "--end-of-options", f"{head}^{{commit}}") or ""
+    # Read again after judge: each is checked here on its own.
+    if not (
+        _push(argv, branch)
+        and url in origins
+        and remote(url)
+        and re.fullmatch(r"[0-9a-f]{40,64}", sha)
+    ):
+        return False, NOT_LISTED
+    try:
+        with tempfile.TemporaryDirectory(prefix="duckterm-push-") as scratch:
+            if _own_git(scratch, None, "init", "--quiet", "--bare", scratch).returncode:
+                return False, "DuckTerm couldn't make a repository to push from."
+            # Origin itself says which branch is its default; the copy in the
+            # agent's repository (refs/remotes/origin/HEAD) is the agent's to write.
+            asked = _own_git(scratch, None, "ls-remote", "--symref", "--", url, "HEAD")
+            default = re.match(r"ref: refs/heads/(\S+)\tHEAD", asked.stdout)
+            if asked.returncode or default is None:
+                return False, f"Origin didn't say which branch is its default: {_said(asked)}"
+            if default.group(1) == branch:
+                return False, "The agent's branch is origin's default branch."
+            if argv[0] == "gh":
+                return _open_pull_request(argv[3:], url, branch, scratch)
+            objects = Path(review_git.scope(cwd)["GIT_COMMON_DIR"]) / "objects"
+            sent = _own_git(scratch, objects, "push", "--", url, f"{sha}:refs/heads/{branch}")
+    except (OSError, subprocess.TimeoutExpired, review_git.ReviewGitError) as exc:
+        return False, f"The push didn't go through: {exc}"
+    if sent.returncode:
+        return False, f"The push didn't go through: {_said(sent)}"
+    # So the agent's `git status` agrees with origin; nothing depends on it.
+    with contextlib.suppress(review_git.ReviewGitError):
+        review_git.run(cwd, "update-ref", f"refs/remotes/origin/{branch}", sha)
+    return True, f"DuckTerm pushed {sha[:9]} to {branch} on {url}."
+
+
+def _open_pull_request(rest: list[str], url: str, branch: str, scratch: str) -> tuple[bool, str]:
+    gh, slug = _program("gh"), review_git.slug_from_url(url)
+    if gh is None or slug is None:
+        return False, "Oracle opens pull requests only on GitHub, with gh installed."
+    said = _pull_request(rest)
+    args = ["--repo", slug, "--head", branch, "--title", said["title"], "--body", said["body"]]
+    if said["base"]:
+        args += ["--base", said["base"]]
+    if said["draft"]:
+        args.append("--draft")
+    # Run where there is no repository, so gh reads nothing of the agent's.
+    made = subprocess.run(
+        [gh, "pr", "create", *args],
+        cwd=scratch,
+        env=_own_env(),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if made.returncode:
+        return False, f"The pull request wasn't opened: {_said(made)}"
+    return True, f"DuckTerm opened the pull request: {_said(made)}"

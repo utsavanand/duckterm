@@ -1,5 +1,5 @@
 import { sessionMenu } from "./helpers";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiPost, seedSession } from "./helpers";
 
 // The Fork modal offers both kinds for a claude-code session on a branch, and

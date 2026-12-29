@@ -19,7 +19,7 @@ afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
 const routed = (r: OracleRouted) => vi.mocked(api.fleetAsk).mockResolvedValue(r as never);
 function ask(text: string, onRelayChange = () => {}) {
-  render(<OracleChat relay={NO_RELAY} onRelayChange={onRelayChange} />, { wrapper: edition([...FULL, "oracle_messages", "ask_intents"]) });
+  render(<OracleChat relay={NO_RELAY} onRelayChange={onRelayChange} />, { wrapper: edition(FULL) });
   const box = screen.getByLabelText("Message Oracle");
   fireEvent.change(box, { target: { value: text } });
   fireEvent.keyDown(box, { key: "Enter" });

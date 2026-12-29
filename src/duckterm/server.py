@@ -62,9 +62,9 @@ import time
 import traceback
 import urllib.parse
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
-from typing import Any, Literal, TextIO
+from typing import Any, Literal, TextIO, TypedDict
 
 from duckterm import (
     __version__,
@@ -79,7 +79,9 @@ from duckterm import (
 from duckterm.agents import tmux
 from duckterm.agents.terminal import available_terminals, open_in_terminal
 from duckterm.autopilot import api as ap_api
+from duckterm.autopilot import catalog as ap_catalog
 from duckterm.autopilot import store as ap_store
+from duckterm.autopilot import workspace as ap_workspace
 from duckterm.core import (
     ask_intents,
     chat_progress,
@@ -89,7 +91,6 @@ from duckterm.core import (
     fleet_pulse,
     fleet_questions,
     oracle,
-    oracle_intent,
     support,
 )
 from duckterm.core.approvals import Approval, ApprovalRegistry
@@ -178,7 +179,6 @@ from duckterm.transport.websocket import (
     read_frame,
     read_frame_opcode,
 )
-from duckterm.voice.service import LocalVoice, VoiceError
 
 # How long the blocking hook polls for a decision before giving up (the
 # duckterm-hook.sh DEADLINE). A blocking approval older than this whose session
@@ -271,12 +271,17 @@ class Route:
         *,
         prefix: str | None = None,
         suffix: str | None = None,
+        stable: bool = False,
     ) -> None:
         self.method = method
         self.matcher = matcher  # exact path, or "" when prefix/suffix used
         self.prefix = prefix
         self.suffix = suffix
         self.call = call
+        # Part of the public API (tests/contract/stable_routes.json): within 0.x
+        # a field is never removed, renamed or repurposed without a release
+        # note and one release serving both shapes. Adding fields is fine.
+        self.stable = stable
 
     def matches(self, method: str, path: str) -> bool:
         if method != self.method:
@@ -301,7 +306,12 @@ class Route:
 RouteCall = Any  # an async callable; kept loose to allow per-route adapters
 
 
-def _mid(prefix: str, suffix: str) -> dict[str, str]:
+class _Mid(TypedDict):
+    prefix: str
+    suffix: str
+
+
+def _mid(prefix: str, suffix: str) -> _Mid:
     return {"prefix": prefix, "suffix": suffix}
 
 
@@ -334,7 +344,9 @@ _LOCKED_PAGE = """<!doctype html><meta charset="utf-8"><title>DuckTerm</title>
 
 # fmt: off
 _ROUTES: list[Route] = [
-    Route("GET", "/edition", lambda s, r, w, h, b, seg: s._edition(w)),
+    Route("GET", "/edition", lambda s, r, w, h, b, seg: s._edition(w), stable=True),
+    Route("GET", "/feature-flags",
+          lambda s, r, w, h, b, seg: _write_json(w, 200, s.feature_flags), stable=True),
     Route("GET", "/harness-preferences", lambda s, r, w, h, b, seg: s._harness_preferences(w)),
     Route("POST", "/harness-preferences",
           lambda s, r, w, h, b, seg: s._harness_preferences(w, b)),
@@ -355,8 +367,8 @@ _ROUTES: list[Route] = [
     Route("POST", "/heartbeat", lambda s, r, w, h, b, seg: s._heartbeat(w, b)),
     # ── query ──
     Route("GET", "/events", lambda s, r, w, h, b, seg: s._recent(w)),
-    Route("GET", "/sessions", lambda s, r, w, h, b, seg: s._sessions(w)),
-    Route("GET", "/tree", lambda s, r, w, h, b, seg: s._tree(w)),
+    Route("GET", "/sessions", lambda s, r, w, h, b, seg: s._sessions(w), stable=True),
+    Route("GET", "/tree", lambda s, r, w, h, b, seg: s._tree(w), stable=True),
     Route("GET", "", lambda s, r, w, h, b, seg: s._browse(w, seg), prefix="/browse"),
     Route("GET", "", lambda s, r, w, h, b, seg: s._branches(w, seg), prefix="/branches"),
     Route("POST", "/agents-md/suggest", lambda s, r, w, h, b, seg: s._suggest_agents_md(w, b)),
@@ -374,11 +386,11 @@ _ROUTES: list[Route] = [
     Route("GET", "/update/status", lambda s, r, w, h, b, seg: s._update_status(w, h)),
     Route("GET", "/snapshots", lambda s, r, w, h, b, seg: s._list_snapshots(w)),
     Route("GET", "", lambda s, r, w, h, b, seg: s._session_events(w, seg),
-          **_mid("/sessions/", "/events")),
+          **_mid("/sessions/", "/events"), stable=True),
     Route("POST", "", lambda s, r, w, h, b, seg: s._session_enroll(w, seg, b),
           **_mid("/sessions/", "/collaboration")),
     Route("GET", "", lambda s, r, w, h, b, seg: s._messages(w, seg),
-          **_mid("/sessions/", "/messages")),
+          **_mid("/sessions/", "/messages"), stable=True),
     Route("GET", "", lambda s, r, w, h, b, seg: s._mobile_pending_messages(w, seg),
           **_mid("/sessions/", "/mobile-messages")),
     Route("GET", "", lambda s, r, w, h, b, seg: s._list_annotations(w, seg),
@@ -415,7 +427,7 @@ _ROUTES: list[Route] = [
     Route("GET", "/runtimes/discovery", lambda s, r, w, h, b, seg: s._runtime_discovery(w)),
     Route("GET", "/runtimes/opencode/launch-options",
           lambda s, r, w, h, b, seg: s._opencode_options(w)),
-    Route("POST", "/sessions/launch", lambda s, r, w, h, b, seg: s._launch(w, b)),
+    Route("POST", "/sessions/launch", lambda s, r, w, h, b, seg: s._launch(w, b), stable=True),
     Route("POST", "/sessions/compare", lambda s, r, w, h, b, seg: s._compare(w, b)),
     Route("POST", "/fleet/ask", lambda s, r, w, h, b, seg: s._fleet_ask(w, b)),
     Route("GET", "/oracle/chat", lambda s, r, w, h, b, seg: s._oracle_chat(w)),
@@ -434,13 +446,6 @@ _ROUTES: list[Route] = [
     Route("GET", "/home/pulse", lambda s, r, w, h, b, seg: s._fleet_pulse(w)),
     Route("GET", "/fleet/mail", lambda s, r, w, h, b, seg: s._fleet_mail(w)),
     Route("GET", "/relay", lambda s, r, w, h, b, seg: s._relay_list(w)),
-    # ── Oracle voice: the optional local neural voice ──
-    Route("GET", "/voice/status", lambda s, r, w, h, b, seg: s._voice_status(w)),
-    Route("POST", "/voice/install", lambda s, r, w, h, b, seg: s._voice_install(w)),
-    Route("POST", "/voice/say", lambda s, r, w, h, b, seg: s._voice_say(w, b)),
-    Route("POST", "/voice/warm", lambda s, r, w, h, b, seg: s._voice_warm(w)),
-    Route("POST", "/voice/stop", lambda s, r, w, h, b, seg: s._voice_stop(w)),
-    Route("DELETE", "/voice", lambda s, r, w, h, b, seg: s._voice_remove(w)),
     Route("GET", "/relay/count", lambda s, r, w, h, b, seg: s._relay_count(w)),
     Route("GET", "/delegations", lambda s, r, w, h, b, seg: s._delegations_list(w)),
     Route("POST", "/delegations", lambda s, r, w, h, b, seg: s._delegation_give(w, b)),
@@ -453,7 +458,7 @@ _ROUTES: list[Route] = [
     Route("POST", "", lambda s, r, w, h, b, seg: s._relay_answer(w, seg, b),
           **_mid("/relay/", "/answer")),
     Route("POST", "", lambda s, r, w, h, b, seg: s._session_message(w, seg, b),
-          **_mid("/sessions/", "/message")),
+          **_mid("/sessions/", "/message"), stable=True),
     Route("POST", "", lambda s, r, w, h, b, seg: s._session_attended(w, seg),
           **_mid("/sessions/", "/attended")),
     Route("DELETE", "/oracle/chat", lambda s, r, w, h, b, seg: s._oracle_chat(w, clear=True)),
@@ -475,6 +480,7 @@ _ROUTES: list[Route] = [
     Route("POST", "/kits/unregister", lambda s, r, w, h, b, seg: s._kits(w, "unregister", b)),
     Route("POST", "/kits/enable", lambda s, r, w, h, b, seg: s._kits(w, "enable", b)),
     Route("POST", "/kits/disable", lambda s, r, w, h, b, seg: s._kits(w, "disable", b)),
+    Route("POST", "/kits/update", lambda s, r, w, h, b, seg: s._kits(w, "update", b)),
     Route("POST", "/kits/plan", lambda s, r, w, h, b, seg: s._kits(w, "plan", b)),
     Route("POST", "/kits/review", lambda s, r, w, h, b, seg: s._kits(w, "review", b)),
     Route("POST", "/kits/fix", lambda s, r, w, h, b, seg: s._kits(w, "fix", b)),
@@ -492,6 +498,9 @@ _ROUTES: list[Route] = [
     # Routes match the raw path, query included: one workspace's flows and runs.
     Route("GET", "", lambda s, r, w, h, b, seg: s._autopilot(
         w, ap_api.overview, urllib.parse.unquote(seg)), prefix="/api/autopilot?workspace="),
+    Route("GET", "", lambda s, r, w, h, b, seg: s._workspace_flows(w, urllib.parse.unquote(seg)),
+          prefix="/api/autopilot/workspace?name="),
+    Route("GET", "/api/autopilot/hand-runs", lambda s, r, w, h, b, seg: s._active_hand_runs(w)),
     Route("GET", "/api/autopilot/summary",
           lambda s, r, w, h, b, seg: s._autopilot(w, ap_api.summary)),
     Route("GET", "/api/autopilot/repositories",
@@ -545,21 +554,22 @@ _ROUTES: list[Route] = [
     Route("POST", "", lambda s, r, w, h, b, seg: s._verify_connector(w, seg),
           **_mid("/connectors/", "/verify")),
     # ── left-panel folders ──
-    Route("GET", "/session-inbox-counts", lambda s, r, w, h, b, seg: s._inbox_counts(w, h)),
-    Route("GET", "/folders", lambda s, r, w, h, b, seg: s._list_folders(w)),
-    Route("POST", "/folders", lambda s, r, w, h, b, seg: s._create_folder(w, b)),
+    Route("GET", "/session-inbox-counts", lambda s, r, w, h, b, seg: s._inbox_counts(w, h),
+          stable=True),
+    Route("GET", "/folders", lambda s, r, w, h, b, seg: s._list_folders(w), stable=True),
+    Route("POST", "/folders", lambda s, r, w, h, b, seg: s._create_folder(w, b), stable=True),
     Route("PATCH", "", lambda s, r, w, h, b, seg: s._move_folder(w, seg, b),
-          prefix="/folders/"),
+          prefix="/folders/", stable=True),
     Route("DELETE", "", lambda s, r, w, h, b, seg: s._delete_folder(w, seg),
-          prefix="/folders/"),
+          prefix="/folders/", stable=True),
     Route("PATCH", "", lambda s, r, w, h, b, seg: s._update_session(w, seg, b),
-          prefix="/sessions/"),
+          prefix="/sessions/", stable=True),
     Route("DELETE", "", lambda s, r, w, h, b, seg: s._restart(w, seg, "DELETE"),
           **_mid("/sessions/", "/restart")),
     Route("DELETE", "", lambda s, r, w, h, b, seg: s._archive_request(w, seg, "DELETE", b),
           **_mid("/sessions/", "/archive-undo")),
     Route("DELETE", "", lambda s, r, w, h, b, seg: s._delete_session(w, seg, b),
-          prefix="/sessions/"),
+          prefix="/sessions/", stable=True),
     Route("POST", "", lambda s, r, w, h, b, seg: s._fork_conversation(w, seg, b),
           **_mid("/sessions/", "/fork-conversation")),
     Route("POST", "", lambda s, r, w, h, b, seg: s._fork(w, seg, b),
@@ -567,7 +577,7 @@ _ROUTES: list[Route] = [
     Route("POST", "", lambda s, r, w, h, b, seg: s._promote(w, seg, b),
           **_mid("/sessions/", "/promote")),
     Route("POST", "", lambda s, r, w, h, b, seg: s._stop(w, seg),
-          **_mid("/sessions/", "/stop")),
+          **_mid("/sessions/", "/stop"), stable=True),
     Route("GET", "", lambda s, r, w, h, b, seg: s._models(w, seg),
           **_mid("/sessions/", "/models")),
     Route("GET", "", lambda s, r, w, h, b, seg: s._restart(w, seg, "OPTIONS"),
@@ -590,7 +600,7 @@ _ROUTES: list[Route] = [
     Route("POST", "", lambda s, r, w, h, b, seg: s._spotlight(w, seg),
           **_mid("/sessions/", "/spotlight")),
     Route("POST", "", lambda s, r, w, h, b, seg: s._input(w, seg, b),
-          **_mid("/sessions/", "/input")),
+          **_mid("/sessions/", "/input"), stable=True),
     Route("POST", "/approvals", lambda s, r, w, h, b, seg: s._register_approval(w, b)),
     Route("POST", "", lambda s, r, w, h, b, seg: s._decide_approval(w, seg, b),
           **_mid("/approvals/", "/decide")),
@@ -599,13 +609,14 @@ _ROUTES: list[Route] = [
           **_mid("/snapshots/", "/restore")),
     # ── streams ──
     Route("GET", "", lambda s, r, w, h, b, seg: s._output(r, w, seg),
-          **_mid("/sessions/", "/output")),
+          **_mid("/sessions/", "/output"), stable=True),
     Route("GET", "", lambda s, r, w, h, b, seg: s._terminal(r, w, h, seg),
-          **_mid("/sessions/", "/terminal")),
-    Route("GET", "/stream", lambda s, r, w, h, b, seg: s._stream(r, w)),
-    Route("GET", "/ws", lambda s, r, w, h, b, seg: s._websocket(r, w, h)),
+          **_mid("/sessions/", "/terminal"), stable=True),
+    Route("GET", "/stream", lambda s, r, w, h, b, seg: s._stream(r, w), stable=True),
+    Route("GET", "/ws", lambda s, r, w, h, b, seg: s._websocket(r, w, h), stable=True),
     # ── single session (prefix-only; AFTER /sessions/:key/* sub-routes) ──
-    Route("GET", "", lambda s, r, w, h, b, seg: s._get_session(w, seg), prefix="/sessions/"),
+    Route("GET", "", lambda s, r, w, h, b, seg: s._get_session(w, seg), prefix="/sessions/",
+          stable=True),
     # ── snapshot fetch (prefix-only; keep AFTER /snapshots/:id/restore) ──
     Route("GET", "", lambda s, r, w, h, b, seg: s._get_snapshot(w, seg), prefix="/snapshots/"),
     # ── dashboard (prefix-only catch for / and /assets/*) ──
@@ -655,6 +666,9 @@ class Server:
         self._oracle_lock = asyncio.Lock()
         self._merge_lock = asyncio.Lock()
         self._oracle_kick: asyncio.Task[None] | None = None
+        # One pending look per agent, and the looks in flight (kept so they aren't collected).
+        self._oracle_timers: dict[str, asyncio.TimerHandle] = {}
+        self._oracle_looks: set[asyncio.Task[None]] = set()
         self._tokens = TokenLedger(
             Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude"))) / "projects",
             Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "sessions",
@@ -667,10 +681,19 @@ class Server:
         self._delegation_reviews: dict[str, asyncio.Task[None]] = {}
         # Open note id -> the delegation judging it and the task doing so.
         self._delegation_deciding: dict[str, tuple[str, asyncio.Task[None]]] = {}
-        self.voice = LocalVoice(paths.home() / "voice")
-        self._voice_warming: asyncio.Task[None] | None = None
+        # Mail arriving is an event: an idle recipient hears of it now.
+        self.history.session_api.on_mail = self._oracle_look_soon
         self._relay_confirmed: set[str] = set()  # approvals seen asking on screen
         self._relay_watching: set[str] = set()
+        # Sessions whose screen can settle something: a "waiting" badge that may
+        # be stale, or an auto-reviewed request that may yet show its prompt.
+        self._screen_watch: set[str] = set()
+        self._screen_timers: dict[str, asyncio.TimerHandle] = {}
+        self._screen_checks: set[asyncio.Task[None]] = set()
+        self.orchestrator.on_screen = self._screen_drew
+        # What the timed loop costs and how often it, not an event, found
+        # something: the evidence for retiring its jobs (timer-loop-stats.json).
+        self._loop_stats: dict[str, Any] = {"since": int(time.time() * 1000), "jobs": {}}
         self._relay_logged: set[str] = set()  # requests whose screen was logged
         # Per-session (last digest ts, event_count) — debounces progress refreshes.
         # Durable digest archive (deliverables/learnings/next actions as rows).
@@ -762,6 +785,14 @@ class Server:
                 # polling. Clear it so it doesn't linger in "Needs human".
                 self.approvals.drop_abandoned_blocking(str(key), ts, _BLOCKING_POLL_MS)
         self._relay_observe(event)
+        if event.get("event_type") == events.STOP and not event.get("agent_id"):
+            key = event.get("session_key") or event.get("session_id")
+            if key:
+                self._oracle_look_soon(str(key))  # it just finished: it may have mail waiting
+        if event.get("event_type") in (events.NOTIFICATION, events.PERMISSION_REQUEST):
+            key = event.get("session_key") or event.get("session_id")
+            if key and not event.get("reconciled"):
+                self._screen_watch_for(str(key))
         if hasattr(self, "restarts"):
             self.restarts.observe(event)
 
@@ -952,10 +983,6 @@ class Server:
                     await self._dispatch(method, path, reader, writer, forwarded, body)
             except chat_progress.InvalidProgress as exc:
                 await _write_json(writer, 400, {"error": str(exc)})
-            return
-
-        if method == "GET" and urllib.parse.urlsplit(path).path == "/feature-flags":
-            await _write_json(writer, 200, self.feature_flags)
             return
 
         if urllib.parse.urlsplit(path).path.startswith("/collaboration/"):
@@ -1971,7 +1998,7 @@ class Server:
         query: dict[str, list[str]],
         body: bytes,
     ) -> None:
-        """Review workspace routes (docs/pr-review-platform-spec.md §9)."""
+        """Review workspace routes."""
         from duckterm.review import workspace
 
         if not security.token_valid(headers, self.token):
@@ -2283,8 +2310,7 @@ class Server:
         return {**record, "task": {k: task[k] for k in ("status", "note", "updated_at")}}
 
     async def _review_approval(self, target: Any, part: str, payload: dict[str, Any]) -> Any:
-        """Approve = merge and release, signed with Touch ID in the Mac app
-        (docs/specs/pr-widget-approve-delta-spec.md)."""
+        """Approve = merge and release, signed with Touch ID in the Mac app."""
         from duckterm.review import approvals, workspace
 
         number = target.pr["number"] if target.pr else None
@@ -2518,7 +2544,7 @@ class Server:
         target: str,
         query: str,
     ) -> None:
-        """Pull request rows for one session or one folder (docs/pr-review-platform-spec.md)."""
+        """Pull request rows for one session or one folder."""
         from duckterm.review import approvals
         from duckterm.review import lists as review_lists
 
@@ -2899,9 +2925,7 @@ class Server:
                 and self._owner_question_pending(str(s["session_key"]))
             ):
                 s["state"] = "waiting"
-            note = (
-                self._newest_open_note(str(s["session_key"])) if s["state"] == "waiting" else None
-            )
+            note = self._alerting_note(str(s["session_key"])) if s["state"] == "waiting" else None
             if note is not None:
                 # What the Mac app's alert says, instead of "waiting on your input".
                 s["waiting_for"] = push.waiting_for(note)
@@ -3093,7 +3117,7 @@ class Server:
         tracker = _FlowStepTracker(self, asyncio.get_running_loop())
         # The history store is bound to this thread, so everything it answers
         # is gathered here; only the kit engine's file work runs in a thread.
-        needs_registry = action in ("catalog", "enable", "review")
+        needs_registry = action in ("catalog", "enable", "review", "update")
         registry = [dict(r) for r in self.history.harnesses()] if needs_registry else []
         workspaces = self._kit_workspaces() if needs_registry else []
         if action == "unregister":
@@ -3114,6 +3138,7 @@ class Server:
             "register": lambda: kits_api.register(payload),
             "enable": lambda: kits_api.enable(payload, registry, workspaces),
             "disable": lambda: kits_api.disable(payload),
+            "update": lambda: kits_api.update_from_bundle(payload, registry),
             "runs": lambda: kits_api.runs(payload.get("project")),
             "run": lambda: kits_api.run_detail(
                 payload.get("project"), str(payload.get("run_id") or "")
@@ -3143,6 +3168,7 @@ class Server:
                             f"{name!r} is already added from {other.get('path')}; remove it first",
                         )
                 self.history.add_harness(name, path, int(time.time() * 1000))
+                ap_catalog.set_added(self.history.harnesses())
         except kits_api.KitApiError as exc:
             await _write_json(writer, exc.status, {"error": str(exc)})
             return
@@ -3270,6 +3296,7 @@ class Server:
             raise kits_api.KitApiError(400, "name is required")
         if not self.history.remove_harness(name):
             raise kits_api.KitApiError(404, f"no kit named {name!r} is added")
+        ap_catalog.set_added(self.history.harnesses())
         return {"removed": name}
 
     async def _create_team_record(self, kits_api: Any, payload: dict[str, Any]) -> dict[str, Any]:
@@ -4776,40 +4803,6 @@ class Server:
             }
         }
 
-    async def _oracle_message(self, question: str) -> dict[str, Any] | None:
-        """An Ask Oracle message that tells one agent something. Nothing is
-        sent here: the model chose the recipient, so the owner confirms a plan
-        or picks from candidates (Contracts §7.4). None means it is a question
-        to answer."""
-        agents = [
-            {
-                "id": str(r["session_key"]),
-                "name": str(r.get("name") or r["session_key"]),
-                "folder": str(r.get("grp") or ""),
-            }
-            for r in self.history.sessions()
-            if r.get("state") not in AT_REST_STATES
-        ]
-        if not agents:
-            return None
-        result = await asyncio.to_thread(
-            summarize, oracle_intent.routing_prompt(question, agents), tier="fast"
-        )
-        if not result.text:
-            return None
-        by_id = {a["id"]: a for a in agents}
-        intent = oracle_intent.parse_intent(result.text, set(by_id))
-        if intent["action"] == "answer":
-            return None
-        if intent["action"] == "clarify":
-            return {
-                "clarify": {
-                    "text": intent["text"],
-                    "candidates": [by_id[c] for c in intent["candidates"]],
-                }
-            }
-        return {"plan": {**by_id[intent["session_id"]], "text": intent["text"]}}
-
     async def _ask_intents(self, question: str, messages: bool) -> dict[str, Any] | None:
         """Classify, resolve, then read only what the intent needs. None means
         the intent isn't built yet, so the caller answers as before."""
@@ -5329,7 +5322,6 @@ class Server:
         if not question:
             await _write_json(writer, 400, {"error": "question required"})
             return
-        classified = False
         if folder is None and self.edition.includes("ask_intents"):
             messages = "request_key" in req and self.edition.includes("oracle_messages")
             if messages and not (
@@ -5340,26 +5332,6 @@ class Server:
                 return
             try:
                 routed = await self._ask_intents(question, messages)
-            except APIError as exc:
-                await _write_json(writer, exc.status, {"error": str(exc)})
-                return
-            if routed is not None:
-                await _write_json(writer, 200, routed)
-                return
-            classified = True
-        if (
-            folder is None
-            and not classified
-            and "request_key" in req
-            and self.edition.includes("oracle_messages")
-        ):
-            key = req["request_key"]
-            if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,59}", key):
-                await _write_json(writer, 400, {"error": "Invalid request_key"})
-                return
-            try:
-                chat_progress.mark("routing")
-                routed = await self._oracle_message(question)
             except APIError as exc:
                 await _write_json(writer, exc.status, {"error": str(exc)})
                 return
@@ -5595,8 +5567,11 @@ class Server:
             if row["state"] != "waiting":
                 self._mark_question_waiting(key)
 
-    def _newest_open_note(self, key: str) -> dict[str, Any] | None:
-        return next((n for n in reversed(self.relay.open_notes()) if n["session_key"] == key), None)
+    def _alerting_note(self, key: str) -> dict[str, Any] | None:
+        """The open note a waiting alert describes: an approval stops the agent
+        outright, so it wins over a newer question."""
+        notes = [n for n in reversed(self.relay.open_notes()) if n["session_key"] == key]
+        return next((n for n in notes if n["kind"] == "approval"), notes[0] if notes else None)
 
     def _owner_question_pending(self, key: str) -> bool:
         return any(
@@ -5707,6 +5682,7 @@ class Server:
         except RuntimeError:
             return
         self._relay_watching.add(approval_id)
+        self._screen_watch_for(key)
         loop.create_task(self._relay_watch_approval(approval_id, key))
 
     async def _relay_watch_approval(self, approval_id: str, key: str) -> None:
@@ -5726,6 +5702,8 @@ class Server:
                     return
                 screen = await asyncio.to_thread(sup.visible_screen)
                 if harness.approval_prompt_visible(screen):
+                    if approval_id not in self._relay_confirmed:
+                        self._found("approval prompt", "timer")
                     self._relay_confirm(approval_id, key)
                     return
         finally:
@@ -5774,6 +5752,7 @@ class Server:
                 continue
             screen = await asyncio.to_thread(sup.visible_screen)
             if harness.approval_prompt_visible(screen):
+                self._found("approval prompt", "timer")
                 self._relay_confirm(a.id, a.session_key)
             elif harness.detect_state(screen) != "busy" and a.id not in self._relay_logged:
                 self._relay_logged.add(a.id)
@@ -6019,7 +5998,10 @@ class Server:
                     }
                     for note in older_open + self.relay.notes[-200:]
                 ],
-                "rules": self.relay.rules,
+                "rules": [
+                    {**r, "activity": self._order_activity(r)} if r["kind"] == "order" else r
+                    for r in self.relay.rules
+                ],
                 "open": len(self.relay.needs_you()),
             },
         )
@@ -6030,10 +6012,16 @@ class Server:
         await _write_json(writer, 200, {"open": len(self.relay.needs_you())})
 
     async def _relay_settle_approval(
-        self, note: dict[str, Any], decision: Literal["approve", "deny"], answered_by: str
+        self,
+        note: dict[str, Any],
+        decision: Literal["approve", "deny"],
+        answered_by: str,
+        done_instead: str = "",
     ) -> str | None:
         """Approve or deny an open approval note. Returns why it couldn't, having
-        closed the note, when the request is no longer there to answer."""
+        closed the note, when the request is no longer there to answer.
+        `done_instead` is for a request DuckTerm carried out itself (a push
+        under a delegation): the agent's command is refused with that text."""
         now = int(time.time() * 1000)
         harness = self._relay_harness(note["session_key"])
         keys = None if note.get("blocking") else harness.approval_keys(decision)
@@ -6050,7 +6038,9 @@ class Server:
             assert sup is not None
             await asyncio.to_thread(sup.write_bytes, keys)
             self.approvals.forget(str(note.get("approval_id")))
-        elif not self.approvals.set_decision(str(note.get("approval_id")), decision):
+        elif not self.approvals.set_decision(
+            str(note.get("approval_id")), "deny" if done_instead else decision, done_instead
+        ):
             self.relay.close(note, "handled", closed_at=now)
             return "The request is gone; the agent moved on."
         self.relay.close(
@@ -6122,6 +6112,11 @@ class Server:
         prompt = RULE_PROMPT.replace("{folders}", folders).replace("{text}", text)
         result = await asyncio.to_thread(summarize, prompt, tier="fast")
         raw = parse_rule_reply(result.text)
+        if raw is not None and raw.get("kind") == "order":
+            if not self.edition.includes("standing_orders"):
+                raw = None
+            else:
+                raw["text"] = text
         if raw is None:
             await _write_json(
                 writer,
@@ -6147,6 +6142,9 @@ class Server:
             return
         except ValueError as exc:
             await _write_json(writer, 422, {"error": str(exc)})
+            return
+        if rule["kind"] == "order" and not self.edition.includes("standing_orders"):
+            await _write_json(writer, 422, {"error": "Standing orders aren't turned on."})
             return
         await _write_json(writer, 200, {"rule": self.relay.add_rule(rule, int(time.time() * 1000))})
 
@@ -6372,7 +6370,7 @@ class Server:
                 except GitErrorReview:
                     continue
                 found.add(url.strip())
-            return sorted(found - {""})
+            return sorted(url for url in found if delegation_commands.remote(url))
 
         return await asyncio.to_thread(read)
 
@@ -6414,7 +6412,10 @@ class Server:
                 "why": verdict["why"],
             }
             self.delegations.record_decision(item, decision)
-            if note["kind"] == "approval":
+            if judged is not None and judged[0] == "pushes":
+                why = await self._delegation_push(item, note, decision, by)
+                answer = decision["answer"]
+            elif note["kind"] == "approval":
                 why = await self._relay_settle_approval(note, "approve", by)
             else:
                 text = delegation.decision_message(
@@ -6431,6 +6432,35 @@ class Server:
             self.delegations.drop_decision(item, decision)
         if note["status"] == "open":
             self.relay.update(note, delegation_left={"id": item["id"], "why": why})
+
+    async def _delegation_push(
+        self, item: dict[str, Any], note: dict[str, Any], decision: dict[str, Any], by: str
+    ) -> str | None:
+        """A push Oracle decided for: DuckTerm does it, and the agent's own
+        command is refused with what was done. Returns why nothing was pushed."""
+        held = self.approvals.get(str(note.get("approval_id")))
+        if held is None or held.decided is not None:
+            return "The request is gone; the agent moved on."
+        done, said = await asyncio.to_thread(
+            delegation_commands.push,
+            str(note.get("detail") or ""),
+            str(note.get("cwd") or ""),
+            item.get("origins", []),
+        )
+        if not done:
+            return said
+        # Saved again, now saying what was pushed.
+        self.delegations.drop_decision(item, decision)
+        decision["answer"] = said
+        self.delegations.record_decision(item, decision)
+        told = (
+            f"{said} It was done for you under the owner's delegation {item['id']}, so this "
+            "command was not run. Don't run it again."
+        )
+        # If the agent has stopped waiting, the push still happened and stays
+        # on the record; its own prompt for the command is then the owner's.
+        await self._relay_settle_approval(note, "approve", by, done_instead=told)
+        return None
 
     async def _relay_delete_rule(self, writer: asyncio.StreamWriter, rule_id: str) -> None:
         if not self.relay.delete_rule(rule_id):
@@ -6616,8 +6646,6 @@ class Server:
             merged_from=merged_from,
             priority=priority,
         )
-        if priority:
-            self._oracle_soon()  # an idle agent shouldn't wait for the next pass
         reply: dict[str, Any] = {"delivered": "inbox", "message_id": message_id}
         if chat:
             # Sent from Ask Oracle: keep it in the chat history like a
@@ -6908,6 +6936,16 @@ class Server:
             # the save itself answers with its own error
             await self._autopilot(writer, fn, *args, body=body)
             return
+        placed = (result["workspace"], result["repo"], result["flow"])
+        if not args or placed != (entry.get("workspace") or "", entry["repo"], entry["flow"]):
+            # An automation lives in a workspace, on one of its repositories, from a
+            # MetaHarness enabled there: checked whenever any of the three changes,
+            # so pausing or renaming one saved before the rule still works.
+            sessions = self.history.workspace_sessions(result["workspace"])
+            refused = await asyncio.to_thread(ap_workspace.placement_error, result, sessions)
+            if refused:
+                await _write_json(writer, 400, {"error": refused})
+                return
         if result["merge_by"] == "agent":
             target = self._merge_target(result["workspace"], result["merge_agent"]["key"])
             if target is None:
@@ -6920,12 +6958,21 @@ class Server:
             body = json.dumps(req).encode()
         await self._autopilot(writer, fn, *args, body=body)
 
+    async def _workspace_flows(self, writer: asyncio.StreamWriter, workspace: str) -> None:
+        sessions = self.history.workspace_sessions(workspace)
+        await self._autopilot(writer, lambda: ap_workspace.flows(workspace, sessions))
+
+    async def _active_hand_runs(self, writer: asyncio.StreamWriter) -> None:
+        sessions = self.history.grouped_sessions()
+        await self._autopilot(writer, lambda: ap_workspace.active_hand_runs(sessions))
+
     def _merge_target(self, workspace: str, key: str) -> dict[str, Any] | None:
         targets = self.history.session_api.broadcast_targets(workspace) if workspace else []
         return next((t for t in targets if t["session_id"] == key and t["eligible"]), None)
 
     async def _autopilot_loop(self) -> None:
         """The GitHub issues trigger: poll every autopilot that is on."""
+        ap_catalog.set_added(self.history.harnesses())
         await asyncio.to_thread(ap_api.recover)
         while True:
             try:
@@ -7080,13 +7127,19 @@ class Server:
             await _write_json(writer, 400, {"error": "harnesses must be a list of names"})
             return
         token = str(req.get("token") or "").strip() or None
+        app_only = req.get("app_only", False)
+        if not isinstance(app_only, bool) or (app_only and harnesses is not None):
+            await _write_json(
+                writer, 400, {"error": "app_only must be a boolean without harnesses"}
+            )
+            return
         try:
             result = await asyncio.to_thread(
-                connectors.enable,
+                connectors.connect_app if app_only else connectors.enable,
                 name,
                 token,
                 source=req.get("source"),
-                harnesses=harnesses,
+                **({} if app_only else {"harnesses": harnesses}),
             )
         except ValueError as e:
             await _write_json(writer, 404, {"error": str(e)})
@@ -7788,7 +7841,7 @@ class Server:
         # Decided: report it, then forget so the registry doesn't accumulate.
         decision = a.decided
         self.approvals.forget(approval_id)
-        await _write_json(writer, 200, {"status": decision})
+        await _write_json(writer, 200, {"status": decision, "message": a.message})
 
     async def _list_approvals(self, writer: asyncio.StreamWriter) -> None:
         # Zombie sweep by wall clock — event-driven cleanup starves during
@@ -8913,7 +8966,6 @@ class Server:
                         asyncio.create_task(manager.close_listener()),
                         asyncio.create_task(close_viewers()),
                         asyncio.create_task(self.collaboration.close()),
-                        asyncio.create_task(asyncio.to_thread(self.voice.stop)),
                         asyncio.create_task(self.archives.close()),
                         asyncio.create_task(self.checkpoint_requests.close()),
                         asyncio.create_task(self.memory_preparation.close()),
@@ -8938,63 +8990,6 @@ class Server:
             if home_lock is None:
                 _release_home_lock(lock)
 
-    # ── Oracle voice ──
-    # Speech runs in a separately installed worker (duckterm/voice/service.py);
-    # every failure here is a 503 the dashboard answers with a macOS voice.
-
-    async def _voice_status(self, writer: asyncio.StreamWriter) -> None:
-        await _write_json(writer, 200, await asyncio.to_thread(self.voice.status))
-
-    async def _voice_install(self, writer: asyncio.StreamWriter) -> None:
-        status = self.voice.status()
-        if status["state"] == "unsupported":
-            await _write_json(writer, 409, status)
-            return
-        self.voice.install_in_background()
-        await _write_json(writer, 202, self.voice.status())
-
-    async def _voice_say(self, writer: asyncio.StreamWriter, body: bytes) -> None:
-        try:
-            req = json.loads(body or b"{}")
-            path = await asyncio.to_thread(
-                self.voice.say, str(req.get("text") or ""), str(req.get("voice") or "")
-            )
-        except (ValueError, VoiceError) as exc:
-            await _write_json(writer, 503, {"error": str(exc)})
-            return
-        audio = await asyncio.to_thread(path.read_bytes)
-        head = (
-            "HTTP/1.1 200 OK\r\n"
-            f"Content-Length: {len(audio)}\r\n"
-            "Content-Type: audio/wav\r\n"
-            "Cache-Control: no-store\r\n"
-            "Connection: close\r\n\r\n"
-        )
-        writer.write(head.encode() + audio)
-        await writer.drain()
-
-    async def _voice_warm(self, writer: asyncio.StreamWriter) -> None:
-        """Load the model before the first announcement: starting the worker
-        takes about 12 s, too long for "needs your input" to wait."""
-
-        def warm() -> None:
-            # A failure here shows up as a fallback when the dashboard next speaks.
-            with contextlib.suppress(VoiceError):
-                self.voice.say("ready", "af_heart")
-
-        installed = await asyncio.to_thread(self.voice.installed)
-        if installed:
-            self._voice_warming = asyncio.create_task(asyncio.to_thread(warm))
-        await _write_json(writer, 202, {"warming": installed})
-
-    async def _voice_stop(self, writer: asyncio.StreamWriter) -> None:
-        await asyncio.to_thread(self.voice.stop)
-        await _write_json(writer, 200, {"stopped": True})
-
-    async def _voice_remove(self, writer: asyncio.StreamWriter) -> None:
-        await asyncio.to_thread(self.voice.remove)
-        await _write_json(writer, 200, await asyncio.to_thread(self.voice.status))
-
     async def _sweep_dead_loop(self) -> None:
         """Auto-archive sessions whose terminal is gone. Launched tabs ping every
         20s; we archive after 60s of silence. Watched sessions (no heartbeat) are
@@ -9006,63 +9001,65 @@ class Server:
             ticks += 1
             from duckterm.merge_closing import recover as recover_merge_closures
 
-            try:
-                await recover_merge_closures(self)
-            except Exception:
-                traceback.print_exc()
+            await self._timed("finish interrupted merges", recover_merge_closures(self))
+            now = int(time.time() * 1000)
             if ticks % 3 == 0:
-                try:
-                    await self._relay_check_stuck(int(time.time() * 1000))
-                except Exception:
-                    traceback.print_exc()
-            if ticks % 3 == 0 and (
-                not self.edition.includes("oracle") or os.environ.get("DUCKTERM_ORACLE") == "off"
-            ):
-                try:
-                    await self._clear_stale_waiting(int(time.time() * 1000))
-                except Exception:
-                    traceback.print_exc()
+                await self._timed("late approval prompts", self._relay_check_stuck(now))
+                await self._timed("stale waiting badges", self._clear_stale_waiting(now))
+            # Agents hear of mail from events (a turn ending, mail arriving,
+            # _oracle_look_soon). This walk over every agent is the safety net
+            # for a hook that never fired: once a minute after start, then
+            # every 15 minutes.
             if (
-                ticks % 3 == 0
+                (ticks == 3 or ticks % 45 == 0)
                 and self.edition.includes("oracle")
                 and os.environ.get("DUCKTERM_ORACLE") != "off"
             ):
-                # An exception here would end this loop, silently stopping both
-                # Oracle and the dead-session sweep below.
-                try:
-                    await self._oracle_tick()
-                except Exception:
-                    traceback.print_exc()
-            now = int(time.time() * 1000)
-            for key in self.history.sweep_dead(now, stale_after_ms=60_000):
-                self._archive_swept(key)
-            for w in self.history.live_watched():
-                if not _pid_alive(int(w["agent_pid"])):
-                    self._archive_swept(str(w["session_key"]))
+                await self._timed("oracle walk over every agent", self._oracle_tick())
+            await self._timed("archive sessions whose terminal is gone", self._sweep_dead(now))
+            if ticks % 45 == 0:
+                private_write(
+                    paths.home() / "timer-loop-stats.json",
+                    json.dumps({**self._loop_stats, "at": now}, indent=1),
+                )
 
-    async def _clear_stale_waiting(self, now: int) -> None:
-        """Clear "waiting" badges on sessions that are really idle. A real wait
-        (a permission request or a menu question) draws a menu whose selected
-        line starts with the prompt marker, e.g. "❯ 1. Yes"; an idle session
-        shows an empty prompt. Badges set by Claude's idle notice before the
-        hook forwarded its type stayed "waiting" for days otherwise."""
-        waiting_on_approval = {a.session_key for a in self.approvals.pending()}
+    async def _sweep_dead(self, now: int) -> None:
+        for key in self.history.sweep_dead(now, stale_after_ms=60_000):
+            self._archive_swept(key)
+        for w in self.history.live_watched():
+            if not _pid_alive(int(w["agent_pid"])):
+                self._archive_swept(str(w["session_key"]))
+
+    async def _clear_stale_busy(self, now: int) -> None:
+        """Mark idle a session that is "busy" only because it started: nothing
+        since its SessionStart, and an empty prompt on screen. Sessions stuck
+        this way before derive_state stopped trusting a mid-session
+        SessionStart never came back, and a launched agent with no prompt yet
+        is idle too."""
         for row in self.history.sessions():
             key = str(row["session_key"])
-            if (
-                row.get("state") != "waiting"
-                or key in waiting_on_approval
-                or self._owner_question_pending(key)
+            if row.get("state") != "busy" or row.get("last_event_type") not in (
+                events.SESSION_START,
+                "SubagentStop",
             ):
                 continue
-            if now - int(row.get("updated_at") or now) < 60_000:
-                continue  # a dialog may still be drawing
+            last = self.history.latest_turn_event(key)
+            if (
+                last is None
+                or last.get("event_type") != events.SESSION_START
+                or now - int(last.get("_ts") or now) < 2 * 60_000
+            ):
+                continue
             sup = self.orchestrator.get(key)
             if sup is None or not await asyncio.to_thread(getattr, sup, "running"):
                 continue
             screen = await asyncio.to_thread(sup.visible_screen)
             harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
-            if harness.prompt_is_empty(screen):
+            # Claude Code and Codex keep an empty input box on screen while they
+            # work (compacting mid-turn sends a SessionStart too), so the empty
+            # box counts only when nothing says the turn can be interrupted.
+            working = "esc to interrupt" in plain_screen(screen).lower()
+            if harness.prompt_is_empty(screen) and not working:
                 self.bus.publish(
                     {
                         "event_type": events.NOTIFICATION,
@@ -9071,6 +9068,126 @@ class Server:
                         "reconciled": True,
                     }
                 )
+
+    async def _clear_stale_waiting(self, now: int) -> None:
+        """Clear "waiting" badges on sessions that are really idle. A real wait
+        (a permission request or a menu question) draws a menu whose selected
+        line starts with the prompt marker, e.g. "❯ 1. Yes"; an idle session
+        shows an empty prompt. Badges set by Claude's idle notice before the
+        hook forwarded its type stayed "waiting" for days otherwise."""
+        for row in self.history.sessions():
+            if await self._stale_waiting(row, now):
+                self._found("stale waiting badge", "timer")
+
+    async def _stale_waiting(self, row: dict[str, Any], now: int) -> bool:
+        """Clear one session's "waiting" badge if it is really idle."""
+        key = str(row["session_key"])
+        if (
+            row.get("state") != "waiting"
+            or any(a.session_key == key for a in self.approvals.pending())
+            or self._owner_question_pending(key)
+        ):
+            return False
+        if now - int(row.get("updated_at") or now) < self._DIALOG_DRAWS_MS:
+            return False  # a dialog may still be drawing
+        sup = self.orchestrator.get(key)
+        if sup is None or not await asyncio.to_thread(getattr, sup, "running"):
+            return False
+        screen = await asyncio.to_thread(sup.visible_screen)
+        harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
+        if not harness.prompt_is_empty(screen):
+            return False
+        self.bus.publish(
+            {
+                "event_type": events.NOTIFICATION,
+                "notification_type": "idle_prompt",
+                "session_key": key,
+                "reconciled": True,
+            }
+        )
+        return True
+
+    _DIALOG_DRAWS_MS = 60_000
+    _SCREEN_SETTLES_S = 1.0
+
+    def _screen_watch_for(self, key: str) -> None:
+        """Start reading this session's screen as it changes, and once when a
+        dialog has had time to draw even if nothing more is drawn."""
+        self._screen_watch.add(key)
+        self._screen_check_in(key, self._DIALOG_DRAWS_MS / 1000 + 1)
+
+    def _screen_drew(self, key: str) -> None:
+        # Called for every terminal several times a second: nothing but this
+        # lookup for one nobody is waiting on.
+        if key in self._screen_watch:
+            self._screen_check_in(key, self._SCREEN_SETTLES_S)
+
+    def _screen_check_in(self, key: str, seconds: float) -> None:
+        with contextlib.suppress(RuntimeError):  # no running loop (tests, worker threads)
+            loop = asyncio.get_running_loop()
+            waiting = self._screen_timers.pop(key, None)
+            if waiting is not None:
+                waiting.cancel()
+            self._screen_timers[key] = loop.call_later(seconds, self._screen_settled, key)
+
+    def _screen_settled(self, key: str) -> None:
+        self._screen_timers.pop(key, None)
+        check = asyncio.get_running_loop().create_task(self._screen_check(key))
+        self._screen_checks.add(check)
+        check.add_done_callback(self._screen_checks.discard)
+
+    async def _screen_check(self, key: str) -> None:
+        """This session's screen stopped changing: does it now show the prompt
+        an auto-reviewed request was waiting to show, or an empty prompt under
+        a "waiting" badge? The timed loop asks the same of every session."""
+        asked = [
+            a
+            for a in self.approvals.pending()
+            if a.session_key == key and not a.blocking and a.id not in self._relay_confirmed
+        ]
+        harness = self._relay_harness(key)
+        sup = self.orchestrator.get(key)
+        if asked and harness.auto_approves_requests and sup is not None:
+            screen = await asyncio.to_thread(sup.visible_screen)
+            if harness.approval_prompt_visible(screen):
+                for a in asked:
+                    self._found("approval prompt", "event")
+                    self._relay_confirm(a.id, key)
+                asked = []
+        row = self.history.session(key)
+        now = int(time.time() * 1000)
+        if row is not None and await self._stale_waiting(row, now):
+            self._found("stale waiting badge", "event")
+            row = self.history.session(key)
+        if not asked and (row is None or row.get("state") != "waiting"):
+            self._screen_watch.discard(key)  # nothing left for its screen to settle
+            return
+        drawing = self._DIALOG_DRAWS_MS - (now - int((row or {}).get("updated_at") or now))
+        if drawing > 0:
+            # Too soon to trust an empty prompt, and the screen may not change again.
+            self._screen_check_in(key, drawing / 1000 + 1)
+
+    def _found(self, what: str, by: str) -> None:
+        found = self._loop_stats.setdefault("found", {}).setdefault(what, {"event": 0, "timer": 0})
+        found[by] += 1
+
+    async def _timed(self, job: str, work: Awaitable[Any]) -> None:
+        """Run one job of the timed loop and record what it cost. An exception
+        must not end the loop: it would stop every job after it."""
+        started = time.perf_counter()
+        try:
+            await work
+        except Exception:
+            traceback.print_exc()
+        took = (time.perf_counter() - started) * 1000
+        stats = self._loop_stats["jobs"].setdefault(
+            job, {"runs": 0, "total_ms": 0.0, "max_ms": 0.0}
+        )
+        stats.update(
+            runs=stats["runs"] + 1,
+            total_ms=round(stats["total_ms"] + took, 1),
+            max_ms=round(max(stats["max_ms"], took), 1),
+        )
 
     async def _oracle_tick(self) -> None:
         """Paste an inbox reminder into idle agents whose mail would otherwise
@@ -9083,84 +9200,214 @@ class Server:
     async def _oracle_pass(self) -> None:
         now = int(time.time() * 1000)
         await self._clear_stale_waiting(now)
+        await self._clear_stale_busy(now)
         if not self.edition.includes("oracle"):
             return
         if self.edition.includes("delegation"):
             self._delegation_tick(now)
         for row in self.history.sessions():
-            key = str(row["session_key"])
-            sup = self.orchestrator.get(key)
-            if (
-                self.restarts.pending(key)
-                or row.get("state") != "idle"
-                or sup is None
-                or not await asyncio.to_thread(getattr, sup, "running")
-            ):
-                continue
-            try:
-                mail = self.history.session_api.open_mail(key)
-                mail.extend(self.collaboration.open_mail(key))
-            except APIError:
-                continue
-            if not mail:
-                continue
-            harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
-            if not harness.priority_delivery:
-                # "Inbox only": no fast path or pinned text for agents that
-                # haven't declared priority delivery.
-                mail = [{**m, "priority": 0} for m in mail]
-            screen = await asyncio.to_thread(sup.visible_screen)
-            previous = self._oracle_nudges.get(key) or self._last_nudge(key)
-            picked = oracle.should_nudge(
-                state="idle",
-                turn_ended_ms=self.history.last_event_ts(key, events.STOP),
-                last_owner_input_ms=sup.last_owner_input_ms,
-                # Not sup.runtime: sessions re-adopted after a restart run
-                # under GenericRuntime, which never reports an empty prompt.
-                prompt_empty=_build_runtime(
-                    row.get("runtime"), str(row.get("command") or "")
-                ).prompt_is_empty(screen),
-                mail=mail,
-                previous=previous,
-                now_ms=now,
+            await self._oracle_check(row, now, by="timer")
+
+    async def _oracle_look(self, key: str) -> None:
+        """Something happened to one agent (it stopped, mail arrived for it, a
+        wait Oracle set for it ran out): check that agent alone."""
+        if not self.edition.includes("oracle"):
+            return
+        async with self._oracle_lock:
+            row = self.history.session(key)
+            if row is not None:
+                await self._oracle_check(row, int(time.time() * 1000))
+
+    def _oracle_look_soon(self, key: str, wait_ms: int = 0) -> None:
+        """Check one agent now, or after a wait that is only time passing: the
+        owner going quiet, a finished turn drawing its prompt, a retry. One
+        timer per agent; the earlier one wins, and each check sets the next."""
+        if os.environ.get("DUCKTERM_ORACLE") == "off":
+            return
+        with contextlib.suppress(RuntimeError):  # no running loop (worker threads, tests)
+            loop = asyncio.get_running_loop()
+            due = loop.time() + wait_ms / 1000
+            waiting = self._oracle_timers.get(key)
+            if waiting is not None and waiting.when() <= due:
+                return
+            if waiting is not None:
+                waiting.cancel()
+            self._oracle_timers[key] = loop.call_at(due, self._oracle_look_now, key)
+
+    def _oracle_look_now(self, key: str) -> None:
+        self._oracle_timers.pop(key, None)
+        look = asyncio.get_running_loop().create_task(self._oracle_look(key))
+        self._oracle_looks.add(look)
+        look.add_done_callback(self._oracle_looks.discard)
+
+    async def _oracle_check(self, row: dict[str, Any], now: int, by: str = "event") -> None:
+        key = str(row["session_key"])
+        sup = self.orchestrator.get(key)
+        if (
+            self.restarts.pending(key)
+            or row.get("state") != "idle"
+            or sup is None
+            or not await asyncio.to_thread(getattr, sup, "running")
+        ):
+            return
+        try:
+            mail = self.history.session_api.open_mail(key)
+            mail.extend(self.collaboration.open_mail(key))
+        except APIError:
+            return
+        if not mail:
+            # A workspace Oracle manages under a delegation hears from its
+            # review, not from a standing order's nudge as well.
+            managed = self.edition.includes("delegation") and any(
+                within(str(row.get("grp") or ""), d["folder"]) for d in self.delegations.active(now)
             )
-            if not picked:
-                continue
-            urgent = [m for m in picked if m.get("priority")]
-            rest = [m for m in picked if not m.get("priority")]
-            pinned = self.history.session_api.priority_notice(key) if urgent else None
-            text = " ".join(
-                t
-                for t in (
-                    pinned and f"Duckterm Oracle: {pinned[0]}",
-                    rest and oracle.reminder(rest, now),
-                )
-                if t
+            if self.edition.includes("standing_orders") and not managed:
+                await self._order_nudge(row, sup, now)
+            return
+        harness = _build_runtime(row.get("runtime"), str(row.get("command") or ""))
+        if not harness.priority_delivery:
+            # "Inbox only": no fast path or pinned text for agents that
+            # haven't declared priority delivery.
+            mail = [{**m, "priority": 0} for m in mail]
+        screen = await asyncio.to_thread(sup.visible_screen)
+        previous = self._oracle_nudges.get(key) or self._last_nudge(key)
+        turn_ended = self.history.last_event_ts(key, events.STOP)
+        picked = oracle.should_nudge(
+            state="idle",
+            turn_ended_ms=turn_ended,
+            last_owner_input_ms=sup.last_owner_input_ms,
+            # Not sup.runtime: sessions re-adopted after a restart run
+            # under GenericRuntime, which never reports an empty prompt.
+            prompt_empty=_build_runtime(
+                row.get("runtime"), str(row.get("command") or "")
+            ).prompt_is_empty(screen),
+            mail=mail,
+            previous=previous,
+            now_ms=now,
+        )
+        if not picked:
+            if oracle.pick_mail(mail, now, idle=True):
+                wait = oracle.look_again_in(now, turn_ended, sup.last_owner_input_ms, previous)
+                if wait is not None:
+                    self._oracle_look_soon(key, wait)
+            return
+        urgent = [m for m in picked if m.get("priority")]
+        rest = [m for m in picked if not m.get("priority")]
+        pinned = self.history.session_api.priority_notice(key) if urgent else None
+        text = " ".join(
+            t
+            for t in (
+                pinned and f"Duckterm Oracle: {pinned[0]}",
+                rest and oracle.reminder(rest, now),
             )
-            if not text:
-                continue
-            status = await self._submit_prompt(key, text, source="oracle")
-            if pinned and status == "submitted":
-                # A stuck paste isn't delivery: the status stays "pending
-                # next turn" and the Stop-hook notice still carries it.
-                self._delivered(key, pinned[1])
-            ids = sorted(str(m["id"]) for m in picked)
-            nudge = oracle.record_nudge(
-                previous, picked, mail, now, delivered=status == "submitted"
+            if t
+        )
+        if not text:
+            return
+        status = await self._submit_prompt(key, text, source="oracle")
+        if pinned and status == "submitted":
+            # A stuck paste isn't delivery: the status stays "pending
+            # next turn" and the Stop-hook notice still carries it.
+            self._delivered(key, pinned[1])
+        ids = sorted(str(m["id"]) for m in picked)
+        nudge = oracle.record_nudge(previous, picked, mail, now, delivered=status == "submitted")
+        self._oracle_nudges[key] = nudge
+        self._found("inbox reminder", by)
+        if status != "submitted":
+            self._oracle_look_soon(key, oracle.RENUDGE_MS + 1000)  # the retry
+        self.bus.publish(
+            {
+                "event_type": "OracleNudge",
+                "session_key": key,
+                "text": text,
+                "submitted": status == "submitted",
+                "delivery": status,
+                "mail_ids": ids,
+                "seen_mail_ids": sorted(nudge.ids),
+                "read_reminder_ids": sorted(nudge.read_ids),
+            }
+        )
+
+    async def _order_nudge(self, row: dict[str, Any], sup: Any, now: int) -> None:
+        """Wake an idle agent under one of the owner's standing orders, or tell
+        the owner once when it keeps stopping without doing anything."""
+        key = str(row["session_key"])
+        order = oracle.order_for(self.relay.rules, str(row.get("grp") or ""), now)
+        if order is None:
+            return
+        found = self.history.last_event(key, "OracleOrderNudge")
+        previous = (
+            oracle.OrderNudge(
+                found[1], int(found[0].get("stalls", 0)), bool(found[0].get("escalated"))
             )
-            self._oracle_nudges[key] = nudge
-            self.bus.publish(
+            if found is not None and found[1] >= int(order.get("created_at") or 0)
+            else None
+        )
+        turn_ended = self.history.last_event_ts(key, events.STOP)
+        tools = (
+            self.history.count_session_events(key, events.PRE_TOOL_USE, previous.at_ms)
+            if previous
+            else 0
+        )
+        screen = await asyncio.to_thread(sup.visible_screen)
+        step = oracle.order_step(
+            state="idle",
+            turn_ended_ms=turn_ended,
+            last_owner_input_ms=sup.last_owner_input_ms,
+            prompt_empty=_build_runtime(
+                row.get("runtime"), str(row.get("command") or "")
+            ).prompt_is_empty(screen),
+            has_mail=False,
+            owner_asked=any(n["session_key"] == key for n in self.relay.open_notes()),
+            previous=previous,
+            tools_since_previous=tools,
+            now_ms=now,
+        )
+        if step is None:
+            return
+        stalls = oracle.next_stalls(previous, turn_ended, tools, sup.last_owner_input_ms)
+        record = {"event_type": "OracleOrderNudge", "session_key": key, "order": order["id"]}
+        if step == "escalate":
+            name = self._relay_session_fields(key)["name"]
+            self.relay.add(
                 {
-                    "event_type": "OracleNudge",
-                    "session_key": key,
-                    "text": text,
-                    "submitted": status == "submitted",
-                    "delivery": status,
-                    "mail_ids": ids,
-                    "seen_mail_ids": sorted(nudge.ids),
-                    "read_reminder_ids": sorted(nudge.read_ids),
+                    **self._relay_session_fields(key),
+                    "kind": "question",
+                    "urgency": "blocked",
+                    "created_at": now,
+                    "question": oracle.stall_question(name, order),
+                    "options": [],
+                    "excerpt": "",
+                    "order": order["id"],
                 }
             )
+            self._mark_question_waiting(key)
+            self.bus.publish({**record, "stalls": stalls, "escalated": True})
+            return
+        text = oracle.order_reminder(order)
+        status = await self._submit_prompt(key, text, source="oracle")
+        self.bus.publish(
+            {**record, "text": text, "stalls": stalls, "submitted": status == "submitted"}
+        )
+
+    def _order_activity(self, order: dict[str, Any]) -> list[dict[str, Any]]:
+        """What Oracle did under a standing order, newest first, for the chat."""
+        names = {
+            str(r["session_key"]): r.get("name") or str(r["session_key"])[:8]
+            for r in self.history.sessions()
+        }
+        return [
+            {
+                "session_key": key,
+                "name": names.get(key, key[:8]),
+                "at": ts,
+                "escalated": bool(event.get("escalated")),
+            }
+            for key, event, ts in self.history.events_of_type(
+                "OracleOrderNudge", int(order.get("created_at") or 0)
+            )
+            if event.get("order") == order["id"]
+        ]
 
     def _last_nudge(self, key: str) -> oracle.Nudge | None:
         """The last nudge as recorded in history, so a server restart doesn't

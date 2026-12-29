@@ -193,17 +193,13 @@ def test_corrupt_saved_bundle_is_rejected_without_submission(monkeypatch, kind):
 
 
 @pytest.mark.parametrize("edition", ["lite", "code", "full"])
-@pytest.mark.parametrize("flags", [None, {}, {"send_report": False}, {"send_report": "true"}])
+@pytest.mark.parametrize("flags", [{"send_report": False}, {"send_report": "true"}])
 def test_disabled_submission_keeps_context_and_local_export(
     app, monkeypatch, tmp_path, edition, flags
 ):
     from duckterm import editions, release_features
 
-    config = tmp_path / "feature-flags.json"
-    if flags is None:
-        config.unlink()
-    else:
-        config.write_text(json.dumps({"flags": flags}))
+    (tmp_path / "feature-flags.json").write_text(json.dumps({"flags": flags}))
     app.edition = release_features.apply(getattr(editions, edition.upper()))
     opener = fake(monkeypatch, [])
     monkeypatch.setattr(

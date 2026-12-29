@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { apiPost, base } from "./helpers";
 
 // A faithful test of typing into a RAW-MODE TUI (like claude), not `cat`. The

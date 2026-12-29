@@ -133,8 +133,7 @@ CREATE TABLE IF NOT EXISTS subagents (
 CREATE INDEX IF NOT EXISTS idx_subagents_session ON subagents(session_key);
 -- Annotations a user makes on an agent's rendered response (HTML-annotation
 -- mode): a quoted span + the user's note. Stored so they persist and so the
--- note can be sent back to the agent as a follow-up. See
--- docs/structured-render-design.md.
+-- note can be sent back to the agent as a follow-up.
 CREATE TABLE IF NOT EXISTS message_pins (
     session_key TEXT NOT NULL,
     message_key TEXT NOT NULL,
@@ -239,6 +238,12 @@ def derive_state(event: Event, prev: SessionState | None) -> SessionState:
             return "busy"
         case "PermissionRequest" | "Notification":
             return "waiting"
+        case "SessionStart" if prev == "idle":
+            # Claude Code sends SessionStart again inside a live session when it
+            # compacts an idle conversation, about an hour after the last turn.
+            # No turn follows, so no Stop does either: counting it as busy left
+            # idle agents "busy" for weeks, and Oracle never told them of mail.
+            return prev
         case "PreToolUse" | "PostToolUse" | "UserPromptSubmit" | "SessionStart":
             # PostToolUse means a tool just finished — the agent is still mid-turn.
             # Only `Stop` (turn ended) is idle. Treating PostToolUse as idle made
@@ -962,6 +967,24 @@ class HistoryStore:
         ).fetchone()
         return int(row[0])
 
+    def count_session_events(self, session_key: str, event_type: str, since_ms: int) -> int:
+        row = self._conn.execute(
+            "SELECT COUNT(*) FROM events WHERE session_key = ? AND event_type = ? AND ts > ?",
+            (session_key, event_type, since_ms),
+        ).fetchone()
+        return int(row[0])
+
+    def events_of_type(
+        self, event_type: str, since_ms: int, limit: int = 50
+    ) -> list[tuple[str, dict[str, Any], int]]:
+        """(session key, payload, ts) of one event type across sessions, newest first."""
+        rows = self._conn.execute(
+            "SELECT session_key, payload_json, ts FROM events WHERE event_type = ? AND ts >= ? "
+            "ORDER BY ts DESC LIMIT ?",
+            (event_type, since_ms, limit),
+        ).fetchall()
+        return [(str(r["session_key"]), json.loads(r["payload_json"]), int(r["ts"])) for r in rows]
+
     def push_commands(self, since_ms: int) -> list[tuple[str, int, str, str]]:
         """(session key, ts, command, directory) for recorded shell commands
         that may push a branch, open a pull request or add a worktree (so a
@@ -1379,6 +1402,25 @@ class HistoryStore:
                 "WHERE session_key = ?",
                 (ts, key),
             )
+
+    def grouped_sessions(self) -> list[dict[str, Any]]:
+        """Every non-test session in some workspace, any state, with its
+        workspace and only the fields that say where it ran."""
+        rows = self._conn.execute(
+            "SELECT session_key, name, grp, repo_path, worktree_path, cwd FROM sessions "
+            "WHERE test = 0 AND grp IS NOT NULL AND grp != '' ORDER BY session_key"
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def workspace_sessions(self, folder: str) -> list[dict[str, Any]]:
+        """Every non-test session of a workspace and its subfolders, any
+        state, with only the fields that say where it ran."""
+        rows = self._conn.execute(
+            "SELECT session_key, name, repo_path, worktree_path, cwd FROM sessions "
+            "WHERE test = 0 AND (grp = ? OR substr(grp, 1, ?) = ?) ORDER BY session_key",
+            (folder, len(folder) + 1, folder + "/"),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
     def analysis_sessions(
         self,

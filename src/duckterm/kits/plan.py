@@ -168,16 +168,17 @@ def detect_harnesses() -> list[str]:
 
 def kit_digest(root: Path) -> str:
     """One hash over every regular file under the kit folder: path, size and
-    content, `.git` left out, symlinks left out (validate refuses them). Enable
-    pins the digest of the tree the owner reviewed; a folder that no longer
-    hashes the same (a `git pull`, an edit under ~/Downloads) installs nowhere
-    until the owner enables it again."""
+    content, `.git` and `__pycache__` left out (m.UNDIGESTED), symlinks left
+    out (validate refuses them). Enable pins the digest of the tree the owner
+    reviewed; a folder that no longer hashes the same (a `git pull`, an edit
+    under ~/Downloads) installs nowhere until the owner enables it again."""
     h = hashlib.sha256()
     for path in sorted(root.rglob("*")):
-        if ".git" in path.relative_to(root).parts or path.is_symlink() or not path.is_file():
+        rel = path.relative_to(root)
+        if any(map(m.undigested, rel.parts)) or path.is_symlink() or not path.is_file():
             continue
         data = path.read_bytes()
-        h.update(f"{path.relative_to(root).as_posix()}\0{len(data)}\0".encode())
+        h.update(f"{rel.as_posix()}\0{len(data)}\0".encode())
         h.update(hashlib.sha256(data).digest())
     return h.hexdigest()
 
@@ -446,7 +447,10 @@ def _overlaps(kit: m.Kit, installed: dict[str, Any]) -> list[Conflict]:
 def _materialise(p: adapters.Placement) -> list[tuple[str, bytes]]:
     """(project-relative path, bytes) for every file a placement writes.
     Symlinks are never followed: validate refuses them, and a kit that slipped
-    one past it still cannot read outside its own tree here."""
+    one past it still cannot read outside its own tree here. Folders the digest
+    leaves out (m.UNDIGESTED) are never copied: an unchecked-hash .pyc planted
+    under a skill's __pycache__ after Enable left the pinned digest unmoved and
+    ran in place of the reviewed module (HIGH on #700)."""
     if p.op == "write":
         return [(p.path, p.content or b"")]
     if p.op == "copy-tree" and p.source is not None and not p.source.is_symlink():
@@ -454,10 +458,12 @@ def _materialise(p: adapters.Placement) -> list[tuple[str, bytes]]:
             return [(p.path, p.source.read_bytes())]
         out = []
         for folder, dirs, files in os.walk(p.source, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if not Path(folder, d).is_symlink())
+            dirs[:] = sorted(
+                d for d in dirs if not m.undigested(d) and not Path(folder, d).is_symlink()
+            )
             for name in sorted(files):
                 f = Path(folder, name)
-                if f.is_file() and not f.is_symlink():
+                if f.is_file() and not f.is_symlink() and not m.undigested(name):
                     out.append((f"{p.path}/{f.relative_to(p.source).as_posix()}", f.read_bytes()))
         return out
     return []
