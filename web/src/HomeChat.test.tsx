@@ -112,3 +112,20 @@ it("renders answers without anything that loads remotely, keeping session links"
   expect(screen.getByText("Leak check").tagName).toBe("STRONG");
   expect(remoteRefs(view.container)).toEqual([]);
 });
+
+it("shows the suggested questions only before the first question, and again after Clear", async () => {
+  let answer!: (value: unknown) => void;
+  vi.mocked(api.fleetAsk).mockReturnValue(new Promise(resolve => { answer = resolve; }) as never);
+  vi.mocked(api.clearOracleChat).mockResolvedValue({ messages: [] });
+  const { type, send } = await chat();
+  const suggestion = () => screen.queryByRole("button", { name: "Which sessions are waiting on me?" });
+  expect(suggestion()).toBeVisible();
+  type("Who is stuck?");
+  await send();
+  expect(suggestion()).toBeNull();
+  await act(async () => { answer({ exchange: { q: "Who is stuck?", a: "Nobody.", at: 1 } }); });
+  expect(screen.getByText("Nobody.")).toBeVisible();
+  expect(suggestion()).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Clear" })); });
+  expect(suggestion()).toBeVisible();
+});
